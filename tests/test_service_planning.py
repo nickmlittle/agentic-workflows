@@ -68,7 +68,7 @@ def test_a_quick_chat_that_plans_a_new_stream_is_its_chat_once_it_is_agreed_to(t
 
 def test_a_chat_that_plans_a_planned_stream_is_its_chat_at_once(talk):
     epic = talk.in_the_backlog("Winter sale", type="epic")
-    assert look(talk.store, talk.project, talk.tracker) == ""
+    assert look(talk.store, talk.project, talk.tracker, wanted=epic) == ""
     its = talk.store.stream_of(talk.project, epic)
     quick = talk.store.new_chat(talk.project)["id"]
     talk.plan(quick, stream=epic, outcome="Winter sale prices show in the shop.")
@@ -169,6 +169,16 @@ def test_after_the_yes_neither_a_small_new_ticket_nor_what_they_decide_is_asked_
     assert talk.open_questions() == []
     assert len(talk.all_tickets()) == 4  # the epic and three, none twice
     assert "- The basket too" in talk.tracker.show(talk.stream["epic"]).text
+
+
+def test_an_epic_is_a_stream_only_once_a_plan_of_it_is_saved(talk):
+    epic = talk.in_the_backlog("Winter", type="epic")
+    assert "no plan" in talk.plan(stream=epic)
+    with pytest.raises(AeError):
+        talk.plan(stream=epic, hours="soon")
+    assert talk.store.streams(talk.project) == []
+    talk.plan(stream=epic, hours=2)
+    assert talk.stream["epic"] == epic and talk.its["stream"] == talk.stream["id"]
 
 
 def test_an_epic_that_is_there_already_keeps_its_text_and_gets_what_is_agreed(talk):

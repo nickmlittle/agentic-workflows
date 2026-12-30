@@ -13,7 +13,7 @@ const MOST = 100; // entries fetched at a time
 const talks = new Map(); // conversation -> what was said in it
 const once = new Map(); // conversation -> the key of what's being sent, so that a second try isn't a second message
 const open = new Set();
-let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '';
+let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
 
 const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
 
@@ -38,15 +38,14 @@ export function forget() { talks.clear(); }
 
 /* ---- opening and leaving ---- */
 
-export async function show(conversation, context) {
+export async function show(conversation, context, plan = '') {
   ctx = context;
   const changed = conversation !== id;
+  if (changed || plan !== wanted) { sheet = false; picked = ''; asking.stir(); }
   id = conversation;
+  wanted = plan;
   if (!changed && talks.get(id)?.there) return draw();
   if (changed) {
-    sheet = false;
-    picked = '';
-    asking.stir();
     build();
     parts.box.value = drafts[id] || '';
     grow();
@@ -62,7 +61,7 @@ export async function show(conversation, context) {
 }
 
 export function leave() {
-  id = '';
+  id = wanted = '';
   redraw(document.getElementById('plan'));
   document.getElementById('plan').classList.remove('open');
 }
@@ -100,17 +99,19 @@ function look() {
   // A builder's own chat goes by its own agent: the work may be at another's step by now.
   const working = !ctx.down && (session?.state === 'working' || (!conv.attempt && flight?.state === 'working'));
   const stream = conv.stream && ctx.kept.streams.get(conv.stream);
-  const shown = conv.stream && ctx.now?.projects.flatMap((p) => p.streams).find((s) => s.id === conv.stream);
   const conversations = [...ctx.kept.conversations.values()];
   const allPlans = [...ctx.kept.plans.values()];
   const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations, allPlans) : [];
-  const plans = says.planFor(conv, allPlans);
+  const plan = says.planFor(conv, allPlans, wanted);
+  // How the building goes, beside the chat: of the stream the plan is of, which the chat may not be tied to.
+  const of = plan?.stream || conv.stream;
+  const shown = of && ctx.now?.projects.flatMap((p) => p.streams).find((s) => s.id === of);
   return {
-    conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan: plans, allPlans,
+    conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan, allPlans,
     trouble: rules.trouble(entries),
     list: rules.items(entries, decisions, working),
     // The plan's own question is pinned beside the talk, the rest are under it.
-    planAsks: waits.filter((w) => w.kind === 'plan' && !conv.attempt),
+    planAsks: says.planQuestions(ctx.now?.waits || [], waits, conv, wanted),
   };
 }
 
@@ -213,7 +214,7 @@ let sending = false;
 async function send() {
   const it = look(), typed = parts.box.value.trim(), at = id;
   if (!it || !typed || sending || !canSend(it)) return;
-  if (says.refusesYes(typed, it.waits)) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
+  if (says.refusesYes(typed, [...it.waits, ...it.planAsks])) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
   if (!once.has(at)) once.set(at, crypto.randomUUID());
   sending = true;
   const sent = await ctx.tell(() => api.post('say', { conversation: at, text: typed, once: once.get(at) }));
@@ -241,9 +242,11 @@ function beside(it) {
   const has = says.hasPane(it);
   document.body.classList.toggle('planned', has);
   box.classList.toggle('open', has && sheet);
+  const asked = says.asked(it.planAsks, picked, wanted && it.plan?.id);
+  const other = asked && it.plan && asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
   redraw(box, has ? pane({
-    plan: it.plan, stream: it.shown || null, waits: it.planAsks, shown: says.asked(it.planAsks, picked),
-    mine: (w) => w.kind === 'plan' && w.conversation === it.planAsks[0]?.conversation,
+    plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: asked,
+    mine: (w) => w.kind === 'plan' && (w.conversation === it.planAsks[0]?.conversation || w.about.plan === it.plan?.id),
   }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
 }
 

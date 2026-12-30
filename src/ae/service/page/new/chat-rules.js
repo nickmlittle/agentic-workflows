@@ -4,9 +4,9 @@ import { likeAnAnswer } from '../rules.js';
 export { talk } from './now-rules.js';
 
 export function route(hash) {
-  const [view, id] = hash.slice(1).split('/');
+  const [view, id, plan] = hash.slice(1).split('/');
   try {
-    if (view === 'chat' && id) return { view, id: decodeURIComponent(id) };
+    if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }) };
   } catch { return { view: 'now', id: '' }; }
   return { view: view === 'chats' ? view : 'now', id: '' };
 }
@@ -64,15 +64,25 @@ export function waitsHere(waits, conv, conversations, plans = []) {
 export const refusesYes = (typed, waits) => likeAnAnswer(typed) && waits.some((w) => !['work', 'tickets'].includes(w.kind));
 
 /** Whether there's a plan, or a building, to show beside the chat. */
-export const hasPane = (it) => Boolean(!it.task && (it.planAsks.length > 0 || it.shown || (it.plan && (!it.stream || it.stream.state !== 'done'))));
+export const hasPane = (it) => Boolean(!it.task && (it.planAsks.length > 0 || it.shown || it.plan));
 
-export function planFor(conv, plans) {
+/** The plan beside a chat: the one that was `wanted` by its id, or else the chat's own. */
+export function planFor(conv, plans, wanted = '') {
   if (conv.attempt) return null;
-  return plans.find((one) => (conv.stream ? one.stream === conv.stream : one.conversation === conv.id)) || null;
+  return plans.find((one) => one.id === wanted && one.project === conv.project)
+    || plans.find((one) => (conv.stream ? one.stream === conv.stream : one.conversation === conv.id)) || null;
 }
 
-/** The one of the plans waiting here that's beside the chat. Only that one can be agreed to. */
-export const asked = (planAsks, picked) => planAsks.find((one) => one.decision === picked) || planAsks[0] || null;
+/** The plans' own questions that go beside a chat: those waiting `here`, and that of the `wanted` plan, wherever it's asked. */
+export function planQuestions(waits, here, conv, wanted = '') {
+  if (conv.attempt) return [];
+  return waits.filter((w) => w.kind === 'plan' && (here.some((one) => one.decision === w.decision) || (wanted && w.about.plan === wanted)));
+}
+
+/** The one of the plans waiting here that's beside the chat. Only that one can be agreed to. With a `wanted` plan, another
+ *  one's question isn't put there until it's `picked`. */
+export const asked = (planAsks, picked, wanted = '') => planAsks.find((one) => one.decision === picked)
+  || (wanted ? planAsks.find((one) => one.about.plan === wanted) : planAsks[0]) || null;
 
 /** The button and the words of a builder's header. A Continue here ends only the piece of work's own pause. */
 export function pauses(task, stream, stopped) {

@@ -24,6 +24,8 @@ def test_the_address_says_which_screen():
     assert js("r.route(h)", h="") == {"view": "now", "id": ""}
     assert js("r.route(h)", h="#chat/%E0%A4%A") == {"view": "now", "id": ""}
     assert js("r.talk('c 1')") == "#chat/c%201"
+    assert js("r.talk('c 1', 'p 2')") == "#chat/c%201/p%202"
+    assert js("r.route(h)", h="#chat/c%201/p%202") == {"view": "chat", "id": "c 1", "plan": "p 2"}
 
 
 @needs_node
@@ -108,6 +110,29 @@ def test_the_plan_beside_a_chat_is_its_streams_or_its_own():
     assert js("r.planFor(c, p)", c=BUILDER, p=plans) is None
 
 
+@needs_node
+def test_the_plan_that_the_address_names_is_the_one_beside_the_chat():
+    plans = [{"id": "a", "project": "p1", "stream": "s1", "conversation": "c2"},
+             {"id": "b", "project": "p1", "stream": "s2", "conversation": "c2"},
+             {"id": "x", "project": "p2", "stream": "s3", "conversation": "c9"}]
+    assert js("r.planFor(c, p, 'b')", c=QUICK, p=plans)["id"] == "b"
+    assert js("r.planFor(c, p, 'x')", c=QUICK, p=plans)["id"] == "a"  # another project's
+    assert js("r.planFor(c, p, 'b')", c=BUILDER, p=plans) is None
+
+    def question(plan, conversation):
+        return {**wait("plan"), "decision": plan, "conversation": conversation, "about": {"plan": plan}}
+
+    shed, garden = question("b", "c2"), question("a", "c3")
+    ask = "r.planQuestions(w, here, c, wanted)"
+    assert js(ask, w=[shed, garden], here=[shed], c=QUICK, wanted="") == [shed]
+    assert js(ask, w=[shed, garden], here=[shed], c=QUICK, wanted="a") == [shed, garden]  # asked in another chat
+    assert js(ask, w=[garden], here=[], c=BUILDER, wanted="a") == []
+    # Another plan's question doesn't take the place of the one that was opened, until it's asked for.
+    assert js("r.asked(a, '', 'a')", a=[shed]) is None
+    assert js("r.asked(a, '', 'a')", a=[shed, garden]) == garden
+    assert js("r.asked(a, 'b', 'a')", a=[shed, garden]) == shed
+
+
 def test_a_chat_keeps_its_plan_to_open_once_nothing_in_it_waits():
     plan, building, done = {"id": "a"}, {"state": "under way"}, {"state": "done"}
     ask = "r.hasPane({ planAsks: [], ...it })"
@@ -115,7 +140,7 @@ def test_a_chat_keeps_its_plan_to_open_once_nothing_in_it_waits():
     assert js(ask, it={"plan": plan})
     assert js(ask, it={"planAsks": [{}]})
     assert not js(ask, it={})
-    assert not js(ask, it={"plan": plan, "stream": done})
+    assert js(ask, it={"plan": plan, "stream": done})  # a finished stream's plan can still be read
     assert not js(ask, it={"task": {"id": "t"}, "plan": plan})
 
 

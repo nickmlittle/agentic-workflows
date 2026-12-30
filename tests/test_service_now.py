@@ -37,7 +37,7 @@ def stream(bench, title, *beneath, state="under way"):
     bench.chat  # makes the project
     epic = bench.tickets.new(tickets.Draft(title, "", "epic")).id
     made = [bench.tickets.new(tickets.Draft(one, parent=epic)).id for one in beneath]
-    look(bench)
+    look(bench, wanted=epic)
     its = bench.store.stream_of(project_of(bench)["id"], epic)
     if state != "planned":
         its = bench.store.change_stream(its["id"], state="under way")
@@ -46,8 +46,8 @@ def stream(bench, title, *beneath, state="under way"):
     return its, made
 
 
-def look(bench):
-    assert streams.look(bench.store, project_of(bench)["id"], bench.tickets) == ""
+def look(bench, wanted=""):
+    assert streams.look(bench.store, project_of(bench)["id"], bench.tickets, wanted=wanted) == ""
 
 
 def on_now(bench):
@@ -171,23 +171,43 @@ def test_a_project_with_nothing_going_on_is_left_out(bench):
 
 
 @pytest.mark.git
-def test_a_project_whose_epics_are_only_planned_has_a_line_that_says_so(bench):
-    its, _ = stream(bench, "The garden", "The gate", state="planned")
+def test_every_planned_stream_is_listed_and_says_which_chat_it_opens(bench):
+    garden, _ = stream(bench, "The garden", "The gate", state="planned")
+    bench.store.change_plan(bench.chat, {"outcome": "A garden to sit in."}, epic=garden["epic"])
     found = on_now(bench)
     assert found["projects"] == []
-    (one,) = found["planned"]
-    # No chat stands in for it: the page starts one for the stream.
-    assert (one["project"], one["title"], one["chat"], one["stream"]) == (project_of(bench)["id"], "The garden", None, its["id"])
+    assert found["planned"] == [{"project": project_of(bench)["id"], "name": "Shop",
+                                 "streams": [{"id": garden["id"], "title": "The garden"}]}]
+    plan = bench.store.plan_in(bench.chat)["id"]
+    assert found["opens"] == {garden["id"]: {"chat": bench.chat, "plan": plan}}  # where the plan is made
 
-    own = bench.store.new_chat(project_of(bench)["id"], its["id"])["id"]
-    assert on_now(bench)["planned"][0]["chat"] == own  # the plan's own lead
+    bench.store.new_chat(project_of(bench)["id"], garden["id"])
+    assert on_now(bench)["opens"] == {garden["id"]: {"chat": bench.chat, "plan": plan}}  # still where it was planned
 
-    quick = bench.store.new_chat(project_of(bench)["id"])["id"]  # tied to nothing yet
-    bench.store.change_plan(quick, {"outcome": "A garden to sit in."}, epic=its["epic"])
-    assert on_now(bench)["planned"][0]["chat"] == quick  # where the plan is made
+    shed, _ = stream(bench, "The shed", state="planned")
+    bench.store.change_plan(bench.store.new_chat(project_of(bench)["id"])["id"], {"outcome": "Dry tools."}, epic=shed["epic"])
+    # A second stream's plan from one quick chat: both open that chat, each on its own plan.
+    quick = bench.store.new_chat(project_of(bench)["id"])["id"]
+    path, _ = stream(bench, "The path", state="planned")
+    wall, _ = stream(bench, "The wall", state="planned")
+    first = bench.store.change_plan(quick, {"outcome": "A dry walk."}, epic=path["epic"])["id"]
+    second = bench.store.change_plan(quick, {"outcome": "Out of the wind."}, epic=wall["epic"], another=True)["id"]
+    opens = on_now(bench)["opens"]
+    assert (opens[path["id"]], opens[wall["id"]]) == ({"chat": quick, "plan": first}, {"chat": quick, "plan": second})
+    pond, _ = stream(bench, "The pond")
+    found = on_now(bench)
+    assert [one["title"] for one in found["planned"][0]["streams"]] == ["The garden", "The shed", "The path", "The wall"]
+    assert [one["id"] for one in found["projects"][0]["streams"]] == [pond["id"]]
+    assert set(found["opens"]) == {one["id"] for one in (garden, shed, path, wall, pond)}
+    assert found["opens"][pond["id"]] == {"chat": None, "plan": None}  # no chat yet: pressing it starts one
 
-    stream(bench, "The shed")
-    assert on_now(bench)["planned"] == []  # it has a row of its own now
+
+def test_a_stream_that_was_made_of_an_epic_alone_is_kept_and_not_shown(bench):
+    its, _ = stream(bench, "Someday", "A shed", state="planned")  # no plan was made after all
+    found = on_now(bench)
+    assert (found["planned"], found["opens"]) == ([], {})
+    assert bench.store.stream(its["id"])["title"] == "Someday"
+    assert its["epic"] in [one.id for one in bench.tickets.epics()]
 
 
 # What waits for the owner.
@@ -320,12 +340,11 @@ def test_the_page_asks_for_now_and_says_when_it_was_there(bench):
 
 
 def test_opening_now_looks_at_the_epics_in_the_background(bench):
-    bench.chat
-    epic = bench.tickets.new(tickets.Draft("The garden", "", "epic")).id
+    its, _ = stream(bench, "The garden", state="planned")
+    bench.tickets.edit(its["epic"], tickets.Changes(title="The yard"))
     requests = web.Requests(bench.store, bench.works)
     requests.now()
-    project = project_of(bench)["id"]
-    patience.until(lambda: bench.store.stream_of(project, epic), lambda: bench.store.state()["rev"],
+    patience.until(lambda: bench.store.stream(its["id"])["title"] == "The yard", lambda: bench.store.state()["rev"],
                    lambda: bench.store.state()["streams"], "the look")
     requests.wait_for_looks()
 
