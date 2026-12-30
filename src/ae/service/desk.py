@@ -5,6 +5,7 @@ These run in the service. So a lead never has the page's key, or a way to answer
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -163,7 +164,7 @@ class Desk:
                                 "items": _object({"agreed": {"type": "string", "description": "Its id in the plan"},
                                                   "to": {"type": "string", "description": "What it'd be instead. Empty to take it out"},
                                                   "why": {"type": "string", "description": "For the owner, in one sentence"}}, "agreed", "why")},
-                     "stream": {"type": "string", "description": "To plan a stream that's there already: the id of its epic"},
+                     "stream": {"type": "string", "description": "To plan an epic or a stream that's there already: the id of the epic"},
                      "plan": {"type": "string", "description": "Its id, if it isn't the one you changed last here"},
                      "another": {"type": "boolean", "description": "Begin a second plan in this talk, for another outcome"},
                      "again": {"type": "boolean", "description": "Only if ae told you that it couldn't make all of a plan they agreed to: try once more"},
@@ -427,9 +428,7 @@ class Desk:
         given = {name: value for name, value in given.items() if value is not None}
         plan, epic = str(given.pop("plan", "")).strip(), str(given.pop("stream", "")).strip().lstrip("#")
         another, again = bool(given.pop("another", False)), bool(given.pop("again", False))
-        if epic and not self._store.stream_of(self._project["id"], epic):
-            streams.look(self._store, self._project["id"], tickets_of(self._project))  # it may have been made just now
-        its = None if another else self._store.plan_in(self._conversation, plan, epic)
+        its =None if another else self._store.plan_in(self._conversation, plan, epic)
         if again:
             return self._make_again(its)
         decided = [planning.decided(one) for one in given.pop("decided", None) or () if isinstance(one, Mapping)]
@@ -443,8 +442,11 @@ class Desk:
             of = its["content"]["epic"] if its else epic
             given["tickets"] = [self._of_the_backlog(one, of) for one in given["tickets"] if isinstance(one, Mapping)]
         agreed = its and its["content"]["agreed"]
-        changed = self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another,
-                                          advice=self._on_the_change(its, given))
+        advice = self._on_the_change(its, given)
+        new = epic and not self._store.stream_of(self._project["id"], epic)  # saving this plan makes it one
+        with streams.reading(self._store, self._project["id"], tickets_of(self._project)) if new else nullcontext() as epics:
+            changed = self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another,
+                                              advice=advice, epics=epics)
         noted, added = self._note(decided, changed), self._add_own(changed)
         told = "\n".join(filter(None, [noted, self._planned(self._store.plan(changed["id"])), added]))
         if changed["stream"] and changed["content"]["agreed"] != agreed:
@@ -630,7 +632,8 @@ class Desk:
             self._store.switched(self._project["id"]), self._called(self._repo(str(given.get("repo") or "")))))
         ticket = tickets_of(self._project).show(id)
         if ticket.parent and not self._store.stream_of(self._project["id"], ticket.parent):
-            streams.look(self._store, self._project["id"], tickets_of(self._project))  # or it could pass for a small fix
+            # or it could pass for a small fix
+            streams.look(self._store, self._project["id"], tickets_of(self._project), wanted=ticket.parent)
         agreed = {**self._agreed(given, {}), workflow.LEVEL: ticket.level}
         _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool(), ticket.level)

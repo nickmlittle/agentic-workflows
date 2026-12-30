@@ -1,7 +1,8 @@
 """Streams: one outcome each, with its plan and its tickets.
 
-A stream is an epic. Its title, its outcome and what's agreed are the epic's, and its tickets are those directly beneath it.
-So they're the same on every laptop. How far it is, its order and its chats are only in ae's own records.
+A stream is an epic that comes from a plan, or that has work. An epic alone is only a ticket. A stream's title, outcome and
+what's agreed are the epic's, and its tickets are those directly beneath it. So they're the same on every laptop. How far it
+is, its order and its chats are only in ae's own records.
 """
 
 from __future__ import annotations
@@ -25,6 +26,19 @@ NEXT = {
 }
 
 PLAN, DESIGN, BUILD, QA, UAT = PHASES = ("plan", "design", "build", "qa", "uat")  # always in this order
+
+
+def shows(stream: Mapping[str, Any], plans: Iterable[Mapping[str, Any]], tasks: Iterable[Mapping[str, Any]],
+          conversations: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether it's listed. ae once made a stream of every open epic, and those are kept. One is shown only if it has begun,
+    or has a plan or work, or a chat, which couldn't be reached otherwise."""
+    return (bool(stream["began"]) or bool(plans_of(stream, plans))
+            or any(one["stream"] == stream["id"] for one in (*tasks, *conversations)))
+
+
+def plans_of(stream: Mapping[str, Any], plans: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return [one for one in plans
+            if one["stream"] == stream["id"] or (one["project"], one["content"]["epic"]) == (stream["project"], stream["epic"])]
 
 
 def outcome(text: str) -> str:
