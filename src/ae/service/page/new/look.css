@@ -192,7 +192,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .steps .words.you { color: var(--needs); }
 .steps .words.bad { color: var(--bad); }
 .steps .label { display: flex; flex-direction: column; }
-.steps .skips { display: none; color: var(--quiet); }
+.steps .skips, .steps .went { display: none; color: var(--quiet); }
 .pinned:empty { display: none; }
 .pinned { flex: none; max-height: 55%; overflow-y: auto; display: grid; gap: var(--space-sm); padding: var(--space-md); border-top: 1px solid var(--line); }
 
@@ -281,11 +281,13 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .chattabs a, .chathead > .underlined, .plus, .plan header button, .act > button, button.needs, .to .btn { display: inline-flex; align-items: center; min-height: 44px; }
   .plus { width: 44px; justify-content: center; }
 
-  /* Only the current step's name fits under the bar. It starts at the left, whichever step it is. */
+  /* Only the current step's name fits under the bar. It starts at the left, whichever step it is. With no current step
+     the steps are listed under the bar. */
   .steps ol { position: relative; padding-bottom: 20px; }
   .steps li .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .steps li.current .label { left: 0; bottom: 0; width: auto; height: auto; overflow: visible; clip-path: none; flex-direction: row; gap: var(--space-sm); white-space: nowrap; }
-  .steps .skips { display: block; }
+  .steps .skips, .steps .went { display: block; }
+  .steps ol.still { padding-bottom: 0; }
   .items > button, .items li a, .done-list a, .pop li a { display: inline-flex; align-items: center; min-height: 44px; }
 
 }

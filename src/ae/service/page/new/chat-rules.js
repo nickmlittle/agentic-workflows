@@ -67,19 +67,23 @@ export function pauses(task, stream, stopped) {
   return { press: task.paused ? 'Continue' : note ? '' : 'Pause', note };
 }
 
+/** How a stream's items are getting on, by /api/now: its row, or what there is of it once it's done. */
+export const progress = (now, stream) => [...now.projects.flatMap((p) => p.streams), ...now.over].find((s) => s.id === stream);
+
 export const finished = (attempt) => attempt?.state === 'finished';
 
 /** The steps above a builder's chat: the same ones, with the same words, as the piece of work has in today's page.
  *  `one` is its /api/work, and `more` is what `work-rules.js` needs besides. ae's runs of the tests aren't segments of
- *  their own: one that goes on, or failed, is told by itself. Null for work that only makes designs. */
+ *  their own: each that goes on, then each that failed, is told by itself. Null for work that only makes designs. */
 export function steps(one, more = {}) {
   if (work.isDesign(one)) return null;
   const all = work.stepsOf(one, more).flat(), at = work.over(one) ? null : work.current(one);
   const said = (step) => { const [words = '', cls = ''] = work.under(one, step, more); return { words, cls }; };
-  const tests = all.find((step) => step.kind === 'tests' && ['going', 'cut', 'turn', 'failed'].includes(step.how));
+  const runs = all.filter((step) => step.kind === 'tests');
+  const told = [['going', 'cut', 'turn'], ['failed']].flatMap((hows) => runs.filter((step) => hows.includes(step.how)));
   return {
     list: all.filter((step) => step.kind !== 'tests').map((step) => ({ id: step.id, name: step.name, how: step.how, current: step.stage === at, ...said(step) })),
-    tests: tests ? { name: work.called(tests), ...said(tests) } : null,
+    tests: told.map((step) => ({ name: work.called(step), ...said(step) })),
   };
 }
 

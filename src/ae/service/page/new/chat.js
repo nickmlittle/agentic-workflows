@@ -64,13 +64,18 @@ function drawSteps(it) {
   const until = it?.trouble?.how === 'limit' && it.trouble.until ? clock(it.trouble.until * 1000) : '';
   const shown = one ? says.steps(one, { down: ctx.down, question, until, clock: when }) : null;
   const skipped = shown?.list.filter((step) => step.how === 'skipped') || [];
+  // Done or dropped work is at no step.
+  const still = shown && !shown.list.some((step) => step.current);
   redraw(parts.steps, shown && [
-    h('ol', { 'aria-label': 'Steps' }, shown.list.map((step) => h('li', { class: `${step.how}${step.current ? ' current' : ''}`, 'aria-current': step.current ? 'step' : null },
+    h('ol', { 'aria-label': 'Steps', class: still ? 'still' : '' }, shown.list.map((step) => h('li', { class: `${step.how}${step.current ? ' current' : ''}`, 'aria-current': step.current ? 'step' : null },
       h('span', { class: 'seg', 'aria-hidden': 'true' }),
       h('span', { class: 'label' }, h('b', {}, step.name), ' ', h('span', { class: `words ${step.cls}` }, step.words || (['done', 'waiting'].includes(step.how) ? h('span', { class: 'unseen' }, step.how === 'done' ? 'done' : 'not started') : '')))))),
-    // A phone has room for one step's words, so the skipped ones are named by themselves.
-    skipped.length > 0 && h('p', { class: 'skips', 'aria-hidden': 'true' }, skipped.map((step) => `${step.name} ${step.words}`).join(' · ')),
-    shown.tests && h('p', { class: `words ${shown.tests.cls}` }, `${shown.tests.name}: ${shown.tests.words}`),
+    // A phone has room for one step's words under the bar. With one, the skipped ones are named by themselves, and
+    // without one, every step is listed with how it went.
+    still && h('div', { class: 'went', 'aria-hidden': 'true' }, shown.list.map((step) => h('p', {},
+      `${step.name}: `, h('span', { class: `words ${step.cls}` }, step.words || (step.how === 'waiting' ? 'not started' : 'done'))))),
+    !still && skipped.length > 0 && h('p', { class: 'skips', 'aria-hidden': 'true' }, skipped.map((step) => `${step.name} ${step.words}`).join(' · ')),
+    shown.tests.map((run) => h('p', { class: `words ${run.cls}` }, `${run.name}: ${run.words}`)),
   ]);
 }
 
@@ -129,7 +134,7 @@ function build() {
     if (!e.repeat) send();
   });
   parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
-  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.talk,h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
+  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
 }
 function grow() {
   parts.box.style.height = 'auto';
@@ -156,7 +161,7 @@ function look() {
   const plan = says.planFor(conv, [...ctx.kept.plans.values()], wanted);
   // How the building goes, beside the chat: of the stream the plan is of, which a quick chat isn't tied to.
   const of = plan?.stream || conv.stream;
-  const shown = of && ctx.now?.projects.flatMap((p) => p.streams).find((s) => s.id === of);
+  const shown = of && ctx.now && says.progress(ctx.now, of);
   return {
     conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan,
     trouble: rules.trouble(entries),

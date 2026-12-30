@@ -1,8 +1,8 @@
 """What Now shows: all of it in one answer, so that the page only draws it.
 
-A row for each stream that's under way or paused, one for each project's small fixes, each stream that's only planned, what
-waits for the owner, what was done since they were last here, what was decided without them, and the chat that each stream
-opens.
+A row for each stream that's under way or paused, one for each project's small fixes, each stream that's only planned, the
+same as a row for each that's done, for its chat, what waits for the owner, what was done since they were last here, what
+was decided without them, and the chat that each stream opens.
 """
 
 from __future__ import annotations
@@ -56,6 +56,8 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "since": since,
         "projects": projects,
         "planned": planned,  # apart from `projects`, as nothing of these has started
+        # Streams that are done have no row, but their chats still say how their items went.
+        "over": [_stream(one, records["tasks"], records, flights, took) for one in listed if one["state"] == streams.DONE],
         "opens": {one["id"]: _opens(one, records) for one in listed},
         "waits": _waits(records),
         "done": _done(tasks, since, records["built"]),

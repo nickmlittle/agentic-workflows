@@ -90,6 +90,15 @@ def test_only_streams_under_way_or_paused_have_a_row(bench):
     assert row(bench)["state"] == "paused" and row(bench)["left"] is None
 
 
+def test_a_done_stream_still_says_how_its_items_went(bench):
+    its, (gate,) = stream(bench, "Over", "The gate", state="done")
+    bench.tickets.set_status(gate, "done")
+    look(bench)
+    (over,) = on_now(bench)["over"]
+    assert (over["id"], over["state"], over["done"], over["total"]) == (its["id"], "done", 1, 1)
+    assert [one["title"] for one in over["finished"]] == ["The gate"]
+
+
 def test_streams_are_in_their_order(bench):
     one, _ = stream(bench, "One")
     two, _ = stream(bench, "Two")
