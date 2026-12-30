@@ -181,6 +181,10 @@ def test_a_project_whose_epics_are_only_planned_has_a_line_that_says_so(bench):
     own = bench.store.new_chat(project_of(bench)["id"], its["id"])["id"]
     assert on_now(bench)["planned"][0]["chat"] == own  # the plan's own lead
 
+    quick = bench.store.new_chat(project_of(bench)["id"])["id"]  # not tied to the stream
+    bench.store.change_plan(quick, {"outcome": "A garden to sit in."}, epic=its["epic"])
+    assert on_now(bench)["planned"][0]["chat"] == quick  # where the plan is made
+
     stream(bench, "The shed")
     assert on_now(bench)["planned"] == []  # it has a row of its own now
 

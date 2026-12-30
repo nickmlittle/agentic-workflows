@@ -63,6 +63,10 @@ function allOfChanges({ about, options }) {
     && rows.every((row) => options.some((one) => one.id === row.id) && ['what', 'title', 'now', 'then'].every((part) => typeof row[part] === 'string'));
 }
 
+/** All of it, and the text of each ticket. A plan has none for a ticket that was there already, so what it covers isn't here. */
+const allOfPlan = (about) => typeof about.outcome === 'string' && ['agreed', 'tickets', 'open'].every((part) => Array.isArray(about[part]))
+  && about.tickets.every((one) => typeof one.text === 'string' && one.text.length > 0);
+
 /** Whether all that a yes would cover is in what /api/now says, with `tools` from /api/tools. Otherwise it's answered in
  *  today's page, which shows it. */
 export function answersHere(wait, tools = []) {
@@ -70,7 +74,7 @@ export function answersHere(wait, tools = []) {
   if (wait.kind === 'tickets') return allOfChanges(wait);
   if (wait.many || wait.options.some((one) => one.id === 'keep' && wait.kind === 'question')) return false;
   if (wait.kind === 'work') return allOfWork(wait.about, tools);
-  if (wait.kind === 'plan') return typeof wait.about.outcome === 'string' && ['agreed', 'tickets', 'open'].every((part) => Array.isArray(wait.about[part]));
+  if (wait.kind === 'plan') return allOfPlan(wait.about);
   if (wait.kind === 'folder') return fileNames(wait.about).length <= NAMES;
   const { what, opens, may_show: shows, plainly } = wait.about;
   if (wait.kind === 'permission' && (what === 'edit' || opens || shows || plainly?.outside?.length)) return false;

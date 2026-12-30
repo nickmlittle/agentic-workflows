@@ -58,13 +58,18 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _planned(project: Row, records: Mapping[str, Any]) -> dict[str, Any] | None:
-    """For a project whose streams are only planned: one line, so that it doesn't look empty. One plan has its own name and
-    chat. Several are counted, and the line goes to the lead's chat."""
+    """For a project whose streams are only planned: one line, so that it doesn't look empty. One plan has its own name, and
+    goes to the chat it's being made in. Several are counted, and the line goes to the lead's chat."""
     mine = [one for one in records["streams"] if one["project"] == project["id"] and one["state"] == streams.PLANNED]
     if not mine:
         return None
     chats = sorted((one for one in records["conversations"] if one["project"] == project["id"]), key=lambda one: one["made"])
-    own = [one["id"] for one in chats if len(mine) == 1 and one["stream"] == mine[0]["id"]]
+    own = []
+    if len(mine) == 1:  # a plan from a quick chat is on record there, though the chat isn't the stream's
+        its = [one for one in records["plans"] if one["project"] == project["id"]
+               and (one["stream"] == mine[0]["id"] or one["content"]["epic"] == mine[0]["epic"])]
+        own = [one["conversation"] for one in sorted(its, key=lambda one: one["made"], reverse=True)]
+        own += [one["id"] for one in chats if one["stream"] == mine[0]["id"]]
     title = mine[0]["title"] if len(mine) == 1 else f"{len(mine)} plans"
     return {"project": project["id"], "name": project["name"], "title": title,
             "chat": next(iter([*own, *(one["id"] for one in chats)]), None)}

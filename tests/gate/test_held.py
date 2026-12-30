@@ -12,7 +12,8 @@ from ae import settings
 from ae.rules import rip
 from ae.service import held
 
-pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac has a sandbox for this")
+pytestmark = [pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac has a sandbox for this"),
+              pytest.mark.unheld]  # it has one of its own, and inside another nothing here runs at all
 SECRET = "made-up-and-shut"
 # What the sandbox keeps a command from, as programs say it.
 KEPT = re.compile(

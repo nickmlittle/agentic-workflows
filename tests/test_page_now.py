@@ -158,6 +158,10 @@ def test_a_plan_is_answered_on_now_when_all_of_it_came():
     ok = lambda about: js("r.answersHere(w)", w=wait("plan", ("yes",), about=about))
     assert ok(about)
     assert not ok({name: value for name, value in about.items() if name != "open"})
+    new = {"id": "t1", "title": "A bench", "text": "Oak, by the gate.", "waits": []}
+    assert ok({**about, "tickets": [new]})
+    # One from the backlog comes with its number and title only.
+    assert not ok({**about, "tickets": [new, {"id": "t2", "ticket": "7", "title": "A path", "waits": []}]})
 
 
 @needs_node

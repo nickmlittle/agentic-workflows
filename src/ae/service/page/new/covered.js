@@ -41,6 +41,7 @@ function work(w, ctx) {
   const rows = says.doing(w.about);
   const free = [...new Set(rows.map((row) => row.tool))].map((tool) => ctx.tools.find((one) => one.name === tool)).filter((one) => one?.not_held);
   return [
+    w.ticket && h('p', { class: 'muted' }, `Ticket #${w.ticket}`), // two can have the same title
     agreed.changed && section('Changed since you were last asked', prose(agreed.changed)),
     agreed.designs === 'none' && h('p', { class: 'muted' }, 'Built without a design. The lead says that it isn\'t for any of those there are.'),
     section('What you\'ll have', prose(agreed.what || '')),
