@@ -104,8 +104,10 @@ function still(key, ms, draw) {
 
 /** The line that stands where the card was. All of it goes by what ae says of that press: it has Undo while ae lists the
  *  press as one that can be taken back, and after that says what became of the answer. */
-function line(w, { down, tell, draw }) {
-  const words = told.get(w.press) || `You answered: ${w.title || w.question}`;
+function line(w, { down, tell, draw, named }) {
+  // In a talk a question goes by its own words (`named`); elsewhere by what it's about.
+  const [said, of] = told.get(w.press) || ['You answered', w.title || w.question];
+  const words = `${said}: ${named || of}`;
   if (w.state === 'withdrawn') {
     return still(`over:${w.press}`, LATE, draw) && h('p', { class: 'answered' }, `Your answer wasn't taken, as the question is closed: ${w.title || w.question}. ${w.why}`);
   }
@@ -144,7 +146,7 @@ export function card(w, ctx) {
     sending.add(w.decision);
     await tell(async () => {
       const { decision } = await api.post('answer', { decision: w.decision, choices: press.choices, undoable: true });
-      told.set(decision.pressed, `${press.said}: ${w.title || w.question}`);
+      told.set(decision.pressed, [press.said, w.title || w.question]);
     });
     sending.delete(w.decision);
   };

@@ -1,6 +1,6 @@
 // What the chat screens show where, and what they refuse to send. No DOM here, so that it can be tried by itself.
 
-import { likeAnAnswer } from '../rules.js';
+import { answered, likeAnAnswer } from '../rules.js';
 import * as work from '../work-rules.js';
 export { talk } from './now-rules.js';
 
@@ -78,6 +78,13 @@ export function waitsHere(waits, conv, conversations, plans = []) {
   return waits.filter((w) => w.conversation === conv.id || (main && w.stream === conv.stream && !own.has(w.conversation)));
 }
 
+/** The questions to pin in the pane, of the stream `shown` in it: those waiting `here` that are its own or no stream's.
+ *  Read for another stream than the chat's, it has that one's, wherever they're asked. */
+export function pinned(waits, here, conv, shown) {
+  if (shown && shown !== conv.stream) return waits.filter((w) => w.stream === shown);
+  return here.filter((w) => !w.stream || w.stream === shown);
+}
+
 /** A typed "yes" isn't an answer: only a press on the answer's own button is. */
 export const refusesYes = (typed, waits) => likeAnAnswer(typed) && waits.some((w) => !['work', 'tickets'].includes(w.kind));
 
@@ -126,6 +133,28 @@ export function pauses(task, stream, stopped) {
 export const progress = (now, stream) => [...now.projects.flatMap((p) => p.streams), ...now.over].find((s) => s.id === stream);
 
 export const finished = (attempt) => attempt?.state === 'finished';
+
+/** What the talk shows, with the yeses to starting work that follow each other as one: each that has the same answer
+ *  as the one before goes into its `also`. */
+export function inShort(list) {
+  const out = [];
+  const given = (it) => (it.decision?.kind === 'work' && it.decision.state === 'answered' ? answered(it.decision) : null);
+  for (const it of list) {
+    const before = out.at(-1);
+    if (before && given(it) !== null && given(it) === given(before)) before.also = [...before.also || [], it.decision];
+    else out.push({ ...it });
+  }
+  return out;
+}
+
+const of = (d) => (d.kind === 'plan' ? d.about.outcome : (d.kind === 'work' && d.about.title) || d.question);
+
+/** An answered question as one plain line: what was chosen, and of what. `also` are more that got the same answer. */
+export function answeredLine(d, also = []) {
+  const said = !d.choices?.length && d.words.trim() ? `You wrote “${d.words.trim()}”` : `You chose “${answered(d)}”`;
+  const more = also.length ? ` for ${also.length + 1}` : '';
+  return `${said}${more}: ${[d, ...also].map(of).join(', ')}`;
+}
 
 /** The steps above a builder's chat: the same ones, with the same words, as the piece of work has in today's page.
  *  `one` is its /api/work, and `more` is what `work-rules.js` needs besides. ae's runs of the tests aren't segments of

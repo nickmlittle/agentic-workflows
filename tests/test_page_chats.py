@@ -248,3 +248,45 @@ def test_a_finished_stream_is_still_found_for_its_chat():
     now = {"projects": [{"streams": [{"id": "s1"}]}], "over": [{"id": "s2", "state": "done"}]}
     assert js("r.progress(now, 's2')", now=now) == {"id": "s2", "state": "done"}
     assert js("r.progress(now, 's1')", now=now) == {"id": "s1"}
+
+
+def answered(kind="work", answer="yes", title="", question="Start this work?", id="d1", **more):
+    return {"kind": "decision", "place": 1, "decision": {
+        "id": id, "kind": kind, "state": "answered", "choices": [answer], "question": question, "words": "",
+        "options": [{"id": "yes", "label": "Yes, start it"}, {"id": "no", "label": "No"}], "about": {"title": title}, **more}}
+
+
+@needs_node
+def test_an_answered_question_is_one_plain_line():
+    assert js("r.answeredLine(d)", d=answered(title="Guest checkout")["decision"]) == "You chose “Yes, start it”: Guest checkout"
+    plan = answered(kind="plan", about={"outcome": "A second harbour."})["decision"]
+    assert js("r.answeredLine(d)", d=plan) == "You chose “Yes, start it”: A second harbour."
+    words = answered(kind="said", question="Which card?", choices=[], words="the blue one ")["decision"]
+    assert js("r.answeredLine(d)", d=words) == "You wrote “the blue one”: Which card?"
+
+
+@needs_node
+def test_the_same_answer_to_work_that_follows_is_one_line():
+    a, b, c = (answered(title=title, id=title) for title in ("A", "B", "C"))
+    no = answered(title="D", id="D", answer="no")
+    short = js("r.inShort(list)", list=[a, b, c, no])
+    assert [[one["decision"]["id"], [d["id"] for d in one.get("also", [])]] for one in short] == [["A", ["B", "C"]], ["D", []]]
+    assert js("r.answeredLine(d, also)", d=a["decision"], also=short[0]["also"]) == "You chose “Yes, start it” for 3: A, B, C"
+    # Only work that was proposed comes in runs: other questions keep a line each, and so does what's still asked.
+    said = answered(kind="said", id="s")
+    opened = answered(title="E", id="E", state="open")
+    assert len(js("r.inShort(list)", list=[said, said, opened, opened])) == 4
+
+
+@needs_node
+def test_the_pane_pins_the_questions_of_the_stream_it_shows():
+    def question(conversation, stream):
+        return {**wait(), "conversation": conversation, "stream": stream}
+
+    own, builder, none, other = question("c3", "s1"), question("c5", "s1"), question("c3", None), question("c9", "s2")
+    every = [own, builder, none, other]
+    ask = "r.pinned(w, here, c, shown)"
+    assert js(ask, w=every, here=[own, builder, none], c=TALK, shown="s1") == [own, builder, none]
+    # Read for another stream than the chat's: that one's, and none of the chat's own, which go under the box.
+    assert js(ask, w=every, here=[own, builder, none], c=TALK, shown="s2") == [other]
+    assert js(ask, w=every, here=[own, none], c=QUICK, shown=None) == [none]
