@@ -85,6 +85,7 @@ def apply(before: Mapping[str, Any], changes: list[Row], chat: str, now: str) ->
 def decided(one: Mapping[str, Any]) -> Row:
     """Something that was decided without the owner, as it goes on record."""
     return {"what": _line(one.get("what"), "What was decided"), "why": _line(one.get("why"), "Why"),
+            "changed": _line(one.get("changed"), "What it changed"),
             "back": _line(one.get("back"), "How to undo it")}
 
 

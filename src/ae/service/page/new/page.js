@@ -6,6 +6,7 @@ import { $, draft, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as chat from './chat.js';
 import { loose, route } from './chat-rules.js';
+import * as decided from './decided.js';
 import * as says from './now-rules.js';
 import * as stopping from './stop.js';
 
@@ -206,7 +207,7 @@ const context = {
   get hinted() { return ui.hint; },
   hint(words) { ui.hint = words; if (words) say(words); },
   building,
-  forCards: (here, more) => ({ kept, tell, draw, here, tools, down: Boolean(ui.down), building: context.building, ...more }),
+  forCards: (here, more) => ({ kept, now, tell, draw, here, tools, down: Boolean(ui.down), building: context.building, ...more }),
 };
 
 /** The chat in the address, if it names one. */
@@ -342,6 +343,7 @@ function header() {
   const words = says.heading(now);
   return h('header', {},
     h('h1', {}, now.waits.length ? press('jump', jump, 'jump', words) : words),
+    now.decided.length > 0 && link('#decided', 'decided', 'underlined', `${now.decided.length} decided without you`),
     now.done.length > 0 && h('div', { class: 'since' }, opener('since', 'quiet', h('span', { class: 'strip since', 'aria-hidden': 'true' }), `${now.done.length} done since you left`),
       ui.open.has('since') && h('div', { class: 'pop' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.done.map((one) => h('li', {}, doneLink(one, `pop:${one.task}`)))))))));
 }
@@ -417,7 +419,7 @@ function project(p) {
 
 /** The projects with nothing under way or paused: what's only planned there, and what waits, each under its name. */
 function others(shown) {
-  const ids = new Set([...now.planned, ...now.waits].map((one) => one.project).concat([...kept.projects.keys()]));
+  const ids = new Set([...now.planned, ...now.waits, ...now.pressed, ...now.settled].map((one) => one.project).concat([...kept.projects.keys()]));
   return [...ids].filter((id) => !shown.has(id)).map((id) => {
     const lines = planned(id), inside = asks((w) => w.project === id).flat();
     if (!lines.length && !inside.length) return null;
@@ -428,6 +430,10 @@ function others(shown) {
 function main() {
   if (ui.down === 'locked') return h('p', { class: 'trouble' }, 'This page has no key. Open ae again with `ae`, or from a page of it that works.');
   if (!now) return h('p', { class: 'trouble' }, ui.down ? 'ae isn\'t running.' : '');
+  if (route(location.hash).view === 'decided') {
+    return [ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'), ui.hint && h('p', { class: 'trouble' }, ui.hint),
+      decided.screen({ now, kept, tell, down: Boolean(ui.down), start })];
+  }
   const shown = new Set(now.projects.map((p) => p.project));
   return [
     ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'),
@@ -483,6 +489,7 @@ addEventListener('hashchange', async (e) => {
   ui.more = ui.pick = false;
   ui.menu = ui.hint = '';
   asking.stir();
+  if (from === 'decided' && to !== 'decided') decided.leave();
   if (from === 'now' && to !== 'now' && now && !ui.down) await api.post('here', { at: now.at }).catch(() => {});
   if (to === 'now' && now && !ui.down) try { now = await api.get('now'); } catch { /* the loop says so */ }
   draw();

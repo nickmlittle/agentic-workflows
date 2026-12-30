@@ -4,8 +4,10 @@ import pytest
 from planning_tools import WINTER, Talk
 from simulated_work import AGENTS, AGREED, a_moment_later
 
+from ae import tickets
 from ae.errors import AeError
-from ae.rules import decisions, going
+from ae.rules import decisions, going, now
+from ae.service import planning, schema, streams
 
 
 @pytest.fixture
@@ -63,9 +65,97 @@ def test_a_small_ticket_that_is_added_later_is_made_and_starts_without_asking(ag
     task, started, _ = agreed.work(banner.id)
     assert started and agreed.approved(task)
     assert decided(agreed) == [(f"Added ticket {banner.id} to the stream: A banner", "The sale isn't seen without one.",
-                                f"Close ticket {banner.id}, and stop its work if it has begun.")]
+                                f"ae takes ticket {banner.id} out of the plan and drops it, while no work has begun on it.")]
     agreed.plan()
     assert len(agreed.all_tickets()) == 4 and len(decided(agreed)) == 1  # once
+    (project,) = now.answer(agreed.store.records_of_now())["projects"]
+    assert [one["added"] for one in project["streams"]] == [1]  # not the two that they agreed to
+
+
+def test_a_ticket_put_under_the_epic_after_the_yes_counts_as_added_without_the_plan_naming_it(agreed):
+    def added():
+        (project,) = now.answer(agreed.store.records_of_now())["projects"]
+        (one,) = project["streams"]
+        return one["added"], one["total"]
+
+    assert added() == (0, 2)
+    for title in ("A banner", "A footer"):
+        agreed.tracker.new(tickets.Draft(title, parent=agreed.stream["epic"]))
+    assert streams.look(agreed.store, agreed.stream["project"], agreed.tracker) == ""
+    assert added() == (2, 4)
+
+
+@pytest.mark.parametrize("how", ("by the plan", "under the epic"))
+def test_a_stream_that_was_under_way_before_an_upgrade_counts_what_is_added_from_then_on(agreed, how):
+    def added():
+        (project,) = now.answer(agreed.store.records_of_now())["projects"]
+        return project["streams"][0]["added"]
+
+    if how == "by the plan":
+        agreed.plan(hours=4.5, tickets=[BANNER])
+    else:
+        agreed.tracker.new(tickets.Draft("A banner", parent=agreed.stream["epic"]))
+        assert streams.look(agreed.store, agreed.stream["project"], agreed.tracker) == ""
+    with agreed.store._change():  # as an older ae left it, and then the upgrade's step
+        agreed.store._db.execute("UPDATE stream SET had = NULL")
+        schema._note_what_streams_had(agreed.store._db)
+    # What the plan's history shows as added still counts. What else was there can't be told from what was agreed.
+    was = 1 if how == "by the plan" else 0
+    assert added() == was
+    agreed.tracker.new(tickets.Draft("A footer", parent=agreed.stream["epic"]))
+    agreed.tracker.new(tickets.Draft("A header", parent=agreed.stream["epic"]))
+    assert streams.look(agreed.store, agreed.stream["project"], agreed.tracker) == ""
+    assert added() == was + 2
+
+
+def test_undo_drops_the_added_ticket_and_it_counts_as_undone_only_once_that_has_worked(agreed, monkeypatch):
+    agreed.plan(hours=4.5, tickets=[BANNER])
+    banner = agreed.titled("A banner").id
+    (made,) = agreed.store.records_of_now()["decided"]
+
+    def fails(*given):
+        raise AeError("GitHub didn't answer.")
+
+    before = agreed.content["tickets"]
+    with monkeypatch.context() as patch:
+        patch.setattr(type(agreed.tracker), "drop", fails)
+        with pytest.raises(AeError, match="didn't answer"):
+            planning.undo(agreed.store, agreed.tracker, made["id"])
+    assert agreed.content["tickets"] == before  # nothing of the plan is lost
+    task, started, _ = agreed.work(banner)
+    assert not started and not agreed.approved(task)  # and nothing can begin on it meanwhile
+    assert agreed.store.why_paused(task) == going.UNDOING
+    (waiting,) = now.answer(agreed.store.records_of_now())["decided"]
+    assert waiting["undoing"] and waiting["undo"]
+    assert planning.undo(agreed.store, agreed.tracker, made["id"])["how"] == "undone"
+    assert agreed.tracker.show(banner).status == "dropped" and agreed.tracker.show(banner).text.startswith("On top.")
+    assert "A banner" not in [one["title"] for one in agreed.content["tickets"]]
+    agreed.plan()
+    assert len(agreed.all_tickets()) == 3  # and it isn't added again
+
+
+def test_keep_after_an_undo_that_did_not_finish_leaves_all_as_it_was(agreed, monkeypatch):
+    agreed.plan(hours=4.5, tickets=[BANNER])
+    banner = agreed.titled("A banner").id
+    (made,) = agreed.store.records_of_now()["decided"]
+    before = agreed.content["tickets"]
+    with monkeypatch.context() as patch:
+        patch.setattr(type(agreed.tracker), "drop", lambda *given: (_ for _ in ()).throw(AeError("GitHub didn't answer.")))
+        with pytest.raises(AeError):
+            planning.undo(agreed.store, agreed.tracker, made["id"])
+    agreed.store.keep(made["id"])
+    task, started, _ = agreed.work(banner)
+    assert started and agreed.approved(task) and agreed.content["tickets"] == before
+
+
+def test_undo_is_refused_once_the_ticket_is_being_worked_on(agreed):
+    agreed.plan(hours=4.5, tickets=[BANNER])
+    banner = agreed.titled("A banner").id
+    (made,) = agreed.store.records_of_now()["decided"]
+    agreed.tracker.set_status(banner, "in progress")
+    with pytest.raises(AeError, match="has begun"):
+        planning.undo(agreed.store, agreed.tracker, made["id"])
+    assert "A banner" in [one["title"] for one in agreed.content["tickets"]]
 
 
 def test_one_from_the_backlog_is_taken_into_the_stream_without_asking(agreed):
@@ -73,6 +163,17 @@ def test_one_from_the_backlog_is_taken_into_the_stream_without_asking(agreed):
     agreed.plan(hours=4, tickets=[{"ticket": later}])
     assert agreed.open_questions() == [] and agreed.tracker.show(later).parent == agreed.stream["epic"]
     assert agreed.work(later)[1]
+
+
+@pytest.mark.parametrize("by_number", [True, False], ids=["by number", "by the same title"])
+def test_undo_is_not_offered_for_a_ticket_that_was_in_the_backlog_before(agreed, by_number):
+    later = agreed.in_the_backlog(BANNER["title"], text=BANNER["text"])
+    agreed.plan(hours=4.5, tickets=[{"ticket": later} if by_number else BANNER])
+    (made,) = now.answer(agreed.store.records_of_now())["decided"]
+    assert not made["undo"] and "won't drop it" in made["back"]
+    with pytest.raises(AeError, match="losing work"):
+        planning.undo(agreed.store, agreed.tracker, made["id"])
+    assert agreed.tracker.show(later).status != "dropped"
 
 
 def test_an_added_ticket_comes_with_the_new_total_of_hours(agreed):
@@ -133,11 +234,13 @@ def test_what_could_not_be_added_is_said_and_added_at_the_next_look(agreed, monk
 
 
 def test_what_the_lead_decides_by_itself_is_on_record(agreed):
-    agreed.plan(decided=[{"what": "Dates are in the shop's time", "why": "That's what the list shows.", "back": "Change the one setting."}])
+    agreed.plan(decided=[{"what": "Dates are in the shop's time", "why": "That's what the list shows.",
+                          "changed": "Every date is the shop's.", "back": "Change the one setting."}])
     assert decided(agreed) == [("Dates are in the shop's time", "That's what the list shows.", "Change the one setting.")]
     assert agreed.open_questions() == []
-    with pytest.raises(AeError):
-        agreed.plan(decided=[{"what": "Something", "why": "Because."}])
+    for without in ({"changed": "It's different."}, {"back": "Change it."}):
+        with pytest.raises(AeError):
+            agreed.plan(decided=[{"what": "Something", "why": "Because.", **without}])
 
 
 def test_a_yes_to_one_outcome_starts_nothing_for_another(agreed):

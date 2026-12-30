@@ -6,8 +6,10 @@ import { h } from '../kit.js';
 import { covered } from './covered.js';
 import * as says from './now-rules.js';
 
-const TOLD = 6000; // ms that what was just answered stays
-const born = new Map(), before = new Map(), placed = new Map(), sending = new Set(), told = new Map(), ticked = new Map();
+const LATE = 4000; // ms that it says what became of an answer that was pressed
+const born = new Map(), before = new Map(), placed = new Map(), sending = new Set(), ticked = new Map();
+// By press: what was pressed here in this page's words, and until when by this page's clock something is shown.
+const told = new Map(), ends = new Map();
 
 /** Call before a page is drawn: a card that wasn't drawn last time is a new one. */
 export function fresh() {
@@ -89,6 +91,28 @@ function presses(w, ticks, busy) {
   ];
 }
 
+/** Whether less than `ms` have gone since this was first asked about `key`. The page is drawn again once they have. */
+function still(key, ms, draw) {
+  if (!ends.has(key)) {
+    ends.set(key, Date.now() + ms);
+    setTimeout(draw, ms);
+  }
+  return Date.now() < ends.get(key);
+}
+
+/** The line that stands where the card was. All of it goes by what ae says of that press: it has Undo while ae lists the
+ *  press as one that can be taken back, and after that says what became of the answer. */
+function line(w, { down, tell, draw }) {
+  const words = told.get(w.press) || `You answered: ${w.title || w.question}`;
+  if (w.state === 'withdrawn') {
+    return still(`over:${w.press}`, LATE, draw) && h('p', { class: 'answered' }, `Your answer wasn't taken, as the question is closed: ${w.title || w.question}. ${w.why}`);
+  }
+  if (w.state) return still(`over:${w.press}`, LATE, draw) && h('p', { class: 'answered' }, words, ' ae has it now, so it can\'t be taken back.');
+  const take = () => tell(() => api.post('take_answer_back', { decision: w.decision, press: w.press }));
+  return h('p', { class: 'answered' }, words,
+    still(`undo:${w.press}`, w.left * 1000, draw) && [' ', h('button', { type: 'button', class: 'underlined', 'data-f': `undo:${w.decision}`, disabled: down, onkeydown: held, onclick: take }, 'Undo')]);
+}
+
 /** A question as a card. `tell` does what's asked of ae and draws again. `here` is the chat it's drawn in, if any, and
  *  `full` says that all of a plan is on the screen beside it. */
 export function card(w, ctx) {
@@ -104,12 +128,11 @@ export function card(w, ctx) {
     const it = born.get(w.decision);
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
     sending.add(w.decision);
-    const done = await tell(async () => {
-      await api.post('answer', { decision: w.decision, choices: press.choices });
-      told.set(w.decision, { wait: w, words: `${press.said}: ${w.title || w.question}` });
+    await tell(async () => {
+      const { decision } = await api.post('answer', { decision: w.decision, choices: press.choices, undoable: true });
+      told.set(decision.pressed, `${press.said}: ${w.title || w.question}`);
     });
     sending.delete(w.decision);
-    if (done) setTimeout(() => { told.delete(w.decision); draw(); }, TOLD);
   };
   return h('div', { class: all ? 'asked whole' : 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
     h('div', { class: 'what' },
@@ -130,8 +153,9 @@ export function card(w, ctx) {
 
 /** These questions, and what was just answered of those that `here` picks. */
 export function cards(waits, here, ctx) {
+  // Pressed here or in another page: ae lists them all.
   return [
-    [...told.values()].filter((one) => here(one.wait)).map((one) => h('p', { class: 'answered' }, one.words)),
-    waits.filter((w) => !told.has(w.decision)).map((w) => card(w, ctx)),
+    [...ctx.now?.pressed || [], ...ctx.now?.settled || []].filter(here).map((w) => line(w, ctx)).filter(Boolean),
+    waits.map((w) => card(w, ctx)),
   ];
 }

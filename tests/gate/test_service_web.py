@@ -14,10 +14,11 @@ from urllib.parse import urlsplit
 import pytest
 from simulated_work import AGENTS, AGREED, switched_on
 
-from ae import service, settings
+from ae import service, settings, tickets
 from ae.errors import AeError
 from ae.rules.counting import Counting
 from ae.service import web
+from ae.service.desk import tickets_of
 
 
 NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
@@ -191,7 +192,9 @@ EVERY_REQUEST = [
     ("POST", "project", {"name": "Orchard", "folders": [], "once": "1"}),
     ("POST", "say", {"conversation": "{chat}", "text": "Beans", "once": "1"}),
     ("POST", "answer", {"decision": "{decision}", "words": "yes"}),
-    ("POST", "stop", {"conversation": "{chat}"}),
+    ("POST", "take_answer_back", {"decision": "{decision}", "press": "2020-01-01T00:00:00.000Z"}),
+    ("POST", "look_over", {"decided": "{decided}", "how": "kept"}),
+    ("POST", "stop",{"conversation": "{chat}"}),
     ("GET", "folders", None),
     ("POST", "take_back", {"entry": "{entry}"}),
     ("POST", "seen", {"conversation": "{chat}", "place": 1}),
@@ -238,7 +241,8 @@ def request_of(request, served, chat):
     decision, entry = served.store.ask(chat, "Beans?")["id"], served.store.say(chat, "Hm", "0")["id"]
     project = served.store.project_of(chat)["id"]
     given = {"{project}": project, "{chat}": chat, "{decision}": decision, "{entry}": entry, "{task}": propose(served, chat)}
-    given["{set}"] = served.store.keep_designs(
+    given["{decided}"] = served.store.record_decided(chat, "Kale", "It keeps.", "Take it out.")["id"]
+    given["{set}"] =served.store.keep_designs(
         chat, "Beds", 1, repo="/gone", sha="0" * 40, designs=[{"key": "A", "file": "a.html"}], pick="", says="")["id"]
     text = json.dumps(request.param)
     for name, id in given.items():
@@ -345,6 +349,60 @@ def test_an_answer_reaches_the_decision_it_names_and_the_runner(served, chat):
     assert (status, got["decision"]["words"]) == (200, " after the frost ")
     assert served.runner.told == [("answered", one["id"], ["b"], " after the frost ")]
     assert [open["id"] for open in api(served, "state")[1]["decisions"]] == [other["id"]]
+
+
+def test_an_answer_that_can_be_taken_back_reaches_the_runner_only_afterwards(served, chat, monkeypatch):
+    made = served.store.ask(chat, "Beans?")
+    body = {"decision": made["id"], "words": "yes", "undoable": True}
+    status, got = api(served, "answer", body)
+    assert (status, got["seconds"], got["decision"]["state"]) == (200, web.UNDO_WITHIN, "open")
+    first = got["decision"]["pressed"]
+    [listed] = api(served, "now")[1]["pressed"]
+    assert listed["press"] == first and 0 < listed["left"] <= web.UNDO_WITHIN
+    assert api(served, "take_answer_back", {"decision": made["id"], "press": first})[0] == 200
+    assert served.runner.told == []
+
+    time.sleep(0.01)  # a press goes by its time
+    again = api(served, "answer", body)[1]["decision"]["pressed"]
+    # A page that still shows the first press takes nothing from the second.
+    assert api(served, "take_answer_back", {"decision": made["id"], "press": first})[0] == 400
+    assert [one["press"] for one in api(served, "now")[1]["pressed"]] == [again]
+    assert api(served, "take_answer_back", {"decision": made["id"], "press": again})[0] == 200
+
+    monkeypatch.setattr(web, "UNDO_WITHIN", 0.05)
+    third = api(served, "answer", body)[1]["decision"]["pressed"]
+    end = time.monotonic() + 10
+    while not served.runner.told and time.monotonic() < end:
+        time.sleep(0.01)
+    assert served.runner.told == [("answered", made["id"], None, "yes")]
+    assert api(served, "take_answer_back", {"decision": made["id"], "press": third})[0] == 400
+    now = api(served, "now")[1]
+    assert now["pressed"] == [] and [(one["press"], one["state"]) for one in now["settled"]] == [(third, "answered")]
+
+
+def test_what_was_pressed_just_before_ae_ended_is_the_answer_when_it_starts_again(home, page):
+    with service.start(page, StandIn, port=0) as served:
+        chat = served.store.make_project("Garden")["conversation"]["id"]
+        made = served.store.ask(chat, "Beans?")
+        api(served, "answer", {"decision": made["id"], "words": "yes", "undoable": True})
+    with service.start(page, StandIn, port=0) as served:
+        assert served.runner.told == [("answered", made["id"], None, "yes")]
+
+
+def test_undoing_drops_the_ticket_that_ae_added_and_tells_the_lead(served, chat):
+    tracker = tickets_of(served.store.project_of(chat))
+    added = tracker.new(tickets.Draft("Kale")).id
+    one, other = (served.store.record_decided(chat, what, "It keeps.", "Take it out.") for what in ("Leeks", "Beans"))
+    its = served.store.record_decided(chat, "Kale", "It keeps.", "Take it out.", ticket=added)
+    assert api(served, "look_over", {"decided": one["id"], "how": "kept"})[0] == 200
+    assert api(served, "look_over", {"decided": other["id"], "how": "undone"})[0] == 400  # nothing ae can do itself
+    assert api(served, "look_over", {"decided": other["id"], "how": "gone"})[0] == 400
+    assert api(served, "look_over", {"decided": one["id"], "how": "again"})[1]["decided"]["how"] is None  # back to it
+    assert served.runner.told == []
+    assert api(served, "look_over", {"decided": its["id"], "how": "undone"})[0] == 200
+    assert served.runner.told == [("said", chat)] and tracker.show(added).status == "dropped"
+    assert api(served, "look_over", {"decided": its["id"], "how": "again"})[1]["decided"]["how"] == "undone"  # it stays so
+    assert served.runner.told == [("said", chat)]
 
 
 def test_saying_yes_in_the_conversation_answers_nothing(served, chat):

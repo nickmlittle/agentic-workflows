@@ -19,10 +19,26 @@ export function left(seconds) {
   return minutes < 60 ? `${minutes} min left` : `${Math.round(minutes / 60)} h left`;
 }
 
+/** What the chat's box holds to talk a decision over: it's named first, and what was typed there already stays. */
+export function aboutDecided(what, had = '') {
+  const about = `About “${what}”: `;
+  return had.startsWith(about) ? had : about + had;
+}
+
+/**
+ * The stream that a decided ticket is still lined up in, with what's lined up there, to show what the decision changed.
+ * Null for a decision that added no ticket, and once there's work on it or it's gone.
+ */
+export function preview({ projects }, { ticket, project, stream }) {
+  const its = ticket && projects.find((p) => p.project === project)?.streams.find((s) => s.id === stream);
+  if (!its || !its.next.some((t) => t.ticket === ticket)) return null;
+  return { title: its.title, tickets: its.next.map((t) => ({ title: t.title, added: t.ticket === ticket })) };
+}
+
 /** The parts of a stream's line: its phase, how far it is, and how long still. */
 export function line(s) {
   const paused = s.state === 'paused';
-  return [paused ? 'Paused' : s.state === 'done' ? 'Finished' : s.phase, `${s.done} of ${s.total}`, paused ? '' : left(s.left)].filter(Boolean);
+  return [paused ? 'Paused' : s.state === 'done' ? 'Finished' : s.phase, `${s.done} of ${s.total}`, s.added > 0 && `${s.added} added`, paused ? '' : left(s.left)].filter(Boolean);
 }
 
 /** One for each ticket of a stream: done before, done since the owner was here, or still open. */

@@ -630,6 +630,7 @@ def _now(work: Work) -> str:
 
 STOPPED_BY_OWNER = "You stopped it."  # what work is held for then, as the page says it to them
 PAUSED, STREAM_PAUSED, ALL_STOPPED = "Paused.", "Its stream is paused.", "All work is stopped."  # what it waits for then, as `store.why_paused` gives it
+UNDOING = "You're undoing its ticket."  # the same, after an Undo that hasn't finished
 MERGED, ASKS = "merged", "asks"
 DESIGNED, UNOPENED = "designs", "unopened"  # the second with the key of the design, such as "unopened B"
 IDEA_DROPPED, PICKED_UP = "dropped", "picked"  # by the owner's own press

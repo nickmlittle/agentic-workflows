@@ -106,6 +106,19 @@ pre { max-height: 240px; overflow: auto; padding: var(--space-sm); background: v
 .btn.yes:hover:not(:disabled) { background: var(--needs-hover); }
 .btn.quiet { border-color: transparent; background: none; color: var(--quiet); }
 .answered { margin-left: 220px; padding: var(--space-xs) 0; color: var(--quiet); overflow-wrap: anywhere; }
+
+/* Decided without you */
+header .back { color: var(--quiet); font-size: var(--fs-title); text-decoration: none; }
+header.looked .back { display: inline-flex; }
+.did .change ol { margin: var(--space-xs) 0 0; padding-left: var(--space-lg); }
+.did .change li.added { color: var(--ink-strong); font-weight: var(--fw-press); }
+.did .change em { margin-left: var(--space-sm); color: var(--quiet); font-style: normal; font-weight: var(--fw-read); }
+.did { display: grid; gap: var(--space-md); max-width: 640px; padding: var(--space-lg) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.did h2 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.did dl { display: grid; gap: var(--space-xs); margin: 0; }
+.did dt { color: var(--quiet); font-size: var(--fs-small); }
+.did dd { margin: 0 0 var(--space-sm); }
+.did .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 /* A card with all that its yes covers: the buttons come after it, and nothing in it scrolls by itself. */
 .asked.whole { grid-template-columns: minmax(0, 1fr); }
 .asked.whole .do { justify-content: flex-start; max-width: none; }

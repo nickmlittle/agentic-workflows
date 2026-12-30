@@ -223,7 +223,20 @@ def test_the_lead_chat_of_a_project_found_before_the_change_is_deleted_also_once
     assert ids(path, "conversation") == set()
 
 
-@pytest.mark.parametrize("stopped", ["as it should", "killed", "killed and started again", "a helper at work"])
+def test_a_lead_chat_where_something_was_decided_without_them_stays(path):
+    store = Store(path)
+    chat = store.new_chat(found_by_know(store, "shop"))["id"]
+    store.record_decided(chat, "Added a gate.", "It was needed.", "Take it out again.")
+    store.close()
+    as_lead_chat(path, chat)
+
+    done = clear_old()
+
+    assert done["kept"] == [{"project": "shop", "why": "something was decided there without you"}]
+    assert ids(path, "conversation") == {chat}
+
+
+@pytest.mark.parametrize("stopped",["as it should", "killed", "killed and started again", "a helper at work"])
 def test_a_lead_chat_that_was_at_work_stays(path, stopped):
     store = Store(path)
     chat, session = at_work(store, found_by_know(store, "shop"))
