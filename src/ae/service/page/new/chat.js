@@ -6,6 +6,7 @@ import { clock, draft, drafts, h, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
+import { bring, working } from './moves.js';
 import { today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
@@ -200,6 +201,8 @@ const canSend = (it) => !ctx.down && !says.finished(it.attempt) && (!it.trouble 
 
 /* ---- the header ---- */
 
+const atWork = (conversation) => !ctx.down && [...ctx.kept.sessions.values()].filter((one) => one.conversation === conversation).at(-1)?.state === 'working';
+
 function header(it) {
   const { conv } = it;
   // The tabs are of the chat's own stream, so there are none while it's read for another.
@@ -210,7 +213,9 @@ function header(it) {
   return [
     h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),
     h('h1', {}, it.home && [h('a', { class: 'crumb', href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
-    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Main' : one.title || 'Side chat'))),
+    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null },
+      // The open chat says it in its talk.
+      one.id !== id && atWork(one.id) && [working(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'))),
     it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
       tabs.length > 1 ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat')),
     h('span', { class: 'gap' }),
@@ -282,7 +287,7 @@ function talkOf(it) {
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       h('span', { class: 'quietline' }, 'Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')))),
-    it.working && !ctx.down && h('p', { class: 'quietline' }, 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
+    it.working && !ctx.down && h('p', { class: 'quietline' }, working(), 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
 }
 
 async function takeBack(entry) {
@@ -332,11 +337,18 @@ function beside(it) {
   const other = it.asked && it.plan && it.asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
   // A line about an answer stands in the talk, if it was asked there. A phone's pane is over the talk, so it has its own.
   const talked = paned(it) ? talkedIn(it) : new Set();
+  // Drawing it again makes a new element to scroll, which is put where the one before it was, for the same plan.
+  const of = `${id}:${it.asked?.about.plan || it.plan?.id}`, at = box.querySelector(':scope > .planned')?.scrollTop;
   redraw(box, has ? pane({
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: it.asked, here: id,
     mine: (w) => it.isPlans(w) && !talked.has(w.decision),
     streams: paned(it) ? { waits: it.pinned, said: (w) => it.pinnedSaid.includes(w) && !it.isPlans(w) && !talked.has(w.decision) } : null,
   }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
+  const scrolls = box.querySelector(':scope > .planned');
+  if (!scrolls) return;
+  if (box.dataset.of === of && at) scrolls.scrollTop = at;
+  box.dataset.of = of;
+  bring(scrolls, matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
 const talkedIn = (it) => new Set(it.list.map((one) => one.decision?.id));
