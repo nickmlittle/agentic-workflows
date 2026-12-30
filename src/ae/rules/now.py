@@ -1,8 +1,8 @@
 """What Now shows: all of it in one answer, so that the page only draws it.
 
-A row for each stream that's under way or paused, one for each project's small fixes, each stream that's only planned, what
-waits for the owner, what was done since they were last here, what was decided without them, and the chat that each stream
-opens.
+A row for each stream that's under way or paused, one for each project's small fixes, each stream that's only planned, the
+same as a row for each that's done, for its chat, what waits for the owner, what was done since they were last here, what
+was decided without them, and the chat that each stream opens.
 """
 
 from __future__ import annotations
@@ -56,9 +56,11 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "since": since,
         "projects": projects,
         "planned": planned,  # apart from `projects`, as nothing of these has started
+        # Streams that are done have no row, but their chats still say how their items went.
+        "over": [_stream(one, records["tasks"], records, flights, took) for one in listed if one["state"] == streams.DONE],
         "opens": {one["id"]: _opens(one, records) for one in listed},
         "waits": _waits(records),
-        "done": _done(tasks, since),
+        "done": _done(tasks, since, records["built"]),
         "decided": _decided(records["decided"], since),
         "stopped": records["stopped"],  # all work, by the owner
     }
@@ -104,15 +106,20 @@ def _stream(stream: Row, tasks: Sequence[Row], records: Mapping[str, Any], fligh
         if one["ticket"] in busy:
             continue
         if one["status"] == streams.DONE or (one["ticket"] in finished and one["ticket"] not in proposed):
-            done.append(one["ticket"])
+            done.append(one)
         else:
             lined.append({"ticket": one["ticket"], "title": one["title"]})
     recent = {one["ticket"] for one in work if _new(one, records["since"])}
+    # The work that finished each ticket, the latest if there were more. None if it was done by hand.
+    by = {one["ticket"]: one["id"] for one in sorted(work, key=lambda one: one["ended"] or "") if one["state"] == workflow.DONE}
+    finished_items = [{"ticket": one["ticket"], "title": one["title"], "task": by.get(one["ticket"]),
+                       "chat": records["built"].get(by.get(one["ticket"]))} for one in done]
 
     return {
         "id": stream["id"], "epic": stream["epic"], "title": stream["title"], "outcome": stream["outcome"],
         "state": stream["state"], "phase": stream["phase"], "phases": stream["phases"],
-        "total": total, "done": len(done), "done_since": len(recent & set(done)),
+        "total": total, "done": len(done), "done_since": len(recent & {one["ticket"] for one in done}),
+        "finished": finished_items,
         "chats": _chats(stream, records),
         "flight": flight, "next": lined, "held_off": [],  # nothing can be held off yet
         "left": None if records["stopped"] else _left(stream, work, total - len(done), flight, took),
@@ -209,10 +216,10 @@ def _waits(records: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def _done(tasks: Sequence[Row], since: str) -> list[dict[str, Any]]:
+def _done(tasks: Sequence[Row], since: str, built: Mapping[str, str]) -> list[dict[str, Any]]:
     """The latest first."""
     return [{"task": one["id"], "project": one["project"], "stream": one["stream"], "ticket": one["ticket"],
-             "title": one["title"], "ended": one["ended"], "conversation": one["conversation"]}
+             "title": one["title"], "ended": one["ended"], "conversation": one["conversation"], "chat": built.get(one["id"])}
             for one in sorted((one for one in tasks if _new(one, since)), key=lambda one: one["ended"], reverse=True)]
 
 

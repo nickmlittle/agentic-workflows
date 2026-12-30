@@ -2,8 +2,9 @@
 // so that what's being typed stays. Whatever an agent wrote goes in as text, never as HTML.
 
 import * as api from '../api.js';
-import { draft, drafts, h, prose, redraw } from '../kit.js';
+import { clock, draft, drafts, h, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
+import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
 import { today, work } from './now-rules.js';
 import * as asking from './ask.js';
@@ -13,6 +14,9 @@ const MOST = 100; // entries fetched at a time
 const talks = new Map(); // conversation -> what was said in it
 const once = new Map(); // conversation -> the key of what's being sent, so that a second try isn't a second message
 const open = new Set();
+const works = new Map(); // task -> /api/work of it, or null if it couldn't be had
+const fetching = new Set(), stale = new Set(); // the tasks asked for now, and those that changed meanwhile
+let gone = ''; // a chat that ae couldn't give
 let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
 
 const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
@@ -24,6 +28,8 @@ async function fetchTalk(conversation, before) {
   talks.set(conversation, talk); // before it's asked for, so that nothing said meanwhile is lost
   const part = await api.get('conversation', { id: conversation, most: MOST, ...(before && { before }) });
   for (const one of part.entries) if (!talk.entries.has(one.id)) talk.entries.set(one.id, one);
+  // Whose a worker's chat is, which the page doesn't have once the work is over.
+  for (const [name, rows] of Object.entries(part.of || {})) for (const one of rows) if (!ctx.kept[name].has(one.id)) ctx.kept[name].set(one.id, one);
   for (const one of part.decisions) hear(talk, one);
   Object.assign(talk, { earlier: part.earlier, more: part.more, there: true });
 }
@@ -32,9 +38,54 @@ const hear = (talk, one) => { const had = talk.decisions.get(one.id); if (!had |
 export function merge(changes) {
   for (const one of [...changes.entries || [], ...changes.worker_entries || []]) talks.get(one.conversation)?.entries.set(one.id, one);
   for (const one of [...changes.decisions || [], ...changes.switches || [], ...changes.opened || []]) { const talk = talks.get(one.conversation); if (talk) hear(talk, one); }
+  const task = id && look()?.task;
+  if (task) fetchWork(task.id);
 }
 /** After ae was away, what was said meanwhile is fetched again. */
-export function forget() { talks.clear(); }
+export function forget() { talks.clear(); works.clear(); gone = ''; }
+
+/* ---- the steps of a builder's work ---- */
+
+async function fetchWork(task) {
+  if (fetching.has(task)) { stale.add(task); return; }
+  fetching.add(task);
+  try {
+    do { stale.delete(task); works.set(task, { ...flat(await api.get('work', { id: task })), asked: Date.now() }); } while (stale.has(task));
+  } catch {
+    if (!works.has(task)) works.set(task, null); // the next change asks again
+  }
+  fetching.delete(task);
+  drawSteps(look());
+}
+
+function drawSteps(it) {
+  const one = it?.task && works.get(it.task.id);
+  const question = one && ctx.now?.waits.filter((w) => w.task === it.task.id && (w.kind !== 'work' || one.task.base)).at(-1);
+  const until = it?.trouble?.how === 'limit' && it.trouble.until ? clock(it.trouble.until * 1000) : '';
+  const shown = one ? says.steps(one, { down: ctx.down, question, until, clock: when }) : null;
+  const skipped = shown?.list.filter((step) => step.how === 'skipped') || [];
+  // Done or dropped work is at no step.
+  const still = shown && !shown.list.some((step) => step.current);
+  redraw(parts.steps, shown && [
+    h('ol', { 'aria-label': 'Steps', class: still ? 'still' : '' }, shown.list.map((step) => h('li', { class: `${step.how}${step.current ? ' current' : ''}`, 'aria-current': step.current ? 'step' : null },
+      h('span', { class: 'seg', 'aria-hidden': 'true' }),
+      h('span', { class: 'label' }, h('b', {}, step.name), ' ', h('span', { class: `words ${step.cls}` }, step.words || (['done', 'waiting'].includes(step.how) ? h('span', { class: 'unseen' }, step.how === 'done' ? 'done' : 'not started') : '')))))),
+    // A phone has room for one step's words under the bar. With one, the skipped ones are named by themselves, and
+    // without one, every step is listed with how it went.
+    still && h('div', { class: 'went', 'aria-hidden': 'true' }, shown.list.map((step) => h('p', {},
+      `${step.name}: `, h('span', { class: `words ${step.cls}` }, step.words || (step.how === 'waiting' ? 'not started' : 'done'))))),
+    !still && skipped.length > 0 && h('p', { class: 'skips', 'aria-hidden': 'true' }, skipped.map((step) => `${step.name} ${step.words}`).join(' · ')),
+    shown.tests.map((run) => h('p', { class: `words ${run.cls}` }, `${run.name}: ${run.words}`)),
+  ]);
+}
+
+// What ae itself is doing isn't kept, so nothing tells of it: as today's page does, it's asked.
+setInterval(() => {
+  const it = id && ctx && !ctx.down && !document.hidden && look(), one = it && it.task && works.get(it.task.id);
+  if (!one) return;
+  if (landingNow(one) || (!over(one) && (!['owner', 'running'].includes(one.next.do) || testsBeside(one)))) fetchWork(it.task.id);
+  else if (!over(one)) drawSteps(it); // how long it has taken
+}, 2000);
 
 /* ---- opening and leaving ---- */
 
@@ -44,7 +95,11 @@ export async function show(conversation, context, plan = '') {
   if (changed || plan !== wanted) { sheet = false; picked = ''; asking.stir(); }
   id = conversation;
   wanted = plan;
-  if (!changed && talks.get(id)?.there) return draw();
+  if (!changed && talks.get(id)?.there) {
+    const task = look()?.task;
+    if (task) fetchWork(task.id);
+    return draw();
+  }
   if (changed) {
     build();
     parts.box.value = drafts[id] || '';
@@ -52,11 +107,13 @@ export async function show(conversation, context, plan = '') {
   }
   draw();
   if (!talks.get(id)?.there) {
-    await ctx.tell(() => fetchTalk(id));
+    if (!await ctx.tell(() => fetchTalk(conversation))) gone = conversation;
     if (!ctx.down) api.post('opened', { conversation: id }).catch(() => {});
   }
   if (id !== conversation) return;
   draw();
+  const task = look()?.task;
+  if (task) fetchWork(task.id);
   parts.talk.scrollTop = parts.talk.scrollHeight;
 }
 
@@ -76,8 +133,8 @@ function build() {
     e.preventDefault();
     if (!e.repeat) send();
   });
-  parts = { head: h('header', { class: 'chathead' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
-  document.getElementById('chat').replaceChildren(parts.head, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
+  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
+  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
 }
 function grow() {
   parts.box.style.height = 'auto';
@@ -106,7 +163,7 @@ function look() {
   const stream = headed && ctx.kept.streams.get(headed);
   // How the building goes, beside the chat: of the stream the plan is of, which the chat may not be tied to.
   const of = plan?.stream || conv.stream;
-  const shown = of && ctx.now?.projects.flatMap((p) => p.streams).find((s) => s.id === of);
+  const shown = of && ctx.now && says.progress(ctx.now, of);
   return {
     conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan, allPlans,
     trouble: rules.trouble(entries),
@@ -258,11 +315,15 @@ export function draw() {
   if (!id || !parts) return;
   const it = look();
   if (!it) {
-    redraw(parts.head, h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'), h('h1', {}, ctx.now ? 'This chat isn\'t here' : ''));
+    // A finished worker's chat is only known once it has been fetched.
+    redraw(parts.head, h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'), h('h1', {}, ctx.now && (gone === id || talks.get(id)?.there) ? 'This chat isn\'t here' : ''));
+    redraw(parts.steps);
+    redraw(parts.talk);
     return;
   }
   const stuck = parts.talk.scrollHeight - parts.talk.scrollTop - parts.talk.clientHeight < 40;
   redraw(parts.head, header(it));
+  drawSteps(it);
   redraw(parts.talk, talkOf(it));
   redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), asking.cards(it.waits.filter((w) => !it.planAsks.includes(w)), (w) => w.conversation === id, ctx.forCards(id)));
   foot();
