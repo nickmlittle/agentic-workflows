@@ -21,7 +21,7 @@ const short = (text) => { const line = inOneLine(text), all = [...line]; return 
 const named = (title) => `“${short(title)}”`;
 const CANT = { missing: 'its AI tool isn\'t on this laptop', 'signed out': 'its AI tool is signed out', 'no folder': 'the project\'s folder isn\'t there', elsewhere: 'it\'s open somewhere else' };
 
-/** Whether ae doesn't merge this by itself, though the owner lets her rip, because main is broken. The words for that are at the
+/** Whether ae doesn't merge this by itself because main is broken. The words for that are at the
  *  end of the question then: see `_how_main_is` and `Works._in_the_way`. Not if ae only can't tell how main is. */
 export const mainBroke = (decision) => decision.kind === 'merge' && / is broken: .+ failed there on GitHub\. So it doesn't merge by itself\. ae looks again every \d+ minutes\.$/.test(decision.question);
 

@@ -115,7 +115,7 @@ If a ticket leaves the owner a real choice, it's `needs decision`: ask them, and
 Start what the owner has agreed to in this conversation, and nothing else: often nobody asks them again before an agent opens. A ticket can start when it's `ready`, nothing open blocks it, its touches don't meet those of anything in progress, nothing it needs is in use by another (the notes say what can't be shared), and fewer developers and designers are open than allowed. If it can't start, say what it waits for.
 
 ```
-ae open 14-refund --role developer --ticket 14 --level everyday
+ae open 14-refund --role developer --ticket 14
 ae ticket status 14 "in progress"
 ```
 
@@ -125,14 +125,9 @@ The name is the ticket's number and a word or two. It's also the branch and the 
 
 **Your tool may ask the owner before every push and merge**, also when they've already agreed. So run a push or merge by itself, with any checks and ticket comments before or after it, in commands of their own. Then the question shows only what they're agreeing to. Never have another agent merge or push to main for you.
 
-**Choose the level by how much harm a mistake could do.** Unsure? `risky`.
+**A ticket has a level, `everyday` or `risky`, and it decides who builds and reviews it.** `ae open --ticket` takes it from the ticket, so leave out `--level`. It's set when the ticket is written, and only the owner raises it: never raise it yourself. If you think a ticket should be risky, ask them.
 
-| Level | Work |
-| --- | --- |
-| `everyday` | Bugs, features, screens, wording |
-| `risky` | Money, data, security, sign-in, live systems, and every design |
-
-If the work turns out riskier than it looked, have the agent commit, then `ae close 14-refund` and open it again with `--level risky`. It picks up its conversation where it stopped.
+It's everyday unless said. It's risky only if a mistake could expose secrets, lose work or data, or merge or delete the wrong thing. Unsure means `everyday`. A design isn't risky just for being a design. A risky ticket says why in a line: `ae ticket new "..." --level risky --why "A mistake could delete unmerged work."`, and `ae ticket edit 14 --level everyday` changes one.
 
 ## While they work
 
@@ -162,7 +157,7 @@ Tell the owner when something lands, needs them or goes wrong, in a line or two.
 
 Each developer has its own work reviewed, by an agent that hasn't seen it, and puts the result on the ticket. Read that and the pull request, and set the ticket to `in review`. Send it back if a check is missing, a finding is dismissed without a reason, or it does more than the ticket.
 
-Two rounds at most, as reviewers always find something. If you and the developer still disagree on something that matters, ask the owner one question.
+Work gets one review and one fix, as reviewers always find something. Risky work gets a second only if the first finds a way to lose work or data, expose secrets, or merge or delete the wrong thing, and it checks only that fix. If you and the developer still disagree on something that matters, ask the owner one question.
 
 ## Merging
 

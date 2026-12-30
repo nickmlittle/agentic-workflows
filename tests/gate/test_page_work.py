@@ -83,7 +83,7 @@ def test_a_tick_is_only_for_what_ae_checked_itself():
     assert stands(this, "first review") == ("going", "Going on now")
     assert stands(this, "fix") == ("waiting", "Only if there's something to fix")
     assert stands(this, "second review") == ("waiting", "After fix")
-    assert stands(this, "done") == ("waiting", "Asks you before it merges")
+    assert stands(this, "done") == ("waiting", "Merges by itself if all is fine")
     failed = {**this, "evidence": [saw("checks", "first review", passed=False, said="2 failed, 212 passed")]}
     assert stands(failed, "build") == ("unsure", "ae ran the checks: 2 failed, 212 passed")
     without = work("first review", [attempt("build")], agreed={**AGREED, "checks": ""})
@@ -579,7 +579,7 @@ def test_a_merge_by_itself_is_never_called_what_the_owner_approved():
     ended = [attempt("build"), attempt("second review"), attempt("done", said={"by_itself": "press", "red": ["Last night / Everything"]})]
     this = work("", ended, [saw("merged", "done"), saw("checks", "done", command="make check", said="218 passed")], state="done", tidied="yes")
     said = r("w.landed(one)", one=this)
-    assert (said[0]["text"], said[0]["words"]) == ("You weren't asked", "you let her rip in this project")
+    assert (said[0]["text"], said[0]["words"]) == ("You weren't asked", "all of it was fine, so ae merged it by itself")
     assert not any("approved" in one["text"] for one in said)
     assert any(one["text"] == "Last night / Everything had failed on main" for one in said)
     assert stands(this, "done") == ("done", "Merged by itself and tidied up")
@@ -592,7 +592,7 @@ def test_a_merge_by_itself_is_never_called_what_the_owner_approved():
 
 def test_the_merge_says_before_it_whether_the_owner_is_asked():
     this = work("build", [attempt("build", state="going")])
-    assert stands(this, "done") == ("waiting", "Asks you before it merges")
+    assert stands(this, "done") == ("waiting", "Merges by itself if all is fine")
     this["rips"] = RIPS
     assert stands(this, "done") == ("waiting", "Merges by itself if all is fine")
 
@@ -707,3 +707,17 @@ def test_for_several_at_once_one_line_says_which_have_one_review():
     assert says(False, False).startswith("Each has one review if that finds nothing to fix, as the lead says that they don't touch money,")
     assert says(False, None).startswith('"Gate 1" has one review') and says(False, None).endswith("The rest always gets two.")
     assert says(False, True, False).startswith('"Gate 1" and "Gate 3" have one review')
+
+
+def test_work_with_a_level_has_one_review_and_says_why():
+    plan = workflow.plan(AGENTS)
+    everyday, risky = {**AGREED, "level": "everyday"}, {**AGREED, "level": "risky"}
+    says = lambda agreed: r("[w.reviewsOf(a), w.whoLine(plan, a)]", a=agreed, plan=plan)  # noqa: E731
+    assert says(everyday) == ["One review, as the ticket says that this is everyday work.", "Claude Code builds it. Codex reviews it."]
+    told, who = says(risky)
+    assert told.startswith("One review, as the ticket says that this is risky. A second only if")
+    assert who == "Claude Code builds it. Codex reviews it. Codex reviews it once more only if the first finds a way to do harm."
+    assert stands(work("first review", agreed=everyday), "second review") == ("waiting", "Not for everyday work")
+    assert stands(work("first review", agreed=risky), "second review")[1].startswith("Only if the first review finds a way to lose work")
+    together = r("w.reviewsOfAll(all)", all=[{"title": "Gate 1", "agreed": everyday}, {"title": "Gate 2", "agreed": risky}])
+    assert together.startswith('Each has one review. "Gate 2" is risky: a second only if')

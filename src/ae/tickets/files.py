@@ -90,6 +90,9 @@ class Files(tickets.Store):
                 value = getattr(changes, name)
                 if value is not None:
                     content = _set(content, name, value.strip(), path)
+            if (level := changes.new_level(now)) is not None:
+                content = _set(content, "level", level[0], path)
+                content = _set(content, "why risky", level[1], path)
             if changes.no_parent and now.parent:
                 content = _set(content, "parent", "", path)
             if still != now.blocked_by:
@@ -223,6 +226,8 @@ def _format(draft: tickets.Draft) -> str:
         "parent": draft.parent,
         "blocked by": ", ".join(dict.fromkeys(draft.blocked_by)),
     }
+    if draft.level == tickets.RISKY:
+        head |= {"level": draft.level, "why risky": draft.why.strip()}
     lines = [f"{name}: {value}".rstrip() for name, value in head.items()]
     text = _escape(draft.text)
     return "\n".join([FENCE, *lines, FENCE, *(["", text] if text else [])]) + "\n"
@@ -274,6 +279,8 @@ def _parse(ticket: str, content: str, path: Path) -> tickets.Ticket:
     head, rest = _split(content, path)
     details = {_name(line): line.partition(":")[2].strip() for line in head}
     text, *parts = COMMENT.split(rest)
+    # Unsure means everyday: only the word itself makes a ticket risky.
+    level = tickets.RISKY if details.get("level", "").lower() == tickets.RISKY else tickets.EVERYDAY
     return tickets.Ticket(
         id=ticket,
         title=details.get("title", ""),
@@ -284,6 +291,8 @@ def _parse(ticket: str, content: str, path: Path) -> tickets.Ticket:
         touches=details.get("touches", ""),
         parent=details.get("parent", "").lstrip("#"),
         blocked_by=tuple(re.findall(r"[^\s,#]+", details.get("blocked by", ""))),
+        level=level,
+        why=details.get("why risky", "") if level == tickets.RISKY else "",
         comments=[
             tickets.Comment(_unescape(words), at) for at, words in zip(parts[::2], parts[1::2])
         ],

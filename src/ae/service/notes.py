@@ -1,4 +1,4 @@
-"""A project's own notes: read for its lead, and changed by it while the owner lets her rip.
+"""A project's own notes: read for its lead, and changed by it.
 
 It's always the one file that ae's settings have for that project, and never one that's named here. What was there
 before each change is kept in ae's own data.

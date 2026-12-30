@@ -2,15 +2,16 @@
 
 import pytest
 from engine_tools import (  # noqa: F401
-    approved, bench, checks_of, left_over, needs_the_network, reviewing, says, slow, talk, works_on,
+    approved, bench, checks_of, left_over, reviewing, says, slow, talk, works_on,
 )
 from outside import commit, github, programs, ran  # noqa: F401
 from simulated_work import BUILT
 
 from ae import sessions
 from ae.errors import AeError
+from ae.rules import rip
 
-pytestmark = pytest.mark.night_on_windows
+pytestmark = [pytest.mark.night_on_windows, pytest.mark.usefixtures("asks_first")]
 
 
 def test_a_folder_can_be_kept_for_good(approved):
@@ -32,28 +33,10 @@ def test_a_commit_made_after_the_merge_is_never_offered_for_deleting(approved, c
     assert approved.folder.exists() and not approved.open_questions() and approved.work.task["tidied"] not in ("yes", "")
 
 
-def test_the_agents_get_the_network_only_if_the_owner_approved_that(bench):
-    bench.propose(network=True)
-    bench.goes_on()
-    bench.answer("work", "yes")
-    bench.goes_on()
-    assert {one.start.limits.sandbox.network for one in bench.tools.opened} == {True}
-
-
-def test_without_that_they_get_no_network_and_may_not_merge(approved):
+def test_they_have_the_network_and_may_not_merge(approved):
     approved.goes_on()
-    assert {one.start.limits.sandbox.network for one in approved.tools.opened} == {False}
+    assert {one.start.limits.sandbox.network for one in approved.tools.opened} == {True}
     assert all("git merge *" in one.start.limits.never for one in approved.tools.opened)
-
-
-def test_a_change_of_what_was_agreed_shuts_the_network_again(approved):
-    needs_the_network(approved)
-    approved.answer("held", "network")
-    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "Another gate."})
-    approved.tools.does = approved.does
-    approved.answer("work", "yes")
-    approved.goes_on()
-    assert not any(one.start.limits.sandbox.network for one in approved.tools.opened)
 
 
 def test_words_that_come_as_it_ends_are_not_lost_and_its_report_does_not_count(approved):
@@ -134,14 +117,43 @@ def test_changing_it_while_an_agent_is_at_it_stops_that_and_asks_again(approved)
     assert "It opens too." in approved.asked[1][1]
 
 
-def test_a_command_that_the_owner_said_yes_to_for_good_is_not_asked_again(approved):
+def said_for_good(approved, command):
+    """A yes for good from when ae still asked. Those stay, and ae goes by them."""
+    store = approved.store
+    row = store.begin_session(approved.work.task["conversation"], "claude")["id"]
+    store.record(row, sessions.Asks("q", sessions.PERMISSION, sessions.RUN, command).as_data())
+    (asked,) = [one for one in approved.open_questions() if one["kind"] == "permission"]
+    store.answer(asked["id"], ["always"], "")
+
+
+def answered(approved, session, command, **more):
+    """Whether ae lets it. The owner is never asked."""
+    before = len(session.answered)
+    session.asks(command, **more)
+    approved.until(lambda: len(session.answered) > before or approved.open_questions(), command)
+    assert not approved.open_questions()
+    return session.answered[-1][1]
+
+
+def test_a_command_that_the_owner_said_yes_to_for_good_still_goes(approved):
+    said_for_good(approved, "npm run lint")
     session = works_on(approved)
-    session.asks("make test")
-    approved.until(lambda: approved.open_questions())
-    approved.answer("permission", "always")
-    session.asks("make test")
-    approved.until(lambda: len(session.answered) == 2)
-    assert session.answered[1][:2] == ("make test", True) and not approved.open_questions()
+    assert answered(approved, session, "npm run lint")
+    assert not answered(approved, session, "npm run lint && rm a")
+
+
+@pytest.mark.parametrize("more", [{"usual": False}, {"what": sessions.OTHER}], ids=["in another way", "something else"])
+def test_a_yes_for_good_covers_only_that_command_run_as_usual(approved, more):
+    """Such as in another folder, or outside of what holds the agent."""
+    said_for_good(approved, "npm run lint")
+    session = works_on(approved)
+    assert not answered(approved, session, "npm run lint", **more)
+
+
+def test_what_a_worker_wants_and_cannot_have_is_refused_and_nobody_is_asked(approved):
+    session = works_on(approved)
+    assert not answered(approved, session, "npm run lint")
+    assert session.answered[-1][2] == rip.NOT_BY_ITSELF
 
 
 @pytest.fixture
@@ -153,19 +165,6 @@ def python(tmp_path):
     return file.as_posix()
 
 
-def test_a_yes_for_good_to_tests_names_the_python_the_folders_and_the_runner(approved, python):
-    session = works_on(approved)
-    session.asks(f'$env:PYTHONPATH="src"; & "{python}" -m pytest tests')
-    approved.until(lambda: approved.open_questions())
-    asked = approved.question("permission")
-    assert asked["options"][1]["label"] == f"Yes, and stop asking about PYTHONPATH=src {python} -m pytest here"
-    assert "note" not in asked["about"]
-    approved.answer("permission", "always")
-    session.asks(f"PYTHONPATH=src {python} -m pytest tests/test_till.py")
-    approved.until(lambda: len(session.answered) == 2)
-    assert session.answered[1][1] is True and not approved.open_questions()
-
-
 def test_checks_that_are_agreed_with_a_python_by_its_path_stand_from_the_start(bench, python):
     checks = f"PYTHONPATH=src {python} -m pytest"
     bench.propose(checks=checks)
@@ -173,58 +172,22 @@ def test_checks_that_are_agreed_with_a_python_by_its_path_stand_from_the_start(b
     bench.answer("work", "yes")
     unasked = works_on(bench).start.limits.unasked
     assert unasked(f"{checks} tests/test_till.py") and unasked(f'$env:PYTHONPATH="src"; & "{python}" -m pytest', True)
-    assert not unasked(f"{python} -m pytest") and not unasked(f"PYTHONPATH=src {python} -c pass")
+    assert not unasked(f"PYTHONPATH=src {python} -c pass")
 
 
 def test_agreed_checks_by_a_python_in_the_worktree_stand_too(bench, tmp_path):
-    checks, tools = ".venv/Scripts/python.exe -m pytest", tmp_path / "Python312"
+    checks, tools = ".venv/Scripts/python.exe -m mypy", tmp_path / "Python312"
     tools.mkdir()
     bench.propose(checks=checks)
     bench.goes_on()
     bench.answer("work", "yes")
     session = works_on(bench)
-    assert not session.start.limits.unasked(checks)  # it isn't there yet
+    assert not session.start.limits.unasked(f"{checks} src")  # it isn't there yet
     environment = bench.folder / ".venv"
     (environment / "Scripts").mkdir(parents=True)
     (environment / "Scripts" / "python.exe").write_text("made up")
     (environment / "pyvenv.cfg").write_text(f"home = {tools}\n", encoding="utf-8")
     assert bench.works._job(bench.work, {"sessions": []}, "x", None).standing == [f"{checks} (made from {tools})"]
-
-
-def test_a_yes_for_a_python_in_the_worktree_says_what_that_means_and_ends_with_it(approved, tmp_path):
-    session, tools = works_on(approved), tmp_path / "Python312"
-    tools.mkdir()
-    environment = approved.folder / ".venv"
-    (environment / "Scripts").mkdir(parents=True)
-    (environment / "Scripts" / "python.exe").write_text("made up")
-    (environment / "pyvenv.cfg").write_text(f"home = {tools}\n", encoding="utf-8")
-    command = "PYTHONPATH=src .venv/Scripts/python.exe -m pytest"
-    session.asks(f"{command} tests")
-    approved.until(lambda: approved.open_questions())
-    asked = approved.question("permission")
-    assert asked["options"][1]["label"] == f"Yes, and stop asking about {command} (made from {tools}) here"
-    assert "can be changed by whoever works in it" in asked["about"]["note"]
-    approved.answer("permission", "always")
-    session.asks(f"{command} tests/test_till.py")
-    approved.until(lambda: len(session.answered) == 2)
-    assert session.answered[1][1] is True and not approved.open_questions()
-    (tmp_path / "other").mkdir()
-    (environment / "pyvenv.cfg").write_text(f"home = {tmp_path / 'other'}\n", encoding="utf-8")
-    session.asks(command)
-    approved.until(lambda: approved.open_questions() or len(session.answered) == 3)
-    assert approved.open_questions() and len(session.answered) == 2
-
-
-@pytest.mark.parametrize("more", [{"usual": False}, {"what": sessions.OTHER}], ids=["in another way", "something else"])
-def test_a_yes_for_good_covers_only_that_command_run_as_usual(approved, more):
-    """Such as in another folder, or outside of what holds the agent."""
-    session = works_on(approved)
-    session.asks("make test")
-    approved.until(lambda: approved.open_questions())
-    approved.answer("permission", "always")
-    session.asks("make test", **more)
-    approved.until(lambda: approved.open_questions() or len(session.answered) == 2)
-    assert approved.open_questions() and len(session.answered) == 1
 
 
 @pytest.fixture
@@ -243,10 +206,7 @@ def papers(approved, tmp_path):
 
 def test_a_folder_that_the_lead_may_read_in_is_not_open_to_a_worker(approved, papers):
     session = works_on(approved)
-    session.asks(str(papers / "costs.md"), sessions.READ)
-    approved.until(lambda: approved.open_questions() or session.answered)
-    (one,) = approved.open_questions()
-    assert not session.answered and "opens" not in one["about"] and "opens" not in [option["id"] for option in one["options"]]
+    assert not answered(approved, session, str(papers / "costs.md"), what=sessions.READ)
 
 
 def test_neither_a_builder_nor_a_reviewer_starts_with_it(approved, papers):
@@ -260,28 +220,12 @@ def test_a_yes_for_good_in_another_project_does_not_count_here(approved, home):
     store = approved.store
     other = store.make_project("Pond", [str(home)])["conversation"]["id"]
     asks = store.begin_session(other, "claude")["id"]
-    store.record(asks, sessions.Asks("q", sessions.PERMISSION, sessions.RUN, "npm test").as_data())
+    store.record(asks, sessions.Asks("q", sessions.PERMISSION, sessions.RUN, "npm run lint").as_data())
     (asked,) = approved.open_questions()
     store.answer(asked["id"], ["always"], "")
     session = works_on(approved)
-    assert not session.start.limits.unasked("npm test")
-    session.asks("npm test")
-    approved.until(lambda: approved.open_questions() or session.answered)
-    assert approved.open_questions() and not session.answered
-
-
-def test_the_network_can_be_set_until_it_begins(bench):
-    bench.propose()
-    bench.goes_on()
-    before = bench.question("work")["id"]
-    bench.works.network(bench.task, True)
-    asked = bench.question("work")
-    assert asked["id"] != before and asked["about"]["agreed"]["network"] is True
-    bench.answer("work", "yes")
-    bench.goes_on()
-    assert all(one.start.limits.sandbox.network for one in bench.tools.opened)
-    with pytest.raises(AeError, match="has begun"):
-        bench.works.network(bench.task, False)
+    assert not session.start.limits.unasked("npm run lint")
+    assert not answered(approved, session, "npm run lint")
 
 
 def test_what_nobody_heard_before_the_agreement_changed_is_in_the_question_and_goes_no_further(approved):

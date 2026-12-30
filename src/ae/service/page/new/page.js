@@ -1,0 +1,352 @@
+// The new screens and the frame around them: Now here, a chat in `chat.js`. All of Now is one answer of /api/now, asked again when `changes` moves.
+// What it says is in `now-rules.js`. Text from agents and tickets only ever goes in as text.
+
+import * as api from '../api.js';
+import { $, h, redraw, say } from '../kit.js';
+import * as asking from './ask.js';
+import * as chat from './chat.js';
+import { route } from './chat-rules.js';
+import * as says from './now-rules.js';
+import * as stopping from './stop.js';
+
+const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts'].map((name) => [name, new Map()]));
+// What builders say and run comes apart from the lead's, and is the same to look at.
+const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
+const ui = { down: '', open: new Set(), more: false, pick: false, hint: '' };
+let now = null, rev = 0, round = 0;
+
+/* ---- asking ae ---- */
+
+function merge(given) {
+  for (const [name, map] of Object.entries(kept)) for (const one of [...given[name] || [], ...given[ALSO[name]] || []]) map.set(one.id, one);
+}
+
+async function load() {
+  const state = await api.get('state');
+  for (const map of Object.values(kept)) map.clear();
+  merge(state); rev = state.rev;
+  now = await api.get('now');
+}
+
+async function listen() {
+  const mine = ++round;
+  let ready = false;
+  while (mine === round) {
+    try {
+      if (!ready) { await load(); ready = true; ui.down = ''; chat.forget(); draw(); open(); }
+      const changes = await api.get('changes', { after: rev });
+      if (mine !== round) return;
+      if (changes.rev !== rev) { rev = changes.rev; merge(changes); chat.merge(changes); now = await api.get('now'); draw(); }
+    } catch (error) {
+      if (mine !== round) return;
+      ready = false;
+      ui.down = error instanceof api.Locked ? 'locked' : 'down';
+      draw();
+      await new Promise((then) => { setTimeout(then, 1500); });
+    }
+  }
+}
+
+/** Does something in ae, and says so if it couldn't. */
+async function tell(doing) {
+  ui.hint = '';
+  try { await doing(); return true; } catch (error) {
+    ui.hint = error instanceof api.Down ? 'ae isn\'t running.' : error.message;
+    say(ui.hint);
+    return false;
+  } finally {
+    try { now = await api.get('now'); } catch { /* the loop says that it's down */ }
+    draw();
+  }
+}
+
+/** They've seen what there was, up to when it was asked for. */
+const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? api.post('here', { at: now.at }).catch(() => {}) : Promise.resolve());
+
+/** A new chat of a project: a stream's, or a quick one that's tied to nothing. */
+async function start(project, stream) {
+  ui.more = ui.pick = false;
+  let made;
+  if (await tell(async () => { made = await api.post('new_chat', { project, once: crypto.randomUUID(), ...(stream && { stream }) }); merge({ conversations: [made] }); })) location.hash = says.talk(made.id);
+}
+
+function fresh() {
+  const [only, more] = [...kept.projects.keys()];
+  if (only && !more) return start(only);
+  ui.pick = !ui.pick;
+  draw();
+}
+
+const context = {
+  kept, tell, draw, start,
+  get now() { return now; },
+  get down() { return Boolean(ui.down); },
+  get hinted() { return ui.hint; },
+  hint(words) { ui.hint = words; if (words) say(words); },
+  building: (s) => [flights(s.flight), s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', { class: 'points' }, s.next.map((one) => h('li', {}, one.title)))]],
+  forCards: (here, more) => ({ kept, tell, draw, here, down: Boolean(ui.down), building: context.building, ...more }),
+};
+
+/** The chat in the address, if it names one. */
+function open() {
+  const at = route(location.hash);
+  if (at.view === 'chat') chat.show(at.id, context); else chat.leave();
+}
+
+/* ---- small parts ---- */
+
+const SHAPES = {
+  plus: 'M12 5v14M5 12h14', now: 'M4 11l8-7 8 7v9H4z', chats: 'M5 5h14v10H10l-5 4z', backlog: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+};
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'ico'); svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', SHAPES[name]);
+  svg.append(path);
+  return svg;
+}
+const link = (href, f, cls, ...inside) => h('a', { href, 'data-f': f, class: cls }, ...inside);
+const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
+const toggle = (key) => () => { if (!ui.open.delete(key)) ui.open.add(key); draw(); };
+const opener = (key, cls, ...inside) => h('button', { type: 'button', 'data-f': key, class: cls, 'aria-expanded': String(ui.open.has(key)), onclick: toggle(key) }, ...inside, h('span', { class: 'chev', 'aria-hidden': 'true' }, ui.open.has(key) ? ' ⌃' : ' ⌄'));
+
+/* ---- the list on the left ---- */
+
+/** The chats of a project that hang on no stream shown: its lead's own, and the quick ones. */
+function loose(project) {
+  const all = [...kept.conversations.values()].filter((c) => c.project === project && !c.attempt).sort((a, b) => (a.made < b.made ? -1 : 1));
+  const under = (c) => c.stream && kept.streams.has(c.stream);
+  return { lead: all[0] && !under(all[0]) ? all[0] : null, quick: all.slice(1).filter((c) => !c.away && !under(c)), away: all.slice(1).filter((c) => c.away) };
+}
+
+const chatName = (c) => c.title || 'New chat';
+
+/** Which project a new chat is of. */
+const picking = () => [...kept.projects.values()].map((p) => press(`new:${p.id}`, () => start(p.id), 'row', h('span', { class: 'name' }, `New chat in ${p.name}`)));
+
+function side() {
+  const at = route(location.hash), view = document.body.dataset.view;
+  const projects = [...kept.projects.values()];
+  const rows = new Map((now?.projects || []).flatMap((p) => p.streams.map((s) => [s.id, s])));
+  const waiting = new Set((now?.waits || []).map((w) => w.conversation)), waits = new Set((now?.waits || []).map((w) => w.stream).filter(Boolean));
+  const talks = [...kept.conversations.values()].filter((c) => !c.attempt);
+  const row = (id, f, name, tail, needs, current = id === at.id) => h('li', {}, h(id ? 'a' : 'span', { class: `row${needs ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id) : null, title: name },
+    needs && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && h('span', { class: 'tail' }, tail)));
+  const chatRow = (c, name = chatName(c)) => row(c.id, `c:${c.id}`, name, '', waiting.has(c.id));
+  const sets = projects.map((p) => ({ p, ...loose(p.id) }));
+  const quick = sets.flatMap((one) => one.quick);
+  const finished = [...kept.streams.values()].filter((s) => s.state === 'done');
+  const away = sets.flatMap((one) => one.away);
+  return [
+    h('h1', { class: 'first' }, 'Chats'),
+    h('ul', { class: 'top' },
+      h('li', {}, press('new', fresh, 'row new', icon('plus'), h('span', { class: 'name' }, 'New'))),
+      ui.pick && !ui.more && picking().map((one) => h('li', {}, one)),
+      h('li', {}, h('a', { class: `row gonow${view === 'now' ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now')))),
+    quick.length > 0 && h('section', {}, h('h2', {}, 'Quick chats'), h('ul', {}, quick.map((c) => chatRow(c)))),
+    sets.map(({ p, lead }) => {
+      const streams = [...kept.streams.values()].filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
+      return h('section', {}, h('h2', {}, p.name), h('ul', {},
+        lead && chatRow(lead, lead.title || 'Lead'),
+        streams.map((s) => {
+          const its = rows.get(s.id), own = talks.filter((c) => c.stream === s.id);
+          return row(own[0]?.id, `s:${s.id}`, s.title, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id), own.some((c) => c.id === at.id));
+        })));
+    }),
+    h('div', { class: 'foot' },
+      finished.length + away.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length + away.length}`), ui.open.has('finished') && h('ul', {},
+        finished.map((s) => row(talks.find((c) => c.stream === s.id)?.id, `f:${s.id}`, s.title, '', false)),
+        away.map((c) => chatRow(c)))],
+      link(says.today(), 'today', 'quiet todays', 'Settings, backlog and the rest'),
+      stopControl('side')),
+  ];
+}
+
+function stopControl(where) {
+  const which = now && !ui.down && says.allWork(now);
+  if (!which) return null;
+  const run = which === 'stop' ? stopping.stopAll : stopping.continueAll;
+  return press(`${which}:${where}`, () => { ui.more = false; tell(run); }, 'underlined', which === 'stop' ? 'Stop all work' : 'Continue all work');
+}
+
+/* ---- Now ---- */
+
+function header() {
+  const jump = () => {
+    const all = [...document.querySelectorAll('[data-ask]')];
+    if (!all.length) return;
+    ui.at = ((ui.at ?? -1) + 1) % all.length;
+    all[ui.at].scrollIntoView({ block: 'center' }); all[ui.at].focus({ preventScroll: true });
+  };
+  const words = says.heading(now);
+  return h('header', {},
+    h('h1', {}, now.waits.length ? press('jump', jump, 'jump', words) : words),
+    now.done.length > 0 && h('div', { class: 'since' }, opener('since', 'quiet', h('span', { class: 'strip since', 'aria-hidden': 'true' }), `${now.done.length} done since you left`),
+      ui.open.has('since') && h('div', { class: 'pop' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.titles.map((title) => h('li', {}, title))))))));
+}
+
+/** The builder's chat of a piece of work, or the work in today's page while there's none. */
+function builder(task) {
+  const builds = (a) => a?.task === task && ['builder', 'designer'].includes(a.role); // not a reviewer's
+  const its = [...kept.conversations.values()].filter((c) => c.attempt && builds(kept.attempts.get(c.attempt))).sort((a, b) => (a.made < b.made ? -1 : 1)).at(-1);
+  return its ? says.talk(its.id) : says.work(task);
+}
+
+function block(f) {
+  const its = says.flight(f);
+  const along = h('i');
+  along.style.width = `${its.along}%`; // set here, as the page's policy allows no style in the markup
+  return h('li', {}, h('a', { class: `block ${its.kind}`, href: builder(f.task), 'data-f': `t:${f.task}` },
+    h('b', {}, its.kind === 'stuck' && h('span', { 'aria-label': 'stuck' }, '! '), f.title),
+    h('span', { class: 'says' }, its.says, h('span', { class: 'unseen' }, `, step ${f.step} of ${f.of}`)),
+    h('span', { class: 'along', 'aria-hidden': 'true' }, along)));
+}
+
+const flights = (list) => h('ul', { class: 'blocks' }, list.map(block));
+
+function lined(key, next) {
+  return next.length > 0 && h('div', { class: 'next' },
+    opener(key, 'quiet', h('span', { class: 'strips', 'aria-hidden': 'true' }, next.slice(0, 8).map(() => h('span', { class: 'strip open' }))), `${next.length} lined up`),
+  );
+}
+const listed = (key, cls, items) => ui.open.has(key) && h('ol', { class: `list ${cls}` }, items.map((words) => h('li', {}, words)));
+
+function stream(s) {
+  const whole = says.strips(s), words = says.line(s), doneKey = `done:${s.id}`, nextKey = `next:${s.id}`;
+  const done = (now.done || []).filter((one) => one.stream === s.id);
+  const chat = s.chats[0];
+  const paused = s.state === 'paused';
+  return h('section', { class: 'goal' },
+    h('div', { class: 'bar-of' },
+      h('div', { class: 'stem' },
+        h(chat ? 'a' : 'span', { class: 'stream', href: chat ? says.talk(chat) : null, 'data-f': `open:${s.id}` }, s.title),
+        h('span', { class: 'strips', 'aria-hidden': 'true' }, whole.map((kind) => h('span', { class: `strip ${kind}` }))),
+        h('div', { class: 'far' },
+          done.length ? opener(doneKey, 'quiet', words.join(', ')) : h('span', {}, words.join(', ')),
+          !ui.down && press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'underlined', paused ? 'Continue' : 'Pause'),
+          !ui.down && says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'underlined', 'Stop now'))),
+      flights(s.flight),
+      lined(nextKey, s.next)),
+    done.length > 0 && listed(doneKey, 'done-list', done.map((one) => one.title)),
+    listed(nextKey, 'next-list', s.next.map((one) => one.title)),
+    asks((w) => w.stream === s.id));
+}
+
+function fixes(p) {
+  const its = p.fixes, key = `next:fixes:${p.project}`;
+  return its && h('section', { class: 'goal flat' },
+    h('div', { class: 'bar-of' },
+      h('div', { class: 'stem' }, h('span', { class: 'stream' }, 'Small fixes'), its.done_since > 0 && h('span', { class: 'far' }, `${its.done_since} done since you left`)),
+      its.flight.length ? flights(its.flight) : h('p', { class: 'idle' }, its.next.length ? 'Starts when a builder is free' : ''),
+      lined(key, its.next)),
+    listed(key, 'next-list', its.next.map((one) => one.title)));
+}
+
+/** The questions that belong here, and what was just answered here. */
+const asks = (here) => asking.cards(now.waits.filter(here), here, context.forCards(''));
+
+function project(p) {
+  const ids = new Set(p.streams.map((s) => s.id));
+  return h('section', { class: 'proj' }, h('h2', {}, p.name), h('div', { class: 'rows' },
+    p.streams.map(stream), fixes(p), asks((w) => w.project === p.project && !ids.has(w.stream))));
+}
+
+function main() {
+  if (ui.down === 'locked') return h('p', { class: 'trouble' }, 'This page has no key. Open ae again with `ae`, or from a page of it that works.');
+  if (!now) return h('p', { class: 'trouble' }, ui.down ? 'ae isn\'t running.' : '');
+  const shown = new Set(now.projects.map((p) => p.project));
+  return [
+    ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'),
+    header(),
+    ui.hint && h('p', { class: 'trouble' }, ui.hint),
+    now.projects.map(project),
+    // A question in a project that has nothing else to show.
+    asks((w) => !shown.has(w.project)),
+    !now.projects.length && !now.waits.length && h('p', { class: 'muted' }, 'Nothing is under way.'),
+  ];
+}
+
+/* ---- the phone's bar and its sheet ---- */
+
+function tabs() {
+  const view = document.body.dataset.view;
+  const tab = (name, label, on, run) => press(`tab:${name}`, run, on ? 'on' : '', icon(name), h('span', {}, label));
+  return [
+    h('div', { class: 'bar' },
+      tab('now', 'Now', view === 'now' && !ui.more, () => go('now')),
+      tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
+      link(says.today(), 'tab:backlog', '', icon('backlog'), h('span', {}, 'Backlog')),
+      tab('more', 'More', ui.more, () => { ui.more = !ui.more; ui.pick = false; asking.stir(); draw(); })),
+    press('fab', () => { const [, more] = [...kept.projects.keys()]; if (more) { ui.more = ui.pick = true; asking.stir(); draw(); } else fresh(); }, 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
+  ];
+}
+
+const shutSheet = () => { ui.more = ui.pick = false; asking.stir(); draw(); };
+const sheet = () => ui.more && [
+  press('scrim', shutSheet, 'scrim', h('span', { class: 'unseen' }, 'Close')),
+  h('div', { class: 'sheet', role: 'dialog', 'aria-label': ui.pick ? 'New chat' : 'More' },
+    ui.pick ? picking() : [stopControl('more'), link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')]),
+];
+
+function draw() {
+  asking.fresh();
+  document.body.dataset.view = route(location.hash).view;
+  redraw($('side'), side());
+  redraw($('main'), route(location.hash).view === 'chat' ? [] : main());
+  chat.draw();
+  redraw($('tabs'), tabs());
+  redraw($('more'), sheet());
+  asking.drawn();
+  document.title = now?.waits.length ? `(${now.waits.length}) ae` : 'ae';
+}
+
+/* ---- leaving, coming back, and the start ---- */
+
+const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
+
+// From one screen to another inside this page. What was seen on Now is said as it's left.
+addEventListener('hashchange', async (e) => {
+  const from = route(new URL(e.oldURL).hash).view, to = route(location.hash).view;
+  ui.more = ui.pick = false;
+  ui.hint = '';
+  asking.stir();
+  if (from === 'now' && to !== 'now' && now && !ui.down) await api.post('here', { at: now.at }).catch(() => {});
+  if (to === 'now' && now && !ui.down) try { now = await api.get('now'); } catch { /* the loop says so */ }
+  draw();
+  open();
+  if (to !== 'chat') scrollTo(0, 0);
+});
+
+// A link away from these screens: say what's been seen first, as the next page would cut the request off.
+addEventListener('click', (e) => {
+  const to = e.target.closest?.('a[href]');
+  if (!to || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || to.getAttribute('href').startsWith('#')) return;
+  e.preventDefault();
+  Promise.race([seen(), new Promise((then) => { setTimeout(then, 800); })]).then(() => location.assign(to.href));
+});
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.pick || ui.open.has('since'))) return;
+  ui.open.delete('since');
+  shutSheet();
+});
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') { seen(); return; }
+  if (now && !ui.down) try { now = await api.get('now'); draw(); } catch { /* the loop says so */ }
+});
+addEventListener('pageshow', (e) => { if (e.persisted) listen(); });
+
+/** The kit's font is inside its style sheet as data, which the page's policy doesn't load from there. So its bytes are
+ *  handed to the browser, which fetches nothing for them. */
+async function font() {
+  const sheetText = await (await fetch('inter.css')).text();
+  const data = sheetText.match(/base64,([A-Za-z0-9+/=]+)/)?.[1];
+  if (!data) return;
+  const face = new FontFace('Inter Kit', Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { weight: '100 900' });
+  document.fonts.add(await face.load());
+}
+font().catch(() => { /* the system's font does */ });
+
+api.onKey(() => listen());
+draw();
+api.unlock().then(listen, () => { ui.down = 'locked'; draw(); });

@@ -22,10 +22,6 @@ Row = Mapping[str, Any]
 IN_PROGRESS, IN_REVIEW, DONE = "in progress", "in review", "done"
 STATUSES = ("", IN_PROGRESS, IN_REVIEW, DONE)
 
-NO_NETWORK = (
-    "If it can't be done without the network, don't make do with something else. Report that it isn't finished, and "
-    "say in `left` what it needs the network for: the owner can open it."
-)
 LONGEST_CHECKS = 8_000  # letters of what the checks said, from the end
 TICKS = (
     "As soon as you're done with one, say so with `tick`, by its number. Then the owner sees how far you are. It doesn't "
@@ -40,6 +36,7 @@ MOST = 6  # pieces of work at once over all projects, whatever the owner's setti
 MOST_TESTS = 2  # runs of a project's checks at once, over all projects. One in each
 PLACE, TOUCHES, LANDING, TESTS = "place", "touches", "merge", "tests"  # what one waits for, besides the owner
 PAUSE = "paused"  # or for their Continue
+REVIEW_WAIT = "review"  # or for somebody else's review on GitHub
 WRITE = (worker.BUILDER, worker.DESIGNER)  # those that change something in their folder
 COUNTED = ("no", "one", "two", "three", "four", "five", "six")
 
@@ -198,9 +195,8 @@ def ticket_status(work: Work) -> str:
 # What an agent is asked.
 
 
-def asked(work: Work, more: Sequence[str] = (), online: bool = False) -> str:
-    """All that a new agent has to know for this stage. `more` is what the owner has said since, and `online` whether it
-    may go online without the work saying so."""
+def asked(work: Work, more: Sequence[str] = ()) -> str:
+    """All that a new agent has to know for this stage. `more` is what the owner has said since."""
     given, stage = workflow.given(work), work.stage
     agreed = given["agreed"]
     if stage["plan"]["role"] == worker.DESIGNER:
@@ -217,8 +213,6 @@ def asked(work: Work, more: Sequence[str] = (), online: bool = False) -> str:
     if given["words"]:
         parts.append(_listed("The owner added, and it counts as much:", given["words"]))
     parts.append(_checks_told(work))
-    if stage["plan"]["role"] == worker.BUILDER and not online and not workflow.may_use_network(work):
-        parts.append(NO_NETWORK)
     parts.append(_what_to_do(work, given))
     parts += [_to_put_together(work)] if _reads_last(work) and _unchecked_before(work) else []
     parts += [_failed(given["checks"])] if "checks" in given and stage["plan"]["role"] == worker.BUILDER else []
@@ -308,8 +302,6 @@ def asked_to_go_on(work: Work, more: Sequence[str] = ()) -> str:
         parts.append(_findings(work.to_answer))
     if "wanted" in given:
         parts.append(f"What the owner wants: {given['wanted'].strip()}")
-    if workflow.may_use_network(work):
-        parts.append("This work may use the network from now on.")
     if given["words"]:
         parts.append(_listed("What the owner added to a yes, so far:", given["words"]))
     return "\n\n".join([*parts, *more])
@@ -365,6 +357,16 @@ def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
                 f"nothing, it's merged as it is. All of the work is in `git diff {since}...{given['commit']}`: "
                 f"what isn't in there came from {into}. You're new to it, so look for yourself."
                 f"{_said_fixed(work)}"
+            )
+        second = work.task["agreed"].get(workflow.LEVEL) == workflow.RISKY and work.stage["name"] == workflow.REVIEWS[1]
+        if second:
+            first = next(one["sha"] for one in work.stages if one["name"] == workflow.REVIEWS[0])
+            harm = "\n".join(
+                f"- {'at ' + one['place'] + ': ' if one['place'] else ''}{one['text']}" for one in workflow.harm_found(work))
+            return (
+                "The first review found a way to lose work or data, expose secrets, or merge or delete the wrong thing:\n\n"
+                f"{harm}\n\nCheck only that this is fixed: `git diff {first} {given['commit']}`. Report again, with harm, what "
+                "isn't. Don't review the rest again."
             )
         return (
             f"Review it, as it is in commit {given['commit']}. What it changes is in "
@@ -602,7 +604,7 @@ def _now(work: Work) -> str:
         return "done, and shown in the talk. Nothing was built" + (
             ". The idea was dropped since, so don't bring it up unless the owner does" if work.idea_dropped else "")
     if task["state"] == workflow.DONE:
-        return "done and merged" + (". It merged by itself, as the owner let her rip" if workflow.merged_by_itself(work) else "")
+        return "done and merged" + (". ae merged it by itself" if workflow.merged_by_itself(work) else "")
     if task["state"] == workflow.DROPPED:
         return f"stopped. {task['why']}".strip()
     if workflow.is_off(work):
@@ -627,7 +629,7 @@ def _now(work: Work) -> str:
 # What a lead hears of the work without asking.
 
 STOPPED_BY_OWNER = "You stopped it."  # what work is held for then, as the page says it to them
-PAUSED, STREAM_PAUSED = "Paused.", "Its stream is paused."  # what it waits for then, as `store.why_paused` gives it
+PAUSED, STREAM_PAUSED, ALL_STOPPED = "Paused.", "Its stream is paused.", "All work is stopped."  # what it waits for then, as `store.why_paused` gives it
 MERGED, ASKS = "merged", "asks"
 DESIGNED, UNOPENED = "designs", "unopened"  # the second with the key of the design, such as "unopened B"
 IDEA_DROPPED, PICKED_UP = "dropped", "picked"  # by the owner's own press
@@ -662,7 +664,7 @@ def news(
     What an agent wrote can be in there, such as why it couldn't go on. So each has one line, or it could look like
     what comes after this: the owner's own words.
     """
-    told = [f"{_in_one_line(in_a_line(work))}. {_happened(what, unopened.get(work.task['id'], ()))}{_look_at_it(work, what)}"
+    told = [f"{_in_one_line(in_a_line(work))}. {_happened(what, unopened.get(work.task['id'], ()))}{_look_at_it(work, what)}{_left_to_them(work, what)}"
             for work, what in happened]  # what happened is never cut off
     now = [_in_one_line(in_a_line(one)) for one in others if one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
     return "\n".join([
@@ -678,6 +680,17 @@ def _look_at_it(work: Work, what: str) -> str:
     if what != MERGED or not design:
         return ""
     return f" It was built from {designs.which(design)}. Tell the owner to look at it now, with these words: {_in_one_line(workflow.look_first(design, workflow.seen_on_screen(work)))}"
+
+
+def _left(work: Work) -> list[str]:
+    """What builders say is for the owner to do, or isn't done, each once. With no question about a merge, only this tells them."""
+    said = [one["said"] for one in work.attempts if one["role"] == workflow.BUILDER and isinstance(one["said"], Mapping)]
+    return list(dict.fromkeys(each for report in said for each in report.get("left") or ()))
+
+
+def _left_to_them(work: Work, what: str) -> str:
+    left = _left(work) if what == MERGED else []
+    return f" The builder left this for the owner, so tell them: {_in_one_line(' '.join(left))}" if left else ""
 
 
 def _happened(what: str, unopened: Sequence[tuple[str, str]]) -> str:
@@ -703,6 +716,12 @@ def _in_one_line(text: str) -> str:
 
 def how_many_reviews(agreed: Row) -> str:
     """For the lead, as only what it says of the work lets one be left out."""
+    level = agreed.get(workflow.LEVEL)
+    if level == workflow.RISKY:
+        return ("It's risky, as its ticket says, so it has one review, and a second only if that finds a way to lose work or data, "
+                "expose secrets, or merge or delete the wrong thing.")
+    if level == workflow.EVERYDAY:
+        return "It's everyday work, as its ticket says, so it has one review."
     touches = "money, data, security, sign-in or a live system"
     if agreed.get(workflow.SENSITIVE) is False:
         return f"It has one review if that finds nothing to fix, as you said that it doesn't touch {touches}."
@@ -743,6 +762,8 @@ def described(work: Work) -> str:
     other = [f"{one['stage']}{', before the last review' if one.get('earlier') else ''}: {one['text']}" for one in workflow.differs(work)] if agreed.get("design") else []
     if other:
         parts.append(_listed("What the agents say differs from the design:", other))
+    if left := _left(work):
+        parts.append(_listed("What the builders left for the owner, or say isn't done:", left))
     said = [(one["role"], one["said"]) for one in work.attempts if isinstance(one["said"], Mapping) and one["said"]]
     if said:
         parts.append(_listed("What the agents said of their own work, which proves nothing:", [

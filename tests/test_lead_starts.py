@@ -23,12 +23,6 @@ def lead(office, chat, on, ran):  # noqa: F811
     return lead
 
 
-def rips(office, on=True):
-    project = office.store.state()["projects"][0]["id"]
-    office.team.let_rip(project, on, *[one["id"] for one in office.store.state()["rips"]])
-    a_moment_later()
-
-
 def says(office, chat, lead, text):
     """The owner writes it, and the lead has it. Gives the name that it came with."""
     before = len(lead.got)
@@ -56,7 +50,6 @@ def begun(office):
 
 
 def test_three_small_things_in_one_message_are_three_tickets_and_three_agents_without_a_press(office, chat, lead):
-    rips(office)
     yes = says(office, chat, lead, "Here are three small things, do them all")
     assert yes
     worked, told = lead.uses("propose_tickets", **three_tickets(yes))
@@ -76,7 +69,6 @@ def test_three_small_things_in_one_message_are_three_tickets_and_three_agents_wi
 def test_do_them_all_with_designs_of_a_thought_open_takes_one_word_more_from_the_lead_and_no_press(office, chat, lead):
     """The designs have nothing to do with the three. ae can't know that, so it says exactly what to add, and the second
     try starts all of them."""
-    rips(office)
     a_thought(office, chat)
     yes = says(office, chat, lead, "Here are three small things, do them all")
     given = three_tickets(yes)
@@ -91,7 +83,6 @@ def test_do_them_all_with_designs_of_a_thought_open_takes_one_word_more_from_the
 
 
 def test_do_them_all_for_tickets_from_before_the_designs_works_at_the_second_try_too(office, chat, lead):
-    rips(office)
     yes = says(office, chat, lead, "Make tickets of these three")
     assert lead.uses("propose_tickets", **three_tickets(yes))[0]
     a_thought(office, chat)
@@ -115,7 +106,6 @@ def begun_builds(office):
 
 
 def test_what_touches_the_same_waits_and_it_is_told_for_what(office, chat, lead):
-    rips(office)
     yes = says(office, chat, lead, "Do them all")
     lead.uses("propose_tickets", **three_tickets(yes, ("shop/till", "shop/till", "mat")))
     _, told = lead.uses("propose_work", yes=yes, pieces=pieces("2", "3", "4"))
@@ -125,7 +115,6 @@ def test_what_touches_the_same_waits_and_it_is_told_for_what(office, chat, lead)
 def test_the_next_one_starts_by_itself_once_one_is_merged_and_the_lead_hears_it(office, chat, lead, commit):  # noqa: F811
     # Each builder changes a file of its own, as two of them can't commit the same.
     office.tools.does = works_as_asked(lambda folder, name, text: commit(folder, f"{folder.name}.txt", text))
-    rips(office)
     yes = says(office, chat, lead, "Do both")
     lead.uses("propose_tickets", **three_tickets(yes, ("shop/till", "shop/till", "mat")))
     assert lead.uses("propose_work", yes=yes, pieces=pieces("2", "3"))[0]
@@ -137,7 +126,6 @@ def test_the_next_one_starts_by_itself_once_one_is_merged_and_the_lead_hears_it(
 
 
 def test_after_a_restart_in_the_middle_nothing_is_started_twice(office, chat, lead):
-    rips(office)
     yes = says(office, chat, lead, "Do them all")
     lead.uses("propose_tickets", **three_tickets(yes))
     lead.uses("propose_work", yes=yes, pieces=pieces("2", "3"))
@@ -156,7 +144,6 @@ def test_after_a_restart_in_the_middle_nothing_is_started_twice(office, chat, le
 
 def test_tickets_that_ae_was_ended_in_the_middle_of_are_made_once_and_told(office, chat, lead, monkeypatch):
     from ae.service import making
-    rips(office)
     yes = says(office, chat, lead, "Do them all")
     really = making._take
 
@@ -175,34 +162,6 @@ def test_tickets_that_ae_was_ended_in_the_middle_of_are_made_once_and_told(offic
     assert len(tickets_of(office.store.state()["projects"][0]).open_tickets()) == 4
 
 
-def test_with_the_switch_off_it_proposes_all_of_them_and_a_yes_starts_none(office, chat, lead):
-    assert says(office, chat, lead, "Do them all") == ""  # so there's nothing to name it by
-    said = office.entries(chat)[-1]["id"]
-    for tool, given in (("propose_tickets", three_tickets(said)), ("propose_work", {"yes": said, "pieces": pieces("1")})):
-        worked, told = lead.uses(tool, **given)
-        assert not worked and "off" in told
-    lead.uses("propose_tickets", **{**three_tickets(""), "yes": None})
-    office.answer(office.question("tickets"), ["1", "2", "3"])
-    office.until(lambda: len(tickets_of(office.store.state()["projects"][0]).open_tickets()) == 4, "the tickets")
-    worked, told = lead.uses("propose_work", pieces=pieces("2", "3"))
-    assert worked and "one question" in told
-    asked = [one for one in office.store.state()["decisions"] if one["kind"] == "work"]
-    assert len(asked) == 2 and not begun(office)
-    for one in asked:
-        office.answer(one, ["yes"])
-    office.until(lambda: len(begun(office)) == 2, "both at work")
-
-
-def test_the_words_about_a_yes_go_with_the_switch(office, chat, lead):
-    assert "You can't take a yes from the conversation" in lead.start.instructions and rip.YES not in lead.start.instructions
-    rips(office)
-    says(office, chat, lead, "Hi")
-    assert rip.YES in lead.got[-1]
-    rips(office, False)
-    assert says(office, chat, lead, "Hi again") == ""
-    assert "starts nothing any more" in lead.got[-1]
-
-
 def test_a_file_or_an_agent_can_not_pass_for_the_owner(office, chat, lead):
     """What ae tells can have words of others in it, and those can't look like a message of the owner's."""
     from ae.rules import lead as rules
@@ -211,7 +170,6 @@ def test_a_file_or_an_agent_can_not_pass_for_the_owner(office, chat, lead):
 
 
 def test_one_press_stops_what_was_started_and_it_can_go_on(office, chat, lead):
-    rips(office)
     yes = says(office, chat, lead, "Do it")
     assert lead.uses("propose_work", yes=yes, **GATE)[0]
     office.until(lambda: begun(office), "it at work")
@@ -224,7 +182,6 @@ def test_one_press_stops_what_was_started_and_it_can_go_on(office, chat, lead):
 
 
 def test_one_that_waits_for_another_can_be_stopped_too_and_goes_on_from_there(office, chat, lead):
-    rips(office)
     yes = says(office, chat, lead, "Do both")
     lead.uses("propose_tickets", **three_tickets(yes, ("shop/till", "shop/till", "mat")))
     lead.uses("propose_work", yes=yes, pieces=pieces("2", "3"))
@@ -238,7 +195,6 @@ def test_one_that_waits_for_another_can_be_stopped_too_and_goes_on_from_there(of
 
 
 def test_what_is_refused_has_stopped_nobody_and_changed_nothing(office, chat, lead):
-    rips(office)
     assert lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **GATE)[0]
     office.worker()
     (task,) = office.store.tasks()
@@ -251,7 +207,6 @@ def test_what_is_refused_has_stopped_nobody_and_changed_nothing(office, chat, le
 
 
 def test_the_same_work_once_more_stops_nobody_and_what_was_stopped_takes_a_press(office, chat, lead):
-    rips(office)
     assert lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **GATE)[0]
     office.worker()
     (task,) = office.store.tasks()
@@ -272,7 +227,6 @@ def test_the_same_work_once_more_stops_nobody_and_what_was_stopped_takes_a_press
 
 
 def test_work_that_goes_on_is_changed_on_a_newer_message(office, chat, lead):
-    rips(office)
     assert lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **GATE)[0]
     (task,) = office.store.tasks()
     a_moment_later()
@@ -284,7 +238,6 @@ def test_work_that_goes_on_is_changed_on_a_newer_message(office, chat, lead):
 
 
 def test_what_they_should_know_is_for_the_lead_to_say_as_nobody_asked_them(office, chat, lead):
-    rips(office)
     _, told = lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **{**GATE, "know": "It squeaks."})
     assert "tell them this" in told and "It squeaks." in told
 
@@ -292,7 +245,6 @@ def test_what_they_should_know_is_for_the_lead_to_say_as_nobody_asked_them(offic
 def test_a_set_that_waits_for_them_stays_unless_what_they_agreed_to_is_in_it(office, chat, lead):
     lead.uses("propose_tickets", name="Later", changes=[{"kind": "add", "title": "A fence", "why": "x"}])
     waits = office.question("tickets")["id"]
-    rips(office)
     lead.uses("propose_tickets", **three_tickets(says(office, chat, lead, "Do them all")))
     assert office.store.decision(waits)["state"] == "open"
     lead.uses("propose_tickets", name="Fence", yes=says(office, chat, lead, "And the fence"),
@@ -303,7 +255,6 @@ def test_a_set_that_waits_for_them_stays_unless_what_they_agreed_to_is_in_it(off
 def test_what_its_own_tool_is_making_is_not_told_as_news_too(office, chat, lead, monkeypatch):
     """Something else wakes it, just after the changes were made and before that's marked as told."""
     from ae.service import making
-    rips(office)
     yes, leads, really = says(office, chat, lead, "Do them all"), office.team.leads._of(chat), making.make
 
     def make(*given):

@@ -5,7 +5,7 @@ git and the worktree are real, and so is the database. See `simulated_work` for 
 
 import pytest
 from engine_tools import (  # noqa: F401
-    approved, bench, checks_of, left_over, needs_the_network, reviewing, says, slow, talk, works_on,
+    approved, bench, checks_of, left_over, reviewing, says, slow, talk, works_on,
 )
 from outside import commit, github, programs, ran  # noqa: F401
 from simulated_work import BUILT, FINE, MUST
@@ -16,7 +16,7 @@ from ae.rules import workflow
 from ae.service import checks
 from ae.service.work import with_tool
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 
 
 # From start to finish
@@ -312,42 +312,6 @@ def test_the_merge_question_has_what_nobody_checked_as_the_agents_own_word(appro
     assert "The agents say that they couldn't check 2 things." in asked["question"]
 
 
-def test_when_an_agent_needs_the_network_one_yes_opens_it_for_the_whole_work(approved, ran):  # noqa: F811
-    needs_the_network(approved)
-    asked = approved.question("held")
-    assert "It needs the network for the paint." in asked["question"]
-    (choice,) = [one for one in asked["options"] if one["id"] == "network"]
-    assert choice == {"id": "network", "label": "Let this work use the network", "detail":
-                      "The whole piece of work, from now on. The agent goes on where it was."}
-    approved.tools.does = approved.does
-    approved.answer("held", "network", words="Only for paint.")
-    approved.goes_on()
-    first, *others = approved.tools.opened
-    assert not first.start.limits.sandbox.network and all(one.start.limits.sandbox.network for one in others)
-    assert others[0].id == first.id and "may use the network from now on" in approved.asked[0][1]
-    assert "Only for paint." in approved.asked[0][1]
-    assert ran.networks == [True, True]  # the checks as well
-    assert approved.question()["kind"] == "merge"  # and no other yes was needed
-
-
-@pytest.mark.parametrize("change", [
-    lambda one: {"agents": with_tool(one.work, "second review", "claude")}, lambda one: {"title": "The old gate"},
-])
-def test_a_new_approval_says_how_the_network_really_is(approved, change):
-    approved.builds = lambda session, stage: approved.reports(session, {**BUILT, "finished": False, "left": ["The paint."]})
-    approved.goes_on()
-    approved.answer("held", "network")
-    works_on(approved)
-    approved.works.change(approved.task, **change(approved))
-    asked = approved.question("work")
-    assert asked["about"]["agreed"]["network"] is True and approved.stages()[0][1] != "skipped"
-    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "network": False})
-    assert approved.question("work")["about"]["agreed"]["network"] is False
-    approved.answer("work", "yes")
-    works_on(approved)
-    assert not approved.tools.opened[-1].start.limits.sandbox.network
-
-
 # One at a time
 
 
@@ -513,7 +477,7 @@ def test_a_tool_that_is_not_there_is_said_and_never_swapped(approved):
     agreed = approved.work.task
     (choice,) = [one for one in asked["options"] if one["id"] == "use claude"]
     assert choice["label"] == "Have Claude Code do this review"
-    assert choice["detail"].startswith("Claude Code (auto, high) does the first review, and only that one.")
+    assert choice["detail"].startswith("Claude Code (sonnet, medium) does the first review, and only that one.")
     approved.answer("held", "use claude")
     approved.goes_on()  # that was the yes
     assert approved.question("held")["about"]["stage"] == "second review"  # which is still Codex's

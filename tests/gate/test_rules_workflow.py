@@ -8,6 +8,8 @@ import pytest
 from ae.errors import AeError
 from ae.rules import workflow as rules
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 AGREED = {
     "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
     "repo": "garden", "into": "main", "lands": "laptop",
@@ -876,11 +878,13 @@ def test_one_that_was_begun_already_is_not_left_out():
     assert made.next == ("start", "second review")
 
 
-def test_one_review_is_enough_to_merge_by_itself_only_if_the_second_was_left_out():
+def test_one_review_is_enough_to_merge_by_itself_only_if_the_second_was_left_out(asks_first):
+    asks_first.clear()
+
     def ready(made):
         for _ in range(2):
             made.over(state=rules.SKIPPED)
-        return dataclasses.replace(made.work, rips={"id": "rip", "rev": 1})
+        return made.work
     assert rules.why_not_by_itself(ready(one_read())) == ""
     refused(rules.why_not_by_itself(ready(one_read(True))), "both reviews")
     refused(rules.why_not_by_itself(ready(one_read(None))), "both reviews")
@@ -888,6 +892,14 @@ def test_one_review_is_enough_to_merge_by_itself_only_if_the_second_was_left_out
     made.stages[3]["skipped_by"] = "d9"
     refused(rules.why_not_by_itself(ready(made)), "skipped")
     assert not rules.is_left_out(made.work) and rules.LEFT_OUT not in rules.question(made.work, "merge")
+
+
+def test_work_that_is_surely_fine_merges_without_a_question(asks_first):
+    asks_first.clear()
+    made = one_read()
+    for _ in range(2):  # the second review and its fixes are left out
+        made.over(state=rules.SKIPPED)
+    assert made.next == ("start", "done")
 
 
 # Asking the owner.
@@ -1592,3 +1604,52 @@ def test_a_yes_does_not_count_for_another_such_file():
     assert not rules._why_not_merge(made.work)
     made.work.seen(rules.LOOK)["data"]["secrets"] = [{"name": "server.pem", "gone": False}]
     assert rules._why_not_merge(made.work)
+
+
+# The ticket's level says how many reviews there are.
+
+
+def reviewed_at(level, harm=False):
+    """The first review found something that has to be fixed, and it's fixed."""
+    made = Made({**AGREED, "level": level})
+    made.builds(ONE)
+    made.began()
+    made.ended()
+    made.saw(rules.LOOK)
+    made.saw(rules.REVIEW, findings=[{"harm": True}] if harm else [{}])
+    made.finds("must fix")
+    made.over()
+    made.fixes(TWO)
+    return made
+
+
+@pytest.mark.parametrize("level, harm", [("everyday", False), ("everyday", True), ("risky", False)])
+def test_work_with_a_level_has_one_review_and_one_fix(level, harm):
+    made = reviewed_at(level, harm)
+    assert made.next == ("skip", "second review")
+    made.over(state=rules.SKIPPED)
+    made.over(state=rules.SKIPPED)
+    assert made.next == ("ask", "done") and rules.is_left_out(made.work)
+    assert "Nobody reviewed" not in rules.question(made.work, "merge")
+
+
+def test_risky_work_has_a_second_review_if_the_first_found_harm():
+    made = reviewed_at("risky", harm=True)
+    assert made.next == ("start", "second review")
+
+
+def test_harm_left_after_the_second_review_is_not_merged_without_the_owner(asks_first):
+    asks_first.clear()
+    made = reviewed_at("risky", harm=True)
+    made.began()
+    made.ended()
+    made.saw(rules.LOOK)
+    made.saw(rules.REVIEW, findings=[{"harm": True}])
+    made.finds("must fix")
+    made.over()
+    made.fixes(THREE)
+    refused(rules._why_ask(made.work), "nobody has checked the fix")
+
+
+def test_a_level_is_one_of_two():
+    refused(rules.why_not_agreed({**AGREED, "level": "extreme"}), "level")

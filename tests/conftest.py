@@ -23,6 +23,7 @@ from typer.testing import CliRunner
 
 from ae import owner, process, terminals, tools
 from ae.cli import app
+from ae.rules import workflow
 
 pytest.register_assert_rewrite("contracts", "session_contract")
 
@@ -249,3 +250,13 @@ def tree(tmp_path, home):
     git("branch", "loose")
     git("worktree", "add", "-q", str(tree), "-b", "task/one")
     return tree
+
+
+@pytest.fixture
+def asks_first(monkeypatch):
+    """Has ae ask before every merge, as it does where something isn't quite fine. For tests of what happens to that
+    question and after it. Work that's surely fine merges by itself: that's in `test_merges_by_itself`. A test that's
+    about that too calls `asks_first.clear()`."""
+    on, really = [True], workflow._why_ask
+    monkeypatch.setattr(workflow, "_why_ask", lambda work: "A test has the owner asked." if on else really(work))
+    return on

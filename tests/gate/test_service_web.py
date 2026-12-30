@@ -19,6 +19,7 @@ from ae.errors import AeError
 from ae.rules.counting import Counting
 from ae.service import web
 
+
 NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
 
 
@@ -64,14 +65,11 @@ class StandIn(service.Runner):
     def switch_off(self, project):
         self._note("switch_off", project)
 
-    def let_rip(self, project, on, seen=""):
-        self._note("let_rip", project, on, seen)
-
     def carry_on(self, task):
         self._note("carry_on", task)
 
-    def pause(self, task="", stream=""):
-        self._note("pause", task, stream)
+    def pause(self, task="", stream="", now=False):
+        self._note("pause", task, stream, *(["now"] if now else []))
 
     def resume(self, task="", stream=""):
         self._note("resume", task, stream)
@@ -90,9 +88,6 @@ class StandIn(service.Runner):
 
     def use(self, task, role, tool, model="", effort=""):
         self._note("use", task, role, tool, model, effort)
-
-    def network(self, task, on):
-        self._note("network", task, on)
 
     def tools(self):
         return [{"name": "claude", "label": "Claude Code", "there": True, "install": "", "models": ["auto", "opus", "sonnet"],
@@ -211,7 +206,6 @@ EVERY_REQUEST = [
     ("POST", "anyway", {"decision": "{decision}"}),
     ("POST", "switch_off", {"project": "{project}"}),
     ("POST", "close_folder", {"project": "{project}", "folder": "/ours/papers"}),
-    ("POST", "let_rip", {"project": "{project}", "on": True}),
     ("POST", "hold", {"task": "{task}"}),
     ("POST", "carry_on", {"task": "{task}"}),
     ("POST", "pause", {"task": "{task}"}),
@@ -219,7 +213,6 @@ EVERY_REQUEST = [
     ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
-    ("POST", "network", {"task": "{task}", "on": True}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
     ("GET", "design?set={set}&key=A", None),
     ("GET", "prototypes?project={project}", None),
@@ -260,6 +253,27 @@ def test_every_request_is_in_the_list_above():
 
 
 # What a page needs.
+
+
+def test_the_front_page_is_the_new_one_where_the_page_has_it(served, page):
+    assert ask(f"{here(served)}/").status == 200  # a page without one is served as it is
+    (page / "new").mkdir()
+    (page / "new" / "index.html").write_text("<p>new</p>", encoding="utf-8")
+    moved = ask(f"{here(served)}/")
+    assert (moved.status, moved.getheader("Location")) == (302, "/new/index.html")
+    assert moved.getheader("Content-Security-Policy")  # with all the other headers
+    assert ask(f"{here(served)}/new/index.html").body == b"<p>new</p>"
+    assert ask(f"{here(served)}/index.html").body == b"<p>the page</p>"  # today's, still
+
+
+def test_a_new_chat_can_be_a_streams(served, chat):
+    project = served.store.project_of(chat)["id"]
+    quick = api(served, "new_chat", {"project": project, "once": "q"})[1]
+    assert not quick["stream"]
+    stream = served.store._add("stream", project=project, title="Beds", epic="1", outcome="", status="open", state="planned",
+                               phases=["plan"], phase="plan", place=1, comes_after=[], made="2026-01-01T00:00:00")["id"]
+    beside = api(served, "new_chat", {"project": project, "once": "s", "stream": stream})[1]
+    assert beside.get("stream") == stream, beside
 
 
 def test_the_page_and_its_files(served):
@@ -958,7 +972,7 @@ def test_all_of_a_piece_of_work_is_told_with_what_comes_next(served, chat):
     task = propose(served, chat)
     status, told = api(served, f"work?id={task}")
     assert status == 200 and told["work"]["task"]["title"] == "The gate"
-    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch", "rips", "idea_dropped", "idea", "drawn", "no_words", "unread", "broken"}
+    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch", "idea_dropped", "idea", "drawn", "no_words", "unread", "broken"}
     assert told["next"] == {"do": "ask", "stage": None, "why": ""} and told["waits"] == ""
     assert (told["doing"], told["worker_conversations"]) == ("Running the checks.", [])
     assert api(served, "work?id=nothing")[0] == 400
@@ -1001,4 +1015,6 @@ def test_what_the_owner_wants_with_it_reaches_the_runner(served, chat):
     api(served, "pause", {"task": "t"})
     api(served, "resume", {"stream": "s"})
     assert served.runner.told[-2:] == [("pause", "t", ""), ("resume", "", "s")]
+    api(served, "pause", {"now": True})  # all work, at once
+    assert served.runner.told[-1] == ("pause", "", "", "now")
     assert api(served, "tools")[1]["tools"][0]["name"] == "claude"

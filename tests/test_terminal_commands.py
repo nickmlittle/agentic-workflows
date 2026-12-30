@@ -55,7 +55,7 @@ def test_open_makes_a_worktree_and_an_agent_in_it(ae, shop, terminal, home):
     [
         ([], ["--model", "small", "--auto"]),
         (["--level", "risky"], ["--model", "large", "--effort", "high", "--auto"]),
-        (["--role", "reviewer", "--level", "risky"], ["--model", "large", "--auto"]),
+        (["--role", "reviewer", "--level", "risky"], ["--model", "large", "--effort", "high", "--auto"]),
     ],
     ids=["everyday", "risky", "a review"],
 )
@@ -65,7 +65,8 @@ def test_role_and_level_pick_the_model_effort_and_permissions(ae, shop, terminal
     name, *chosen, message = _opened(terminal).launch.command[2:]
     assert chosen == expected
     role = asked[1] if "--role" in asked else "developer"
-    assert message == briefing.first_message(tools.get("standin"), "shop", role, "12")
+    level = "risky" if "risky" in asked else "everyday"
+    assert message == briefing.first_message(tools.get("standin"), "shop", role, "12", level=level)
 
 
 def test_open_answers_in_json(ae, shop, terminal, home):
@@ -289,3 +290,23 @@ def test_finish_closes_every_agent_in_the_folder(ae, terminal, finished, home):
 
     assert result.exit_code == 0, result.stderr
     assert terminal.opened == {}
+
+
+@pytest.mark.parametrize("role", ["developer", "designer"])
+@pytest.mark.parametrize(
+    "of_ticket, asked, model",
+    [
+        ([], [], "small"),
+        ([], ["--level", "risky"], "small"),
+        (["--level", "risky", "--why", "It deletes files."], [], "large"),
+        (["--level", "risky", "--why", "It deletes files."], ["--level", "everyday"], "large"),
+    ],
+    ids=["everyday", "only the ticket raises it", "risky", "nothing lowers it here"],
+)
+def test_an_agent_on_a_ticket_goes_by_the_tickets_level(ae, shop, terminal, role, of_ticket, asked, model):
+    ae("ticket", "new", "Old files", *of_ticket)
+
+    result = ae("open", "old-files", "--ticket", "1", "--role", role, *asked)
+
+    assert result.exit_code == 0, result.stderr
+    assert _opened(terminal).launch.command[3:5] == ("--model", model)

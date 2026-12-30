@@ -401,91 +401,43 @@ class TestClaude(SessionContract):
         assert said[0].updated_input == then
 
     LOOP = {"command": "for one in *; do ls $one; done"}
+    CHAINED = {"command": 'git merge 1a2b3c 2>&1; echo "exit=$?"'}
+    OUT = {**LOOP, "dangerouslyDisableSandbox": True}
 
-    def test_a_command_it_asked_about_is_refused_with_its_reason_and_what_works_instead(self, held):
-        said = held("Bash", self.LOOP, "A variable in this command\ncan't be checked")
+    @pytest.mark.parametrize("why, blocked", [("", ""), ("A variable in this command can't be checked before it runs", ""),
+                                              ("Something new", "/elsewhere/a.py")])
+    def test_the_sandbox_alone_holds_a_command(self, held, why, blocked):
+        for given in (self.LOOP, self.CHAINED):
+            assert held("Bash", given, why, blocked) == "" == held("Bash", given, why, blocked, edits=False)
+
+    def test_leaving_the_sandbox_is_refused_and_says_why(self, held):
+        said = held("Bash", self.OUT, "A variable in this command\ncan't be checked")
         assert said.startswith("You can't do that here") and "command wasn't run" in said and "edit tool" in said
         assert said.endswith("Claude Code asked because: A variable in this command can't be checked")
-        assert "edit tool" not in held("Bash", self.LOOP, edits=False)  # it has none
-        assert held("Bash", self.LOOP).endswith("Claude Code didn't say why it asked.")
+        assert "edit tool" not in held("Bash", self.OUT, edits=False)  # it has none
+        assert held("Bash", self.OUT).endswith("Claude Code didn't say why it asked.")
         assert "CronCreate wasn't used" in held("CronCreate", {}) and "edit tool" not in held("CronCreate", {})
 
     @pytest.mark.parametrize("why, kept", [
         ("Output redirection to '/tmp/a shop/it.py' was blocked. For security, it may only write elsewhere.", "Output redirection to … was blocked"),
         ("It can't read \"$TMPDIR/x\" or /tmp/x. Put a space after them.", "It can't read … or …"),
         ("Part of this comes from a $(cat <<EOF) here-document. Write that text into the command itself.", "Part of this comes from a … … here-document"),
-        ("A variable in this command can't be checked before it runs", "A variable in this command can't be checked before it runs"),
         ("It can't be checked.", "It can't be checked"),
     ])
-    def test_the_reason_has_nothing_of_the_command_and_no_advice_on_writing_it_differently(self, held, why, kept):
-        said = held("Bash", self.LOOP, why)
-        assert said.endswith(f"Claude Code asked because: {kept}")
-        assert "loop" not in said
-
-    CHAINED = {"command": 'git merge 1a2b3c 2>&1; echo "exit=$?"'}
-
-    def test_a_merge_with_something_chained_to_it_is_refused_and_says_to_run_the_plain_command(self, held):
-        """Claude Code asks about this one and gives no reason, so a builder took it that it may not merge."""
-        said = held("Bash", self.CHAINED)
-        assert said.startswith("You can't do that here, and nobody can allow it. The command wasn't run.")
-        assert "how it's written" in said and '`; echo "exit=$?"`' in said and "run that by itself, once" in said
-
-    def test_one_that_was_plain_already_is_meant_to_be_refused(self, held):
-        """The owner's own settings can say to ask first. Claude Code gives no reason for that either."""
-        said = held("Bash", {"command": "python3 ship.py"})
-        assert "Most likely" not in said and "It can be only about how it's written" in said
-        assert "If yours was plain already, or that's refused too, it's meant to be: don't write it another way." in said
-
-    def test_only_one_that_can_commit_hears_about_a_commit(self, held):
-        assert "commit" in held("Bash", self.CHAINED) and "commit" not in held("Bash", self.CHAINED, edits=False)
-        assert "run that by itself, once" in held("Bash", self.CHAINED, edits=False)
-
-    def test_it_never_says_to_leave_out_a_variable_as_that_can_change_what_a_command_does(self, held):
-        said = held("Bash", {"command": "DRY_RUN=1 python3 clean.py"}, "This command requires approval")
-        assert "variable" not in said and "the plain command does the same, run that by itself, once" in said
-
-    @pytest.mark.parametrize("why, as_written", [
-        ("", True), ("This command requires approval", True), ("A variable in this command can't be checked before it runs", True),
-        ("A file named by a variable or nested command can't be checked before it runs.", True),
-        ("Dangerous rm operation detected: '/x'", False), ("Output redirection to '/x' was blocked. It may write elsewhere.", False),
-        ("This command sets a variable that can make git run a program", False), ("Something new", False),
-        ("This command requires approval: it deletes files", False)])
-    def test_only_a_reason_known_to_be_about_the_writing_has_the_plain_command(self, held, why, as_written):
-        said = held("Bash", self.CHAINED, why)
-        assert ("how it's written" in said) == ("by itself" in said) == as_written
-
-    @pytest.mark.parametrize("place", [None, "/elsewhere/a.py"])
-    def test_the_place_that_claude_code_asks_about_counts(self, held, tool, box, place):
-        session = object.__new__(claude.ClaudeSession)
-        session._tool, session._start = tool, sessions.Start("a", box.writes[0], limits=sessions.Limits(sandbox=box))
-        asked = SimpleNamespace(decision_reason=None, blocked_path=place)
-        answer = asyncio.run(session._may_it("Bash", dict(self.CHAINED), asked))
-        assert answer.behavior == "deny" and ("by itself" in answer.message) == (place is None)
-
-    @pytest.mark.parametrize("name, given, blocked", [
-        ("Bash", {**CHAINED, "dangerouslyDisableSandbox": True}, ""), ("Bash", CHAINED, "/elsewhere/a.py"),
-        ("CronCreate", {}, ""), ("WebFetch", {"url": "https://example.com"}, "")])
-    def test_what_is_not_about_how_it_is_written_has_no_other_way(self, held, name, given, blocked):
-        said = held(name, given, blocked=blocked)
-        assert said.startswith("You can't do that here") and "written" not in said and "by itself" not in said
+    def test_the_reason_has_nothing_of_the_command(self, held, why, kept):
+        assert held("Bash", self.OUT, why).endswith(f"Claude Code asked because: {kept}")
 
     def test_a_reason_with_a_very_long_word_takes_no_time(self, held):
         """Claude Code waits for the answer, and so does all else in ae meanwhile."""
         began = time.perf_counter()
-        assert held("Bash", self.LOOP, "a" * 80_000).endswith("a" * claude.LONGEST_REASON)
+        assert held("Bash", self.OUT, "a" * 80_000).endswith("a" * claude.LONGEST_REASON)
         assert time.perf_counter() - began < 5
 
-    def test_the_reason_of_what_was_refused_is_kept_with_the_step(self, open, box):
+    def test_what_claude_code_asks_about_in_the_sandbox_goes_and_nobody_is_asked(self, open, box):
         agent = open(limits=sessions.Limits(sandbox=box))
         events = agent.turn("unsure for one in *; do ls $one; done")
         assert not [event for event in events if event.kind == "asks"]
-        did = agent.only("did", events)
-        assert not did.worked and did.output.endswith("Claude Code asked because: It can't be checked before it runs")
-
-    def test_a_merge_with_something_chained_to_it_is_still_not_run(self, open, box):
-        agent = open(limits=sessions.Limits(sandbox=box))
-        did = agent.only("did", agent.turn(f"unsure {self.CHAINED['command']}"))
-        assert not did.worked and "run that by itself, once" in did.output
+        assert agent.only("did", events).worked
 
     def test_without_a_sandbox_the_owner_is_asked_unless_it_only_reads(self, held, monkeypatch):
         monkeypatch.setattr(claude, "WINDOWS", True)

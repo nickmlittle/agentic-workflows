@@ -9,6 +9,8 @@ from ae.errors import AeError
 from ae.service import changed, copies
 from ae.worktrees import _without_hooks
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 # What can run a hook. ae's other questions to git only look.
 CAN_RUN = {"status", "merge", "checkout", "remove", "ls-files"}
 

@@ -132,7 +132,11 @@ class Desk:
                  }, "name", "changes"), self._propose, "proposes", "name"),
             Tool("plan", "The plan of a stream, while you talk it through: the outcome, a rough time, what's agreed, its tickets and what's still open. "
                  "Give only what's new or changes, and ae keeps the rest. It answers with the whole plan. Once there's an outcome, a time and a ticket, "
-                 "the owner sees it with “Agree and start”. With nothing given, it only shows the plan.",
+                 "the owner sees it with “Agree and start”. With nothing given, it shows the plan.\n"
+                 "After their yes the stream goes on without them: a ticket that you add is made and started, without asking, "
+                 "unless the outcome changes, all of it takes over a quarter and at least an hour more than they agreed to, or "
+                 "the ticket costs money or can't be undone. Say the new total of `hours` with every ticket that you add, and "
+                 "mark those two kinds. What you decide for them that they'd want to know, put in `decided`.",
                  _object({
                      "outcome": {"type": "string", "description": "What they'll have, in one sentence"},
                      "hours": {"type": "number", "description": "Roughly how long all of it takes, in hours"},
@@ -142,12 +146,19 @@ class Desk:
                                      "title": TEXT, "text": {"type": "string", "description": "For a new one: the whole text"},
                                      "type": {"type": "string", "enum": [one for one in tickets.TYPES if one != stream_rules.EPIC]},
                                      "waits": {"type": "array", "items": TEXT, "description": "The open points that it can't start without"},
+                                     "why": {"type": "string", "description": "For one that you add after their yes: why, in a sentence"},
+                                     "costs_money": {"type": "boolean", "description": "Doing it costs money"},
+                                     "cant_be_undone": {"type": "boolean", "description": "What it does can't be taken back"},
                                  })},
                      "open": {"type": "array", "items": TEXT, "description": "What isn't decided yet, each in a line"},
                      "agreed": {"type": "array", "description": "Only what the owner decided", "items": _object(POINT, "what")},
                      "settled": {"type": "array", "description": "Open points that they decided since",
                                  "items": _object({"open": {"type": "string", "description": "Its id in the plan"}, **POINT}, "open", "what")},
                      "drop": {"type": "array", "items": TEXT, "description": "The ids of tickets and open points to take out"},
+                     "decided": {"type": "array", "description": "What you decided without the owner, which goes on record",
+                                 "items": _object({"what": TEXT, "why": {"type": "string", "description": "In a sentence"},
+                                                   "back": {"type": "string", "description": "What it takes to undo it"}},
+                                                  "what", "why", "back")},
                      "change": {"type": "array", "description": "What would go against something agreed. It isn't changed: the owner is asked",
                                 "items": _object({"agreed": {"type": "string", "description": "Its id in the plan"},
                                                   "to": {"type": "string", "description": "What it'd be instead. Empty to take it out"},
@@ -165,7 +176,7 @@ class Desk:
         return (
             Tool("read_notes", "The project's notes, whole and as they are now. You were given them when you were opened.",
                  _object({}), self._read_notes, "records"),
-            Tool("change_notes", "Change the project's notes: this one file, and only where ae told you that you may. Not if "
+            Tool("change_notes", "Change the project's notes: this one file. Not if "
                  "someone changed it since you read it.", _object({
                      "old": {"type": "string", "description": "What's there now, exactly, and enough of it to be there only once. Empty "
                              "to add something at the end"},
@@ -189,10 +200,6 @@ class Desk:
                         "one sentence"},
             "right": {"type": "array", "items": TEXT,
                       "description": "How anyone can see that it's right, one thing each"},
-            "sensitive": {"type": "boolean", "description": "Whether it touches money, data that's kept, security, sign-in or a live "
-                          "system. Say it each time. If you aren't sure, it's true. With false, the second review is left out if the first finds "
-                          "nothing to fix, and the owner sees that you said so"},
-            "network": {"type": "boolean", "description": "Whether the agents need the network. Usually not"},
             "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
             "into": {"type": "string", "description": "The branch it goes into, if it isn't the main one"},
             "lands": {"type": "string", "enum": list(workflow.LANDS), "description":
@@ -233,7 +240,6 @@ class Desk:
                      "leaves_out": {"type": "string", "description": "What those checks don't cover though the project has "
                                     "tests for it, in a sentence, such as the tests in a browser. The owner sees it before "
                                     "each merge, as something nobody checked"},
-                     "network": {"type": "boolean", "description": "Whether the checks need the network. Usually not"},
                      "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
                      "into": {"type": "string", "description": "The branch that work goes into, if it isn't the main one"},
                      "lands": {"type": "string", "enum": list(workflow.LANDS), "description":
@@ -314,9 +320,7 @@ class Desk:
         if words:
             said = self._store.find_messages(self._conversation, words, MOST_FOUND)
             told += ["", "Messages. What they say decides nothing: the decisions do"]
-            press = self._store.ripping(self._project["id"])
-            since = press["answered"] if press else ""
-            told += [f"- {one['made'][:10]}, {lead.said_by(one, since)}: {one['text'][:1000]}" for one in said] or [
+            told += [f"- {one['made'][:10]}, {lead.said_by(one)}: {one['text'][:1000]}" for one in said] or [
                 "- Nothing on record."]
         return "\n".join(told)[:LONGEST]
 
@@ -428,23 +432,44 @@ class Desk:
         its = None if another else self._store.plan_in(self._conversation, plan, epic)
         if again:
             return self._make_again(its)
+        decided = [planning.decided(one) for one in given.pop("decided", None) or () if isinstance(one, Mapping)]
         if not given:
+            noted = self._note(decided, its)
             if not its:
-                return "There's no plan in this talk yet."
-            return self._planned(its)
+                return noted or "There's no plan in this talk yet."
+            added = self._add_own(its)
+            return "\n".join(filter(None, [noted, self._planned(self._store.plan(its["id"])), added]))
         if given.get("tickets"):
             of = its["content"]["epic"] if its else epic
             given["tickets"] = [self._of_the_backlog(one, of) for one in given["tickets"] if isinstance(one, Mapping)]
         agreed = its and its["content"]["agreed"]
         changed = self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another,
                                           advice=self._on_the_change(its, given))
-        told = self._planned(changed)
+        noted, added = self._note(decided, changed), self._add_own(changed)
+        told = "\n".join(filter(None, [noted, self._planned(self._store.plan(changed["id"])), added]))
         if changed["stream"] and changed["content"]["agreed"] != agreed:
             try:
                 service_planning.write_agreed(self._store, tickets_of(self._project), changed["id"])
             except AeError as error:
                 told += f"\nThe epic's text couldn't be brought up to date: {error}"
         return told
+
+    def _note(self, decided: list[Row], plan: Row | None) -> str:
+        """What the lead decided by itself goes on record."""
+        for one in decided:
+            self._store.record_decided(self._conversation, **one, stream=plan and plan["stream"])
+        return "On record, as decided without them." if decided else ""
+
+    def _add_own(self, plan: Row) -> str:
+        if not plan["stream"]:
+            return ""
+        try:
+            added = service_planning.add(self._store, tickets_of(self._project), plan["id"])
+        except AeError as error:
+            return f"ae couldn't add all of the new tickets to the stream: {error} It tries again at your next `plan`."
+        if not added:
+            return ""
+        return f"ae added {', '.join(one['ticket'] for one in added)} to the stream without asking, and it's on record."
 
     def _on_the_change(self, plan: Row | None, given: Given) -> Row | None:
         """What's recommended on a change to what's agreed, which the owner is about to be asked about."""
@@ -488,6 +513,9 @@ class Desk:
                 told.append(f"They're asked about what goes against what's agreed, as {lead.short(one['id'])}. The answer comes as a message.")
         if not asked:
             told.append(planning.why_not_ask(content) or "There's nothing new for the owner to agree to.")
+            if no := self._store.declined(plan["id"]):
+                named = ", ".join(f"“{one}”" for one in no)
+                told.append(f"They said “Not now” to {named}, so ae doesn't add that. Take it out with `drop`, and give the `hours` without it.")
         if free := self._store.free_tickets(plan["id"]):
             told.append(f"Free to start, on their yes to the plan: {', '.join(free)}. Propose {'it' if len(free) == 1 else 'them'} with `propose_work`.")
         return "\n".join(told)
@@ -525,9 +553,6 @@ class Desk:
         return there or "There are no notes yet. `change_notes` begins them."
 
     def _change_notes(self, given: Given) -> str:
-        if not self._store.ripping(self._project["id"]):
-            raise AeError("“Let her rip” is off in this project, so you can't change its notes.",
-                          "Tell the owner what you'd put in them, if it matters.")
         self._notes.change(str(given.get("old") or ""), str(given.get("new") or ""))
         return "The notes are changed. The version before is kept."
 
@@ -555,12 +580,11 @@ class Desk:
             about["checks"] = chosen.check_command
         about.setdefault("setup", _setup_of(main) if not chosen or chosen.install_dependencies else "")
         about.setdefault("leaves_out", "")
-        about.setdefault("network", False)
         for name in switch.COMMANDS:
             if isinstance(about[name], str):
                 about[name] = about[name].strip()
-        if about["checks"] == "":  # nothing's left that could leave something out, or need the network
-            about.update(leaves_out="", network=False)
+        if about["checks"] == "":  # nothing's left that could leave something out
+            about["leaves_out"] = ""
         if before and all(before["about"][name] == about[name] for name in switch.SAME):
             return f"That's how it is already, so the owner isn't asked. {switch.told(before)}"
         made = self._store.offer(self._conversation, about)
@@ -607,15 +631,15 @@ class Desk:
         ticket = tickets_of(self._project).show(id)
         if ticket.parent and not self._store.stream_of(self._project["id"], ticket.parent):
             streams.look(self._store, self._project["id"], tickets_of(self._project))  # or it could pass for a small fix
-        agreed = self._agreed(given, {})
+        agreed = {**self._agreed(given, {}), workflow.LEVEL: ticket.level}
         _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
-        builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool())
-        reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]))
+        builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool(), ticket.level)
+        reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]), ticket.level)
         second = given.get("second_reviewer")
         first_review, second_review = workflow.REVIEWS
         return {"ticket": ticket.id, "epic": ticket.parent, "title": _line(given.get("title") or ticket.title), "agreed": agreed, "agents": {
             workflow.BUILDER: builder, first_review: reviewer,
-            second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"]) if second else reviewer,
+            second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"], ticket.level) if second else reviewer,
         }}
 
     def _start_designs(self, given: Given) -> str:
@@ -627,7 +651,7 @@ class Desk:
         repo = self._called(main)
         made = self._store.ask_for_designs(
             self._conversation, ticket=ticket, epic=found.parent if found else None, title=_line(given.get("name") or ""), agent=self._agent(
-                given.get("designer"), workflow.DESIGNER, _usual_tool()),
+                given.get("designer"), workflow.DESIGNER, _usual_tool(), found.level if found else tickets.EVERYDAY),
             agreed={
                 "what": str(given.get("what") or "").strip(), "count": given.get("how_many"), "repo": repo,
                 **self._begins_from(main, repo), "right": [], "setup": "", "checks": "",
@@ -652,7 +676,7 @@ class Desk:
             self._conversation, name=name, start=start if type(start) is int else 0, said=str(given.get("said") or ""),
             what=str(given.get("what") or "").strip(), count=given.get("how_many"),
             **{part: _line(given.get(part) or "") for part in ("changes", "stays", "unsure")},
-            agent=self._agent(given["designer"], workflow.DESIGNER, _usual_tool()) if given.get("designer") else None)
+            agent=self._agent(given["designer"], workflow.DESIGNER, _usual_tool(), self._designs_level(name)) if given.get("designer") else None)
         self._works.wake()
         version, (stage,) = designs.version_of(made["agreed"]), made["workflow"]
         if made["state"] == workflow.DONE or made["held"]:  # asked for again, word for word
@@ -699,12 +723,15 @@ class Desk:
         work = self._store.work(task)
         if workflow.is_design(work.task):
             raise AeError(workflow.DESIGNS_STAY, "For the next version of them, use `change_designs`.")
-        before = {**work.task, "agreed": {**work.task["agreed"], "network": workflow.may_use_network(work)}}
+        before = work.task
         now, reviewer = workflow.agents_now(work), given.get("reviewer")
         first_review, second_review = workflow.REVIEWS
         wanted = {workflow.BUILDER: given.get("builder"), first_review: reviewer,
                   second_review: given.get("second_reviewer") or reviewer}
-        agents = {whose: self._instead(now[whose], one, whose) if isinstance(one, Mapping) else now[whose]
+        level = tickets_of(self._project).show(before["ticket"]).level
+        moved = before["agreed"].get(workflow.LEVEL, level) != level  # the ticket says another level now
+        agents = {whose: self._instead(now[whose], one, whose, level) if isinstance(one, Mapping)
+                  else self._instead(now[whose], {"tool": now[whose]["tool"]}, whose, level, anew=True) if moved else now[whose]
                   for whose, one in wanted.items()}
         if agents == now:
             agents = None
@@ -713,7 +740,7 @@ class Desk:
             raise AeError(f"Something happened with its design, so that isn't what the owner would get. What they see: {since}",
                           "Give `design` with the version that they want now, and all that's still loose in it. If they want it built without, give `\"designs\": \"none\"`.")
         asked, title = self._asked_to_start(task), _line(given.get("title") or before["title"])
-        agreed = self._agreed(given, before["agreed"])
+        agreed = {**self._agreed(given, before["agreed"]), workflow.LEVEL: level}
         if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):
             agreed.pop("changed", None)  # that was about the time before
         if yes:
@@ -732,11 +759,16 @@ class Desk:
             return "That's how it is already, so nothing changed."
         return self._proposed(made)
 
-    def _instead(self, now: Mapping[str, str], wanted: Given, whose: str) -> dict[str, str]:
-        """What isn't said stays, unless it's another AI tool, whose models are others."""
-        same = wanted.get("tool", now["tool"]) == now["tool"]
+    def _instead(self, now: Mapping[str, str], wanted: Given, whose: str, level: str, anew: bool = False) -> dict[str, str]:
+        """What isn't said stays, unless it's another AI tool, whose models are others, or `anew`."""
+        same = not anew and wanted.get("tool", now["tool"]) == now["tool"]
         role = workflow.BUILDER if whose == workflow.BUILDER else workflow.REVIEWER
-        return self._agent({**now, **wanted} if same else wanted, role, now["tool"])
+        return self._agent({**now, **wanted} if same else wanted, role, now["tool"], level)
+
+    def _designs_level(self, name: str) -> str:
+        """That of the ticket that these designs are for, if they're for one."""
+        ticket = self._store.ticket_of_designs(self._conversation, name)
+        return tickets_of(self._project).show(ticket).level if ticket else tickets.EVERYDAY
 
     def _asked_to_start(self, task: str) -> list[str]:
         return [one["id"] for one in self._store.work(task).decisions if one["kind"] == decisions.WORK]
@@ -757,7 +789,8 @@ class Desk:
         agreed = made["agreed"]
         by = {one["name"]: f"{workflow.TOOLS[one['tool']]} ({one['model']}, {one['effort']})"
               for one in made["workflow"] if one["role"] != workflow.AE}
-        reviewers = " and then ".join(dict.fromkeys(by[name] for name in workflow.REVIEWS))
+        names = workflow.REVIEWS[:1] if workflow.LEVEL in agreed else workflow.REVIEWS
+        reviewers = " and then ".join(dict.fromkeys(by[name] for name in names))
         where = "stays on this laptop" if agreed["lands"] == "laptop" else "goes to GitHub as a pull request"
         checks = f"checked with `{agreed['checks']}`" if agreed["checks"] else (
             "checked by nothing, as this project has no checks")
@@ -785,21 +818,17 @@ class Desk:
     def _agreed(self, given: Given, before: Row) -> Row:
         """What the owner is asked to approve. What isn't given stays, or is as they said for this project. How
         it's got ready and checked is only ever theirs to say, with `offer_work`."""
-        takes = ("what", "right", "not", "know", "changed", "sensitive", "network", "into", "lands")
+        takes = ("what", "right", "not", "know", "changed", "into", "lands")
         main = self._repo(str(given.get("repo") or before.get("repo") or ""))
         repo = self._called(main)
         yes = self._store.switched(self._project["id"]).get(repo)
         if not yes:
             raise AeError(workflow.OFF_HERE, "Offer to switch it on with `offer_work` first.")
         about = yes["about"]
-        usual = {name: about[name] for name in ("into", "lands", "network")}
+        usual = {name: about[name] for name in ("into", "lands")}
         if about["lands"] == "laptop" and before.get("lands") == "github":  # the owner has changed that since
             before = {name: value for name, value in before.items() if name not in ("into", "lands")}
         agreed = {**usual, **before, **{name: given[name] for name in takes if name in given}}
-        if type(agreed["network"]) is not bool:
-            raise AeError("Say whether the agents need the network with true or false.")
-        if about["network"] and not agreed["network"]:
-            raise AeError("This project's checks need the network, so the work does too.")
         if about["lands"] == "laptop" and agreed["lands"] != "laptop":
             raise AeError("The owner said that this project's work stays on this laptop.",
                           "If they want that to change, ask with `offer_work`.")
@@ -809,9 +838,6 @@ class Desk:
             agreed["leaves_out"] = about["leaves_out"]
         agreed = self._of_design(given, agreed, main)
         agreed = _of_branch(given, agreed, main, into, lands)
-        if before.get("sensitive") is False and "sensitive" not in given and any(
-                agreed.get(name) != before.get(name) for name in ("what", "right", "not", "design", workflow.BRANCH)):
-            del agreed["sensitive"]  # that was said of something else
         return {**agreed, "setup": about["setup"], "checks": about["checks"], "repo": repo, "into": into, "lands": lands}
 
     def _of_design(self, given: Given, agreed: Row, main: Path) -> Row:
@@ -859,7 +885,7 @@ class Desk:
             raise AeError("This project has no folder with a git repository, so nothing can be built in it.")
         raise AeError(f"Say which repo: {', '.join(str(one) for one in repos)}.")
 
-    def _agent(self, given: Any, role: str, usual: str) -> dict[str, str]:
+    def _agent(self, given: Any, role: str, usual: str, level: str) -> dict[str, str]:
         given = given if isinstance(given, Mapping) else {}
         name = str(given.get("tool") or usual)
         if name not in workflow.TOOLS:
@@ -868,7 +894,7 @@ class Desk:
         if tool.find() is None:
             raise AeError(f"{tool.label} isn't on this laptop, so it can't be the {role}.",
                           "Ask the owner which one they want, and don't choose for them.")
-        its = usual_choice(name, role)
+        its = usual_choice(name, role, level)
         return {"tool": name, "model": str(given.get("model") or its.model),
                 "effort": str(given.get("effort") or its.effort)}
 
@@ -898,10 +924,9 @@ def _of_branch(given: Given, agreed: Row, main: Path, into: str, lands: str) -> 
     return {**agreed, workflow.BRANCH: before if same else now}
 
 
-def usual_choice(tool: str, role: str) -> settings.Choice:
-    """The model and effort that the owner's settings have for this."""
-    chosen = settings.load_settings().for_tool(tool)
-    return chosen.reviews if role == workflow.REVIEWER else chosen.everyday
+def usual_choice(tool: str, role: str, level: str = tickets.EVERYDAY) -> settings.Choice:
+    """The model and effort that the owner's settings have for this, at this level."""
+    return settings.load_settings().choice(tool, level, review=role == workflow.REVIEWER)
 
 
 def _usual_tool() -> str:

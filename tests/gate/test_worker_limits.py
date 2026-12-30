@@ -646,10 +646,10 @@ def test_a_builder_runs_tests_by_a_python_somewhere_else_as_agreed(without, no_a
     yes = commands.may_stand(f"PYTHONPATH=src {path} -m pytest", lambda named: pythons.made_from(tree, named))
     assert yes == f"PYTHONPATH=src {path} -m pytest"
     for command, asks in ((f"PYTHONPATH=src {path} -m pytest tests", False), (f'$env:PYTHONPATH="src"; & "{path}" -m pytest tests', False),
-                          (f"PYTHONPATH=lib {path} -m pytest tests", True), (f"PYTHONPATH=src {path} -c pass", True), (f"PYTHONPATH=src {path} -m pytest; rm a", True)):
+                          (f"PYTHONPATH=lib {path} -m pytest tests", False), (f"PYTHONPATH=src {path} -c pass", True), (f"PYTHONPATH=src {path} -m pytest; rm a", True)):
         one = without(f"run {command}", standing=(yes,))
         assert soon(lambda: heard(one, "did")), command
-        assert heard(one, "did")[0].worked != asks, command  # given back, and the owner is asked the next time
+        assert heard(one, "did")[0].worked != asks, command  # a builder's tests go by themselves
 
 
 @pytest.fixture
@@ -669,9 +669,9 @@ def environment(tree, tmp_path):
 
 
 def test_a_yes_for_a_python_in_the_worktree_ends_once_that_is_another(start, tree, tmp_path, environment):
-    command, named = ".venv/Scripts/python.exe -m pytest tests", lambda python: pythons.made_from(tree, python)
+    command, named = ".venv/Scripts/python.exe -m mypy src", lambda python: pythons.made_from(tree, python)
     yes = commands.may_stand(command, named)
-    assert yes == f".venv/Scripts/python.exe -m pytest (made from {environment.home})"
+    assert yes == f".venv/Scripts/python.exe -m mypy (made from {environment.home})"
     unasked = start(standing=(yes,)).limits.unasked
     assert unasked(command) and unasked(f"{command} | tail -5")
     for other in (tmp_path / "Python313", tree / "mine"):

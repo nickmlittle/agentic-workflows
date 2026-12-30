@@ -1033,7 +1033,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 #log .asks .opts button { width: calc(100% + 2 * var(--gutter)); margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); }
 
 /* While it works, above the box */
-#dock > :is(#above, #building, #ripping, #folders, #prototypes, #healthy) { margin-inline: var(--gutter); }
+#dock > :is(#above, #building, #folders, #prototypes, #healthy) { margin-inline: var(--gutter); }
 #live { display: flex; padding: 0 var(--gutter) 11px; color: var(--step); line-height: 21px; }
 #live .spin { flex: none; width: 2ch; color: var(--bright); }
 #doing { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1303,19 +1303,18 @@ select:hover { border-color: var(--ink); }
 @media (max-width: 899px) { #desk[data-what="work"] #deskstate { display: none; } #deskhead .plain { margin-inline-start: auto; } }
 
 /* Whether work can be built in a project: its button beside the name, and the panel above the box */
-#switch, #rips, #reads, #protos, #health { flex: none; padding: 0 4px; color: var(--quiet); font-size: 13px; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
-:is(#switch, #rips, #reads, #protos, #health, #alerts, #prefs, #every):hover { color: var(--ink); text-decoration-color: currentColor; }
+#switch, #reads, #protos, #health { flex: none; padding: 0 4px; color: var(--quiet); font-size: 13px; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
+:is(#switch, #reads, #protos, #health, #alerts, #prefs, #every):hover { color: var(--ink); text-decoration-color: currentColor; }
 #switch.bad { color: var(--bad); }
-#rips.on, #deskrips, #tryrips, #setrips { flex: none; font-size: 13px; padding: 1px 8px; border: 1px solid var(--edge); color: var(--ink); font-weight: 700; text-decoration: none; }
-#building, #ripping, #folders, #prototypes, #healthy { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); }
-#building .stagehead, #ripping .stagehead, #folders .stagehead, #prototypes .stagehead, #healthy .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
-#building .stagehead h3, #ripping .stagehead h3, #folders .stagehead h3, #prototypes .stagehead h3, #healthy .stagehead h3 { font: 700 14px/22px var(--mono); }
-#building .sec, #ripping .sec, #healthy .sec { margin-top: 14px; }
-#building .do, #ripping .do, #healthy .do { margin-top: 14px; }
+#building, #folders, #prototypes, #healthy { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); }
+#building .stagehead, #folders .stagehead, #prototypes .stagehead, #healthy .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
+#building .stagehead h3, #folders .stagehead h3, #prototypes .stagehead h3, #healthy .stagehead h3 { font: 700 14px/22px var(--mono); }
+#building .sec, #healthy .sec { margin-top: 14px; }
+#building .do, #healthy .do { margin-top: 14px; }
 #folders .opened { margin: 10px 0; }
 #folders .opened li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 2ch; padding: 6px 0; }
 #folders .opened code { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 699px) { #reads span, #rips span { display: none; } #switch, #rips, #reads, #protos, #health { min-height: 44px; font-size: 13px; } #rips.on { position: relative; min-height: 28px; } #rips.on::after { position: absolute; inset: -9px 0; content: ""; } }
+@media (max-width: 699px) { #reads span { display: none; } #switch, #reads, #protos, #health { min-height: 44px; font-size: 13px; } }
 
 /* The browser's alerts: the button at the top right, and its panel under it */
 #top { position: relative; }
@@ -1345,7 +1344,7 @@ select:hover { border-color: var(--ink); }
   #head { flex-wrap: wrap; }
   #head::after { content: ""; order: 1; flex-basis: 100%; }
   #head h2 { flex: 1; }
-  #head :is(#switch, #rips, #protos, #health, #reads) { order: 2; margin-top: -8px; }
+  #head :is(#switch, #protos, #health, #reads) { order: 2; margin-top: -8px; }
 }
 
 /* How long a project's tests take, and what the time of its work goes to */
@@ -1517,7 +1516,6 @@ svg.bar .of { fill: var(--line); }
 #setback:hover { color: var(--ink); }
 #setname { align-self: center; font: 700 14px/22px var(--mono); }
 #setname:focus { outline: none; }
-#setrips { display: none; align-self: center; }
 #settabs { display: flex; margin-inline-start: 2ch; }
 #settabs button { margin-bottom: -1px; padding: 0 2ch; border-bottom: 2px solid transparent; color: var(--quiet); white-space: nowrap; }
 #settabs button:hover { color: var(--ink); }
@@ -1579,7 +1577,7 @@ svg.bar .of { fill: var(--line); }
 @media (max-width: 699px) {
   #prefs { min-height: 44px; }
   #app[data-view="settings"] { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  #setrips { display: block; margin-inline-start: auto; } #sethead { flex-wrap: wrap; } #setback, #settabs button { min-height: 44px; } #settabs { flex-basis: 100%; margin: 0 -2ch; }
+  #sethead { flex-wrap: wrap; } #setback, #settabs button { min-height: 44px; } #settabs { flex-basis: 100%; margin: 0 -2ch; }
   #setview { padding-block: 14px 24px; } .pane { padding: 12px 14px 16px; }
   #setview .two.listed { grid-template-columns: minmax(0, 1fr); } #setview nav ul { display: flex; flex-wrap: wrap; gap: 8px; } #setview nav li + li { margin: 0; }
   #setview nav button, .pane .few label > span, .pane .tick, #settings :is(.solid, .plain) { min-height: 44px; } .pane .tick { align-items: center; }
@@ -1654,7 +1652,7 @@ svg.bar .of { fill: var(--line); }
   #app[data-view="beside"] #head h2 { max-width: 60%; }
   #app[data-view="beside"] #lead { order: 1; }
   #app[data-view="beside"] #head::after { content: ""; order: 2; flex-basis: 100%; }
-  #app[data-view="beside"] #head :is(#switch, #rips, #protos, #health, #reads) { order: 3; margin-inline-start: 0; }
+  #app[data-view="beside"] #head :is(#switch, #protos, #health, #reads) { order: 3; margin-inline-start: 0; }
   #app[data-view="beside"] #keys :is(#hint:not(.loud), button span) { display: none; }
 }
 #slim { display: none; }

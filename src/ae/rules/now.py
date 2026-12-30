@@ -49,7 +49,8 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "projects": projects,
         "waits": _waits(records),
         "done": _done(tasks, since),
-        "decided": [],  # ae doesn't record yet what it decides without the owner
+        "decided": _decided(records["decided"], since),
+        "stopped": records["stopped"],  # all work, by the owner
     }
 
 
@@ -89,7 +90,7 @@ def _stream(stream: Row, tasks: Sequence[Row], records: Mapping[str, Any], fligh
         "total": total, "done": len(done), "done_since": len(recent & set(done)),
         "chats": [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]],
         "flight": flight, "next": lined, "held_off": [],  # nothing can be held off yet
-        "left": _left(stream, work, total - len(done), flight, took),
+        "left": None if records["stopped"] else _left(stream, work, total - len(done), flight, took),
     }
 
 
@@ -120,8 +121,8 @@ def _flight(task: Row, stages: Sequence[Row], records: Mapping[str, Any]) -> dic
 
 
 def _is_paused(task: Row, records: Mapping[str, Any]) -> bool:
-    """By itself, or with its stream."""
-    return bool(task["paused"]) or any(
+    """By itself, with its stream or with all work."""
+    return records["stopped"] or bool(task["paused"]) or any(
         one["id"] == task["stream"] and one["state"] == streams.PAUSED for one in records["streams"])
 
 
@@ -179,6 +180,12 @@ def _done(tasks: Sequence[Row], since: str) -> list[dict[str, Any]]:
     return [{"task": one["id"], "project": one["project"], "stream": one["stream"], "ticket": one["ticket"],
              "title": one["title"], "ended": one["ended"]}
             for one in sorted((one for one in tasks if _new(one, since)), key=lambda one: one["ended"], reverse=True)]
+
+
+def _decided(rows: Sequence[Row], since: str) -> list[dict[str, Any]]:
+    """What was added or decided without the owner since they were last here, the latest first."""
+    return [{name: one[name] for name in ("project", "stream", "what", "why", "back", "made")}
+            for one in sorted(rows, key=lambda one: one["made"], reverse=True) if since and one["made"] > since]
 
 
 def _new(task: Row, since: str) -> bool:

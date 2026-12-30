@@ -22,7 +22,7 @@ from ae.rules import workflow
 from ae.service import checks, merging, workers
 from ae.settings import ProjectSettings, save_project
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 
 
 # ae, driven as the engine will: whatever `next_step` names
@@ -151,7 +151,7 @@ def test_the_checks_are_kept_with_their_commit(here, ran, git):
     sha = git("rev-parse", "HEAD", cwd=here.folder)
     seen = here.merging.check(here.task)
     assert (seen["sha"], seen["passed"], seen["data"]["said"]) == (sha, True, "what it said")
-    assert ran.commands == [("make check", here.folder)] and ran.networks == [False]
+    assert ran.commands == [("make check", here.folder)] and ran.networks == [True]
     assert seen["data"]["held"] == (not checks.not_held())
 
 

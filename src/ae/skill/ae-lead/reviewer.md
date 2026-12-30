@@ -20,7 +20,7 @@ Prove a finding by running it where you can. Skip style and taste.
 - The developer has made a page with pictures of both, `right.html`. Check that each pair really shows the same state and size, and that it's how the work looks now.
 - In your answer, give each example a mark by its number: **same**, **different** or **missing**, with what you saw. Then any other differences, and what you couldn't check. No mark for an example that the ticket says is another ticket's, or for what you couldn't try, and never a guess: the owner relies on these. A difference is a finding, even if you like it better.
 
-**Your answer** is **ready** or **not ready**, then at most 10 findings, most important first. Mark each **must fix**, **should fix** or **note**, and say where it is, what goes wrong with an example, and the smallest fix. "Ready, nothing found" is a good answer. Marks for a sign-off come on top of the 10.
+**Your answer** is **ready** or **not ready**, then at most 10 findings, most important first. Mark each **must fix**, **should fix** or **note**, and say where it is, what goes wrong with an example, and the smallest fix. On a risky ticket, say of each whether it can lose work or data, expose secrets, or merge or delete the wrong thing: only that brings a second review. "Ready, nothing found" is a good answer. Marks for a sign-off come on top of the 10.
 
 **If `ae` opened you in a worktree of your own**, the work is on another branch: to run it, `git switch --detach 14-refund`, and afterwards go back to your own branch. Put your answer on the ticket, then end your turn: the developer is waiting for that. Pipe it in, as a shell may change `$`, backticks and quotation marks:
 

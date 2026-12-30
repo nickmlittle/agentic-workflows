@@ -34,8 +34,7 @@ from ae.settings import (
 )
 
 Given = dict[str, str]
-WORK = ("everyday", "reviews", "risky")
-IN_A_TERMINAL = ("risky", "permissions")  # of a tool: no agent that the app runs goes by these
+WORK = ("everyday", "risky", "reviews")
 SWITCHES = ("copy_env_files", "install_dependencies", "lead_may_merge_small_fixes")
 TEXTS = ("tickets", "tickets_repo", "check_command")
 YES, NO = "yes", "no"
@@ -194,9 +193,9 @@ def _of(now: Settings, name: str) -> ToolSettings:
 def _values(name: str, chosen: ToolSettings, terminal: bool) -> Given:
     values = {}
     for work in WORK:
-        if terminal or work not in IN_A_TERMINAL:
-            choice = getattr(chosen, work)
-            values.update({f"{name}.{work}.model": choice.model, f"{name}.{work}.effort": choice.effort})
+        choice = getattr(chosen, work)
+        values.update({f"{name}.{work}.model": choice.model, f"{name}.{work}.effort": choice.effort})
+    # No agent that the app runs goes by the permissions: they're for one in a terminal.
     return {**values, **({f"{name}.permissions": chosen.permissions} if terminal else {})}
 
 

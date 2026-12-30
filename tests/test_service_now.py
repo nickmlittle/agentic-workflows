@@ -13,6 +13,8 @@ from ae.errors import AeError
 from ae.service import now, streams, web
 from ae.service.store import Store
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 
 @pytest.fixture
 def path(home):
@@ -207,6 +209,19 @@ def test_what_was_done_since_they_were_last_here(bench):
     (done,) = on_now(bench)["done"]
     assert (done["task"], done["ticket"], done["title"]) == (second, fence, "The fence")
     assert row(bench)["done_since"] == 1 and on_now(bench)["decided"] == []
+
+
+def test_what_was_decided_without_them_since_they_were_last_here(bench):
+    its, _ = stream(bench, "The garden", "The gate")
+    say = lambda what: bench.store.record_decided(bench.chat, what, "It was needed.", "Take it out again.", its["id"])
+    say("Before")
+    assert on_now(bench)["decided"] == []  # they were never here
+    bench.store.was_here(on_now(bench)["at"])
+    time.sleep(0.01)
+    say("Since")
+    (one,) = on_now(bench)["decided"]
+    assert (one["what"], one["why"], one["back"], one["stream"], one["project"]) == (
+        "Since", "It was needed.", "Take it out again.", its["id"], project_of(bench)["id"])
 
 
 def test_when_they_were_here_never_goes_back_and_is_never_in_the_future(path):

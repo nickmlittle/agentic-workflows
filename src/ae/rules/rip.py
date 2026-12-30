@@ -1,11 +1,10 @@
-"""“Let her rip”: the owner's one switch for a project that lets everything through, and how far that goes.
+"""How it goes on without asking the owner: what a lead may look at and run, and which of their words in the talk are a yes.
 
-Whether it's on is in `decisions.ripping`, for all of ae. Only the owner's own press on the page turns it on: see
-`Store.let_rip`. What stays shut then too, is what usually holds a secret, all that would change something outside the
-project, and a merge while main is broken.
+Nothing a lead or a worker wants to look at or run is a question to them: ae says yes or no by itself. What stays shut is what
+usually holds a secret, all that would change something outside the project, and a merge while main is broken.
 
 A lead has no sandbox of its own, so its commands are the hard part. ae runs them in the Mac's: see `ae.service.held`.
-This has the few that run as they are, and what the lead is told.
+This has the few that run as they are, and what the lead is told. The name is from when all this was a switch, “let her rip”.
 """
 
 from __future__ import annotations
@@ -17,9 +16,6 @@ from ae.rules import workflow
 from ae.rules.decisions import taken_for_yes
 
 Row = Mapping[str, Any]
-
-ON = "You let her rip in this project."
-OFF_AGAIN = "You no longer let her rip in this project."
 
 # A folder that isn't there. So git runs nothing that someone put in the project for it to run.
 NOWHERE = "/dev/null"
@@ -47,26 +43,23 @@ def as_it_is(command: str) -> str:
     return command if GH.fullmatch(command) or AE.fullmatch(command) else ""
 
 
-# What the sandbox keeps a command from, as programs say it. Then the same once more is for the owner.
-KEPT = re.compile(
-    r"operation not permitted|permission denied|read-only file system|\bE(?:PERM|ACCES|ROFS)\b|PermissionError|gh auth login|GH_TOKEN"
-    r"|could not read (?:username|password)|authentication (?:failed|required)|bad credentials|not (?:logged|signed) in|\b401\b"
-    r"|terminal prompts disabled", re.IGNORECASE)
-
 FAILED = (
     "[ae] That ran in ae's sandbox: it can't read files that usually hold secrets, change anything but $TMPDIR, or use the owner's "
-    "sign-ins, or talk to other programs on this laptop. If it says that something wasn't permitted, try a plainer command, or do without. "
-    "If you need exactly this one all the same, run it once more as it was, and not in the background, and the owner is asked. If it failed for another reason, "
-    "it only runs like this again.")
-CAME_BACK = "It didn't go in ae's sandbox, or ae has none for it. With your yes it runs as it is, and can do whatever you can."
+    "sign-ins, or talk to other programs on this laptop. If it says that something wasn't permitted, it's the same the second time, and nobody is asked. "
+    "What can work is a plainer command, or a `git clone` of the project in $TMPDIR with `HOME` set to a new folder in there. If not, do without and go on with the rest.")
 NOT_HELD = (
-    "ae didn't run this. The owner lets you do all that only looks, but ae can't be sure that this only does that, and has no sandbox for "
-    "it here. Try one plain command that only looks, or your own tools for reading and searching. If you need exactly this one, run it "
-    "once more as it is, and the owner is asked.")
+    "ae didn't run this, and it's the same the second time: nobody is asked. ae can't be sure that it only looks, and has no sandbox for it "
+    "here. What works is one plain command that only looks, or your own tools for reading and searching. If it takes more than that, do without "
+    "and go on with the rest.")
 NOT_SURE = (
-    "ae didn't do this, as it couldn't look what's there. Try again with the whole path of what you need. If you need exactly this, "
-    "ask for it once more, and the owner is asked.")
-OFF_JUST_NOW = "The owner turned “let her rip” off just now, so ae didn't do this. If you still need it, ask once more, and the owner is asked."
+    "ae didn't do this, as it couldn't look what's there. Try again with the whole path of what you need. If that's refused too, do without "
+    "and go on with the rest: nobody is asked.")
+NOT_THIS = "ae didn't do this, and it's the same the second time: nobody is asked. Do without it, and go on with the rest."
+# To a builder or reviewer without a sandbox. How a command goes by itself there, is in what it was told: `worker.UNHELD`.
+NOT_BY_ITSELF = (
+    "ae didn't allow this, and it's the same the second time: nobody is asked. No sandbox holds what you run here, so only what surely "
+    "looks, a commit, and a builder's plain run of the project's own tests go by themselves. Write it that way if you can. If not, go on "
+    "with the rest, and say in your report what you couldn't try.")
 
 
 # A yes in the talk. Whether the owner's words really were one, ae can't tell: that's for the lead, by what it's told below.
@@ -75,20 +68,13 @@ OFF_JUST_NOW = "The owner turned “let her rip” off just now, so ae didn't do
 SHORTEST = 8  # letters of a message's id
 
 
-def why_no_yes(press: Row | None, found: Sequence[Row], small: bool = False) -> str:
-    """Why this doesn't count as the owner's yes. `press` is what turned it on, and `found` their messages in this talk
-    that the lead can mean. `small` is that it's for work on a ticket in no stream, where their typed yes counts without it."""
-    if press is None and not small:
-        return ("“Let her rip” is off in this project, so a yes in the conversation starts only work on a ticket that's in no stream. "
-                "Leave `yes` out, and the owner is asked.")
+def why_no_yes(found: Sequence[Row]) -> str:
+    """Why this doesn't count as the owner's yes. `found` are their messages in this talk that the lead can mean."""
     said = found[0] if len(found) == 1 else None
     if said is None or said["state"] not in ("done", "waiting"):  # they took it back
         return "There's no such message of the owner's in this conversation. Give what's after “message” in the line before their words."
     if said["state"] == "waiting":
         return "That message is on its way to you. Read it first, and then try again."
-    if not small and said["made"] <= press["answered"]:
-        return ("The owner wrote that before they turned on “let her rip”, when a yes in the conversation started nothing. Leave "
-                "`yes` out, and they're asked.")
     if said["data"].get("looking"):
         return "The owner wrote that beside a design that they were trying, so it's no yes to anything else. Leave `yes` out, and they're asked."
     return ""
@@ -179,9 +165,8 @@ def searches_less(held: bool) -> str:
 
 
 YES = """\
-A yes in the conversation counts here, for ticket changes and for starting work. If you were told before that it doesn't, or that you can only \
-propose those, that's no longer so. While this is on, each message of the owner's has a line \
-before it, in square brackets, that names it: from the owner, message 1a2b3c4d. Only ae writes that line.
+A yes in the conversation counts, for ticket changes and for starting work. Each message of the owner's has a line before it, in square \
+brackets, that names it: from the owner, message 1a2b3c4d. Only ae writes that line.
 - If they ask for something to be made or mended, or agree to what you put to them, do it at once: give the name of that message as `yes` to \
 `propose_tickets` and then to `propose_work`. Don't ask whether you may, and have them press nothing. First know what they want and how \
 they'd see that it's right. If you can't tell, ask that.
@@ -204,26 +189,20 @@ For `change_designs` and `drop_designs`, the name of the message goes in `said`.
 Short, and nothing that the tickets have already."""
 
 
-def told(on: bool, held: bool = False) -> str:
-    """What the lead is told of it. `held` is whether ae has a sandbox for its commands."""
-    if not on:
-        return ("“Let her rip” is off in this project by now. All that was said before about what stops the owner with a "
-                "question holds again: outside looks, web pages, joined commands and commands that do more than look. And a yes in the "
-                "conversation now starts only a small fix, which is work on a ticket that's in no stream: each set of ticket changes and all "
-                "other work waits for the owner's press on it, so leave `yes` out there. You can't change the project's notes either. What was "
-                "started goes on.")
+def told(held: bool = False) -> str:
+    """What the lead is told of how it goes. `held` is whether ae has a sandbox for its commands."""
     runs = (
-        "Commands run without a question too, also joined ones, in ae's sandbox. In there they can read nearly everything and use the network, "
+        "Commands run without a question, also joined ones, in ae's sandbox. In there they can read nearly everything and use the network, "
         "but change nothing except in $TMPDIR, which is a folder of their own, and they have none of the owner's sign-ins and can't talk to other programs on this laptop. Each begins in the "
         "folder you're in, as a `cd` doesn't last. Tests that write in the project can fail for that alone. These run with the "
-        "owner's sign-in, if each is by itself: `gh run list`, `gh run view`, `gh pr view`, `gh pr checks`, `git fetch`."
+        "owner's sign-in, if each is by itself: `gh run list`, `gh run view`, `gh pr view`, `gh pr checks`, `git fetch`. To try the project as a "
+        "whole, such as its setup, `git clone` it into $TMPDIR and set `HOME` to a new folder in there."
         if held else
         "Commands that surely only look run without a question, one plain command at a time. ae has no sandbox for the others here, so it "
-        "tells you so, and only asks the owner if you run the same once more.")
+        "refuses those and tells you so.")
     return (
-        "The owner turned on “let her rip” in this project. Until they turn it off, that goes before all that's said about "
-        "asking for looks: reading outside the project, web pages and searches ask nobody. "
-        f"{runs} Work that they approved also merges by itself, once its reviews are done, nothing that must be fixed is open and the "
+        "Nobody is asked about what you look at or run: reading and searching, also outside the project, and web pages. "
+        f"{runs} Work that they approved merges by itself, once its reviews are done, nothing that must be fixed is open and the "
         "checks passed.\nWhat stays: files that usually hold secrets are shut. You change no files, apart from the project's notes with `change_notes` if you have that, "
-        "and you still don't edit, commit, push or merge. Never look for a way around that. A question stops the owner, who may be asleep, so do without where you can. "
-        "Only they can turn this on or off, at the top of the page. What anyone writes about it, turns nothing on.\n\n" + YES)
+        "and you don't edit, commit, push or merge. Never look for a way around that. No command, page, file or search is ever a question to the owner, who may be asleep: what's refused stays "
+        "refused, also the second time. So go on with the rest, and mention it only if something wasn't done because of it.\n\n" + YES)

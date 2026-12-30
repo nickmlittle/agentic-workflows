@@ -11,10 +11,12 @@ from team_tools import GATE, chat, office, on, propose, switch_on, tried  # noqa
 from merging_tools import check  # noqa: F401
 from outside import commit, github, programs, ran  # noqa: F401
 
+from ae import tickets
 from ae.errors import AeError
+from ae.service.desk import tickets_of
 from ae.settings import ProjectSettings, save_project
 
-pytestmark = pytest.mark.night_on_windows
+pytestmark = [pytest.mark.night_on_windows, pytest.mark.usefixtures("asks_first")]
 
 
 def test_a_project_is_off_until_the_owner_says_yes_for_that_one(office, chat, ran):  # noqa: F811
@@ -93,7 +95,7 @@ def test_what_is_wrong_with_a_proposal_is_told_to_the_lead_and_the_owner_is_not_
     for given, why in [
         ({"ticket": ""}, "which ticket"), ({"ticket": "99"}, "99"), ({"what": " "}, ""), ({"right": []}, ""),
         ({"lands": "github"}, "stays on this laptop"), ({"repo": "pond"}, "Say which repo"),
-        ({"network": "yes"}, "true or false"), ({"builder": {"tool": "abacus"}}, "no AI tool called abacus"),
+        ({"builder": {"tool": "abacus"}}, "no AI tool called abacus"),
         ({"reviewer": {"tool": "codex"}}, "Codex isn't on this laptop"),
     ]:
         worked, said = lead.uses("propose_work", **{**GATE, **given})
@@ -143,7 +145,7 @@ def test_from_a_proposal_to_the_merge_while_the_talk_goes_on(office, chat, on, r
     office.answer(asked, ["yes"])
     office.until(lambda: office.store.tasks()[0]["tidied"], "the end")
     assert office.store.tasks()[0]["state"] == "done" and (repo / "gate.txt").exists()
-    assert len({one.id for one in office.tools.opened}) == 4  # the lead, the builder and two reviewers
+    assert len({one.id for one in office.tools.opened}) == 3  # the lead, the builder and one reviewer
 
 
 def test_what_the_owner_does_goes_to_whom_it_belongs(office, chat, on):
@@ -175,13 +177,10 @@ def test_what_the_owner_does_goes_to_whom_it_belongs(office, chat, on):
     assert office.store.tasks()[0]["state"] == "dropped"
 
 
-def test_stop_and_the_network_on_the_page_reach_the_work(office, chat, on):
+def test_stop_on_the_page_reaches_the_work(office, chat, on):
     lead = office.lead(chat)
     propose(lead)
     task = office.store.tasks()[0]["id"]
-    for wanted in (True, False):
-        office.team.network(task, wanted)
-        assert office.question("work")["about"]["agreed"]["network"] is wanted
     office.answer(office.question("work"), ["yes"])
     worker = office.worker()
     office.team.hold(task)
@@ -231,3 +230,16 @@ def test_work_for_github_can_be_proposed_again_once_the_project_stays_on_this_la
     assert worked, told
     now = office.store.tasks()[0]["agreed"]
     assert now["lands"] == "laptop" and now["into"] == "main"
+
+
+def test_who_builds_and_reviews_goes_by_the_tickets_level(office, chat, on):
+    lead = office.lead(chat)
+    store = tickets_of(office.store.state()["projects"][0])
+    said = propose(lead, reviewer={"tool": "claude"})
+    assert "built by Claude Code (sonnet, medium)" in said and "It's everyday work, as its ticket says" in said
+    first = office.question("work")
+    assert first["about"]["agreed"]["level"] == "everyday"
+    store.edit("1", tickets.Changes(level="risky", why="It could lose work."))
+    said = lead.uses("propose_work", work=first["task"][:8])[1]
+    assert "built by Claude Code (opus, high), reviewed by Claude Code (opus, high)," in said and "It's risky" in said
+    assert office.question("work")["about"]["agreed"]["level"] == "risky"

@@ -15,7 +15,7 @@ from ae.errors import AeError
 from ae.service.desk import in_lines, tickets_of
 from ae.service.work import Works
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 
 
 class Together(Bench):
@@ -85,8 +85,8 @@ class Together(Bench):
     def whose(self, decision):
         return decision["task"] or self.works.task_of(decision["conversation"])
 
-    def says_yes(self, task, kind="work"):
-        self.works.answered(self.store.answer(self.asks(task, kind)["id"], ["yes"]))
+    def says_yes(self, task, kind="work", choice="yes"):
+        self.works.answered(self.store.answer(self.asks(task, kind)["id"], [choice]))
 
     def settles(self):
         """Until nothing more happens unless an agent does something."""
@@ -120,6 +120,13 @@ class Together(Bench):
 
     def state(self, task):
         return self.store.work(task).task["state"]
+
+
+def wonders(session, words):
+    """It asks the owner which of two, which is what an agent can still ask."""
+    wonders.number = getattr(wonders, "number", 0) + 1
+    session._ask(sessions.Asks(f"which-{wonders.number}", sessions.CHOICE, text=words,
+                               questions=({"question": words, "options": [{"label": "Red", "detail": ""}, {"label": "Blue", "detail": ""}], "many": False},)))
 
 
 @pytest.fixture
@@ -191,14 +198,14 @@ def test_an_agent_that_asks_gives_its_place_and_hears_the_answer_once_it_has_one
     one, two, three = bench.wants("Gate", "Shed", "Wall")
     four = bench.wants("Pond", project="pond")
     session = bench.at[one]
-    session.asks("make water")
+    wonders(session, "make water")
     bench.until(lambda: bench.asks(one))
     bench.settles()
     assert bench.goes() == {one, two, three, four}  # it's still there, but waits
     if room:
         bench.works.hold(two)
         bench.settles()
-    bench.says_yes(one, None)
+    bench.says_yes(one, "question", "1")
     assert bool(session.answered) == room and bool(bench.why(one)) != room  # at once, both on the page and in the agent
     if not room:
         bench.settles()
@@ -206,7 +213,7 @@ def test_an_agent_that_asks_gives_its_place_and_hears_the_answer_once_it_has_one
         assert bench.why(one) == "It has your answer, and goes on with it once there's a place. Three others are at it now."
         bench.works.hold(three)
         bench.settles()
-    assert session.answered == [("make water", True, "")] and not bench.why(one)
+    assert [text for text, *_ in session.answered] == ["make water"] and not bench.why(one)
     bench.settles()
     assert len(session.answered) == 1
 
@@ -250,7 +257,7 @@ def test_one_that_ends_while_it_asks_goes_on_only_once_there_is_a_place(bench, m
     """What it did is on record a moment before its agent is gone. That's no place of its own."""
     settings.save_settings(settings.Settings(agents_at_once=1))
     one, two = bench.wants("Gate"), bench.wants("Pond", project="pond")
-    bench.at[one].asks("make water")
+    wonders(bench.at[one], "make water")
     bench.until(lambda: bench.asks(one))
     bench.settles()
     assert bench.goes() == {one, two}
@@ -271,14 +278,14 @@ def test_an_agent_that_asked_two_things_goes_on_once_both_are_answered(bench):
     settings.save_settings(settings.Settings(agents_at_once=1))
     one, two = bench.wants("Gate"), bench.wants("Pond", project="pond")
     session = bench.at[one]
-    session.asks("make water")
-    session.asks("make fire")
+    wonders(session, "make water")
+    wonders(session, "make fire")
     bench.until(lambda: len(bench.open_questions()) == 2)
     bench.settles()
     assert bench.goes() == {one, two}  # the first waits for the owner
     for left in (1, 0):
         assert session.answered == []
-        bench.says_yes(one, "permission")
+        bench.says_yes(one, "question", "1")
         bench.settles()
         assert bool(bench.asks(one)) == bool(left)
     assert session.answered == [] and "has your answer" in bench.why(one)
@@ -290,13 +297,13 @@ def test_an_agent_that_asked_two_things_goes_on_once_both_are_answered(bench):
 def test_it_is_told_nothing_while_it_still_asks_also_where_there_is_a_place(bench):
     one = bench.wants("Gate")
     session = bench.at[one]
-    session.asks("make water")
-    session.asks("make fire")
+    wonders(session, "make water")
+    wonders(session, "make fire")
     bench.until(lambda: len(bench.open_questions()) == 2)
-    bench.says_yes(one, "permission")
+    bench.says_yes(one, "question", "1")
     bench.settles()
     assert session.answered == []
-    bench.says_yes(one, "permission")
+    bench.says_yes(one, "question", "1")
     bench.settles()
     assert len(session.answered) == 2
 
@@ -316,11 +323,11 @@ def test_one_that_does_not_wait_for_the_answer_any_more_has_its_place_and_can_as
     bench.settles()
     two = bench.wants("Pond", project="pond")
     assert bench.goes() == {one} and bench.why(two)
-    session.asks("make water")
+    wonders(session, "make water")
     bench.until(lambda: bench.asks(one))
     bench.settles()
     assert bench.goes() == {one, two}
-    bench.says_yes(one, "permission")
+    bench.says_yes(one, "question", "1")
     bench.works.hold(two)
     bench.settles()
     assert len(session.answered) == 1

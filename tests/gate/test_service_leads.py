@@ -20,6 +20,13 @@ from ae.service.store import Store
 from ae.settings import ProjectSettings, Settings, project_notes_path, save_project, save_settings
 
 
+def chooses(session, text, helper=""):
+    """It asks the owner which of two, which is what a lead can still ask."""
+    session.number += 1
+    session._ask(sessions.Asks(f"{session.id}-q{session.number}", sessions.CHOICE, text=text, helper=helper,
+                               questions=({"question": text, "options": [{"label": "Green"}, {"label": "Red"}]},)))
+
+
 class Bench:
     """A store with a lead's runner, and a clock that only a test moves."""
 
@@ -400,7 +407,7 @@ def test_a_conversation_the_tool_lost_goes_to_a_fresh_lead(bench, chat):
     bench.say(chat, "Peas?")
     bench.hears(chat, "Peas?")
     assert not bench.tool.last.resumed
-    assert "owner: Beans?" in bench.note(chat, "fresh")["data"]["told"]
+    assert ": Beans?" in bench.note(chat, "fresh")["data"]["told"]
 
 
 @pytest.mark.parametrize("error, there, how", [
@@ -557,13 +564,7 @@ def test_a_lead_of_a_project_without_any_is_told_nothing_of_it_and_is_held_all_t
     bench.answer(bench.question("trust"), ["yes"])
     bench.hears(chat, "Beans?")
     assert bench.tool.last.start.limits.secrets_in == (shop.resolve(),)  # one can come later
-    assert "secrets" not in bench.tool.last.start.instructions
-
-
-def test_the_question_has_what_ae_says_about_a_shut_file(bench, chat):
-    bench.tool.answer = lambda session, text: session.asks("grep -r KEY .", note="This could show what's in “.env”.")
-    bench.say(chat, "Look")
-    assert bench.question("permission")["about"]["note"] == "This could show what's in “.env”."
+    assert "keeps these files of the project shut" not in bench.tool.last.start.instructions
 
 
 def test_a_folder_that_has_gone(bench, shop):
@@ -591,41 +592,8 @@ def test_a_project_without_a_folder_works_in_one_that_ae_keeps(bench, chat, home
 
 @pytest.fixture
 def asking(bench, chat):
-    bench.tool.answer = lambda session, text: session.asks(text)
+    bench.tool.answer = lambda session, text: chooses(session, text)
     return chat
-
-
-def test_a_permission_waits_for_the_owner(bench, asking):
-    bench.say(asking, "rm beans")
-    one = bench.question("permission")
-    assert one["question"] == "rm beans" and bench.tool.last.answered == []
-    bench.answer(one, ["no"], "Keep them")
-    assert bench.tool.last.answered == [("rm beans", False, "Keep them")]
-    bench.tool.last.says("Fine")
-    bench.hears(asking, "Fine")
-    assert bench.store.untold(asking) == []
-    assert len(bench.tool.last.got) == 1  # it isn't told once more
-
-
-def test_a_yes_for_good_covers_the_same_command_in_this_project_only(bench, asking):
-    bench.say(asking, "npm test")
-    bench.answer(bench.question("permission"), ["always"])
-    bench.tool.last.asks("npm test -- beds")
-    bench.until(lambda: len(bench.tool.last.answered) == 2, "the second yes")
-    assert bench.tool.last.answered == [("npm test", True, ""), ("npm test -- beds", True, "")]
-    assert len(bench.store.decisions(bench.store.project_of(asking)["id"])) == 1
-    bench.tool.last.asks("npm test && rm -rf beds")
-    assert bench.question("permission")["question"] == "npm test && rm -rf beds"
-    other = bench.project("Orchard")
-    bench.say(other, "npm test")
-    bench.until(lambda: len(bench.store.state()["decisions"]) == 2, "a question there too")
-
-
-def test_a_plain_yes_covers_one_time(bench, asking):
-    bench.say(asking, "npm test")
-    bench.answer(bench.question("permission"), ["yes"])
-    bench.tool.last.asks("npm test")
-    assert bench.question("permission")["question"] == "npm test"
 
 
 # A question of its helper, which goes on in the background
@@ -636,7 +604,7 @@ def helped(bench, chat):
     def answer(session, text):
         if text == "Check the beds":
             session.over = session.helper("Beds and paths")
-            session.asks("npm test", helper="Beds and paths")
+            chooses(session, "Which paint?", helper="Beds and paths")
         session.says(f"You said: {text}")
 
     bench.tool.answer = answer
@@ -647,11 +615,11 @@ def helped(bench, chat):
 
 
 def answers_its_helper(bench):
-    one = bench.question("permission")
-    assert (one["state"], one["question"], one["about"]["helper"]) == ("open", "npm test", "Beds and paths")
+    one = bench.question("question")
+    assert (one["state"], one["question"], one["about"]["helper"]) == ("open", "Which paint?", "Beds and paths")
     session = bench.tool.last
-    bench.answer(one, ["yes"])
-    assert session.answered == [("npm test", True, "")] and len(bench.tool.opened) == 1
+    bench.answer(one, ["1"])
+    assert [text for text, *_ in session.answered] == ["Which paint?"] and len(bench.tool.opened) == 1
 
 
 def helps(bench, chat):
@@ -695,59 +663,10 @@ def test_a_lead_is_not_ended_for_being_idle_while_a_helper_is_at_work(bench, hel
     bench.until(session._over.is_set, "its end")
 
 
-def test_the_leads_own_question_goes_with_its_turn(bench, asking):
-    bench.say(asking, "npm test")
-    one = bench.question("permission")
-    bench.tool.last.ends(sessions.INTERRUPTED)
-    bench.until(lambda: bench.store.decision(one["id"])["state"] == "withdrawn", "its end")
-
-
 def test_a_helpers_question_goes_when_its_session_does(bench, helped):
-    one = bench.question("permission")
+    one = bench.question("question")
     bench.tool.last.crashes()
     bench.until(lambda: bench.store.decision(one["id"])["state"] == "withdrawn", "its end")
-
-
-@pytest.mark.parametrize("reports", [True, False])
-def test_a_folder_opened_on_a_helpers_question_ends_neither_the_helper_nor_its_report(bench, shop, reports):
-    private = shop.parent / "private"
-    private.mkdir()
-    (private / "costs.md").write_text("30", encoding="utf-8")
-
-    def answer(session, text):
-        if text == "Costs?":
-            session.over = session.helper("The costs")
-            session.asks("cat ../private/costs.md", helper="The costs")
-        session.says(f"You said: {text}")
-
-    bench.tool.answer = answer
-    chat = bench.project("Shop", [shop])
-    bench.say(chat, "Costs?")
-    bench.answer(bench.question("trust"), ["yes"])
-    bench.hears(chat, "Costs?")
-    bench.idle()
-    session = bench.tool.last
-    bench.answer(bench.question("permission"), ["opens"])
-    bench.steps(chat)
-    bench.say(chat, "Go on")
-    bench.hears(chat, "Go on")
-    bench.idle()
-    assert [yes for _, yes, _ in session.answered] == [True] and len(bench.tool.opened) == 1
-    session.over()
-    bench.until(lambda: helps(bench, chat) == ["done"], "the helper's end")
-    bench.steps(chat)  # the lead's own turn about it only begins a moment later
-    assert not session._over.is_set()
-    if reports:
-        session._turn_begins()
-        session.says("It costs 30")
-        bench.hears(chat, "It costs 30")
-    else:  # such as after a stop
-        bench.now += leads_file.REPORTS
-        bench.leads._of(chat).wake()
-    bench.until(session._over.is_set, "its end")  # and the next one is started with that folder's rules, and told of it
-    bench.say(chat, "And now?")
-    bench.hears(chat, "And now?")
-    assert len(bench.tool.opened) == 2 and "opened these folders" in bench.tool.last.got[-1]
 
 
 def test_a_helper_counts_as_at_work_until_the_lead_has_heard_its_end_and_may_tell_of_it(bench, helped, monkeypatch):
@@ -768,48 +687,6 @@ def test_a_helper_counts_as_at_work_until_the_lead_has_heard_its_end_and_may_tel
     assert just_recorded == [False]
     bench.now += leads_file.REPORTS
     assert would_end_it()
-
-
-def test_a_question_about_a_command_says_what_it_does_and_where_outside(bench, shop):
-    bench.tool.answer = lambda session, text: session.asks(text, detail="Read a file")
-    private = shop.parent / "private"
-    private.mkdir()
-    (private / "costs.md").write_text("30", encoding="utf-8")
-    (shop / "link").symlink_to(private)
-    chat = bench.project("Shop", [shop])
-    bench.say(chat, "cat link/costs.md")
-    bench.answer(bench.question("trust"), ["yes"])
-    one = bench.question("permission")
-    assert one["question"] == "cat link/costs.md" and one["about"]["detail"] == "Read a file"
-    assert one["about"]["plainly"] == {
-        "does": [[{"words": "Shows what's in"}, {"name": "link/costs.md"}]], "outside": [str(private.resolve())], "more": False, "looks": True}
-    assert "always" not in one["about"] and [option["id"] for option in one["options"]] == ["yes", "opens", "no"]
-
-    session = bench.tool.last
-    for what, given, where, outside in (
-        (sessions.READ, "../private/costs.md", "", [str(private.resolve())]), (sessions.READ, "till.py", "", []),
-        (sessions.SEARCH, "costs", str(private), [str(private.resolve())]), (sessions.SEARCH, "costs", "", []),
-        (sessions.RUN, "rm costs.md", str(private), []), (sessions.RUN, "cat ../shop/till.py", str(private), []),
-    ):
-        bench.answer(bench.question("permission"), ["yes"])
-        session.asks(given, what, where=where)
-        assert bench.question("permission")["about"]["plainly"]["outside"] == outside
-    assert len(session.answered) == 6  # each was asked about
-    bench.answer(bench.question("permission"), ["yes"])
-    session.asks("ls", note="This is typed into a program.", usual=False)  # which can take it for anything
-    typed = bench.question("permission")["about"]
-    assert "plainly" not in typed and typed["note"] == "This is typed into a program."
-
-
-def test_a_question_comes_also_if_ae_has_no_words_for_it(bench, asking, monkeypatch, capfd):
-    def fails(*given):
-        raise ValueError("Not this one")
-
-    monkeypatch.setattr(leads_file.plainly, "command", fails)
-    bench.say(asking, "ls ..")
-    one = bench.question("permission")
-    assert one["question"] == "ls .." and "plainly" not in one["about"]
-    assert "Not this one" in capfd.readouterr().err
 
 
 def test_a_lead_has_the_projects_notes_as_they_are_each_time_it_is_opened(bench, known):
@@ -887,7 +764,7 @@ def test_a_lead_can_look_up_what_was_said_and_decided(bench, chat, lead):
     assert lead.uses("write_down", what="Beans go in bed 1", quote="beans in the first bed")[0]
     one = bench.store.ask(chat, "Which soup?", options=[{"id": "a", "label": "Pea", "detail": "Green"}])
     found = lead.uses("look_up", words="beans")[1]
-    assert "Beans go in bed 1" in found and "owner: Yes, beans in the first bed" in found and "soup" not in found
+    assert "Beans go in bed 1" in found and ": Yes, beans in the first bed" in found and "soup" not in found
     assert "Not answered yet" in lead.uses("look_up", words="soup")[1]
     assert "Choice: Pea. Green" in lead.uses("look_up", decision=one["id"][:8])[1]
     assert lead.uses("look_up", words="corn")[1].count("Nothing on record") == 2
@@ -1139,16 +1016,16 @@ def test_an_answer_told_just_as_the_session_ends_goes_to_the_next_by_itself(benc
 @pytest.mark.parametrize("closed", [False, True])
 def test_an_answer_that_its_session_did_not_get_is_told_to_the_next_once(bench, chat, monkeypatch, closed):
     """Its program has only just gone, or it had dropped the question already."""
-    bench.tool.answer = lambda session, text: session.asks(text) if text == "npm test" else session.ends()
+    bench.tool.answer = lambda session, text: chooses(session, text) if text == "npm test" else session.ends()
     bench.say(chat, "npm test")
-    one, session = bench.question("permission"), bench.tool.last
+    one, session = bench.question("question"), bench.tool.last
 
     def answer(asked, answer):
         threading.Timer(0.05, session.crashes).start()
         raise sessions.Closed("Dropped") if closed else sessions.program.NotTaken("Gone")
 
     session._answer = answer
-    bench.answer(one, ["yes"])
+    bench.answer(one, ["1"])
     bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
     for _ in range(3):  # it isn't started over and over for it
         bench.now += leads_file.IDLE + 1
@@ -1164,23 +1041,23 @@ def test_an_answer_that_its_session_still_waits_for_is_not_told_as_news(bench, c
     bench.say(chat, "Hi")
     bench.until(lambda: bench.tool.opened and got(bench) == ["Hi"], "Hi")
     bench.idle()
-    bench.tool.last.asks("npm test")  # not in a turn, as then nothing is sent anyway
-    one = bench.question("permission")
-    answered = bench.store.answer(one["id"], ["yes"], "")
+    chooses(bench.tool.last, "npm test")  # not in a turn, as then nothing is sent anyway
+    one = bench.question("question")
+    answered = bench.store.answer(one["id"], ["1"], "")
     bench.leads.said(chat)  # it looks for what there is to tell
     time.sleep(0.15)
     assert got(bench) == ["Hi"] and bench.tool.last.answered == []
     bench.leads.answered(answered)
     bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
     time.sleep(0.15)
-    assert got(bench) == ["Hi"] and bench.tool.last.answered == [("npm test", True, "")]
+    assert got(bench) == ["Hi"] and [text for text, *_ in bench.tool.last.answered] == ["npm test"]
 
 
 def test_an_answer_that_its_session_gets_just_as_ae_looks_for_news_is_told_once(bench, chat, monkeypatch):
-    bench.tool.answer = lambda session, text: session.asks("npm test")
+    bench.tool.answer = lambda session, text: chooses(session, "npm test")
     bench.say(chat, "Hi")
-    one = bench.question("permission")
-    answered, really, answering = bench.store.answer(one["id"], ["yes"], ""), bench.store.untold, []
+    one = bench.question("question")
+    answered, really, answering = bench.store.answer(one["id"], ["1"], ""), bench.store.untold, []
 
     def gets_it_and_ends():
         bench.leads.answered(answered)
@@ -1206,9 +1083,9 @@ def test_an_answer_that_its_session_gets_just_as_ae_looks_for_news_is_told_once(
 
 def test_an_answer_that_could_not_be_noted_is_told_to_the_next(bench, chat, monkeypatch, capfd):
     """ae doesn't hear that session any more, so also not that its question is settled."""
-    bench.tool.answer = lambda session, text: session.asks("npm test")
+    bench.tool.answer = lambda session, text: chooses(session, "npm test")
     bench.say(chat, "Hi")
-    one, really, fails = bench.question("permission"), bench.store.record, [AeError("The disk is full.")]
+    one, really, fails = bench.question("question"), bench.store.record, [AeError("The disk is full.")]
 
     def record(session, event):
         if event["kind"] == "settled" and fails:
@@ -1217,7 +1094,7 @@ def test_an_answer_that_could_not_be_noted_is_told_to_the_next(bench, chat, monk
 
     monkeypatch.setattr(bench.store, "record", record)
     bench.tool.answer = lambda session, text: session.ends()
-    bench.answer(one, ["yes"])
+    bench.answer(one, ["1"])
     bench.note(chat, "can't start")
     bench.leads.again(chat)
     bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
@@ -1367,58 +1244,6 @@ def test_a_lead_never_has_the_owners_own_names_for_a_commit(bench, git, repo):
     bench.answer(bench.question("trust"), ["yes"])
     bench.until(lambda: bench.tool.opened, "the lead")
     assert "git ci *" in bench.tool.last.start.limits.never
-
-
-def test_a_standing_yes_to_what_was_just_stopped_harms_nothing(bench, asking):
-    chat = asking
-    bench.say(chat, "npm test")
-    bench.answer(bench.question("permission"), ["always"])
-    bench.until(lambda: bench.tool.last.answered, "the yes")
-    session = bench.tool.last
-    session.says("Done")
-    bench.idle()
-    with bench.leads._of(chat)._lock:  # it hears all of this only afterwards
-        session._turn_begins()
-        session.asks("npm test")
-        session._drop(f"{session.id}-q{session.number}")
-        session.ends(sessions.INTERRUPTED)
-    bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
-    bench.say(chat, "Still there?")
-    bench.hears(chat, "Still there?")
-
-
-def test_a_yes_for_tests_by_a_python_in_the_project_counts_while_it_is_the_same_one(bench, shop, tmp_path):
-    home, environment = tmp_path / "Python312", shop / ".venv"
-    home.mkdir()
-    (environment / "Scripts").mkdir(parents=True)
-    (environment / "Scripts" / "python.exe").write_text("made up")
-    (environment / "pyvenv.cfg").write_text(f"home = {home}\n", encoding="utf-8")
-    command = ".venv/Scripts/python.exe -m pytest"
-    bench.tool.answer = lambda session, text: session.asks(text)
-    chat = bench.project("Shop", [shop])
-    bench.say(chat, f"{command} tests")
-    bench.answer(bench.question("trust"), ["yes"])
-    asked = bench.question("permission")
-    assert asked["about"]["always"] == f"{command} (made from {home})" and "whoever works in it" in asked["about"]["note"]
-    bench.answer(asked, ["always"])
-    bench.until(lambda: bench.tool.last.answered, "the yes")
-    session = bench.tool.last
-    session._ask(sessions.Asks("again", sessions.PERMISSION, sessions.RUN, command))
-    bench.until(lambda: len(session.answered) == 2, "the next one")
-    shop.rename(tmp_path / "away")  # so nobody can tell any more
-    session._ask(sessions.Asks("gone", sessions.PERMISSION, sessions.RUN, command))
-    (one,) = bench.until(lambda: [one for one in bench.store.state()["decisions"] if one["state"] == "open"], "a question")
-    assert "always" not in one["about"] and len(session.answered) == 2
-
-
-def test_a_yes_for_good_is_not_one_for_another_folder(bench, asking):
-    bench.say(asking, "npm test")
-    bench.answer(bench.question("permission"), ["always"])
-    bench.until(lambda: bench.tool.last.answered, "the yes")
-    session = bench.tool.last
-    session._ask(sessions.Asks("elsewhere", sessions.PERMISSION, sessions.RUN, "npm test", usual=False))
-    asked = bench.until(lambda: [one for one in bench.store.state()["decisions"] if one["state"] == "open"], "it")
-    assert "always" not in [one["id"] for one in asked[0]["options"]]
 
 
 def test_what_cannot_be_saved_is_told_and_the_next_message_goes_on(bench, chat, monkeypatch, capfd):

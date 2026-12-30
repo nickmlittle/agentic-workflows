@@ -14,7 +14,7 @@ from ae.service import merging
 from ae.settings import ProjectSettings, save_project
 from simulated_work import BUILT, switched_on
 
-pytestmark = pytest.mark.night_on_windows
+pytestmark = [pytest.mark.night_on_windows, pytest.mark.usefixtures("asks_first")]
 LANDS = pytest.mark.parametrize("lands", ["laptop", "github"])
 
 

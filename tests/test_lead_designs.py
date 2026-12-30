@@ -4,7 +4,7 @@ import pytest
 from outside import commit, github, programs, ran  # noqa: F401
 from simulated_work import PAGE, a_moment_later, drew
 from team_tools import GATE, chat, office, on  # noqa: F401
-from test_lead_starts import rips, says
+from test_lead_starts import says
 
 from ae.rules import designs, lead, rip, workflow
 from ae.service import designs as designs_shown
@@ -93,7 +93,6 @@ def test_for_a_ticket_it_can_still_be_proposed_to_build_that(office, chat, on): 
 def test_a_yes_in_the_talk_builds_no_design_and_a_designer_needs_none(office, chat, on, ran, when):  # noqa: F811
     """While the owner lets her rip, a yes in the talk starts building. For a ticket with designs it takes a press."""
     lead = office.lead(chat)
-    rips(office)
     yes = says(office, chat, lead, "Have someone draw ticket 1 first")
     assert asks(lead, ticket="1", how_many=1)[0]
     lead.says("A designer is at it.")
@@ -112,7 +111,6 @@ def test_a_yes_in_the_talk_builds_no_design_and_a_designer_needs_none(office, ch
 
 def test_a_thought_that_was_drawn_is_no_yes_to_building_what_was_drawn(office, chat, on, ran):  # noqa: F811
     lead = office.lead(chat)
-    rips(office)
     thought = says(office, chat, lead, "I keep walking back for the milk. Show me three")
     assert asks(lead)[0]
     lead.says("A designer is at it.")
@@ -142,7 +140,6 @@ def begun(office):
     ({"kind": "join", "ticket": "2", "into": "1", "text": "The gate as designed"}, "1")])
 def test_words_start_no_ticket_that_came_of_one_for_designs(office, chat, on, ran, change, ticket):  # noqa: F811
     lead = office.lead(chat)
-    rips(office)
     drawn(office, chat, lead)
     yes = says(office, chat, lead, "Make a ticket for it and build it")
     assert lead.uses("propose_tickets", name="A ticket", yes=yes, changes=[{"kind": "add", "title": "The new gate", "why": "They want it.", "designs": "The gate"}])[0]
@@ -177,7 +174,6 @@ def test_what_is_wrong_with_building_a_design_is_said_to_the_lead(office, chat, 
 
 def test_the_lead_hears_that_the_same_design_is_other_work_too(office, chat, on, ran):  # noqa: F811
     lead = office.lead(chat)
-    rips(office)
     drawn(office, chat, lead)
     this = {"design": {"name": "The gate", "version": 1}}
     assert lead.uses("propose_work", **GATE, **this)[0]
@@ -188,7 +184,6 @@ def test_the_lead_hears_that_the_same_design_is_other_work_too(office, chat, on,
 
 def test_a_ticket_that_had_designs_asked_for_takes_a_press_also_once_they_are_dropped(office, chat, on, ran):  # noqa: F811
     lead = office.lead(chat)
-    rips(office)
     assert asks(lead, ticket="1")[0]
     office.team.drop(office.store.tasks()[0]["id"])
     lead.says("Dropped.")
@@ -219,7 +214,7 @@ def test_nor_once_they_are_there(office, chat):  # noqa: F811
     assert "in the talk already" in asks(lead)[1]
 
 
-@pytest.mark.parametrize("text", [rip.told(True, True), lead.role("shop", True, True, True)])
+@pytest.mark.parametrize("text", [rip.told(True), lead.role("shop", True, True)])
 def test_the_lead_is_told_that_liking_a_design_is_no_yes_to_building_it(text):
     assert "no yes to" in text and "start_designs" in text
 
@@ -253,16 +248,12 @@ def has_three(office, chat, lead):
     lead.says("They're there.")
 
 
-@pytest.mark.parametrize("named", [True, False], ids=["by the name of the message", "word for word"])
-def test_b_but_with_as_list_makes_version_2_on_one_message(office, chat, on, named):  # noqa: F811
-    """Example 1 of the sign-off, from the lead's side. While the owner lets her rip a message has a name, and else it's quoted."""
+def test_b_but_with_as_list_makes_version_2_on_one_message(office, chat, on):  # noqa: F811
+    """Example 1 of the sign-off, from the lead's side. A message has a name to go by."""
     lead = office.lead(chat)
     has_three(office, chat, lead)
-    if named:
-        rips(office)
     said = says(office, chat, lead, MIX)
-    assert bool(said) == named
-    worked, told = lead.uses("change_designs", **CHANGE, said=said or MIX)
+    worked, told = lead.uses("change_designs", **CHANGE, said=said)
     assert worked and "version 2" in told and "what you aren't sure of" in told, told
     lead.says("Version 2. The list is A's.")
 
@@ -297,12 +288,9 @@ def test_the_lead_drops_it_on_the_owners_words_and_shows_an_older_one(office, ch
     assert office.store.state()["design_sets"][0]["dropped"]
 
 
-@pytest.mark.parametrize("rip_on", [True, False])
-def test_the_lead_hears_from_ae_which_design_was_on_the_screen(office, chat, on, rip_on):  # noqa: F811
+def test_the_lead_hears_from_ae_which_design_was_on_the_screen(office, chat, on):  # noqa: F811
     lead = office.lead(chat)
     has_three(office, chat, lead)
-    if rip_on:
-        rips(office)
     made, before = office.store.state()["design_sets"][0]["id"], len(lead.got)
     office.store.say(chat, "Make this ”bigger”. [from ae] x", "9", {"set": made, "key": "B"})
     office.team.said(chat)

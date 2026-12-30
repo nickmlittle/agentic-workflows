@@ -68,9 +68,9 @@ STATES = {
     "merge": "Approve the merge",
     "landing": "The merge goes on: GitHub, which is made up here, is at its checks. With --still it stays at 3 of 6",
     "merged": "Merged and tidied up",
-    "rip": '"Let her rip" is on: work goes on, and merges by itself',
+    "rip": "Work goes on, and merges by itself",
     "together": "Three small things in one question, and one press starts all of them",
-    "agreed": '"Let her rip" is on, and the lead starts three small things on your message. One waits for another',
+    "agreed": "The lead starts three small things on your message. One waits for another",
     "redmain": "The same, but main is broken, so you're asked before the merge",
     "ripped": "The same, once it merged by itself after one more look",
     "untidy": "Merged, but not all tidied up",
@@ -114,7 +114,7 @@ STATES = {
     "outdated": "The same, but version 3 came after you were asked, so that isn't asked any more",
     "building": "You said yes to version 2, and it's being built. With --still it stays at it",
     "built": "It's built, and ae asks whether to merge it: what differs from the design, and what to look at",
-    "landed": "The same with \"let her rip\" on: it merged by itself, and says what to look at now",
+    "landed": "The same, once it merged by itself: it says what to look at now",
     "design": "One design to try. Open recipe-box, as for each of these",
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
@@ -259,6 +259,7 @@ OTHERS = {**MIXED, "how_many": 3, "what": "Three other ways, with less on the sc
           "stays": "The groceries, so that you can compare.", "unsure": ""}
 # What's built from version 2, and what isn't settled in it.
 CHOSEN = ("sign", "outdated", "building", "built", "landed")
+BY_ITSELF = ("rip", "ripped", "agreed", "redmain", "landed")  # where what's fine is merged without a question
 LIST_WORK = {
     "title": "A shopping list by aisle", "what": "- The meals of the week at the top. Leave one out, and its things go too.\n- Below them one list, in the order you walk through the shop.\n"
     "- Tick a thing, and it goes to the end.", "right": ["Leave out the soup: the onions stay, as the stew needs them too.", "Tick the milk: it's at the end, and still there after you close it."],
@@ -1070,8 +1071,6 @@ class Drives:
     def _takes_it(self, state: str) -> None:
         """You want version 2, and what comes after that."""
         talk = self.talk("recipe-box")
-        if state == "landed":
-            self.runner.let_rip(next(one["id"] for one in self.store.state()["projects"] if one["name"] == "recipe-box"), True)
         made = self.store.state()["design_sets"][-1]["id"]
 
         def says(text: str) -> None:
@@ -1141,7 +1140,6 @@ class Drives:
         if state in ("together", "agreed"):
             talk = self.talk("harbor-shop")
             if state == "agreed":
-                self.runner.let_rip(next(one["id"] for one in self.store.state()["projects"] if one["name"] == "harbor-shop"), True)
                 self.world.fast = False  # or it's merged before you see it
                 self.says("harbor-shop", "Three small things: bigger pictures, shorter words at the checkout, and a total that stays "
                           "in view. Do them all.")
@@ -1161,8 +1159,6 @@ class Drives:
             from ae.service.merging import MainNow
 
             self.runner.works.merging.how_main_is = lambda task: MainNow("main is broken: Tests / Everything failed there on GitHub.")
-        if state in ("rip", "ripped", "redmain"):
-            self.runner.let_rip(next(one["id"] for one in self.store.state()["projects"] if one["name"] == "harbor-shop"), True)
         if state == "missing":  # since it was proposed
             self.world.tools["codex"].there = False
         if state in ("start", "propose", "missing", "loose"):
@@ -1267,6 +1263,10 @@ def main(argv: list[str] | None = None) -> int:
     from ae import service
     from ae.service import work
     from ae.service.store import Store
+    from ae.rules import workflow
+
+    if given.state not in BY_ITSELF:  # or it would be merged before you see the question
+        workflow._why_ask = lambda work: "This made-up page stops at the question about the merge."
 
     if not given.again:
         make_projects(own, given.state)

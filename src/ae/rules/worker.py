@@ -143,7 +143,9 @@ REPORTS = {
                 "weight": {"type": "string", "enum": [MUST, SHOULD, NOTE]},
                 "place": {"type": "string", "description": "The file and line, such as src/shop.py:12"},
                 "text": {"type": "string", "description": "What's wrong, and when it goes wrong"},
-                "fix": {"type": "string", "description": "What you'd do about it"}}}},
+                "fix": {"type": "string", "description": "What you'd do about it"},
+                "harm": {"type": "boolean", "description":
+                         "True only if this is a way to lose work or data, expose secrets, or merge or delete the wrong thing"}}}},
     },
     DESIGNER: {
         "summary": {"type": "string", "description": "What you made and what it's based on, in a few sentences"},
@@ -173,6 +175,9 @@ REPORTS = {
 ALL_THERE = ("every design that was asked for is in `designs`, and `finished` is false. If all that's left is in other files, such as an index or a "
              "spec, those aren't yours: give `finished` as true, and say in `left` what should change there. If a design itself isn't done, finish it, "
              "or leave that one out of `designs` and say in `left` what's in the way")
+# For a builder, as nobody is there to settle what it couldn't do.
+FINISHED_ALL_THE_SAME = ("Whether all that you could do is done and committed. Also true if something was refused, or is for the owner to do: that goes in "
+                         "`unchecked` and `left`. Only false if what was asked can't be used without it")
 TICK = {"type": "object", "required": ["finding", "state"], "properties": {
     "finding": {"type": "string", "description": "Its number, as you were given it"},
     "state": {"type": "string", "enum": [FIXED, LEFT, OPEN], "description": "`open` takes back what you said before"},
@@ -297,13 +302,14 @@ If ae ever says that auto mode isn't on here, this counts from then on:
 """
 NOT_JUDGED = (
     "You can't run that as it is, as Claude Code's auto mode isn't on here. Nothing was run. From now on ae goes by how a command is written, "
-    "as your instructions say for that. So write it in a way that goes by itself, if there's one. If you need exactly this one, run it once "
-    "more, and the owner is asked. Pages on the web are only there if the work was given the network.")
+    "as your instructions say for that. So write it in a way that goes by itself, if there's one. If there's none, do without and say in your "
+    "report what you couldn't try: nobody is asked.")
 NOT_MAIN = (
     "You can't do that yourself. It would change main or another branch, and ae does that once the owner has agreed. Nothing was run. Commit "
     "on the branch you're on, in your own folder.")
+IS_REFUSED = "What doesn't go by itself is refused, and nobody is asked. So write it in a way that does."
 UNHELD_FOR = {
-    BUILDER: {"otherwise": "What doesn't go by itself stops the owner, who has to say yes to it first. So write it in a way that does, if there's one.",
+    BUILDER: {"otherwise": IS_REFUSED,
               "more": """
 - So do `git add` and `git commit` with one `-m` or more, such as `git commit -m "Count beans" -m "It's what the till shows"`. Within \
 the quotes there can be more than one line, but no backtick, `$`, `\\`, curly quote or other double quote. A commit with a heredoc, `-F` or `-C` doesn't \
@@ -314,8 +320,25 @@ a double quote and curly ones aren't.
 allow that once for good, also with a Python by its path, and with `PYTHONPATH` in front. Set that only to folders of this project, named \
 from here on, such as `src`. Name a Python in this folder from here on too, such as `.venv/Scripts/python.exe`, and one that's elsewhere from \
 the drive on: beginning with `C:/`, and not with `/c/`, in every shell."""},
-    REVIEWER: {"otherwise": "What doesn't go by itself is refused, and nobody is asked. So write it in a way that does.", "more": ""},
+    REVIEWER: {"otherwise": IS_REFUSED, "more": ""},
 }
+# For all who can run something.
+ALONE = """
+
+Nobody is watching as you work, and the owner may be asleep:
+
+- No command is ever a question to them. What's refused stays refused, also the second time. So don't wait for it and don't try the same again: \
+do what would work instead, or go on with the rest.{runs}"""
+ALONE_HELD = """
+- A sandbox holds what you run, and you can write commands as you like. In there you can change {writes}. To try something \
+out as a whole, such as a setup, do that in a new folder from `mktemp -d`, as others use `$TMPDIR` too: a `git clone` of this folder in there, and `HOME` set to an empty folder beside it. More than one process at a time is fine."""
+ALONE_UNHELD = """
+- The project's own tests go by themselves, as one plain command that surely is that, such as `npm test` or `python -m pytest tests/test_till.py -q`. Any other script is \
+refused.{agreed} ae runs all of the checks itself once you've reported."""
+ALONE_AGREED = " So do the checks that were agreed, written exactly like this: `{agreed}`."
+ALONE_BUILDER = """
+- You're finished once all that you could do is done and committed, also if something was refused or is for the owner to do. Say in `unchecked` what you couldn't try, \
+and in `left` what's for the owner, with the command if there's one. Give `finished` as false only if what was asked can't be used without it."""
 REMINDER = (
     "Your turn ended without a report, so nobody knows how it went. If you're done, or can't go on, call "
     "`report` now. If not, go on, and call it at the end."
@@ -328,10 +351,13 @@ def never(role: str, merges: bool = False) -> tuple[str, ...]:
     return tuple(one for one in NEVER[role] if not (merges and role == BUILDER and one in MERGES_HERE))
 
 
-def told(role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = (), judged: bool = False) -> str:
+def told(
+    role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = (), judged: bool = False, agreed: str = "",
+) -> str:
     """Its instructions, for the whole conversation. `held` is whether a sandbox holds its commands. If not, it's told
     which ones the owner has a standing yes for, as another way to write one would be asked about. `judged` is whether
-    its tool should judge them. That only shows once it's at work, so it's told both."""
+    its tool should judge them. That only shows once it's at work, so it's told both. `agreed` are the checks that the
+    owner approved with the work."""
     own = ROLE[role]
     if role == BUILDER:
         own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
@@ -342,7 +368,21 @@ def told(role: str, network: bool, merges: bool = False, held: bool = True, stan
             f"`{bash}`" + "".join(f" (in PowerShell: `{one}`)" for one in others) for bash, *others in ways))
     if judged:
         more = f"\n\n{JUDGED}{more}"
-    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}"
+    alone = _alone(role, held, judged, agreed)
+    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}{alone}"
+
+
+def _alone(role: str, held: bool, judged: bool, agreed: str) -> str:
+    if role == DESIGNER:
+        return ""
+    writes = "this folder and `$TMPDIR`" if role == BUILDER else "only what's in `$TMPDIR`"
+    if held:
+        runs = ALONE_HELD.format(writes=writes)
+    elif role == BUILDER and not judged:  # one that's judged is told what goes there
+        runs = ALONE_UNHELD.format(agreed=ALONE_AGREED.format(agreed=agreed) if agreed else "")
+    else:
+        runs = ""
+    return ALONE.format(runs=runs) + (ALONE_BUILDER if role == BUILDER else "")
 
 
 def is_a_key(name: str, value: str) -> bool:
@@ -381,6 +421,7 @@ def stays_shut(names: str) -> str:
 def needs_no_yes(
     role: str, command: str, standing: Sequence[str] = (), may_read: Callable[[str], bool] = lambda place: True,
     handed: Sequence[str] = (), made_from: Callable[[str], str | None] | None = None, powershell: bool = False,
+    agreed: str = "",
 ) -> bool:
     """Where no sandbox holds it: whether a worker may run this unasked.
 
@@ -388,17 +429,21 @@ def needs_no_yes(
     All else is asked about, which does no harm. It goes by how a command is written, so it's no wall.
     `handed` are the files outside the project that ae gave it to read, by their whole paths. `made_from` is as for
     `commands.may_stand`, and `powershell` is whether it's surely for that.
+    A builder's tests go too, and the checks that were `agreed` to, exactly as those are written.
     """
+    tests = role == BUILDER
+    if tests and agreed.strip() and command.strip() == agreed.strip():
+        return True
     front, rest = commands.in_front(command)
     parts = _parts(rest, handed, powershell)
     if not parts:
         return False
     if any(front):  # that's only for tests, and only what comes right after it is what the yes names
-        if role != BUILDER or not _stands(parts.pop(0), standing, made_from, str(front)):
+        if role != BUILDER or not _stands(parts.pop(0), standing, made_from, str(front), tests):
             return False
-        standing = ()
+        standing, tests = (), False
     return all(
-        _looks(part, may_read, handed) or role == BUILDER and (_is_commit(part) or _stands(part, standing, made_from)) for part in parts)
+        _looks(part, may_read, handed) or role == BUILDER and (_is_commit(part) or _stands(part, standing, made_from, tests=tests)) for part in parts)
 
 
 def _parts(command: str, handed: Sequence[str] = (), powershell: bool = False) -> list[list[str]]:
@@ -438,11 +483,13 @@ def _parts(command: str, handed: Sequence[str] = (), powershell: bool = False) -
     return [part for part in parts if part]
 
 
-def _stands(words: Sequence[str], standing: Sequence[str], made_from: Callable[[str], str | None] | None = None, front: str = "") -> bool:
-    """`front` is what stood before these words, as `commands.in_front` gave it."""
+def _stands(words: Sequence[str], standing: Sequence[str], made_from: Callable[[str], str | None] | None = None, front: str = "",
+            tests: bool = False) -> bool:
+    """`front` is what stood before these words, as `commands.in_front` gave it. With `tests` those need no yes."""
     command = " ".join([*([front] if front else []), *words])
+    how = (made_from,) if made_from else ()
     return not any(" " in word for word in words) and (
-        commands.stands(command, standing, made_from) if made_from else commands.stands(command, standing))
+        commands.stands(command, standing, *how) or tests and commands.is_a_test(command, *how))
 
 
 def _looks(words: Sequence[str], may_read: Callable[[str], bool], handed: Sequence[str] = ()) -> bool:
@@ -528,7 +575,9 @@ def _is_here(word: str) -> bool:
 def form(role: str, from_design: bool = False) -> dict[str, Any]:
     """What `report` takes, as a JSON Schema. `from_design` is whether the work is built from one that the owner chose."""
     more = {"differs": DIFFERS} if from_design else {}
-    return {"type": "object", "properties": {**REPORTS[role], **more}, "required": [*NEEDED[role], *more]}
+    if role == BUILDER:
+        more["finished"] = {"type": "boolean", "description": FINISHED_ALL_THE_SAME}
+    return {"type": "object", "properties": {**REPORTS[role], **more}, "required": list(dict.fromkeys([*NEEDED[role], *more]))}
 
 
 def read(role: str, given: Mapping[str, Any], count: int = 0, from_design: bool = False) -> tuple[dict[str, Any], tuple[str, ...]]:
@@ -591,7 +640,7 @@ def _read(form: Mapping[str, Any], given: Any, name: str, wrong: list[str]) -> A
                 inside[key] = _read(its, given[key], called, wrong)
             elif key in form["required"]:
                 wrong.append(f"{called} is missing")
-            else:
+            elif its["type"] != "boolean":  # a yes or no that isn't said stays out
                 inside[key] = [] if its["type"] == "array" else ""
         return inside
     return given

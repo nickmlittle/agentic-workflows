@@ -32,7 +32,7 @@ STYLE = Style.from_dict({"title": "bold", "here": "bold", "note": "bold"})  # co
 
 WORK = {
     "everyday": ("Everyday work", "Most tickets, and quick tasks."),
-    "risky": ("Risky work", "Money, data, security, and anything hard to undo."),
+    "risky": ("Risky work", "Could expose secrets, lose work, or merge the wrong thing."),
     "reviews": ("Reviews", "Checking finished work before you see it."),
 }
 PERMISSIONS = {

@@ -129,7 +129,6 @@ def test_an_answer_to_a_question_counts_as_what_they_said(three):
 
 
 def test_the_limit_of_three_designers_holds_for_changes_too(three):
-    three.store.let_rip(three.store.state()["projects"][0]["id"], True)
     said = three.owner_says(MIX)
     for title in "abc":
         three.wants_designs(title=title)
@@ -151,7 +150,6 @@ def test_a_change_starts_no_building_for_a_ticket_of_designs(three):
     task = three.work.task
     assert workflow.is_design(task) and [one["role"] for one in task["workflow"]] == ["designer"]
     assert "starts no building" in three.store._why_no_words(task["project"], "7", {"designs": "none"}, {"said": task["made"]})
-    assert not workflow.may_use_network(three.work)
 
 
 # Going back
@@ -303,9 +301,7 @@ def test_a_part_of_what_they_wrote_is_not_enough(three):
 
 
 def test_a_yes_beside_a_design_starts_no_other_work(three):
-    """Also while the owner lets her rip, when a yes in the talk itself does."""
-    three.store.let_rip(three.store.state()["projects"][0]["id"], True)
-    a_moment_later()
+    """Though a yes in the talk itself starts other work."""
     beside, plain = said_beside(three, "yes", "The gate"), three.owner_says("yes")
     with pytest.raises(AeError, match="beside a design"):
         three.store._yes(three.chat, beside)

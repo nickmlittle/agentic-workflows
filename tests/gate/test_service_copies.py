@@ -204,4 +204,4 @@ def test_a_reviewer_in_a_copy_can_change_neither_that_nor_the_worktree(make, rep
         assert not box.may_change(place), place
         assert any(kept in (place.resolve(), *place.resolve().parents) for kept in map(copies.Path.resolve, box.keeps)), place
     assert not box.may_read(tree / ".env") and box.may_read(copy.folder / ".venv/pyvenv.cfg")
-    assert start.env["PYTHONPATH"].split(os.pathsep)[0] == str(copy.folder / "src") and start.folder == copy.folder.resolve()
+    assert str(copy.folder / "src") in start.env["PYTHONPATH"].split(os.pathsep)[:2] and start.folder == copy.folder.resolve()

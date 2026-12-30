@@ -121,12 +121,6 @@ def test_work_with_other_commands_than_those_the_owner_said_yes_to_does_not_begi
     assert "another way" in workflow.why_not_place(ready(yes(), **agreed).work)
 
 
-def test_checks_that_need_the_network_are_no_use_to_work_without_it():
-    assert "network" in workflow.why_not_place(ready(yes(network=True)).work)
-    assert not workflow.why_not_place(ready(yes(network=True), network=True).work)
-    assert not workflow.why_not_place(ready(yes(), network=True).work)
-
-
 def test_what_the_checks_leave_out_is_in_the_question_about_the_merge():
     made = Made({**AGREED, "leaves_out": "The tests in a browser."})
     assert workflow.about(made.work, "merge")["leaves_out"] == "The tests in a browser."
@@ -137,7 +131,7 @@ def test_what_the_checks_leave_out_is_in_the_question_about_the_merge():
 
 
 @pytest.mark.parametrize("wrong, why", [
-    ({"setup": 3}, "text"), ({"checks": None}, "text"), ({"checks": "a\nb"}, "one line"), ({"network": "yes"}, "network"),
+    ({"setup": 3}, "text"), ({"checks": None}, "text"), ({"checks": "a\nb"}, "one line"),
     ({"lands": "moon"}, "lands"), ({"repo": ""}, "repo"), ({"leaves_out": "Those in a browser.", "checks": ""}, "leave"),
 ])
 def test_an_offer_that_is_not_whole_is_refused(wrong, why):
