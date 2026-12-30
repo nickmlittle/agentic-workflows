@@ -946,13 +946,11 @@ def show_from_before(folder: Path) -> None:
 
 # ---- The busy day
 
-# By project, its streams: the name, what it's for, the tickets that are done, those being built with the step that each is at,
-# and those lined up
+# By project, its streams: what it's for, the tickets that are done, those being built with the step that each is at, and those
+# lined up. As with ae, what it's for is also the stream's name, so keep it to what fits in one: 120 letters.
 BUSY_STREAMS = {
     "harbor-shop": [
-        ("Packing without plastic",
-         "Every order can leave the shop without any plastic: the buyer asks for it at the checkout, whoever packs sees it at once, "
-         "the email says that it was seen, and what can't be had without plastic is named before anybody pays.",
+        ("Every order can leave without plastic: asked for at the checkout, seen by whoever packs, and said in the order email.",
          ["A tick box at the checkout", "The packing list says it", "The order email repeats it", "Paper tape in the list of supplies",
           "Old orders still print", "Say it on the second box too", "A line on the product page", "Count what's left of paper bags",
           "Warn when paper bags run low", "Glass jars for the soap", "No sticker on unwrapped bars", "Wrap the brushes in paper",
@@ -962,22 +960,19 @@ BUSY_STREAMS = {
          ["Returns without a plastic bag", "A page about how it's packed", "Refill pouches that go back", "Weigh parcels with paper fill",
           "Choose it once for a standing order", "Tell the courier not to wrap it", "A filter for plastic-free things",
           "Print smaller packing lists", "Thank them on the card", "A yearly count of what was saved", "Ask how the parcel arrived"]),
-        ("Faster checkout",
-         "Paying takes one page instead of four, and someone who has bought before types nothing but the card.",
+        ("Paying takes one page instead of four, and someone who has bought before types nothing but the card.",
          ["One page for address and payment", "Fill in the town from the postcode", "Keep the basket for a week",
           "Buy without an account", "Show the delivery price sooner"],
          [("Remember the last address", 3)],
          ["Pay with the phone's wallet"]),
     ],
     "tide-tables": [
-        ("Favourite harbours",
-         "The harbours that someone looks at most are at the top, in the order that they chose, also without a connection.",
+        ("The harbours that someone looks at most are at the top, in their own order, also without a connection.",
          ["A star beside each harbour", "Favourites at the top", "Keep them in the order added", "Drag to reorder",
           "Keep them without a connection", "Say when there are none"], [], []),
     ],
     "recipe-box": [
-        ("Shopping by aisle",
-         "The shopping list for a week of meals is in the order that you walk through the shop, so that nobody goes back for the milk.",
+        ("The shopping list is in the order that you walk through the shop, so that nobody goes back for the milk.",
          ["Know the aisle of each thing", "Group the list by aisle", "Tick a thing off"], [],
          ["Put the aisles in your own order", "Leave a meal out", "Keep ticks after closing", "Add a thing by hand", "Say what's in two meals"]),
     ],
@@ -995,7 +990,7 @@ def show_busy(store, own: Path) -> None:
     """Much going on, only as far as the records go: no agent is started, so two looks at it see the same."""
     from datetime import datetime, timedelta, timezone
 
-    from ae.rules import decisions
+    from ae.rules import decisions, workflow
     from ae.service import streams
 
     store.know(["seed-swap"])  # it has no chat
@@ -1014,7 +1009,7 @@ def show_busy(store, own: Path) -> None:
 
     def agreed(project: str, what: str, **more) -> dict:
         return {"what": what, "right": ["Open it, and look."], "checks": WORK["checks"], "leaves_out": "", "lands": "laptop",
-                "repo": project, "into": "main", **more}
+                "repo": project, "into": "main", workflow.LEVEL: tickets.EVERYDAY, **more}  # as its ticket says
 
     def built(chat: str, project: str, ticket: str, title: str, step: int, state: str = "going") -> None:
         """Work that was approved, with the steps before `step` behind it."""
@@ -1032,11 +1027,16 @@ def show_busy(store, own: Path) -> None:
             for place in range(1, step):
                 store._db.execute("UPDATE stage SET state = 'done', began = ?, ended = ? WHERE task = ? AND place = ?",
                                   (at(place * 12 - 12), at(place * 12), task, place))
+            if state == "done":  # everyday work had one review, so ae left out what comes with a second
+                for name, why in ((workflow.REVIEWS[1], workflow.EVERYDAY_LEFT_OUT), ("final fixes", "Nothing had to be fixed.")):
+                    store._db.execute("UPDATE stage SET state = ?, began = NULL, why = ? WHERE task = ? AND name = ?",
+                                      (workflow.SKIPPED, why, task, name))
 
     local = settings.ProjectSettings(local_main="main")
     for project, its in BUSY_STREAMS.items():
         tracker = tickets.open_store(project, local)
-        for title, outcome, done, going, lined in its:
+        for outcome, done, going, lined in its:
+            title = outcome.rstrip(".")
             epic = tracker.new(tickets.Draft(title, outcome, "epic")).id
             made = {one: tracker.new(tickets.Draft(one, parent=epic)).id for one in [*done, *(name for name, _ in going), *lined]}
             for one in done:
@@ -1046,13 +1046,13 @@ def show_busy(store, own: Path) -> None:
             streams.look(store, ids[project], tracker, wanted=epic)
             stream = store.stream_of(ids[project], epic)["id"]
             store.change_stream(stream, state="under way", phases=["plan", "build", "qa"], phase="build")
-            chat = chats[title] = store.new_chat(ids[project], stream=stream, title=title, once=f"busy-{title}")["id"]
+            chat = store.new_chat(ids[project], stream=stream, title=title, once=f"busy-{project}-{epic}")["id"]
             was_said(store, chat, 0, "How far is it?", f"**{len(done)} of {len(made)} are done.** The rest goes in the order of the tickets.")
             for one in done[:2]:  # how long these took is what the time left goes by
                 built(chat, project, made[one], one, 7, "done")
             for one, step in going:
                 built(chat, project, made[one], one, step)
-            if title == "Packing without plastic":
+            if "Returns without a plastic bag" in made:
                 asks = made["Returns without a plastic bag"]
                 task = store.propose(chat, ticket=asks, title="Returns without a plastic bag", agents=AGENTS, agreed=agreed(
                     project, "- The return label comes with a paper envelope, not a plastic bag.\n- The returns page says which envelope to use.",
