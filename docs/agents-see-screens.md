@@ -18,6 +18,7 @@ Also tried, on this laptop and without Docker:
 
 - **A made-up Node project**, as `scripts/try_screens.py` makes it: its files pack with the data file that git doesn't track and without the `.env` beside it, `npm install` adds its package, and its server serves the page.
 - **`scripts/try_page.py --door`**, with its `none` state: the address it's given leads to the page, signed in, also a second time. Its other states weren't tried this way.
+- **The set-up of `ae`'s own page**, in a fresh clone without `uv.lock`, with a new Python 3.12 environment and an empty home folder in place of the image. It was given what `ae` would send: the set-up command got the packages and built `claude-agent-sdk` from source. Then the page command, run on only the files listed below, served the page, and its sign-in worked. No browser opened it. `/tmp` and the certificates were pointed elsewhere for this, as the agent's sandbox needs.
 - **What Codex is sent.** The shape of a tool's answer with a picture matches what `codex app-server generate-json-schema --experimental` says for Codex 0.180.0.
 - **A Codex conversation from before the tool**, resumed with the real Codex 0.180.0 and a stand-in for the model on this laptop: it goes on in a new thread that has the tool and what was said before.
 - **The script that runs in the container**, outside one, with a stand-in for the browser: a step that took effect is kept when what comes after it fails.
@@ -138,10 +139,12 @@ This is only as strong as Docker's own walls, and Docker has no label on what it
 
 - **Command:** `python3 scripts/try_page.py none --no-browser --door 8000`
 - **Address:** `http://127.0.0.1:8000/`
-- **Files:** `src, scripts, tests, pyproject.toml, uv.lock`
-- **Set-up:** `pip install --root-user-action ignore uv && uv export --frozen --no-emit-project -o /tmp/needs.txt && pip install --root-user-action ignore --no-binary claude-agent-sdk -r /tmp/needs.txt`
+- **Files:** `src, scripts, tests, pyproject.toml`
+- **Set-up:** `pip install --root-user-action ignore uv && uv export --no-emit-project -o /tmp/needs.txt && pip install --root-user-action ignore --no-binary claude-agent-sdk -r /tmp/needs.txt`
 
 The page shows made-up work from `scripts/try_page.py`, not yours.
+
+Set-up only sees what's committed, and `uv.lock` isn't. So uv picks the versions from `pyproject.toml` when the image is made: the newest that it allows, which may not be the ones on your laptop.
 
 ## What a picture can't tell you
 

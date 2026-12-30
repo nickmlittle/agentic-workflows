@@ -35,11 +35,12 @@ NODE_FILES = ["package.json", "server.js", "data"]
 NODE_CHECK = 'git grep -q "Made-up shop" -- server.js'  # so that ae may merge by itself, with no Node on the Mac
 
 OWN = "try-screens-ae"
-# What the owner would set for ae's own project. `claude-agent-sdk` from source, as ae installs it.
-OWN_SETUP = ("pip install --root-user-action ignore uv && uv export --frozen --no-emit-project -o /tmp/needs.txt "
+# What the owner would set for ae's own project. `claude-agent-sdk` from source, as ae installs it. Set-up only sees
+# what's committed, and uv.lock isn't: uv makes one there, from pyproject.toml.
+OWN_SETUP = ("pip install --root-user-action ignore uv && uv export --no-emit-project -o /tmp/needs.txt "
              "&& pip install --root-user-action ignore --no-binary claude-agent-sdk -r /tmp/needs.txt")
 OWN_COMMAND = "python3 scripts/try_page.py none --no-browser --door 8000"
-OWN_FILES = ["src", "scripts", "tests", "pyproject.toml", "uv.lock"]
+OWN_FILES = ["src", "scripts", "tests", "pyproject.toml"]
 
 PACKAGE = '{"name": "made-up-shop", "version": "1.0.0", "private": true, "dependencies": {"ms": "2.1.3"}}\n'
 SERVER = r"""const http = require('http');
