@@ -8,7 +8,7 @@ from outside import commit, programs, ran  # noqa: F401
 from planning_tools import WINTER, Talk
 from simulated_work import FINE, Bench, a_moment_later
 
-from ae import tickets
+from ae import sessions, tickets
 from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import checks, now, streams
@@ -229,15 +229,15 @@ def test_checks_that_a_stop_at_once_cut_off_do_not_run_again_by_themselves(bench
     bench.until(lambda: ran.commands, "the checks")
     bench.reports(reviewer, {**FINE, "findings": []})
     bench.until(lambda: not bench.agent, "the end of the reviewer")
-    bench.works.pause(**{} if all_of_it else {"task": bench.task, "now": True})
+    bench.works.pause(**{"now": True} if all_of_it else {"task": bench.task, "now": True})
     bench.goes_on()
     assert not bench.beside and len(ran.commands) == 1
 
 
 def test_all_work_is_stopped_at_once_until_they_say_to_go_on(bench):
     building(bench)
-    bench.works.pause()  # of all work, which is always at once
-    assert not bench.agent and bench.work.going is None
+    bench.works.pause(now=True)  # of all work
+    assert not bench.agent and bench.work.going is None and not bench.works.running()
     bench.goes_on()
     assert waits(bench) == "All work is stopped."
     answer = now.answer(bench.store)
@@ -256,6 +256,53 @@ def test_nothing_begins_while_all_work_is_stopped_also_after_ae_starts_again(ben
     bench.again()
     bench.goes_on()
     assert not bench.tools.opened and bench.work.task["base"] is None and waits(bench) == "All work is stopped."
+
+
+def test_all_work_held_lets_the_running_step_finish_and_begins_nothing_new(bench):
+    session = building(bench)
+    assert bench.works.running()
+    bench.works.pause()
+    assert bench.agent and bench.work.going and bench.works.running()  # nobody is stopped
+    bench.builds(session, "build")
+    bench.goes_on()
+    assert bench.stages()[:2] == [("build", "done"), ("first review", "waiting")]
+    assert at(bench) == ["builder"] and not bench.works.running()
+    assert waits(bench) == "All work is stopped."
+    bench.works.resume()
+    bench.goes_all_the_way()
+    assert bench.work.task["state"] == "done"
+
+
+def test_what_was_paused_by_itself_stays_paused_when_all_work_goes_on(bench):
+    approved(bench)
+    pauses(bench)
+    bench.works.pause()
+    bench.works.resume()
+    bench.goes_on()
+    assert not bench.tools.opened and waits(bench) == "Paused."
+
+
+def test_all_work_held_is_still_held_after_ae_starts_again(bench):
+    approved(bench)
+    bench.works.pause()
+    bench.again()
+    bench.goes_on()
+    assert not bench.tools.opened and not bench.works.running() and now.answer(bench.store)["stopped"]
+
+
+def test_stop_all_work_cuts_off_what_a_hold_still_lets_run(bench):
+    building(bench)
+    bench.works.pause()
+    bench.works.pause(now=True)
+    assert not bench.agent and bench.work.going is None and not bench.works.running()
+
+
+def test_an_agent_that_waits_for_an_answer_is_not_running(bench):
+    session = building(bench)
+    bench.works.pause()
+    session._ask(sessions.Asks("which", sessions.CHOICE, text="Which colour?"))
+    bench.until(bench.open_questions, "the question")
+    assert bench.agent and not bench.works.running()
 
 
 def test_a_stream_stopped_at_once_cuts_off_its_own_work_and_nothing_else(bench):

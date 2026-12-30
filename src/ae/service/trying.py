@@ -92,6 +92,11 @@ class Trials:
         """Not one that counts: they can have switched it on again while the rest was still being stopped."""
         return [one for one in going if self.store.decision(one)["project"] == project and not self._counts(one)]
 
+    def running(self) -> bool:
+        """Whether a project's checks are being tried."""
+        with self._lock:
+            return bool(self._going)
+
     def closing(self) -> None:
         with self._lock:
             self._closed = True

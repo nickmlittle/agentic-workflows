@@ -74,6 +74,16 @@ async function tell(doing) {
   }
 }
 
+/** When the last thing at work ends while all work is held, nothing may be written down, so `changes` doesn't say it. */
+setInterval(async () => {
+  if (!now?.stopped || ui.down) return;
+  let next;
+  try { next = await api.get('now'); } catch { return; } // the loop says that it's down
+  if (next.running === now.running) return;
+  now = next;
+  draw();
+}, 2000);
+
 /** They've seen what there was, up to when it was asked for. */
 const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? api.post('here', { at: now.at }).catch(() => {}) : Promise.resolve());
 
@@ -286,16 +296,30 @@ function side() {
         finished.map((s) => streamRow(s, `f:${s.id}`, '', false)),
         away.map((c) => chatRow(c)))],
       // The Projects menu has no heading of its own: its "…" stands at the foot, beside Stop all work.
-      headed('projects', h('div', {}, stopControl('side')), 'Projects menu',
+      held('side'),
+      headed('projects', h('div', { class: 'allwork' }, stopControls('side')), 'Projects menu',
         [press('addproject', openAdd, 'row', 'New project'), link(says.today(), 'today', 'row todays', 'Settings, backlog and the rest')])),
   ];
 }
 
-function stopControl(where) {
-  const which = now && !ui.down && says.allWork(now);
-  if (!which) return null;
-  const run = which === 'stop' ? stopping.stopAll : stopping.continueAll;
-  return press(`${which}:${where}`, () => { ui.more = false; tell(run); }, 'underlined', which === 'stop' ? 'Stop all work' : 'Continue all work');
+const ALL_WORK = {
+  pause: ['Pause all work', stopping.pauseAll],
+  stop: ['Stop all work', stopping.stopAll],
+  continue: ['Continue all work', stopping.continueAll],
+};
+
+function stopControls(where) {
+  if (!now || ui.down) return [];
+  return says.allWork(now).map((which) => {
+    const [words, run] = ALL_WORK[which];
+    return press(`${which}:${where}`, () => { ui.more = false; tell(run); }, 'underlined', words);
+  });
+}
+
+/** Whether ae can be closed yet, while all work is held. */
+function held(where) {
+  const words = now && !ui.down && says.held(now);
+  return words && h('p', { class: `held in-${where}`, role: 'status' }, words);
 }
 
 /* ---- how a stream's items are getting on, beside its chat ---- */
@@ -449,6 +473,7 @@ function main() {
   return [
     ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'),
     header(),
+    held('main'),
     ui.hint && h('p', { class: 'trouble' }, ui.hint),
     now.projects.map(project),
     others(shown),
@@ -475,7 +500,7 @@ const shutSheet = () => { ui.more = ui.pick = false; asking.stir(); draw(); };
 const sheet = () => ui.more && [
   press('scrim', shutSheet, 'scrim', h('span', { class: 'unseen' }, 'Close')),
   h('div', { class: 'sheet', role: 'dialog', 'aria-label': ui.pick ? 'New chat' : 'More' },
-    ui.pick ? picking() : [stopControl('more'), link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')]),
+    ui.pick ? picking() : [held('more'), stopControls('more'), link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')]),
 ];
 
 function draw() {

@@ -172,6 +172,15 @@ def test_what_the_owner_says_while_it_works_reaches_it_in_the_same_turn(bench, c
     assert [text for _, text, _ in bench.texts(chat)] == ["One", "Looking", "Two", "Both"]
 
 
+def test_a_lead_counts_as_running_until_its_turn_is_over(bench, chat):
+    assert not bench.leads.running()
+    session = at_work(bench, chat)
+    assert bench.leads.running()
+    session.says("Done")
+    bench.idle()
+    assert not bench.leads.running()
+
+
 def test_what_it_never_heard_goes_to_the_next_one_once(bench, chat):
     session = at_work(bench, chat)
     passed_on(bench, chat, session, "Two")

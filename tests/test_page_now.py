@@ -210,12 +210,21 @@ def test_the_files_that_a_yes_would_delete_go_by_their_names():
 
 
 @needs_node
-def test_all_work_is_stopped_or_continued_by_one_control():
+def test_all_work_is_paused_stopped_or_continued():
     fixes = {"flight": [], "next": [{"task": "t3", "ticket": "3", "title": "x"}], "done_since": 0}
-    assert js("r.allWork(a)", a=now([stream()])) == "stop"
-    assert js("r.allWork(a)", a=now(fixes=fixes)) == "stop"
-    assert js("r.allWork(a)", a=now()) == ""
-    assert js("r.allWork(a)", a={**now(), "stopped": True}) == "continue"
+    assert js("r.allWork(a)", a=now([stream()])) == ["pause", "stop"]
+    assert js("r.allWork(a)", a=now(fixes=fixes)) == ["pause", "stop"]
+    assert js("r.allWork(a)", a=now()) == []
+    assert js("r.allWork(a)", a={**now(), "running": True}) == ["pause", "stop"]  # such as a lead in a chat
+    assert js("r.allWork(a)", a={**now(), "stopped": True}) == ["continue"]
+    assert js("r.allWork(a)", a={**now(), "stopped": True, "running": True}) == ["continue", "stop"]
+
+
+@needs_node
+def test_while_all_work_is_held_the_page_says_when_ae_can_be_closed():
+    assert js("r.held(a)", a={**now(), "running": True}) == ""
+    assert "safe to close" not in js("r.held(a)", a={**now(), "stopped": True, "running": True})
+    assert "safe to close" in js("r.held(a)", a={**now(), "stopped": True, "running": False})
 
 
 @needs_node

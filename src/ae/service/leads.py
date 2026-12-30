@@ -142,6 +142,12 @@ class Leads(Runner):
         chosen = settings.load_settings().tool
         return held.can() and self.tool(chosen if chosen in sessions.NAMES else USUAL).runs_instead
 
+    def running(self) -> bool:
+        """Whether a lead is at work in any chat."""
+        with self._lock:
+            leads = list(self._leads.values())
+        return any(one.running() for one in leads)
+
     def close(self) -> None:
         with self._lock:
             self._closed = True
@@ -224,6 +230,12 @@ class Lead:
         self._run(self._work)
 
     # What others ask of it. Each returns at once, except `interrupt`.
+
+    def running(self) -> bool:
+        """Whether it's in a turn, has a helper or a command going, or makes what the owner approved. A turn that waits
+        for their answer isn't counted."""
+        with self._lock:
+            return bool(self._busy and not self._asks or self._going) or self._making.locked()
 
     def wake(self, again: bool = False) -> None:
         with self._new:
