@@ -20,6 +20,9 @@ let tools = []; // the AI tools on this laptop, which a yes to a piece of work g
 
 /* ---- asking ae ---- */
 
+// Now is asked for from several places, and the answers can come back in another order.
+const askNow = says.newest(() => api.get('now'));
+
 function merge(given) {
   for (const [name, map] of Object.entries(kept)) for (const one of [...given[name] || [], ...given[ALSO[name]] || []]) map.set(one.id, one);
 }
@@ -28,7 +31,7 @@ async function load() {
   const state = await api.get('state');
   for (const map of Object.values(kept)) map.clear();
   merge(state); rev = state.rev;
-  now = await api.get('now');
+  now = await askNow() || now;
   fetchTools(); // not waited for, as only a question about work needs them
 }
 
@@ -47,7 +50,7 @@ async function listen() {
       const changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== rev) {
-        rev = changes.rev; merge(changes); chat.merge(changes); now = await api.get('now'); draw();
+        rev = changes.rev; merge(changes); chat.merge(changes); now = await askNow() || now; draw();
         // A tool may have come or gone since the page was opened.
         if (changes.decisions.some((one) => ['work', 'switch'].includes(one.kind) && one.state === 'open')) fetchTools();
       }
@@ -69,10 +72,20 @@ async function tell(doing) {
     say(ui.hint);
     return false;
   } finally {
-    try { now = await api.get('now'); } catch { /* the loop says that it's down */ }
+    try { now = await askNow() || now; } catch { /* the loop says that it's down */ }
     draw();
   }
 }
+
+/** When the last thing at work ends while all work is held, nothing may be written down, so `changes` doesn't say it. */
+setInterval(async () => {
+  if (!now?.stopped || ui.down) return;
+  let next;
+  try { next = await askNow(); } catch { return; } // the loop says that it's down
+  if (!next || (next.running === now.running && next.stopped === now.stopped)) return;
+  now = next;
+  draw();
+}, 2000);
 
 /** They've seen what there was, up to when it was asked for. */
 const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? api.post('here', { at: now.at }).catch(() => {}) : Promise.resolve());
@@ -286,16 +299,30 @@ function side() {
         finished.map((s) => streamRow(s, `f:${s.id}`, '', false)),
         away.map((c) => chatRow(c)))],
       // The Projects menu has no heading of its own: its "…" stands at the foot, beside Stop all work.
-      headed('projects', h('div', {}, stopControl('side')), 'Projects menu',
+      held('side'),
+      headed('projects', h('div', { class: 'allwork' }, stopControls('side')), 'Projects menu',
         [press('addproject', openAdd, 'row', 'New project'), link(says.today(), 'today', 'row todays', 'Settings, backlog and the rest')])),
   ];
 }
 
-function stopControl(where) {
-  const which = now && !ui.down && says.allWork(now);
-  if (!which) return null;
-  const run = which === 'stop' ? stopping.stopAll : stopping.continueAll;
-  return press(`${which}:${where}`, () => { ui.more = false; tell(run); }, 'underlined', which === 'stop' ? 'Stop all work' : 'Continue all work');
+const ALL_WORK = {
+  pause: ['Pause all work', stopping.pauseAll],
+  stop: ['Stop all work', stopping.stopAll],
+  continue: ['Continue all work', stopping.continueAll],
+};
+
+function stopControls(where) {
+  if (!now || ui.down) return [];
+  return says.allWork(now).map((which) => {
+    const [words, run] = ALL_WORK[which];
+    return press(`${which}:${where}`, () => { ui.more = false; tell(run); }, 'underlined', words);
+  });
+}
+
+/** Whether ae can be closed yet, while all work is held. */
+function held(where) {
+  const words = now && !ui.down && says.held(now);
+  return words && h('p', { class: `held in-${where}`, role: 'status' }, words);
 }
 
 /* ---- how a stream's items are getting on, beside its chat ---- */
@@ -449,6 +476,7 @@ function main() {
   return [
     ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'),
     header(),
+    held('main'),
     ui.hint && h('p', { class: 'trouble' }, ui.hint),
     now.projects.map(project),
     others(shown),
@@ -475,7 +503,7 @@ const shutSheet = () => { ui.more = ui.pick = false; asking.stir(); draw(); };
 const sheet = () => ui.more && [
   press('scrim', shutSheet, 'scrim', h('span', { class: 'unseen' }, 'Close')),
   h('div', { class: 'sheet', role: 'dialog', 'aria-label': ui.pick ? 'New chat' : 'More' },
-    ui.pick ? picking() : [stopControl('more'), link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')]),
+    ui.pick ? picking() : [held('more'), stopControls('more'), link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')]),
 ];
 
 function draw() {
@@ -502,7 +530,7 @@ addEventListener('hashchange', async (e) => {
   asking.stir();
   if (from === 'decided' && to !== 'decided') decided.leave();
   if (from === 'now' && to !== 'now' && now && !ui.down) await api.post('here', { at: now.at }).catch(() => {});
-  if (to === 'now' && now && !ui.down) try { now = await api.get('now'); } catch { /* the loop says so */ }
+  if (to === 'now' && now && !ui.down) try { now = await askNow() || now; } catch { /* the loop says so */ }
   draw();
   open();
   if (ui.toBox && to === 'chat') {
@@ -538,7 +566,7 @@ addEventListener('keydown', (e) => {
 });
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { seen(); return; }
-  if (now && !ui.down) try { now = await api.get('now'); draw(); } catch { /* the loop says so */ }
+  if (now && !ui.down) try { now = await askNow() || now; draw(); } catch { /* the loop says so */ }
 });
 addEventListener('pageshow', (e) => { if (e.persisted) { ui.menu = ''; listen(); } });
 

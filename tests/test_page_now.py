@@ -210,12 +210,21 @@ def test_the_files_that_a_yes_would_delete_go_by_their_names():
 
 
 @needs_node
-def test_all_work_is_stopped_or_continued_by_one_control():
+def test_all_work_is_paused_stopped_or_continued():
     fixes = {"flight": [], "next": [{"task": "t3", "ticket": "3", "title": "x"}], "done_since": 0}
-    assert js("r.allWork(a)", a=now([stream()])) == "stop"
-    assert js("r.allWork(a)", a=now(fixes=fixes)) == "stop"
-    assert js("r.allWork(a)", a=now()) == ""
-    assert js("r.allWork(a)", a={**now(), "stopped": True}) == "continue"
+    assert js("r.allWork(a)", a=now([stream()])) == ["pause", "stop"]
+    assert js("r.allWork(a)", a=now(fixes=fixes)) == ["pause", "stop"]
+    assert js("r.allWork(a)", a=now()) == []
+    assert js("r.allWork(a)", a={**now(), "running": True}) == ["pause", "stop"]  # such as a lead in a chat
+    assert js("r.allWork(a)", a={**now(), "stopped": True}) == ["continue"]
+    assert js("r.allWork(a)", a={**now(), "stopped": True, "running": True}) == ["continue", "stop"]
+
+
+@needs_node
+def test_while_all_work_is_held_the_page_says_when_ae_can_be_closed():
+    assert js("r.held(a)", a={**now(), "running": True}) == ""
+    assert "safe to close" not in js("r.held(a)", a={**now(), "stopped": True, "running": True})
+    assert "safe to close" in js("r.held(a)", a={**now(), "stopped": True, "running": False})
 
 
 @needs_node
@@ -310,3 +319,13 @@ def test_a_paused_stream_can_be_stopped_at_once_while_steps_still_finish():
     assert js("r.finishing(s)", s=stream("paused", "waits", "working")) is True
     assert js("r.finishing(s)", s=stream("paused", "waits", "paused")) is False
     assert js("r.finishing(s)", s=stream("under way", "working")) is False
+
+
+@needs_node
+def test_an_answer_that_comes_after_one_that_was_asked_for_later_is_dropped():
+    assert js("""await (async () => {
+        const waiting = [], ask = r.newest(() => new Promise((then) => { waiting.push(then); }));
+        const [first, second, third] = [ask(), ask(), ask()];
+        waiting[1]('second'); waiting[0]('first'); waiting[2]('third');
+        return [await first, await second, await third];
+    })()""") == [None, "second", "third"]

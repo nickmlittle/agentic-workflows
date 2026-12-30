@@ -122,10 +122,29 @@ export const takesWords = (wait) => wait.kind === 'question' && !wait.many && wa
 /** Whether a press at `at` can have been meant for a card that has been where it is since `since`. */
 export const settled = (since, at) => at - since >= SETTLES;
 
-/** Which control all work has: `continue` when the owner stopped it, `stop` while there's something listed, or none. */
-export function allWork({ stopped, projects }) {
-  if (stopped) return 'continue';
-  return projects.some((p) => p.streams.length || p.fixes) ? 'stop' : '';
+/** The controls all work has. While it's held: `continue`, and `stop` for what's still running. Otherwise `pause` and
+ *  `stop` while there's something listed or running, or none. */
+export function allWork({ stopped, running, projects }) {
+  if (stopped) return running ? ['continue', 'stop'] : ['continue'];
+  return running || projects.some((p) => p.streams.length || p.fixes) ? ['pause', 'stop'] : [];
+}
+
+/** What the page says while all work is held: whether ae can be closed yet. */
+export function held({ stopped, running }) {
+  if (!stopped) return '';
+  return running ? 'Finishing what\'s running. Nothing new begins.' : 'Nothing is running. It\'s safe to close and update ae.';
+}
+
+/** Asks `ask` as often as it's called. An answer that was asked for before one that's already in may be older than that
+ *  one, so it's null. */
+export function newest(ask) {
+  let asked = 0, had = 0;
+  return async () => {
+    const mine = ++asked, answer = await ask();
+    if (mine < had) return null;
+    had = mine;
+    return answer;
+  };
 }
 
 /** What was done since they were last here, by stream. */

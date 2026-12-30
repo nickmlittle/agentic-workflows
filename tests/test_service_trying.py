@@ -97,3 +97,37 @@ def test_whoever_stops_one_does_not_wait_for_another_projects(desk, repo, home, 
     go.set()
 
 
+def test_none_begins_while_all_work_is_held_also_when_ae_starts_again(desk, ran):  # noqa: F811
+    desk.store.stop_all()
+    asked = desk.store.offer(desk.chat, OFFER)["id"]
+    desk.store.answer(asked, ["yes"])
+    desk.trials.begin(asked)
+    again = Trials(desk.store, Merging(desk.store, lambda task: None), desk.over.append)
+    again.join()
+    assert not desk.trials.running() and not again.running() and not ran.commands
+    desk.store.stop_all(False)
+    again.go_on()
+    again.join()
+    assert desk.store.decision(asked)["outcome"]["try"]["state"] == "passed"
+
+
+def test_one_that_waited_for_its_turn_does_not_begin_once_all_work_is_held(desk, repo, ran):  # noqa: F811
+    begun, go = waits(ran)
+    first = desk.store.offer(desk.chat, OFFER)["id"]
+    desk.store.answer(first, ["yes"])
+    desk.trials.begin(first)
+    assert patience.comes(begun)
+    other = desk.store.make_project("Shed", [str(repo)])["conversation"]["id"]
+    second = desk.store.offer(other, OFFER)["id"]
+    desk.store.answer(second, ["yes"])
+    desk.trials.begin(second)
+    desk.store.stop_all()
+    go.set()
+    desk.trials.join()
+    assert desk.store.decision(first)["outcome"]["try"]["state"] == "passed"
+    assert len(ran.commands) == 1 and not desk.trials.running()
+    desk.store.stop_all(False)
+    desk.trials.go_on()
+    desk.trials.join()
+    assert desk.store.decision(second)["outcome"]["try"]["state"] == "passed"
+

@@ -113,6 +113,13 @@ class Leads(Runner):
         """There's news of its work: see `store.news`."""
         self._of(conversation).wake()
 
+    def go_on(self) -> None:
+        """A hold on all work has ended, so each looks again at what waited for that."""
+        with self._lock:
+            leads = list(self._leads.values())
+        for one in leads:
+            one.wake()
+
     def stop(self, conversation: str) -> None:
         self._of(conversation).interrupt()
 
@@ -141,6 +148,12 @@ class Leads(Runner):
                 return holds
         chosen = settings.load_settings().tool
         return held.can() and self.tool(chosen if chosen in sessions.NAMES else USUAL).runs_instead
+
+    def running(self) -> bool:
+        """Whether a lead is at work in any chat."""
+        with self._lock:
+            leads = list(self._leads.values())
+        return any(one.running() for one in leads)
 
     def close(self) -> None:
         with self._lock:
@@ -224,6 +237,12 @@ class Lead:
         self._run(self._work)
 
     # What others ask of it. Each returns at once, except `interrupt`.
+
+    def running(self) -> bool:
+        """Whether it's in a turn, has a helper or a command going, or makes what the owner approved. A turn that waits
+        for their answer isn't counted."""
+        with self._lock:
+            return bool(self._busy and not self._asks or self._going) or self._making.locked()
 
     def wake(self, again: bool = False) -> None:
         with self._new:
@@ -441,6 +460,8 @@ class Lead:
                 asked_trust=self._trust_is_asked(), held_until=self._held_until, time=self._leads.clock(),
             )
         step = lead.next_step(now)
+        if step in (lead.SEND, lead.START, lead.RESUME) and self._store.all_stopped():
+            step = lead.WAIT  # all work is held: what there is waits, on record, for the owner's Continue
         if step == lead.SEND:
             self._send(news)
         elif step == lead.PASS_ON:
@@ -467,6 +488,8 @@ class Lead:
         with self._lock:
             if self._busy:  # it began a turn by itself just now
                 return self.wake()
+            if self._store.all_stopped():  # asked again in here, so that `running` can't look in between
+                return
             words, work = self._words(), self._of_the_work(True)  # as it is now: one may have been taken back
             if self._session is None or not (words or news or work or self._cut_off):
                 return

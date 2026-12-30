@@ -2565,9 +2565,10 @@ class Store:
         """All work, until it's called with False. Each pause of a piece of work or of a stream stays as it is."""
         with self._change():
             if stop:
-                self._db.execute("INSERT OR IGNORE INTO stopped VALUES (1, ?)", (_now(),))
+                done = self._db.execute("INSERT OR IGNORE INTO stopped VALUES (1, ?)", (_now(),))
             else:
-                self._db.execute("DELETE FROM stopped")
+                done = self._db.execute("DELETE FROM stopped")
+            self._touched |= done.rowcount > 0  # so that `changes` says it, to every page that's open
 
     def all_stopped(self) -> bool:
         with self._reading():

@@ -42,6 +42,10 @@ class Runner:
         """Stop what the agent is doing. The conversation goes on."""
         raise AeError("No agent is working here.")
 
+    def running(self) -> bool:
+        """Whether anything is at work, anywhere."""
+        return False
+
     def opened(self, conversation: str) -> None:
         """The owner has it on the screen, so the agent can get ready."""
 

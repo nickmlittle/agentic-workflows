@@ -101,6 +101,7 @@ class Works:
         self._new = threading.Condition()  # for the lanes there are, their agents, and what's next here
         self._lanes: dict[str, Lane] = {}
         self._woken, self._closing = {ALL}, False  # work that something happened to
+        self._sorting = False  # while what was woken is being sent out
         self._deciding = threading.RLock()  # held while it's decided who goes on
         self._tidied: set[str] = set()  # tried since ae started
         self._sweeping, self._swept = threading.Lock(), False
@@ -174,7 +175,7 @@ class Works:
     def pause(self, task: str = "", stream: str = "", now: bool = False) -> None:
         """Nothing new begins in that piece of work, or in all of that stream's, until the owner's Continue. What's at
         work finishes its step, and that's kept; with `now` it's cut off instead, and that step is done again later. With
-        neither named it's all work, and that's always cut off."""
+        neither named it's all work, in every project."""
         _one_at_most(task, stream)
         if task:
             self.store.pause(task)
@@ -185,7 +186,7 @@ class Works:
                 raise AeError("Only a stream that's under way can be paused.")
             self.store.change_stream(stream, state=streams.PAUSED)
         self.wake()
-        if now or not (task or stream):
+        if now:
             _at_once(self._cut_off, [one.task for one in self._all_lanes() if self.store.why_paused(one.task)])
 
     def _cut_off(self, task: str) -> None:
@@ -200,11 +201,24 @@ class Works:
             self.store.resume(task)
         elif not stream:
             self.store.stop_all(False)
+            self.trials.go_on()
         elif self.store.stream(stream)["state"] == streams.PAUSED:
             self.store.change_stream(stream, state=streams.UNDER_WAY)
         for lane in self._all_lanes():
             lane.cut = lane.cut and bool(self.store.why_paused(lane.task))
         self.wake()
+
+    def running(self) -> bool:
+        """Whether anything is at work, so that ending ae now would cut it off. An agent that waits for the owner's
+        answer isn't."""
+        with self._new:
+            if self._sorting or self._woken and self._thread.is_alive():
+                return True
+            lanes = list(self._lanes.values())
+            if any(lane.thread or lane.beside or lane.in_step for lane in lanes):
+                return True
+            agents = [lane.agent for lane in lanes if lane.agent]
+        return self.trials.running() or any(agent.asks() != OPEN for agent in agents)
 
     def _must_be_on(self, task: str) -> None:
         if workflow.is_off(self.store.work(task)):
@@ -377,17 +391,18 @@ class Works:
                 if self._closing:
                     return
                 woken, self._woken = self._woken | self._due(), set()
+                self._sorting = bool(woken)
             if not woken and self._waits_for_a_place() and _most_at_once() != self._most:
                 woken = {ALL}
             if not woken:
                 continue
             try:
-                tasks = self._to_see_to() if ALL in woken else woken
+                for task in self._to_see_to() if ALL in woken else woken:
+                    self._send(self._lane(task))
             except Exception:  # such as a full disk. It tries again when something happens
                 traceback.print_exc()
-                continue
-            for task in tasks:
-                self._send(self._lane(task))
+            finally:
+                self._sorting = False
 
     def _patience(self) -> float | None:
         waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at, lane.main_at, lane.note_at, lane.review_at) if at]
@@ -546,7 +561,7 @@ class Works:
         begins = now in (workflow.PLACE, workflow.START, workflow.ADD_ROUND) or (
             now == workflow.ASK and workflow.approved(work)) or (
             now == workflow.CHECK and (work.stage["plan"]["role"] == workflow.AE  # the last look before a merge
-                                       or lane.cut or paused == going.ALL_STOPPED))
+                                       or lane.cut or paused == going.ALL_STOPPED))  # all work: no new checks
         return paused if begins else ""
 
     def how_they_go(self, tasks: Sequence[str]) -> dict[str, str]:
@@ -819,7 +834,8 @@ class Works:
     def _running(self, lane: Lane, work: workflow.Work) -> bool:
         with self._new:
             agent = lane.agent if lane.agent and lane.agent.attempt == work.going["id"] else None
-            if agent and lane.beside is None and not self._closing and agent.checks_too and workflow.checks_beside(work):
+            if (agent and lane.beside is None and not self._closing and agent.checks_too and workflow.checks_beside(work)
+                    and not self.store.all_stopped()):
                 lane.beside = Beside(self, lane, agent)
         if agent:
             agent.hand_over()  # what they answered while others had its place
@@ -1439,11 +1455,16 @@ class Team(Runner):
     def carry_on(self, task: str) -> None:
         self.works.carry_on(task)
 
+    def running(self) -> bool:
+        return self.works.running() or self.leads.running()
+
     def pause(self, task: str = "", stream: str = "", now: bool = False) -> None:
         self.works.pause(task, stream, now)
 
     def resume(self, task: str = "", stream: str = "") -> None:
         self.works.resume(task, stream)
+        if not task and not stream:
+            self.leads.go_on()
 
     def drop(self, task: str, why: str = "") -> None:
         self.works.drop(task, why)

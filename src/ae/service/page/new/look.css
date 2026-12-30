@@ -54,6 +54,11 @@ a.row:hover, button.row:hover { background: var(--ground-hover); }
 .foot .newproject { padding: 0; }
 .foot .menu { margin-inline: -4px; }
 .foot .menu .row { padding-inline: 4px; }
+.allwork { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-lg); }
+/* Whether ae can be closed, while all work is held. On Now it's said above the work, so the foot leaves it out. */
+.held { padding: var(--space-sm) 0; color: var(--ink); }
+.foot .held { padding: 0; }
+body[data-view="now"] .side .held { display: none; }
 
 /* Now */
 #main { margin-left: 248px; padding: 0 var(--space-2xl) var(--space-3xl); min-width: 0; }
@@ -329,7 +334,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   body[data-view="chats"] #main { display: none; }
   body[data-view="chats"] .side { display: flex; position: static; width: auto; min-height: 100vh; border: 0; background: var(--page); padding: var(--space-md) var(--space-lg) 104px; }
   body[data-view="chats"] .first { display: block; font-size: 28px; line-height: 34px; font-weight: var(--fw-find); color: var(--ink-strong); }
-  body[data-view="chats"] .top, body[data-view="chats"] .foot button.underlined { display: none; }
+  body[data-view="chats"] .top, body[data-view="chats"] .foot button.underlined, body[data-view="chats"] .foot .held { display: none; }
   body[data-view="chats"] .row, body[data-view="chats"] .foot > * { min-height: 44px; display: flex; align-items: center; }
   body[data-view="chats"] .foot ul { display: block; }
   .dots { width: 44px; height: 44px; }
