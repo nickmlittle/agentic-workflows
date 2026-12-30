@@ -319,3 +319,13 @@ def test_a_paused_stream_can_be_stopped_at_once_while_steps_still_finish():
     assert js("r.finishing(s)", s=stream("paused", "waits", "working")) is True
     assert js("r.finishing(s)", s=stream("paused", "waits", "paused")) is False
     assert js("r.finishing(s)", s=stream("under way", "working")) is False
+
+
+@needs_node
+def test_an_answer_that_comes_after_one_that_was_asked_for_later_is_dropped():
+    assert js("""await (async () => {
+        const waiting = [], ask = r.newest(() => new Promise((then) => { waiting.push(then); }));
+        const [first, second, third] = [ask(), ask(), ask()];
+        waiting[1]('second'); waiting[0]('first'); waiting[2]('third');
+        return [await first, await second, await third];
+    })()""") == [None, "second", "third"]

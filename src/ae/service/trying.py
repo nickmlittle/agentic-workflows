@@ -47,12 +47,16 @@ class Trials:
         self._left = threading.Thread(target=self._clear_what_was_left, daemon=True)
         if runs:
             self._left.start()
-        for project in store.state()["projects"]:  # those that ae was ended in, or before
-            for yes in store.switched(project["id"]).values():
+        self.go_on()  # those that ae was ended in, or before
+
+    def go_on(self) -> None:
+        """Begins those that wait to be tried: at the start, and once a hold on all work ends."""
+        for project in self.store.state()["projects"]:
+            for yes in self.store.switched(project["id"]).values():
                 self.begin(yes["id"])
 
     def begin(self, decision: str) -> None:
-        """If it wasn't tried yet. It comes back at once."""
+        """If it wasn't tried yet. It comes back at once. While all work is held none begins."""
         yes = self.store.decision(decision)
         if decisions.tried(yes) != decisions.TRYING or not self._runs:
             return
@@ -62,7 +66,7 @@ class Trials:
                 self._stop(other)
         stop = threading.Event()
         with self._lock:
-            if self._closed or decision in self._going:
+            if self._closed or decision in self._going or self.store.all_stopped():
                 return
             thread = threading.Thread(target=self._run, args=(decision, stop), daemon=True)
             self._going[decision] = thread, stop
@@ -142,6 +146,8 @@ class Trials:
                 if stop.is_set():
                     raise checks.Stopped
             try:
+                if self._deferred(decision):
+                    return
                 how = self._try(self.store.decision(decision), stop)
             finally:
                 self._one.release()
@@ -164,6 +170,14 @@ class Trials:
         if how and not stop.is_set():
             with suppress(AeError):  # the same
                 self._over(self.store.decision(decision))
+
+    def _deferred(self, decision: str) -> bool:
+        """Whether all work was held while it waited for its turn. Then it's left, still to be tried."""
+        with self._lock:  # both at once, so that `go_on` never finds it going still
+            held = self.store.all_stopped()
+            if held:
+                self._going.pop(decision, None)
+            return held
 
     def _try(self, yes: Row, stop: threading.Event) -> Row:
         # Asked here, once `stop` knows of it: whoever switches it off does that first, and then stops what goes on.

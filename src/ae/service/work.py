@@ -102,8 +102,6 @@ class Works:
         self._lanes: dict[str, Lane] = {}
         self._woken, self._closing = {ALL}, False  # work that something happened to
         self._sorting = False  # while what was woken is being sent out
-        # The hold on all work lets what runs finish its step, its checks too. Not kept: after a restart nothing runs.
-        self._letting_finish = False
         self._deciding = threading.RLock()  # held while it's decided who goes on
         self._tidied: set[str] = set()  # tried since ae started
         self._sweeping, self._swept = threading.Lock(), False
@@ -182,7 +180,6 @@ class Works:
         if task:
             self.store.pause(task)
         elif not stream:
-            self._letting_finish = not now  # before the hold is on record, as that's when it's read
             self.store.stop_all()
         elif self.store.stream(stream)["state"] != streams.PAUSED:
             if self.store.stream(stream)["state"] != streams.UNDER_WAY:
@@ -204,7 +201,7 @@ class Works:
             self.store.resume(task)
         elif not stream:
             self.store.stop_all(False)
-            self._letting_finish = False
+            self.trials.go_on()
         elif self.store.stream(stream)["state"] == streams.PAUSED:
             self.store.change_stream(stream, state=streams.UNDER_WAY)
         for lane in self._all_lanes():
@@ -564,7 +561,7 @@ class Works:
         begins = now in (workflow.PLACE, workflow.START, workflow.ADD_ROUND) or (
             now == workflow.ASK and workflow.approved(work)) or (
             now == workflow.CHECK and (work.stage["plan"]["role"] == workflow.AE  # the last look before a merge
-                                       or lane.cut or paused == going.ALL_STOPPED and not self._letting_finish))
+                                       or lane.cut or paused == going.ALL_STOPPED))  # all work: no new checks
         return paused if begins else ""
 
     def how_they_go(self, tasks: Sequence[str]) -> dict[str, str]:
@@ -837,7 +834,8 @@ class Works:
     def _running(self, lane: Lane, work: workflow.Work) -> bool:
         with self._new:
             agent = lane.agent if lane.agent and lane.agent.attempt == work.going["id"] else None
-            if agent and lane.beside is None and not self._closing and agent.checks_too and workflow.checks_beside(work):
+            if (agent and lane.beside is None and not self._closing and agent.checks_too and workflow.checks_beside(work)
+                    and not self.store.all_stopped()):
                 lane.beside = Beside(self, lane, agent)
         if agent:
             agent.hand_over()  # what they answered while others had its place
@@ -1465,6 +1463,8 @@ class Team(Runner):
 
     def resume(self, task: str = "", stream: str = "") -> None:
         self.works.resume(task, stream)
+        if not task and not stream:
+            self.leads.go_on()
 
     def drop(self, task: str, why: str = "") -> None:
         self.works.drop(task, why)

@@ -135,6 +135,18 @@ export function held({ stopped, running }) {
   return running ? 'Finishing what\'s running. Nothing new begins.' : 'Nothing is running. It\'s safe to close and update ae.';
 }
 
+/** Asks `ask` as often as it's called. An answer that was asked for before one that's already in may be older than that
+ *  one, so it's null. */
+export function newest(ask) {
+  let asked = 0, had = 0;
+  return async () => {
+    const mine = ++asked, answer = await ask();
+    if (mine < had) return null;
+    had = mine;
+    return answer;
+  };
+}
+
 /** What was done since they were last here, by stream. */
 export function doneBy({ projects, done }) {
   const names = new Map(projects.flatMap((p) => p.streams.map((s) => [s.id, s.title])));

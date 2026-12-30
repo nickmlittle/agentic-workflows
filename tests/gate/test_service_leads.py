@@ -17,6 +17,7 @@ from ae.service.desk import tickets_of
 from ae.service.known import in_terminal, with_folders
 from ae.service.leads import Leads
 from ae.service.store import Store
+from ae.service.work import Team
 from ae.settings import ProjectSettings, Settings, project_notes_path, save_project, save_settings
 
 
@@ -179,6 +180,49 @@ def test_a_lead_counts_as_running_until_its_turn_is_over(bench, chat):
     session.says("Done")
     bench.idle()
     assert not bench.leads.running()
+
+
+def test_no_lead_turn_begins_while_all_work_is_held_also_after_a_restart(bench, chat):
+    bench.store.stop_all()
+    bench.say(chat, "Beans?")
+    bench.steps(chat)
+    bench.restart()
+    bench.steps(chat)
+    assert not bench.tool.opened and not bench.leads.running()
+    assert [one["text"] for one in bench.store.waiting(chat)] == ["Beans?"]
+    bench.store.stop_all(False)
+    bench.leads.go_on()
+    bench.hears(chat, "You said: Beans?")
+
+
+def test_a_turn_that_runs_when_all_work_is_held_finishes_and_no_other_begins(bench, chat):
+    session = at_work(bench, chat)
+    bench.store.stop_all()
+    assert bench.leads.running()
+    session.says("Done")
+    bench.idle()
+    bench.say(chat, "Two")
+    bench.steps(chat)
+    assert session.got == ["One"] and not bench.leads.running()
+    bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
+    bench.store.stop_all(False)
+    bench.leads.go_on()
+    bench.hears(chat, "You said: Two")
+
+
+def test_continue_of_all_work_wakes_the_leads_that_waited_for_it(bench, chat):
+    bench.leads.close()
+    team = Team(bench.store, lambda name: bench.tool, lambda: bench.now)
+    bench.leads = team.leads
+    try:
+        team.pause()
+        bench.say(chat, "Beans?")
+        bench.steps(chat)
+        assert not bench.tool.opened
+        team.resume()
+        bench.hears(chat, "Beans?")
+    finally:
+        team.close()
 
 
 def test_what_it_never_heard_goes_to_the_next_one_once(bench, chat):

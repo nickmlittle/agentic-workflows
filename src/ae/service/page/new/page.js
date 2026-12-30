@@ -20,6 +20,9 @@ let tools = []; // the AI tools on this laptop, which a yes to a piece of work g
 
 /* ---- asking ae ---- */
 
+// Now is asked for from several places, and the answers can come back in another order.
+const askNow = says.newest(() => api.get('now'));
+
 function merge(given) {
   for (const [name, map] of Object.entries(kept)) for (const one of [...given[name] || [], ...given[ALSO[name]] || []]) map.set(one.id, one);
 }
@@ -28,7 +31,7 @@ async function load() {
   const state = await api.get('state');
   for (const map of Object.values(kept)) map.clear();
   merge(state); rev = state.rev;
-  now = await api.get('now');
+  now = await askNow() || now;
   fetchTools(); // not waited for, as only a question about work needs them
 }
 
@@ -47,7 +50,7 @@ async function listen() {
       const changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== rev) {
-        rev = changes.rev; merge(changes); chat.merge(changes); now = await api.get('now'); draw();
+        rev = changes.rev; merge(changes); chat.merge(changes); now = await askNow() || now; draw();
         // A tool may have come or gone since the page was opened.
         if (changes.decisions.some((one) => ['work', 'switch'].includes(one.kind) && one.state === 'open')) fetchTools();
       }
@@ -69,7 +72,7 @@ async function tell(doing) {
     say(ui.hint);
     return false;
   } finally {
-    try { now = await api.get('now'); } catch { /* the loop says that it's down */ }
+    try { now = await askNow() || now; } catch { /* the loop says that it's down */ }
     draw();
   }
 }
@@ -78,8 +81,8 @@ async function tell(doing) {
 setInterval(async () => {
   if (!now?.stopped || ui.down) return;
   let next;
-  try { next = await api.get('now'); } catch { return; } // the loop says that it's down
-  if (next.running === now.running) return;
+  try { next = await askNow(); } catch { return; } // the loop says that it's down
+  if (!next || (next.running === now.running && next.stopped === now.stopped)) return;
   now = next;
   draw();
 }, 2000);
@@ -527,7 +530,7 @@ addEventListener('hashchange', async (e) => {
   asking.stir();
   if (from === 'decided' && to !== 'decided') decided.leave();
   if (from === 'now' && to !== 'now' && now && !ui.down) await api.post('here', { at: now.at }).catch(() => {});
-  if (to === 'now' && now && !ui.down) try { now = await api.get('now'); } catch { /* the loop says so */ }
+  if (to === 'now' && now && !ui.down) try { now = await askNow() || now; } catch { /* the loop says so */ }
   draw();
   open();
   if (ui.toBox && to === 'chat') {
@@ -563,7 +566,7 @@ addEventListener('keydown', (e) => {
 });
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { seen(); return; }
-  if (now && !ui.down) try { now = await api.get('now'); draw(); } catch { /* the loop says so */ }
+  if (now && !ui.down) try { now = await askNow() || now; draw(); } catch { /* the loop says so */ }
 });
 addEventListener('pageshow', (e) => { if (e.persisted) { ui.menu = ''; listen(); } });
 

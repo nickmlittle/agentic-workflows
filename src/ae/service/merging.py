@@ -289,6 +289,8 @@ class Merging:
             if not its["agreed"]["checks"].strip():
                 raise AeError("This project has no command that checks it.")
             with self._tests.turn(its["project"], its["title"], stop, lambda others: self.waits(task, others)):
+                if self.store.all_stopped():
+                    raise checks.Stopped  # all work was held while this waited for its turn
                 return self._check(task, stop, tell, beside)
 
     def _check(self, task: str, stop: threading.Event, tell: Callable[[str], None], beside: bool) -> Row:

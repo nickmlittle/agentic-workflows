@@ -1,6 +1,7 @@
 """Pause and Continue, for one piece of work and for a stream: nothing new starts, what runs finishes its step and is
 kept. Something that was stuck keeps its reason."""
 
+import threading
 import time
 
 import pytest
@@ -290,6 +291,61 @@ def test_all_work_held_is_still_held_after_ae_starts_again(bench):
     assert not bench.tools.opened and not bench.works.running() and now.answer(bench.store)["stopped"]
 
 
+def test_no_check_begins_while_all_work_is_held(bench, ran):  # noqa: F811
+    session = building(bench, checks="true")
+    bench.works.pause()
+    bench.builds(session, "build")
+    bench.goes_on()
+    assert not ran.commands and not bench.works.running() and waits(bench) == "All work is stopped."
+    bench.works.resume()
+    bench.goes_all_the_way()
+    assert ran.commands
+
+
+def test_no_check_begins_beside_a_reviewer_while_all_work_is_held(bench, ran, monkeypatch):  # noqa: F811
+    session = building(bench, checks="true")
+    bench.builds(session, "build")
+    bench.until(lambda: not bench.agent, "the end of the builder")
+    start = bench.works._running
+
+    def held_as_the_reviewer_runs(lane, work):
+        bench.works.pause()
+        return start(lane, work)
+
+    monkeypatch.setattr(bench.works, "_running", held_as_the_reviewer_runs)
+    bench.tools.does = lambda session, text: None
+    reviewer = bench.begins()
+    before = len(ran.commands)
+    bench.works.go_on()
+    assert not bench.beside and len(ran.commands) == before
+    bench.reports(reviewer, {**FINE, "findings": []})
+    bench.goes_on()
+    assert len(ran.commands) == before and not bench.works.running()
+
+
+def test_checks_that_run_when_all_work_is_held_finish_and_are_kept(bench, ran, monkeypatch):  # noqa: F811
+    held, run = threading.Event(), checks.run
+
+    def takes_long(*args, **more):
+        ran.commands.append(("true", args[1]))
+        held.wait(20)
+        return run(*args, **more)
+
+    session = building(bench, checks="true")
+    bench.builds(session, "build")
+    bench.until(lambda: not bench.agent, "the end of the builder")
+    monkeypatch.setattr(checks, "run", takes_long)
+    bench.tools.does = lambda session, text: None
+    reviewer = bench.begins()  # with the checks beside it
+    bench.until(lambda: ran.commands, "the checks")
+    bench.works.pause()
+    held.set()
+    bench.reports(reviewer, {**FINE, "findings": []})
+    bench.goes_on()
+    assert [one for one in bench.work.evidence if one["kind"] == workflow.CHECKS and one["passed"]]
+    assert not bench.works.running()
+
+
 def test_stop_all_work_cuts_off_what_a_hold_still_lets_run(bench):
     building(bench)
     bench.works.pause()
@@ -374,3 +430,13 @@ def test_a_later_yes_to_an_addition_does_not_end_a_pause(talk):
     talk.plan(hours=4, tickets=[{"title": "A banner", "text": "On top.", "costs_money": True}])
     talk.agrees()
     assert talk.stream["state"] == "paused"
+
+
+def test_a_hold_and_its_end_are_changes_that_every_page_hears_of(bench):
+    for hold in (True, False):
+        rev = bench.store.records_of_now()["rev"]
+        bench.store.stop_all(hold)
+        heard = bench.store.changes(rev)["rev"]
+        assert heard > rev
+        bench.store.stop_all(hold)  # pressed again, on another device
+        assert bench.store.changes(heard)["rev"] == heard
