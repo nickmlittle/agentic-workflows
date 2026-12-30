@@ -24,7 +24,19 @@ button:disabled { cursor: default; opacity: .6; }
 /* the list on the left */
 .side { position: fixed; inset: 0 auto 0 0; width: 248px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-sm); background: var(--ground); border-right: 1px solid var(--line); }
 .first { display: none; }
-.side h2 { padding: 0 var(--space-sm); color: var(--quiet); font-size: var(--fs-small); line-height: 28px; overflow-wrap: anywhere; }
+.side h2, .side h3 { padding: 0 var(--space-sm); color: var(--quiet); font-size: var(--fs-small); line-height: 28px; overflow-wrap: anywhere; }
+.headed { display: flex; align-items: center; }
+.headed > :first-child { flex: 1; min-width: 0; }
+.dots { display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--r); color: var(--quiet); }
+.dots:hover, .dots[aria-expanded="true"] { background: var(--ground-hover); color: var(--ink-strong); }
+.dots .ico { stroke-width: 3; }
+/* A menu opens where its button stands and moves what's below, so the list never cuts it off. */
+.menu { margin: 2px 0 var(--space-xs); padding: 4px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-panel); box-shadow: var(--shadow-2); }
+.menu .row { padding-left: var(--space-sm); }
+.newproject { display: grid; gap: var(--space-sm); padding: 0 var(--space-sm); font-size: var(--fs-small); }
+.newproject label { display: grid; gap: 2px; color: var(--quiet); }
+.newproject input { width: 100%; min-width: 0; min-height: 32px; padding: 0 var(--space-sm); background: var(--page); color: var(--ink); border: 1px solid var(--edge); border-radius: var(--r); font: inherit; }
+.newproject > div { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .row { display: flex; align-items: center; gap: var(--space-sm); width: 100%; min-height: 28px; padding: 0 var(--space-sm) 0 26px; border-radius: var(--r); position: relative; }
 .top .row { padding-left: var(--space-sm); }
 a.row:hover, button.row:hover { background: var(--ground-hover); }
@@ -261,6 +273,9 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   body[data-view="chats"] .top, body[data-view="chats"] .foot button.underlined { display: none; }
   body[data-view="chats"] .row, body[data-view="chats"] .foot > * { min-height: 44px; display: flex; align-items: center; }
   body[data-view="chats"] .foot ul { display: block; }
+  .dots { width: 44px; height: 44px; }
+  .menu .row { min-height: 44px; }
+  .newproject input { min-height: 44px; font-size: 16px; }
 
   /* A chat has the whole screen, without the bar. The plan opens over it from "needs you". */
   body[data-view="chat"] .tabs { display: none; }
