@@ -138,10 +138,12 @@ This is only as strong as Docker's own walls, and Docker has no label on what it
 
 - **Command:** `python3 scripts/try_page.py none --no-browser --door 8000`
 - **Address:** `http://127.0.0.1:8000/`
-- **Files:** `src, scripts, tests, pyproject.toml, uv.lock`
-- **Set-up:** `pip install --root-user-action ignore uv && uv export --frozen --no-emit-project -o /tmp/needs.txt && pip install --root-user-action ignore --no-binary claude-agent-sdk -r /tmp/needs.txt`
+- **Files:** `src, scripts, tests, pyproject.toml`
+- **Set-up:** `pip install --root-user-action ignore uv && uv export --no-emit-project -o /tmp/needs.txt && pip install --root-user-action ignore --no-binary claude-agent-sdk -r /tmp/needs.txt`
 
 The page shows made-up work from `scripts/try_page.py`, not yours.
+
+Set-up only sees what's committed, and `uv.lock` isn't. So uv picks the versions from `pyproject.toml` when the image is made: the newest that it allows, which may not be the ones on your laptop.
 
 ## What a picture can't tell you
 
