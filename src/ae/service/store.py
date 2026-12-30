@@ -1634,6 +1634,14 @@ class Store:
             made = self._add("conversation", project=project, title=title.strip(), made=_now(), once=once or None)
             return self.tie(made["id"], stream) if stream else made
 
+    def start_chat(self, project: str, words: str, once: str) -> Row:
+        """A quick chat with its first message, saved together or not at all. With the `once` of an earlier one, that
+        one, so a page that didn't hear back can ask again. Other words or another project need another `once`."""
+        with self._change():
+            made = self.new_chat(project, once=once)["id"]
+            self.say(made, words, once)
+            return self._one("conversation", made)
+
     def take_as_its_chat(self, conversation: str, stream: str) -> None:
         """A quick chat that a new stream was planned in becomes its chat. One of another stream stays as it is."""
         with self._change():

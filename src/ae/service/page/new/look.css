@@ -239,6 +239,24 @@ body[data-view="chat"].planned .chat { margin-right: 372px; }
 .send { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-right: -4px; border-radius: var(--r); background: var(--selected); color: var(--ink-strong); font-size: var(--fs-large); }
 .send:hover:not(:disabled) { background: var(--ink-strong); color: var(--page); }
 
+/* "+ New": the question and its box, in the middle of the screen */
+.start { display: none; }
+body[data-view="new"] #main:empty { display: none; }
+body[data-view="new"] .start:not(:empty) { display: grid; align-content: center; min-height: 100vh; min-height: 100dvh; margin-left: 248px; padding: 26px 40px; }
+.start > div { display: grid; gap: var(--space-lg); width: 100%; min-width: 0; max-width: 700px; margin-inline: auto; }
+.start h1 { color: var(--ink-strong); font-size: var(--fs-heading); font-weight: var(--fw-find); line-height: 28px; text-align: center; }
+.start .box { grid-template-columns: minmax(0, 1fr); }
+.start .box textarea { min-height: 54px; line-height: 22px; }
+.start-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.start-foot select { min-width: 0; max-width: 60%; min-height: 32px; padding: 0 4px; border: 0; border-radius: var(--r); background: var(--raised); color: var(--quiet); font: inherit; }
+.start-foot select:hover:not(:disabled) { color: var(--ink); }
+.start .go, .start .go:hover:not(:disabled) { background: var(--ink-strong); border-color: var(--ink-strong); color: var(--page); }
+.start .go[aria-disabled="true"] { opacity: .6; }
+.start-foot[hidden], .start-none[hidden] { display: none; }
+.start-none { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-md); color: var(--quiet); }
+.start .trouble { text-align: center; }
+.start .trouble:empty { display: none; }
+
 body[data-view="chat"].planned .plan { display: flex; flex-direction: column; position: fixed; inset: 0 0 0 auto; width: 372px; background: var(--page); border-left: 1px solid var(--line); }
 .plan > header { flex: none; flex-direction: row; flex-wrap: nowrap; align-items: center; min-height: 44px; gap: var(--space-md); padding: 0 var(--space-lg); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .plan > header h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-strong); font-weight: var(--fw-find); }
@@ -403,6 +421,8 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .planopen { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; margin-left: auto; padding-left: var(--space-md); border-left: 1px solid var(--line); white-space: nowrap; }
   .talk { font-size: var(--fs-title); line-height: 22px; }
   .box textarea { font-size: 16px; min-height: 44px; }
+  body[data-view="new"] .start:not(:empty) { margin-left: 0; padding: 20px 16px 104px; }
+  .start-foot select { min-height: 44px; font-size: 16px; }
   .plan header button { min-width: 44px; justify-content: flex-end; }
   .send { width: 44px; height: 44px; }
   .below { padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom)); }

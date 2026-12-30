@@ -10,13 +10,14 @@ import { alreadyThere } from './covered.js';
 import * as decided from './decided.js';
 import { arrivals, chevron, moving } from './moves.js';
 import * as says from './now-rules.js';
+import * as starter from './starter.js';
 import * as stopping from './stop.js';
 
 const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts'].map((name) => [name, new Map()]));
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
-const ui = { down: '', open: new Set(), more: false, pick: false, hint: '', menu: '', adding: null, toBox: false };
+const ui = { down: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false };
 let now = null, rev = 0, round = 0;
 let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
 
@@ -95,7 +96,7 @@ const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? ap
 
 /** A new chat of a project: a stream's, or a quick one that's tied to nothing. `words` are put in its box, not sent. */
 async function start(project, stream, { title, words } = {}) {
-  ui.more = ui.pick = false;
+  ui.more = false;
   ui.menu = '';
   draw(); // before the wait, so that what was pressed is gone and can't be pressed again
   let made;
@@ -209,15 +210,14 @@ function projectItems(p, talks) {
   ];
 }
 
-function fresh() {
-  const [only, more] = [...kept.projects.keys()];
-  if (only && !more) return start(only);
-  ui.pick = !ui.pick;
-  draw();
+/** A phone has no list beside the screen, so the form for a new project is on its Chats. */
+function newProject() {
+  if (matchMedia('(max-width: 899px)').matches) go('chats');
+  openAdd();
 }
 
 const context = {
-  kept, tell, draw, start,
+  kept, tell, draw, start, merge, newProject,
   get now() { return now; },
   get down() { return Boolean(ui.down); },
   get hinted() { return ui.hint; },
@@ -260,9 +260,6 @@ function queued(list, next) {
 
 /* ---- the list on the left ---- */
 
-/** Which project a new chat is of. */
-const picking = () => [...kept.projects.values()].map((p) => press(`new:${p.id}`, () => start(p.id), 'row', h('span', { class: 'name' }, `New chat in ${p.name}`)));
-
 function side() {
   const at = route(location.hash), view = document.body.dataset.view;
   const projects = [...kept.projects.values()];
@@ -287,8 +284,7 @@ function side() {
   return [
     h('h1', { class: 'first' }, 'Chats'),
     h('ul', { class: 'top' },
-      h('li', {}, press('new', fresh, 'row new', icon('plus'), h('span', { class: 'name' }, 'New'))),
-      ui.pick && !ui.more && picking().map((one) => h('li', {}, one)),
+      h('li', {}, link('#new', 'new', `row new${view === 'new' ? ' on' : ''}`, icon('plus'), h('span', { class: 'name' }, 'New'))),
       h('li', {}, h('a', { class: `row gonow${view === 'now' ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now')))),
     projects.map((p) => {
       const streams = listedStreams.filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
@@ -482,6 +478,7 @@ function others(shown) {
 function main() {
   if (ui.down === 'locked') return h('p', { class: 'trouble' }, 'This page has no key. Open ae again with `ae`, or from a page of it that works.');
   if (!now) return h('p', { class: 'trouble' }, ui.down ? 'ae isn\'t running.' : '');
+  if (route(location.hash).view === 'new') return []; // `starter.js` has its own part of the page
   if (route(location.hash).view === 'decided') {
     return [ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'), ui.hint && h('p', { class: 'trouble' }, ui.hint),
       decided.screen({ now, kept, tell, down: Boolean(ui.down), start })];
@@ -508,23 +505,21 @@ function tabs() {
       tab('now', 'Now', view === 'now' && !ui.more, () => go('now')),
       tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
       link(says.today(), 'tab:backlog', '', icon('backlog'), h('span', {}, 'Backlog')),
-      tab('more', 'More', ui.more, () => { ui.more = !ui.more; ui.pick = false; asking.stir(); draw(); })),
-    press('fab', () => { const [, more] = [...kept.projects.keys()]; if (more) { ui.more = ui.pick = true; asking.stir(); draw(); } else fresh(); }, 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
+      tab('more', 'More', ui.more, () => { ui.more = !ui.more; asking.stir(); draw(); })),
+    press('fab', () => go('new'),'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
   ];
 }
 
-const shutSheet = () => { ui.more = ui.pick = false; asking.stir(); draw(); };
+const shutSheet = () => { ui.more = false; asking.stir(); draw(); };
 const sheet = () => ui.more && [
   press('scrim', shutSheet, 'scrim', h('span', { class: 'unseen' }, 'Close')),
-  h('div', { class: 'sheet', role: 'dialog', 'aria-label': ui.pick ? 'New chat' : 'More' },
-    ui.pick ? picking() : [
-      press('moredecided', () => go('decided'), '', 'Decided without you'),
-      held('more'),
-      stopControls('more'),
-      // A phone's Chats has no Projects menu, so what was in it is here.
-      press('moreproject', () => { go('chats'); openAdd(); }, '', 'New project'),
-      link(says.today(), 'moretoday', '', 'Settings, backlog and the rest'),
-    ]),
+  h('div', { class: 'sheet', role: 'dialog', 'aria-label': 'More' },
+    press('moredecided', () => go('decided'), '', 'Decided without you'),
+    held('more'),
+    stopControls('more'),
+    // A phone's Chats has no Projects menu, so what was in it is here.
+    press('moreproject', () => { go('chats'); openAdd(); }, '', 'New project'),
+    link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')),
 ];
 
 function draw() {
@@ -533,6 +528,7 @@ function draw() {
   redraw($('side'), side());
   redraw($('main'), route(location.hash).view === 'chat' ? [] : main());
   chat.draw();
+  starter.draw(context);
   redraw($('tabs'), tabs());
   redraw($('more'), sheet());
   asking.drawn();
@@ -546,11 +542,18 @@ const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
 // From one screen to another inside this page. What was seen on Now is said as it's left.
 addEventListener('hashchange', async (e) => {
   const from = route(new URL(e.oldURL).hash).view, to = route(location.hash).view;
-  ui.more = ui.pick = false;
+  ui.more = false;
   ui.menu = ui.hint = '';
   asking.stir();
   if (from === 'decided' && to !== 'decided') decided.leave();
-  if (from === 'now' && to !== 'now' && now && !ui.down) await api.post('here', { at: now.at }).catch(() => {});
+  if (from === 'new' && to !== 'new') starter.leave();
+  // New is written in at once, so it's drawn before anything is waited for. With a keyboard the box has it straight
+  // away. Not on a phone, where that would bring a keyboard up over the screen.
+  if (to === 'new') { draw(); if (!matchMedia('(max-width: 899px)').matches) starter.focus(); }
+  if (from === 'now' && to !== 'now' && now && !ui.down) {
+    const told = api.post('here', { at: now.at }).catch(() => {});
+    if (to !== 'new') await told;
+  }
   if (to === 'now' && now && !ui.down) try { now = await askNow() || now; } catch { /* the loop says so */ }
   draw();
   open();
@@ -581,7 +584,7 @@ addEventListener('keyup', (e) => {
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
-  if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.pick || ui.open.has('since'))) return;
+  if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.open.has('since'))) return;
   ui.open.delete('since');
   shutSheet();
 });

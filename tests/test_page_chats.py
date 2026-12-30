@@ -38,6 +38,7 @@ def test_a_dropped_streams_chats_are_named_apart_as_quick_ones():
 def test_the_address_says_which_screen():
     assert js("r.route(h)", h="#chat/c%201") == {"view": "chat", "id": "c 1"}
     assert js("r.route(h)", h="#chats") == {"view": "chats", "id": ""}
+    assert js("r.route(h)", h="#new") == {"view": "new", "id": ""}
     assert js("r.route(h)", h="") == {"view": "now", "id": ""}
     assert js("r.route(h)", h="#chat/%E0%A4%A") == {"view": "now", "id": ""}
     assert js("r.talk('c 1')") == "#chat/c%201"
