@@ -17,7 +17,8 @@ const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessio
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
-const ui = { down: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false };
+// `project` is the one whose chat was open last, until they go to Now.
+const ui = { down: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '' };
 let now = null, rev = 0, round = 0;
 let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
 
@@ -201,12 +202,17 @@ async function firstBacklog(project) {
   if (await tell(async () => { made = await api.post('new_chat', { project, once: `first-${project}` }); })) location.assign(says.today(made.id));
 }
 
-function projectItems(p, talks) {
-  const backlog = says.backlogOf(p.id, talks);
+/** What opens a project's backlog: its name in the list, its menu and the phone's tab. */
+function toBacklog(project, f, cls, ...inside) {
+  const there = says.backlogOf(project, [...kept.conversations.values()]);
+  return there ? link(there, f, cls, ...inside) : press(f, () => firstBacklog(project), cls, ...inside);
+}
+
+function projectItems(p) {
   return [
     press(`newstream:${p.id}`, () => newStream(p.id), 'row', 'New stream'),
     link(says.settingsOf(p.id), `settings:${p.id}`, 'row', 'Settings'),
-    backlog ? link(backlog, `backlog:${p.id}`, 'row', 'Backlog') : press(`backlog:${p.id}`, () => firstBacklog(p.id), 'row', 'Backlog'),
+    toBacklog(p.id, `backlog:${p.id}`, 'row', 'Backlog'),
   ];
 }
 
@@ -298,7 +304,7 @@ function side() {
         ...quick.filter((c) => c.project === p.id).map((c) => chatRow(c)),
       ];
       // Listed also with nothing in it, as its menu is how a stream is begun there.
-      return h('section', {}, headed(p.id, h('h3', {}, p.name), `${p.name} menu`, projectItems(p, talks)), inside.length > 0 && h('ul', {}, inside));
+      return h('section', {}, headed(p.id, h('h3', {}, toBacklog(p.id, `name:${p.id}`, 'pname', p.name)), `${p.name} menu`, projectItems(p)), inside.length > 0 && h('ul', {}, inside));
     }),
     h('div', { class: 'foot' },
       ui.adding && addForm(),
@@ -500,13 +506,16 @@ function main() {
 function tabs() {
   const view = document.body.dataset.view;
   const tab = (name, label, on, run) => press(`tab:${name}`, run, on ? 'on' : '', icon(name), h('span', {}, label));
+  const its = says.currentProject(ui.project, [...kept.projects.keys()]);
+  const backlog = [icon('backlog'), h('span', {}, 'Backlog')];
   return [
     h('div', { class: 'bar' },
       tab('now', 'Now', view === 'now' && !ui.more, () => go('now')),
       tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
-      link(says.today(), 'tab:backlog', '', icon('backlog'), h('span', {}, 'Backlog')),
+      // With no project there's no backlog, and today's page is where one begins.
+      its ? toBacklog(its, 'tab:backlog', '', ...backlog) : link(says.today(), 'tab:backlog', '', ...backlog),
       tab('more', 'More', ui.more, () => { ui.more = !ui.more; asking.stir(); draw(); })),
-    press('fab', () => go('new'),'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
+    press('fab', () => go('new'), 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
   ];
 }
 
@@ -524,7 +533,9 @@ const sheet = () => ui.more && [
 
 function draw() {
   asking.fresh();
-  document.body.dataset.view = route(location.hash).view;
+  const at = route(location.hash);
+  document.body.dataset.view = at.view;
+  ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : '', ui.project);
   redraw($('side'), side());
   redraw($('main'), route(location.hash).view === 'chat' ? [] : main());
   chat.draw();
