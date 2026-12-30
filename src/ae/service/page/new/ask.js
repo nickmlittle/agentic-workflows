@@ -3,6 +3,7 @@
 
 import * as api from '../api.js';
 import { h } from '../kit.js';
+import { many } from '../rules.js';
 import { covered } from './covered.js';
 import * as says from './now-rules.js';
 
@@ -49,7 +50,8 @@ function inSight(el) {
 /** A held key mustn't press again. */
 const held = (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
 
-function facts(w) {
+/** `cost` stands where what a yes means is told. */
+function facts(w, cost) {
   const { kind, about } = w;
   const permits = kind === 'permission';
   return [
@@ -58,7 +60,7 @@ function facts(w) {
     permits && about.detail && h('p', {}, `Its reason: “${about.detail}”`),
     permits && about.always && w.options.some((one) => one.id === 'always') && h('p', { class: 'muted' }, `Always here: any command that starts with ${about.always}, in this project only.`),
     kind === 'trust' && h('p', {}, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'),
-    about.means && h('p', {}, about.means),
+    cost,
     about.background && h('p', { class: 'muted' }, about.background),
     permits && about.where && h('p', { class: 'muted' }, `In ${about.where}`),
     permits && about.note && h('p', { class: 'muted' }, about.note),
@@ -115,10 +117,22 @@ function line(w, { down, tell, draw, named }) {
     still(`undo:${w.press}`, w.left * 1000, draw) && [' ', h('button', { type: 'button', class: 'underlined', 'data-f': `undo:${w.decision}`, disabled: down, onkeydown: held, onclick: take }, 'Undo')]);
 }
 
+/** A plan that isn't agreed yet, where all of it isn't on the screen: a few lines, and the way to where it's read and
+ *  agreed. */
+function planToAgree(w) {
+  const { outcome, tickets, hours } = w.about;
+  const size = [Array.isArray(tickets) && many(tickets.length, 'ticket'), hours > 0 && `about ${many(hours, 'hour')}`].filter(Boolean).join(', ');
+  return h('div', { class: 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
+    h('div', { class: 'what' },
+      h('p', {}, h('b', {}, 'A plan to agree: '), outcome || w.question, size && h('span', { class: 'muted' }, ` · ${size}`))),
+    h('div', { class: 'do' }, h('a', { class: 'btn', href: says.talk(w.conversation, w.about.plan), 'data-f': `look:${w.decision}` }, 'Read and agree')));
+}
+
 /** A question as a card. `tell` does what's asked of ae and draws again. `here` is the chat it's drawn in, if any, and
  *  `full` says that all of a plan is on the screen beside it. */
 export function card(w, ctx) {
   const { down, tell, draw, here = '', full = false, tools = [] } = ctx;
+  if (w.kind === 'plan' && !here && !full) return planToAgree(w);
   const exact = w.kind === 'permission';
   const answers = says.answersHere(w, tools) || (full && w.kind === 'plan' && !w.many && w.options.length > 0);
   since(w, answers);
@@ -136,20 +150,25 @@ export function card(w, ctx) {
     });
     sending.delete(w.decision);
   };
+  // What it means for them, what happens otherwise and what's recommended are one paragraph. In a chat, where there's
+  // room, each choice's detail is told by itself.
+  const short = !here && answers ? says.consequences(w) : { words: w.about.means, rest: w.options.filter((one) => one.detail) };
+  const advised = pick && answers && [h('b', {}, `Recommended: ${pick.label}`), w.pick_why && `, ${w.pick_why}`];
+  const cost = (short.words || advised) && h('p', {}, short.words, short.words && advised && ' ', advised);
   return h('div', { class: all ? 'asked whole' : 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
     h('div', { class: 'what' },
       h('h3', {}, exact ? 'May it do this?' : w.question),
       exact && h('pre', {}, w.question),
-      facts(w),
-      pick && answers && h('p', {}, h('b', {}, `Recommended: ${pick.label}`), w.pick_why && `, ${w.pick_why}`),
+      facts(w, cost),
       all,
-      answers && !ticks && w.options.filter((one) => one.detail).map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)),
+      answers && !ticks && short.rest.map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)),
       busy && h('p', { class: 'muted' }, 'They can be approved once the lead has finished.')),
     h('div', { class: 'do' },
       answers
         ? presses(w, ticks, busy).map((one) => h('button', { type: 'button', class: `btn${one.yes ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down || one.off, onkeydown: held, onclick: answer(one) }, one.label))
         : h('a', { class: 'btn', href: says.lookAt(w), 'data-f': `look:${w.decision}` }, 'Look and answer'),
-      answers && says.takesWords(w) && h('a', { class: 'btn quiet', href: says.lookAt(w), 'data-f': `own:${w.decision}` }, 'Something else'),
+      // In a chat, where they've come to talk it over, as words of their own are given in today's page.
+      answers && here && says.takesWords(w) && h('a', { class: 'btn quiet', href: says.lookAt(w), 'data-f': `own:${w.decision}` }, 'Something else'),
       answers && w.conversation !== here && h('a', { class: 'btn quiet', href: says.talk(w.conversation), 'data-f': `talk:${w.decision}` }, 'Talk about it')));
 }
 

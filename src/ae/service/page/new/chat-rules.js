@@ -13,6 +13,23 @@ export function route(hash) {
 }
 
 const byMade = (a, b) => (a.made < b.made ? -1 : a.made > b.made ? 1 : 0);
+
+/** The streams that have chats under them in the list: a dropped one isn't listed. */
+const listedOf = (streams) => new Set(streams.filter((one) => one.state !== 'dropped').map((one) => one.id));
+
+/** The name of each chat that's under no listed stream, by its id. Where an older chat of the project has the name
+ *  already, a number goes after it, so no two are called the same. */
+export function namesApart(conversations, streams = []) {
+  const names = new Map(), taken = new Set(), shown = listedOf(streams);
+  for (const one of conversations.filter((c) => !c.attempt && !shown.has(c.stream)).sort(byMade)) {
+    const name = one.title || 'New chat';
+    let its = name;
+    for (let n = 2; taken.has(`${one.project}\n${its}`); n++) its = `${name} ${n}`;
+    taken.add(`${one.project}\n${its}`);
+    names.set(one.id, its);
+  }
+  return names;
+}
 const ofStream = (stream, conversations) => conversations.filter((one) => one.stream === stream && !one.attempt).sort(byMade);
 
 /** The chat that a stream's links go to: the one it was planned in. Without a plan that's on record in one of its chats,
@@ -39,7 +56,7 @@ export function canPutAway(conv, conversations, plans = []) {
  *  those put away. No project has a chat that stands for it. A dropped stream isn't listed, so its chats are quick ones
  *  again, and one with a question that's waiting isn't hidden. */
 export function loose(conversations, streams, plans, waits) {
-  const shown = new Set(streams.filter((one) => one.state !== 'dropped').map((one) => one.id));
+  const shown = listedOf(streams);
   const waiting = new Set(waits.map((w) => w.conversation));
   const all = conversations.filter((one) => !one.attempt).sort(byMade);
   const away = all.filter((one) => one.away && (shown.has(one.stream) || !waiting.has(one.id)));

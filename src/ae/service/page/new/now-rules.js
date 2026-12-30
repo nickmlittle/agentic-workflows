@@ -35,10 +35,27 @@ export function preview({ projects }, { ticket, project, stream }) {
   return { title: its.title, tickets: its.next.map((t) => ({ title: t.title, added: t.ticket === ticket })) };
 }
 
+const PHASES = { plan: 'Plan', design: 'Design', build: 'Build', qa: 'QA', uat: 'UAT' };
+const ended = (words) => (/[.!?…]["”')]*$/.test(words) ? words : `${words}.`);
+
+/**
+ * What a question's line on Now says before what's recommended: what it costs, and what happens otherwise. That is a
+ * choice's detail: of two choices the only one there is, or else that of the one that isn't recommended. `rest` are the
+ * choices whose detail isn't in the line.
+ */
+export function consequences({ kind, many, about, options, pick }) {
+  const detailed = options.filter((one) => one.detail);
+  const two = kind === 'question' && !many && options.length === 2;
+  const other = two && (detailed.length === 1 ? detailed[0] : pick.length === 1 && detailed.find((one) => !pick.includes(one.id)));
+  // "If not, …" says by itself which choice it's about.
+  const told = other && (/^if\b/i.test(other.detail) ? other.detail : `${other.label}: ${other.detail}`);
+  return { words: [about.means, told].filter(Boolean).map(ended).join(' '), rest: detailed.filter((one) => one !== other) };
+}
+
 /** The parts of a stream's line: its phase, how far it is, and how long still. */
 export function line(s) {
   const paused = s.state === 'paused';
-  return [paused ? 'Paused' : s.state === 'done' ? 'Finished' : s.phase, `${s.done} of ${s.total}`, s.added > 0 && `${s.added} added`, paused ? '' : left(s.left)].filter(Boolean);
+  return [paused ? 'Paused' : s.state === 'done' ? 'Finished' : PHASES[s.phase] || s.phase, `${s.done} of ${s.total}`, s.added > 0 && `${s.added} added`, paused ? '' : left(s.left)].filter(Boolean);
 }
 
 /** One for each ticket of a stream: done before, done since the owner was here, or still open. */
