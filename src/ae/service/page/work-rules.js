@@ -181,6 +181,7 @@ export function landed(work) {
   const { red = [] } = work.attempts.at(-1)?.said || {};
   if (byItself(work) && red.length) add('!', `${and(red)} had failed on ${task.agreed.into}`, 'it never runs for a pull request, so it stopped nothing');
   if (data.also) add('!', oneLine(data.also));
+  for (const line of data.looked || []) add(line.startsWith('- Not checked') ? '?' : '-', oneLine(line.slice(2)));
   if (task.ticket_is === 'done') add('✓', `Ticket ${task.ticket} is done`); else if (task.tidied) add('!', `Ticket ${task.ticket} isn't marked as done yet`, 'ae tries again');
   if (task.tidied === 'yes') { add('✓', 'Its folder is removed'); add('✓', 'Its branch is removed', `all of it is in ${task.agreed.into}`); }
   else if (task.tidied === 'kept') add('-', 'Its folder is still there', 'you chose to keep it');

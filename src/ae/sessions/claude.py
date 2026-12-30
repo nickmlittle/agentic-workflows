@@ -7,6 +7,7 @@ refuse, and the rest of ae has to work then.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -787,7 +788,9 @@ def _server(tools: Sequence[Tool]) -> Any:
         @tool(one.name, one.about, dict(one.takes))
         async def run(given: dict[str, Any]) -> dict[str, Any]:
             worked, said = await asyncio.to_thread(use, tools, one.name, given)
-            return {"content": [{"type": "text", "text": said}], "is_error": not worked}
+            seen = [{"type": "image", "data": base64.b64encode(picture).decode(), "mimeType": "image/png"}
+                    for picture in getattr(said, "pictures", ())]
+            return {"content": [{"type": "text", "text": str(said)}, *seen], "is_error": not worked}
 
         return run
 

@@ -296,7 +296,7 @@ const drawNobody = (it, key) => fact('?', 'unsure', !it.said ? [it.head && h('b'
 const lookId = (one) => `built/${one.task.id}`;
 /** As no agent can see a screen. */
 const lookWords = (one, pictured, blind) => {
-  if (pictured) return ['Look at it yourself', 'ae took pictures of it for the agents, and can\'t tell what they made of them.'];
+  if (pictured) return ['An agent looked at it on a screen', 'You don\'t have to look first. ae took pictures there.'];
   if (!blind && work.isClaimed(one)) return ['An agent says that it saw how it looks', 'ae can\'t tell whether it did, so look yourself.'];
   return ['No agent has seen this', blind || 'On this laptop you look yourself.'];
 };
@@ -365,7 +365,7 @@ function drawMerge(decision, one) {
     h('pre', { class: 'exact' }, `${its.sha}  into  ${agreed.into}`), its.broken && h('p', { class: 'prose' }, h('b', {}, its.broken)), its.unheard && its.unheard.split('\n').map((one) => h('p', { class: 'prose' }, one)),
     its.since && h('section', { class: 'sec' }, h('h4', {}, its.head), h('p', { class: 'prose' }, its.since), its.answered && [h('p', { class: 'muted' }, 'The builder says:'), prose(its.answered)], since?.files.length > 0 && drawFiles(`${decision.id}since`, since)),
     (its.pictures.length > 0 || its.design) && drawSaw(decision, one, its),
-    its.look.length > 0 && drawLookNow(one, its.look, 'Look at these before you merge:', its.current, its.blind),
+    its.look.length > 0 && drawLookNow(one, its.look, its.current ? 'If you want to look too:' : 'Look at these before you merge:', its.current, its.blind),
     its.design && drawDiffers(its.design, its.differs, its.differed, showOn(decision, its.design, its.pictures), its.current),
     sec('What changes', h('div', { class: 'agreed' }, prose(what.text)), what.more && opens(`${decision.id}what`, h('span', { class: 'muted' }, 'It goes on.'), 'Show all of it', h('div', { class: 'whole' }, prose(agreed.what))),
       added && h('p', {}, `You added: "${added}"`), h('p', { class: 'muted' }, rules.onYour(approvalOf(one)) ? `Started ${rules.onYour(approvalOf(one))}` : 'As you approved it.'),

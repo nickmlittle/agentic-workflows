@@ -10,7 +10,7 @@ from ae import checks, owner, projects, screen
 from ae import setup as laptop_setup
 from ae.checks import Laptop, Look, tick
 from ae.errors import AeError
-from ae.settings import Settings, load_settings, save_settings, settings_path
+from ae.settings import Settings, load_project, load_settings, save_settings, settings_path
 
 LOOKING = "Looking at what's on this laptop..."
 
@@ -93,9 +93,18 @@ def screens_set_up() -> None:
         "Only the owner makes this, at a terminal, as it fetches from the internet.",
         "Ask them to run `ae screens set-up`.",
     )
-    from ae.service import looking
+    from ae.service import known, looking
 
-    looking.set_up()
+    projects_folder = load_settings().projects_path
+    wanted = []
+    for name in known.names():
+        here = load_project(name)
+        if here and here.page_setup.strip():
+            typer.echo(f"{name}: its page is made ready with `{here.page_setup}`.")
+            wanted.append((name, projects_folder / name, here.page_setup))
+    if failed := looking.set_up(wanted, say=typer.echo):
+        typer.echo("\nNot all of it could be made:\n" + "\n".join(f"- {one}" for one in failed))
+        raise typer.Exit(1)
     typer.echo("\nMade. Now choose how agents look at a screen, in the page's settings.")
 
 

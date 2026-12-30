@@ -617,6 +617,36 @@ class TestCodex(SessionContract):
         assert (chosen["model"], chosen["effort"]) == ("small", "low")
         assert "approvalsReviewer" not in chosen
 
+    def test_a_conversation_that_began_without_look_goes_on_in_a_new_one_that_has_it(self, open):
+        """Codex takes an agent's tools only when a conversation begins."""
+        look = sessions.Tool("look", "Look at the page.", {"type": "object"}, lambda given: "seen")
+        old = open()
+        old.hears("say teapot")
+        old.session.stop()
+        new = open(old.session.id, tools=(look,))
+        assert new.session.id != old.session.id
+        assert "look" in new.hears("tools")
+        note, *carried = json.loads(new.hears("carried"))
+        assert note[1].startswith("[from ae]")
+        assert carried == [["user", "say teapot"], ["assistant", "noted"]]
+        new.session.stop()
+        assert open(new.session.id, tools=(look,)).session.id == new.session.id  # it has it now
+
+    @pytest.mark.parametrize("had, has", [((), ()), (("look",), ("look",))])
+    def test_a_conversation_that_has_its_tools_is_resumed(self, open, had, has):
+        def tools(names):
+            return tuple(sessions.Tool(name, "A tool.", {"type": "object"}, lambda given: "") for name in names)
+
+        old = open(tools=tools(had))
+        old.hears("say hello")
+        old.session.stop()
+        assert open(old.session.id, tools=tools(has)).session.id == old.session.id
+
+    def test_one_that_codex_does_not_have_is_not_carried_over(self, open):
+        look = sessions.Tool("look", "Look at the page.", {"type": "object"}, lambda given: "seen")
+        with pytest.raises(sessions.NoSuchSession):
+            open("00000000-0000-7000-8000-000000000000", tools=(look,))
+
     def test_tells_the_model_and_effort_that_it_took_itself(self, open):
         agent = open()
         used = agent.one("say hello", "used")
