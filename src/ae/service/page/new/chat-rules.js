@@ -12,9 +12,6 @@ export function route(hash) {
 }
 
 const byMade = (a, b) => (a.made < b.made ? -1 : a.made > b.made ? 1 : 0);
-const first = (conversations) => [...conversations].sort(byMade)[0];
-/** The project's first conversation is its lead's own chat. */
-const leadOf = (conv, conversations) => first(conversations.filter((one) => one.project === conv.project && !one.attempt));
 const ofStream = (stream, conversations) => conversations.filter((one) => one.stream === stream && !one.attempt).sort(byMade);
 
 /** The chats beside this one in the header: a stream's, without those put away. */
@@ -24,8 +21,27 @@ export function tabs(conv, conversations) {
 }
 
 export function canPutAway(conv, conversations) {
-  if (conv.attempt || leadOf(conv, conversations)?.id === conv.id) return false;
+  if (conv.attempt) return false;
   return !conv.stream || ofStream(conv.stream, conversations)[0]?.id !== conv.id;
+}
+
+/** The chats that aren't under a stream in the list: the quick ones, those in which a new stream is being planned, and
+ *  those put away. No project has a chat that stands for it. A dropped stream isn't listed, so its chats are quick ones
+ *  again, and one with a question that's waiting isn't hidden. */
+export function loose(conversations, streams, plans, waits) {
+  const shown = new Set(streams.filter((one) => one.state !== 'dropped').map((one) => one.id));
+  const waiting = new Set(waits.map((w) => w.conversation));
+  const all = conversations.filter((one) => !one.attempt).sort(byMade);
+  const away = all.filter((one) => one.away && (shown.has(one.stream) || !waiting.has(one.id)));
+  const quick = [], planning = [];
+  for (const chat of all) {
+    if (shown.has(chat.stream) || away.includes(chat)) continue;
+    // A new stream has no record until the plan is agreed to, so till then its chat is all there is of it.
+    const plan = plans.find((one) => one.conversation === chat.id && !one.stream);
+    if (plan) planning.push({ chat, name: plan.content.outcome || chat.title || 'New chat' });
+    else quick.push(chat);
+  }
+  return { quick, planning, away };
 }
 
 /** The questions that belong under this chat. A stream's first chat also has those from its builders. */

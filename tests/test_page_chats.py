@@ -35,9 +35,39 @@ def test_a_streams_chats_are_its_tabs():
 
 @needs_node
 def test_only_a_quick_or_side_chat_can_be_put_away():
-    assert [js("r.canPutAway(c, all)", c=one, all=ALL) for one in (LEAD, QUICK, TALK, SIDE, BUILDER)] == [False, True, False, True, False]
-    # The project's first chat stays the lead's also once it has become a stream's.
-    assert js("r.canPutAway(c, all)", c=QUICK, all=[{**LEAD, "stream": "s9"}, QUICK]) is True
+    # The project's first chat is a quick one like any other: none stands for the project.
+    assert [js("r.canPutAway(c, all)", c=one, all=ALL) for one in (LEAD, QUICK, TALK, SIDE, BUILDER)] == [True, True, False, True, False]
+
+
+def ids(chats):
+    return [one["id"] for one in chats]
+
+
+def listed(conversations, streams=(), plans=(), waits=()):
+    found = js("r.loose(c, s, p, w)", c=list(conversations), s=list(streams), p=list(plans), w=list(waits))
+    return ids(found["quick"]), [(one["chat"]["id"], one["name"]) for one in found["planning"]], ids(found["away"])
+
+
+@needs_node
+def test_the_chats_under_no_stream_are_the_quick_ones_the_planning_ones_and_those_put_away():
+    under = [{"id": "s1", "state": "under way"}]
+    assert listed(ALL, under) == (["c1", "c2"], [], [])
+    plan = {"conversation": "c2", "stream": None, "content": {"outcome": "A second harbour."}}
+    assert listed(ALL, under, [plan]) == (["c1"], [("c2", "A second harbour.")], [])
+    assert listed(ALL, under, [{**plan, "content": {"outcome": ""}}])[1] == [("c2", "A quick one")]
+    # Once there's a stream, its row is the way to the chat.
+    assert listed([{**QUICK, "stream": "s1"}], under, [plan]) == ([], [], [])
+
+
+@needs_node
+def test_no_chat_is_lost_from_the_list():
+    dropped = [{"id": "s1", "state": "dropped"}]
+    assert listed(ALL, dropped)[0] == ["c1", "c2", "c3", "c4"]
+    away = [{**LEAD, "away": "x"}, {**SIDE, "away": "x"}]
+    under = [{"id": "s1", "state": "under way"}]
+    assert listed(away, under) == ([], [], ["c1", "c4"])
+    # A question that waits in one that was put away isn't hidden among the finished.
+    assert listed(away, under, waits=[{"conversation": "c1"}]) == (["c1"], [], ["c4"])
 
 
 @needs_node

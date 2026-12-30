@@ -59,7 +59,8 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
 
 def _planned(project: Row, records: Mapping[str, Any]) -> dict[str, Any] | None:
     """For a project whose streams are only planned: one line, so that it doesn't look empty. One plan has its own name, and
-    goes to the chat it's being made in. Several are counted, and the line goes to the lead's chat."""
+    goes to the chat it's being made in. With no such chat, `stream` says which stream one can be started for. Several are
+    counted, and the line goes to the list of chats."""
     mine = [one for one in records["streams"] if one["project"] == project["id"] and one["state"] == streams.PLANNED]
     if not mine:
         return None
@@ -72,7 +73,7 @@ def _planned(project: Row, records: Mapping[str, Any]) -> dict[str, Any] | None:
         own += [one["id"] for one in chats if one["stream"] == mine[0]["id"]]
     title = mine[0]["title"] if len(mine) == 1 else f"{len(mine)} plans"
     return {"project": project["id"], "name": project["name"], "title": title,
-            "chat": next(iter([*own, *(one["id"] for one in chats)]), None)}
+            "stream": mine[0]["id"] if len(mine) == 1 else None, "chat": next(iter(own), None)}
 
 
 def _in_flight(task: Row, records: Mapping[str, Any]) -> bool:
@@ -199,7 +200,7 @@ def _waits(records: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _done(tasks: Sequence[Row], since: str) -> list[dict[str, Any]]:
     """The latest first."""
     return [{"task": one["id"], "project": one["project"], "stream": one["stream"], "ticket": one["ticket"],
-             "title": one["title"], "ended": one["ended"]}
+             "title": one["title"], "ended": one["ended"], "conversation": one["conversation"]}
             for one in sorted((one for one in tasks if _new(one, since)), key=lambda one: one["ended"], reverse=True)]
 
 

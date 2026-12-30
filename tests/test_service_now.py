@@ -176,12 +176,13 @@ def test_a_project_whose_epics_are_only_planned_has_a_line_that_says_so(bench):
     found = on_now(bench)
     assert found["projects"] == []
     (one,) = found["planned"]
-    assert (one["project"], one["title"], one["chat"]) == (project_of(bench)["id"], "The garden", bench.chat)
+    # No chat stands in for it: the page starts one for the stream.
+    assert (one["project"], one["title"], one["chat"], one["stream"]) == (project_of(bench)["id"], "The garden", None, its["id"])
 
     own = bench.store.new_chat(project_of(bench)["id"], its["id"])["id"]
     assert on_now(bench)["planned"][0]["chat"] == own  # the plan's own lead
 
-    quick = bench.store.new_chat(project_of(bench)["id"])["id"]  # not tied to the stream
+    quick = bench.store.new_chat(project_of(bench)["id"])["id"]  # tied to nothing yet
     bench.store.change_plan(quick, {"outcome": "A garden to sit in."}, epic=its["epic"])
     assert on_now(bench)["planned"][0]["chat"] == quick  # where the plan is made
 
@@ -227,7 +228,7 @@ def test_what_was_done_since_they_were_last_here(bench):
     bench.goes_all_the_way()
     assert bench.store.work(second).task["state"] == "done"
     (done,) = on_now(bench)["done"]
-    assert (done["task"], done["ticket"], done["title"]) == (second, fence, "The fence")
+    assert (done["task"], done["ticket"], done["title"], done["conversation"]) == (second, fence, "The fence", bench.chat)
     assert row(bench)["done_since"] == 1 and on_now(bench)["decided"] == []
 
 

@@ -46,6 +46,20 @@ def test_the_talk_with_a_worker_is_not_put_away(talk):
         talk.store.put_away(talk.store.talk_of(attempt)["id"], True)
 
 
+def test_news_for_its_lead_brings_it_back(talk):
+    chat = talk.store.new_chat(talk.project)["id"]
+    said = talk.store.say(chat, "Yes, fix the gate.", "")
+    talk.store.given(said["id"], talk.session)
+    piece = {"ticket": "1", "title": "The gate", "agreed": talk_agreed(), "agents": talk_agents()}
+    (task,) = talk.store.propose_together(chat, [piece], said["id"])
+    talk.store.placed(task["id"], "/made/up", "gate", "a" * 40)
+    attempt = talk.store.start(task["id"], "a" * 40)["id"]
+    talk.store.put_away(chat, True)
+    worker = talk.store.begin_session(talk.store.talk_of(attempt)["id"], "claude")["id"]
+    talk.store.record(worker, {"kind": "asks", "id": "1", "text": "Which hinge?"})
+    assert not chat_of(talk, chat)["away"]
+
+
 def talk_agreed():
     from simulated_work import AGREED
     return AGREED

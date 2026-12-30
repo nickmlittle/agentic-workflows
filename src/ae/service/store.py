@@ -1515,7 +1515,8 @@ class Store:
             return self._put_if_new("conversation", talk, stream=stream or None)
 
     def put_away(self, conversation: str, away: bool) -> Row:
-        """Out of the way, with all that was said kept. Saying something there brings it back."""
+        """Out of the way, with all that was said kept. Saying something there brings it back, and so does news for its
+        lead."""
         with self._change():
             talk = self._one("conversation", conversation)
             if talk["attempt"]:
@@ -1579,6 +1580,9 @@ class Store:
             else:
                 its = self._add("plan", project=talk["project"], conversation=conversation, content=content,
                                 stream=stream["id"] if stream else None, made=_now())
+            # The chat that a new stream is planned in becomes its chat. One of a stream that was begun stays as it is.
+            if its["stream"] and not talk["stream"] and self._one("stream", its["stream"])["state"] == streams.PLANNED:
+                self.tie(conversation, its["stream"])
             if against:
                 self._ask_to_change(its, against, advice)
             self._ask_to_agree(its)
@@ -2513,8 +2517,10 @@ class Store:
     # Inside a change.
 
     def _is_news(self, task: Row, what: str, decision: str | None = None) -> None:
-        """For the lead, in the same go as what happened. So it's never told twice, or not at all."""
+        """For the lead, in the same go as what happened. So it's never told twice, or not at all. A chat that was put
+        away is brought back, or what the lead then says would be out of sight."""
         self._add("news", conversation=task["conversation"], task=task["id"], what=what, decision=decision, made=_now())
+        self._put_if_new("conversation", self._one("conversation", task["conversation"]), away=None)
 
     @contextmanager
     def _reading(self) -> Iterator[None]:

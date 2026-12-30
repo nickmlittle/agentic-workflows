@@ -120,7 +120,8 @@ const canSend = (it) => !ctx.down && !says.finished(it.attempt) && (!it.trouble 
 function header(it) {
   const { conv } = it;
   const tabs = says.tabs(conv, it.conversations);
-  const name = it.task ? it.task.title : it.stream ? it.stream.title : conv.title || (says.canPutAway(conv, it.conversations) ? 'New chat' : ctx.kept.projects.get(conv.project)?.name || 'Lead');
+  // A chat in which a new stream is being planned goes by the plan's outcome, as in the list.
+  const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || conv.title || 'New chat';
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
   return [
     h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),

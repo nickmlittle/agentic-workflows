@@ -56,7 +56,7 @@ header h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight
 .bar-of { display: grid; grid-template-columns: 208px minmax(0, 1fr) 104px; gap: var(--space-md); align-items: start; }
 .stem { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding-top: 6px; }
 .stream { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); overflow-wrap: anywhere; }
-a.stream { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+a.stream, button.stream { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
 .far { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-md); font-size: var(--fs-small); }
 .far > .underlined { color: var(--quiet); }
 .strips { display: flex; gap: 2px; width: 100%; }
@@ -107,8 +107,8 @@ pre { max-height: 240px; overflow: auto; padding: var(--space-sm); background: v
 .tick input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--needs); }
 .bad { color: var(--bad); }
 .planned-line { padding-top: 7px; color: var(--quiet); overflow-wrap: anywhere; }
-.planned-line a { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
-.planned-line a:hover { color: var(--ink-strong); }
+.planned-line a, .planned-line button { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.planned-line a:hover, .planned-line button:hover { color: var(--ink-strong); }
 
 /* a chat, and the plan beside it */
 .chat, .plan, .back { display: none; }
@@ -217,9 +217,9 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .asked { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
   .do { justify-content: flex-start; max-width: none; }
   .answered, .list { margin-left: 0; }
-  .btn, a.stream, .far button, .next button, a.block { min-height: 44px; }
-  a.stream { display: inline-flex; align-items: center; }
-  .tick, .planned-line a { display: flex; min-height: 44px; align-items: center; }
+  .btn, a.stream, button.stream, .far button, .next button, a.block { min-height: 44px; }
+  a.stream, button.stream { display: inline-flex; align-items: center; }
+  .tick, .planned-line a, .planned-line button { display: flex; min-height: 44px; align-items: center; }
   .tick input { margin-top: 0; }
   .covered .tick + p, .covered .tick + dl { margin-top: 0; }
   .planned-line { padding-top: 0; }

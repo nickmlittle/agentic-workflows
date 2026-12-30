@@ -10,6 +10,7 @@ from ae.errors import AeError, MadeInPart
 from ae.rules import decisions, streams
 from ae.service import planning
 from ae.service.desk import tickets_of
+from ae.service.streams import look
 
 
 @pytest.fixture
@@ -55,6 +56,23 @@ def test_a_plan_changes_from_another_chat_too_and_says_from_which(talk):
     talk.plan(other, plan=talk.its["id"][:8], tickets=[{"title": "In the newsletter", "text": "The same."}])
     assert [(one["title"], one["chat"]) for one in talk.content["tickets"]][-1] == ("In the newsletter", other)
     assert talk.asked()["conversation"] == other
+
+
+def test_a_quick_chat_that_plans_a_new_stream_is_its_chat_once_it_is_agreed_to(talk):
+    quick = talk.store.new_chat(talk.project)["id"]
+    talk.plan(quick, **WINTER)
+    assert talk.store.stream_talked_about(quick) is None  # there's no stream yet
+    talk.agrees()
+    assert talk.store.stream_talked_about(quick)["id"] == talk.stream["id"]
+
+
+def test_a_chat_that_plans_a_planned_stream_is_its_chat_at_once(talk):
+    epic = talk.in_the_backlog("Winter sale", type="epic")
+    assert look(talk.store, talk.project, talk.tracker) == ""
+    its = talk.store.stream_of(talk.project, epic)
+    quick = talk.store.new_chat(talk.project)["id"]
+    talk.plan(quick, stream=epic, outcome="Winter sale prices show in the shop.")
+    assert talk.store.stream_talked_about(quick)["id"] == its["id"]
 
 
 def test_looking_at_the_plan_changes_nothing(talk):
