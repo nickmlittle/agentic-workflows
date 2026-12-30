@@ -547,10 +547,13 @@ addEventListener('hashchange', async (e) => {
   asking.stir();
   if (from === 'decided' && to !== 'decided') decided.leave();
   if (from === 'new' && to !== 'new') starter.leave();
-  // With a keyboard it's written in at once, so this doesn't wait for what's said below to get through. Not on a phone,
-  // where that would bring a keyboard up over the screen.
-  if (to === 'new' && !matchMedia('(max-width: 899px)').matches) { draw(); starter.focus(); }
-  if (from === 'now' && to !== 'now' && now && !ui.down) await api.post('here', { at: now.at }).catch(() => {});
+  // New is written in at once, so it's drawn before anything is waited for. With a keyboard the box has it straight
+  // away. Not on a phone, where that would bring a keyboard up over the screen.
+  if (to === 'new') { draw(); if (!matchMedia('(max-width: 899px)').matches) starter.focus(); }
+  if (from === 'now' && to !== 'now' && now && !ui.down) {
+    const told = api.post('here', { at: now.at }).catch(() => {});
+    if (to !== 'new') await told;
+  }
   if (to === 'now' && now && !ui.down) try { now = await askNow() || now; } catch { /* the loop says so */ }
   draw();
   open();

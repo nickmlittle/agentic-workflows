@@ -6,14 +6,11 @@ import { $, draft, drafts, h, say } from '../kit.js';
 import { route } from './chat-rules.js';
 import { talk } from './now-rules.js';
 
-// What's kept until it's sent: the words, and the project that was picked last.
-const WORDS = 'new', WHERE = 'new:where';
-// The ids of a try that hasn't got through, so that trying again makes no second chat and sends no second message.
-const chats = new Map(); // project -> the id its chat is made with
-const messages = new Map(); // chat and words -> the id they're sent with
+// What's kept until it's sent: the words, the project that was picked last, and the id of each try that ae hasn't
+// answered, by its project and words. So the same again, also after a reload, makes no second chat and sends no second
+// message, and anything else makes a chat of its own.
+const WORDS = 'new', WHERE = 'new:where', TRIES = 'new:tries';
 let parts = null, context = null, busy = false, empty = false, listed = '';
-
-const onceOf = (map, key) => map.get(key) || map.set(key, crypto.randomUUID()).get(key);
 
 async function send() {
   const { box, where } = parts, words = box.value.trim(), project = where.value;
@@ -22,16 +19,17 @@ async function send() {
   if (empty) { draw(context); say(parts.wrong.textContent); box.focus(); return; }
   busy = true;
   draw(context); // before the wait, so that it can't be pressed again
+  const tried = JSON.stringify([project, words]), once = drafts[TRIES]?.[tried] || crypto.randomUUID();
+  draft(TRIES, { ...drafts[TRIES], [tried]: once });
+  draft(WHERE, project); // or after a reload it could be another one
   let made;
   const started = await context.tell(async () => {
-    made = await api.post('new_chat', { project, once: onceOf(chats, project) });
+    made = await api.post('start_chat', { project, words, once });
     context.merge({ conversations: [made] });
-    await api.post('say', { conversation: made.id, text: words, once: onceOf(messages, `${made.id}\n${words}`) });
   });
   busy = false;
   if (started) {
-    chats.delete(project);
-    messages.delete(`${made.id}\n${words}`);
+    draft(TRIES, '');
     draft(WORDS, '');
   }
   context.draw();

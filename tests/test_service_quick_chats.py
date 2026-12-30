@@ -126,3 +126,18 @@ def test_two_chats_of_a_project_are_both_here_and_neither_in_a_terminal(bench, h
     assert not [one for one in bench.entries(second) if one["data"].get("how") == "elsewhere"]
     with agents.only_lead("shop", 0) as free:
         assert not free  # a terminal can't have it
+
+
+def test_a_chat_thats_started_with_words_is_saved_whole_and_only_once(talk):
+    before = talk.store.state()
+    with pytest.raises(AeError):
+        talk.store.start_chat(talk.project, "  ", "press")
+    assert talk.store.state()["conversations"] == before["conversations"]
+    made = talk.store.start_chat(talk.project, "Fix the till", "press")
+    assert made["title"] == "Fix the till"
+    assert talk.store.start_chat(talk.project, "Fix the till", "press") == made
+    with pytest.raises(AeError):
+        talk.store.start_chat(talk.project, "Something else", "press")
+    state = talk.store.state()
+    assert [one["id"] for one in state["conversations"]] == [*(one["id"] for one in before["conversations"]), made["id"]]
+    assert [one["text"] for one in talk.store.changes(0, 0)["entries"] if one["conversation"] == made["id"]] == ["Fix the till"]
