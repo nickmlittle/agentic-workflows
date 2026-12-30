@@ -197,6 +197,15 @@ async function addProject(name, folder) {
   } catch (error) { return error.message || 'ae isn\'t running.'; }
 }
 async function findFolders() { try { ui.folders = (await api.get('folders')).folders; } catch { ui.folders = []; } }
+/** This page shows a project by its talk. One that ae found by itself has none, and it's made only when they ask for it here. */
+const bare = () => [...kept.projects.values()].filter((p) => !chats().some((one) => one.project === p.id));
+async function startChat(project) {
+  const made = await tell('new_chat', { project, once: `first-${project}` }); // two presses make one
+  if (!made) return;
+  keep('conversations', made);
+  if (!talks.has(made.id)) talks.set(made.id, { entries: new Map(), earlier: 0, more: false });
+  go(made.id);
+}
 
 /* ---- going to a project, to its work or to what waits ---- */
 const parts = () => location.hash.slice(1).split('/').map((one) => { try { return decodeURIComponent(one); } catch { return ''; } });
@@ -495,15 +504,16 @@ function drawPlaces(all) {
   bar.draw();
   const how = ui.down ? { how: ui.down } : all.map((p) => p.trouble).find((one) => one && ['missing', 'signed out', 'limit'].includes(one.how)), slim = current && bar.summary(current.id);
   if (fresher('slim', [slim, ui.view])) { $('slim').hidden = !slim; if (slim) $('slim').replaceChildren(h('span', {}, slim[0], slim[1] > 0 && [', ', h('b', {}, `● ${slim[1]} need${slim[1] === 1 ? 's' : ''} you`)]), h('u', {}, 'See them')); }
-  if (!fresher('places', [all.length, home, others, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, you, ui.desk?.what])) return;
-  $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet');
+  const some = all.length + bare().length; // a project without a chat is one too
+  if (!fresher('places', [some, home, others, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, you, ui.desk?.what])) return;
+  $('count').replaceChildren(!ui.ready && !some ? '' : some ? many(some, 'project') : 'no projects yet');
   $('tray').hidden = !you && ui.desk?.what !== 'inbox'; $('tray').textContent = you ? `${you} need${you === 1 ? 's' : ''} you` : 'Nothing needs you';
   $('every').hidden = you < 2 || ui.desk?.what === 'inbox';
   $('back').textContent = others ? `< ${others} need${others === 1 ? 's' : ''} you` : '< All';
   $('back').classList.toggle('you', others > 0);
-  $('tree').hidden = !all.length;
-  redraw($('downs'), !all.length && banner(), home && how && wrong(how), problem && h('p', { class: 'muted' }, problem));
-  redraw($('adds'), home && ui.ready && h('div', { id: 'add' }, ui.adding || !all.length ? drawAdd(all.length) : button('Add a project', async () => { await findFolders(); ui.adding = true; changed(); $('places').querySelector('.choices button')?.focus(); })));
+  $('tree').hidden = !some;
+  redraw($('downs'), !some && banner(), home && how && wrong(how), problem && h('p', { class: 'muted' }, problem));
+  redraw($('adds'), home && ui.ready && h('div', { id: 'add' }, ui.adding || !some ? drawAdd(some) : button('Add a project', async () => { await findFolders(); ui.adding = true; changed(); $('places').querySelector('.choices button')?.focus(); })));
 }
 const ALT = /mac/i.test(navigator.platform || '') ? 'Option' : 'Alt';
 function drawAdd(some) {
@@ -809,7 +819,7 @@ alerts.begin({ rev: () => rev, kept, entriesOf, go, goDesk, changed });
 switches.begin({ kept, tell, answer, send, changed });
 settings.begin({ kept, changed, goSettings, leaveSettings, noteAddress, say });
 health.begin({ kept, tell, send, changed, say });
-bar.begin({ all: () => talksNow, state: (p) => inWay(p.trouble), go, goAsked, goLead, goBeside, goDesk, goDesign, changed });
+bar.begin({ all: () => talksNow, bare, startChat, state:(p) => inWay(p.trouble), go, goAsked, goLead, goBeside, goDesk, goDesign, changed });
 board.begin({ goBeside });
 beside.begin({ kept, talks, tell, go, goDesk, changed, wrong, toLead, say });
 work.begin({ goBeside, goDesign, tickRow, ticks, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });

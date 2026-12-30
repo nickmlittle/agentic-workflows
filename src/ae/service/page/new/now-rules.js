@@ -93,16 +93,16 @@ export function allWork({ stopped, projects }) {
   return projects.some((p) => p.streams.length || p.fixes) ? 'stop' : '';
 }
 
-/** What was done since they were last here, by stream. */
+/** What was done since they were last here, by stream. Each goes to the chat that asked for it. */
 export function doneBy({ projects, done }) {
   const names = new Map(projects.flatMap((p) => p.streams.map((s) => [s.id, s.title])));
   const found = new Map();
   for (const one of done) {
     const name = names.get(one.stream) || `${projects.find((p) => p.project === one.project)?.name || ''}, ${one.stream ? 'another stream' : 'small fixes'}`;
     if (!found.has(name)) found.set(name, []);
-    found.get(name).push(one.title);
+    found.get(name).push({ task: one.task, title: one.title, chat: one.conversation });
   }
-  return [...found].map(([name, titles]) => ({ name, titles }));
+  return [...found].map(([name, work]) => ({ name, work }));
 }
 
 /** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own. */
@@ -113,8 +113,12 @@ export const today = (conversation = '') => `../index.html${conversation ? `#${e
 export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
 /** A project's settings, in today's page. */
 export const settingsOf = (project) => `../index.html#settings/projects/${encodeURIComponent(project)}`;
-/** Today's page has no list of a project's backlog. This goes to its lead there, the project's first chat, who can be asked. */
-export const backlogOf = (project, conversations) => today(conversations.filter((c) => c.project === project && !c.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0]?.id);
+/** Today's page has no list of a project's backlog. This goes to the project's first chat there, whose lead can be asked.
+ *  Nothing for a project that has no chat yet. */
+export function backlogOf(project, conversations) {
+  const first = conversations.filter((c) => c.project === project && !c.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0];
+  return first ? today(first.id) : '';
+}
 /** Why a new project can't be called this, or nothing. */
 export function refusedName(name, projects) {
   if (!name.trim()) return 'It needs a name.';

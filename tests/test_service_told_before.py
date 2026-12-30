@@ -30,7 +30,7 @@ def test_a_lead_is_told_where_the_projects_notes_are_and_may_read_them(home):
     leads = Leads(store, lambda name: tool)
     try:
         store.know(["shop"])
-        chat = store.state()["conversations"][-1]["id"]
+        chat = store.new_chat(store.state()["projects"][-1]["id"])["id"]
         store.say(chat, "Beans?", "")
         leads.said(chat)
         asked = patience.until(lambda: store.state()["decisions"], what="The question whether it trusts the folder")[-1]

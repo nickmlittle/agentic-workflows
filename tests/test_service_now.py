@@ -181,8 +181,8 @@ def test_every_planned_stream_is_listed_and_says_which_chat_it_opens(bench):
     plan = bench.store.plan_in(bench.chat)["id"]
     assert found["opens"] == {garden["id"]: {"chat": bench.chat, "plan": plan}}  # where the plan is made
 
-    own = bench.store.new_chat(project_of(bench)["id"], garden["id"])["id"]
-    assert on_now(bench)["opens"] == {garden["id"]: {"chat": own, "plan": plan}}
+    bench.store.new_chat(project_of(bench)["id"], garden["id"])
+    assert on_now(bench)["opens"] == {garden["id"]: {"chat": bench.chat, "plan": plan}}  # still where it was planned
 
     shed, _ = stream(bench, "The shed", state="planned")
     bench.store.change_plan(bench.store.new_chat(project_of(bench)["id"])["id"], {"outcome": "Dry tools."}, epic=shed["epic"])
@@ -248,7 +248,7 @@ def test_what_was_done_since_they_were_last_here(bench):
     bench.goes_all_the_way()
     assert bench.store.work(second).task["state"] == "done"
     (done,) = on_now(bench)["done"]
-    assert (done["task"], done["ticket"], done["title"]) == (second, fence, "The fence")
+    assert (done["task"], done["ticket"], done["title"], done["conversation"]) == (second, fence, "The fence", bench.chat)
     assert row(bench)["done_since"] == 1 and on_now(bench)["decided"] == []
 
 
@@ -419,6 +419,17 @@ def test_the_chats_that_a_row_opens_come_with_it(bench):
     assert found["chats"] == [plan]
     (talk,) = bench.store.state()["worker_conversations"]
     assert found["flight"][0]["chat"] == talk["id"]
+
+
+@pytest.mark.git
+def test_a_streams_row_opens_the_chat_that_planned_it_first(bench):
+    its, _ = stream(bench, "The garden", "The gate", state="planned")
+    project = project_of(bench)["id"]
+    earlier = bench.store.new_chat(project, its["id"])["id"]
+    planner = bench.store.new_chat(project)["id"]
+    bench.store.change_plan(planner, {}, epic=its["epic"])
+    bench.store.change_stream(its["id"], state="under way")
+    assert row(bench)["chats"] == [planner, earlier]
 
 
 def test_ending_ae_does_not_wait_for_a_look_that_now_began(bench, monkeypatch):

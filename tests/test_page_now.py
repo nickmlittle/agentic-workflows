@@ -181,10 +181,11 @@ def test_all_work_is_stopped_or_continued_by_one_control():
 
 @needs_node
 def test_done_since_by_stream():
-    done = [{"task": "a", "project": "p1", "stream": "s1", "ticket": "1", "title": "One", "ended": "2"},
-            {"task": "b", "project": "p1", "stream": "", "ticket": "2", "title": "Two", "ended": "1"}]
+    done = [{"task": "a", "project": "p1", "stream": "s1", "ticket": "1", "title": "One", "ended": "2", "conversation": "c1"},
+            {"task": "b", "project": "p1", "stream": "", "ticket": "2", "title": "Two", "ended": "1", "conversation": "c2"}]
     assert js("r.doneBy(a)", a=now([stream()], done=done)) == [
-        {"name": "Harbour", "titles": ["One"]}, {"name": "tides, small fixes", "titles": ["Two"]}]
+        {"name": "Harbour", "work": [{"task": "a", "title": "One", "chat": "c1"}]},
+        {"name": "tides, small fixes", "work": [{"task": "b", "title": "Two", "chat": "c2"}]}]
 
 
 @needs_node
@@ -202,11 +203,11 @@ def test_a_chat_has_a_screen_here_and_the_rest_is_in_todays_page():
 @needs_node
 def test_a_projects_menu_goes_to_todays_settings_and_backlog():
     assert js("r.settingsOf('p 1')") == "../index.html#settings/projects/p%201"
-    # The backlog is at the project's lead: its first chat, whatever order they come in, and never a worker's.
+    # The backlog is asked for in the project's first chat, whatever order they come in, and never a worker's.
     chats = [{"id": "c3", "project": "p1", "made": "3", "attempt": None}, {"id": "a", "project": "p1", "made": "1", "attempt": "a1"},
              {"id": "c2", "project": "p1", "made": "2", "attempt": None}, {"id": "o", "project": "p2", "made": "0", "attempt": None}]
     assert js("r.backlogOf('p1', c)", c=chats) == "../index.html#c2"
-    assert js("r.backlogOf('p9', c)", c=chats) == "../index.html"
+    assert js("r.backlogOf('p9', c)", c=chats) == ""  # no chat yet, so pressing it makes one
 
 
 @needs_node

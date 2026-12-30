@@ -104,7 +104,7 @@ def test_known_projects_are_added_once(store):
     state = store.state()
     assert [one["settings"] for one in state["projects"]] == ["shop", "tides", "recipes"]
     assert len({one["id"] for one in state["projects"]}) == 3
-    assert len(state["conversations"]) == 3
+    assert state["conversations"] == []  # the owner starts each chat
     rev = state["rev"]
     store.know(["shop"])  # nothing new, so nothing to tell a page
     assert store.state()["rev"] == rev
