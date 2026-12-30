@@ -408,6 +408,8 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .below { padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom)); }
   .plus, .plan header button, .act > button, button.needs { display: inline-flex; align-items: center; min-height: 44px; }
   .plus { min-width: 44px; justify-content: center; }
+  /* A button or a link within a line of the talk or of the plan. */
+  .quietline > button.underlined, .quietline > a, .troubled > a, .plan .planned p > button.underlined { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 
   /* Only the current step's name fits under the bar. It starts at the left, whichever step it is. With no current step
      the steps are listed under the bar. */

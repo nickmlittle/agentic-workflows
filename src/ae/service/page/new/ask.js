@@ -157,10 +157,10 @@ export function card(w, ctx) {
   const folded = Boolean(ctx.phone && here && answers) && w.kind === 'question';
   const short = (!here || folded) && answers ? says.consequences(w) : { words: w.about.means, rest: w.options.filter((one) => one.detail) };
   const rest = answers && !ticks ? short.rest.map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)) : [];
-  const held = folded && pick ? says.reasonUnderWhy(w, short.rest) : '';
-  const advised = pick && answers && [h('b', {}, `Recommended: ${pick.label}`), !held && w.pick_why && `, ${w.pick_why}`];
+  const reason = folded && pick ? says.reasonUnderWhy(w, short.rest) : '';
+  const advised = pick && answers && [h('b', {}, `Recommended: ${pick.label}`), !reason && w.pick_why && `, ${w.pick_why}`];
   const cost = (short.words || advised) && h('p', {}, short.words, short.words && advised && ' ', advised);
-  const more = folded && Boolean(w.about.background || rest.length || held), shut = more && !opened.has(w.decision);
+  const more = folded && Boolean(w.about.background || rest.length || reason), shut = more && !opened.has(w.decision);
   const why = () => { if (!opened.delete(w.decision)) opened.add(w.decision); draw(); };
   return h('div', { class: all ? 'asked whole' : 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
     h('div', { class: 'what' },
@@ -169,7 +169,7 @@ export function card(w, ctx) {
       facts(shut ? { ...w, about: { ...w.about, background: '' } } : w, cost),
       all,
       !shut && rest,
-      !shut && held && h('p', { class: 'muted' }, `Why ${pick.label}: ${held}`),
+      !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`),
       busy && h('p', { class: 'muted' }, 'They can be approved once the lead has finished.')),
     h('div', { class: 'do' },
       answers

@@ -21,7 +21,7 @@ const fetching = new Set(), stale = new Set(); // the tasks asked for now, and t
 const shots = new Map(); // task and picture -> its address, '' if it's gone, null while it's fetched
 let gone = ''; // a chat that ae couldn't give
 let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
-let onPage = false; // a phone's "Page" tab, of a builder's chat
+let onPage = null; // a phone's "Page" tab, of a builder's chat. null until it's known whether there's a picture to open on
 
 /** The newest picture ae took of the page that a builder is making, if there's one. */
 const shotOf = (it) => (it?.task && works.get(it.task.id)?.pictures?.at(-1)) || null;
@@ -63,8 +63,11 @@ async function fetchWork(task) {
     if (!works.has(task)) works.set(task, null); // the next change asks again
   }
   fetching.delete(task);
+  // A builder's chat that's just been opened, with no picture: its talk it is, also once one comes.
+  const undecided = onPage === null && look()?.task?.id === task;
+  if (undecided) onPage = Boolean(works.get(task)?.pictures?.length);
   // A first or a newer picture changes the tabs too.
-  if (works.get(task)?.pictures?.at(-1)?.picture !== had) draw();
+  if (undecided || works.get(task)?.pictures?.at(-1)?.picture !== had) draw();
   else drawSteps(look());
 }
 
@@ -102,7 +105,7 @@ setInterval(() => {
 export async function show(conversation, context, plan = '') {
   ctx = context;
   const changed = conversation !== id;
-  if (changed || plan !== wanted) { sheet = onPage = false; picked = ''; asking.stir(); }
+  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = ''; asking.stir(); }
   id = conversation;
   wanted = plan;
   if (!changed && talks.get(id)?.there) {
@@ -401,7 +404,7 @@ function beside(it) {
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: it.asked, here: id,
     mine: (w) => it.isPlans(w) && !talked.has(w.decision),
     streams: paned(it) ? { waits: it.pinned, said: (w) => it.pinnedSaid.includes(w) && !it.isPlans(w) && !talked.has(w.decision) } : null,
-  }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
+  }, ctx.forCards('', { phone: narrow.matches, shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
   const scrolls = box.querySelector(':scope > .planned');
   if (!scrolls) return;
   if (box.dataset.of === of && at) scrolls.scrollTop = at;
@@ -445,6 +448,7 @@ export function draw() {
     return;
   }
   const stuck = parts.talk.scrollHeight - parts.talk.scrollTop - parts.talk.clientHeight < 40;
+  if (onPage === null && shotOf(it)) onPage = true; // fetched before, so it opens on it at once
   redraw(parts.head, header(it));
   drawSteps(it);
   const pictured = drawPicture(it);
@@ -460,7 +464,9 @@ export function draw() {
   asking.drawn();
   if (stuck) parts.talk.scrollTop = parts.talk.scrollHeight;
   const last = it.entries.at(-1)?.place || 0;
-  if (last > (seenAt.get(id) ?? it.conv.seen) && !pictured && !document.hidden && !ctx.down) {
+  // Not read while the plan or the page is in the talk's place, or while it isn't known yet whether the page will be.
+  const covered = pictured || document.getElementById('chat').classList.contains('sided') || (narrow.matches && it.task && onPage === null);
+  if (last > (seenAt.get(id) ?? it.conv.seen) && !covered && !document.hidden && !ctx.down) {
     seenAt.set(id, last);
     api.post('seen', { conversation: id, place: last }).catch(() => {});
   }
