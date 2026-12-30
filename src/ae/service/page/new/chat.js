@@ -125,6 +125,11 @@ export function leave() {
 
 /* ---- the frame of it, made once per chat ---- */
 
+let narrow = null;
+
+/** Whether the pane is there beside the talk, to have the stream's open questions at its bottom. */
+const paned = (it) => says.hasPane(it) && !narrow.matches;
+
 function build() {
   const box = h('textarea', { rows: '1', 'data-f': 'box', 'aria-label': 'Message' });
   box.addEventListener('input', () => { draft(id, box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
@@ -134,11 +139,13 @@ function build() {
     if (!e.repeat) send();
   });
   parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
+  // A phone's plan is shut over the talk, so what's asked goes elsewhere there.
+  if (!narrow) { narrow = matchMedia('(max-width: 899px)'); narrow.addEventListener?.('change', draw); }
   document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
 }
 function grow() {
   parts.box.style.height = 'auto';
-  parts.box.style.height = `${Math.min(parts.box.scrollHeight, 200)}px`;
+  parts.box.style.height = `${Math.min(parts.box.scrollHeight, 160)}px`;
 }
 
 /* ---- what's true of the chat now ---- */
@@ -162,11 +169,13 @@ function look() {
   const plan = says.planFor(conv, allPlans, wanted);
   const headed = says.selected(conv, plan, wanted);
   const stream = headed && ctx.kept.streams.get(headed);
+  // A builder's chat isn't tied to a stream: its piece of work is.
+  const home = task?.stream && ctx.kept.streams.get(task.stream);
   // How the building goes, beside the chat: of the stream the plan is of, which the chat may not be tied to.
   const of = plan?.stream || conv.stream;
   const shown = of && ctx.now && says.progress(ctx.now, of);
   return {
-    conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan, allPlans,
+    conv, talk, entries, decisions, task, attempt, flight, working, stream, home, shown, conversations, waits, plan, allPlans,
     trouble: rules.trouble(entries),
     list: rules.items(entries, decisions, working),
     // The plan's own question is pinned beside the talk, the rest are under it.
@@ -189,9 +198,10 @@ function header(it) {
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
   return [
     h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),
-    h('h1', {}, it.task && it.stream && h('a', { class: 'crumb', href: says.talk(says.mainChat(it.stream.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' }, `${it.stream.title} ›`), ' ', name),
-    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Talk' : one.title || 'Side chat'))),
-    it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'), h('span', { class: 'unseen' }, 'Another chat about this')),
+    h('h1', {}, it.home && [h('a', { class: 'crumb', href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
+    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Main' : one.title || 'Side chat'))),
+    it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
+      tabs.length > 1 ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat')),
     h('span', { class: 'gap' }),
     says.hasPane(it) && press('planopen', () => { sheet = true; asking.stir(); draw(); }, 'underlined planopen', 'The plan'),
     pause?.note && h('span', { class: 'muted' }, pause.note),
@@ -217,14 +227,17 @@ const elsewhere = (it, words) => h('p', { class: 'quietline' }, words, ' ', h('a
 function question(it, one) {
   const d = one.decision;
   const about = d.kind === 'plan' ? d.about.outcome : d.question;
+  // Just answered: its line with Undo, where the question stands in the talk.
+  const [lines] = asking.cards([], (w) => w.decision === d.id, { ...ctx.forCards(id), named: d.kind === 'question' && d.question });
+  if (lines.length) return lines;
   if (d.state === 'open') {
     // One that `now` doesn't have is put in today's page only.
     if (!it.waits.some((w) => w.decision === d.id)) return elsewhere(it, about);
     const planned = d.kind === 'plan' && !it.task;
-    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : 'waits below');
+    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : paned(it) ? 'waits beside' : 'waits below');
   }
   if (d.state === 'withdrawn') return h('p', { class: 'quietline' }, `Not answered: ${about}`);
-  return h('p', { class: 'quietline' }, about, h('b', {}, ` ${rules.answered(d)}`));
+  return h('p', { class: 'quietline said' }, says.answeredLine(d, one.also));
 }
 
 function item(it, one) {
@@ -253,7 +266,7 @@ function talkOf(it) {
   return h('div', { class: 'column' },
     it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
-    it.list.map((one) => item(it, one)),
+    says.inShort(it.list).map((one) => item(it, one)),
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       h('span', { class: 'quietline' }, 'Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')))),
@@ -291,9 +304,9 @@ async function send() {
 function foot() {
   const it = look();
   if (!it) return;
-  const to = it.task ? 'To the builder' : 'To the lead';
+  const to = it.task ? 'Builder' : 'Lead';
   parts.box.placeholder = canSend(it) ? 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
-  redraw(parts.foot, h('span', {}, to), press('send', send, 'btn yes', 'Send'));
+  redraw(parts.foot, h('span', {}, to), press('send', send, 'send', h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')));
   parts.foot.querySelector('button').disabled = !canSend(it) || !parts.box.value.trim();
 }
 
@@ -308,6 +321,8 @@ function beside(it) {
   const other = asked && it.plan && asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
   redraw(box, has ? pane({
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: asked,
+    streams: paned(it) ? it.waits.filter((w) => !it.planAsks.includes(w)) : null, here: id,
+    said: new Set(it.list.map((one) => one.decision?.id)), // their lines stand in the talk already
     mine: (w) => w.kind === 'plan' && (w.about.plan === it.plan?.id || w.conversation === (it.planAsks[0] || it.planSaid[0])?.conversation),
   }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
 }
@@ -328,7 +343,10 @@ export function draw() {
   redraw(parts.head, header(it));
   drawSteps(it);
   redraw(parts.talk, talkOf(it));
-  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), asking.cards(it.waits.filter((w) => !it.planAsks.includes(w)), (w) => w.conversation === id, ctx.forCards(id)));
+  // Over the box are only those without a pane to be in. What was just answered stands in the talk, if it was asked there.
+  const talked = new Set(it.list.map((one) => one.decision?.id));
+  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), paned(it) ? null
+    : asking.cards(it.waits.filter((w) => !it.planAsks.includes(w)), (w) => w.conversation === id && !talked.has(w.decision), ctx.forCards(id)));
   foot();
   beside(it);
   asking.drawn();

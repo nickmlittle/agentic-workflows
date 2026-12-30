@@ -15,15 +15,15 @@ export function plan(it, ctx) {
   const note = (one, more) => {
     const from = one.chat !== it.conversation && ctx.kept.conversations.get(one.chat)?.title;
     const words = [...more, some && added.includes(one.id) && 'just added', from && `from “${from}”`].filter(Boolean).join(' · ');
-    return words && h('span', { class: 'muted' }, ` · ${words}`);
+    return words && h('span', { class: 'muted note' }, h('span', { class: 'unseen' }, ' · '), words);
   };
-  const part = (title, list, words, more = () => []) => list.length > 0 && [h('h3', {}, title), h('ul', { class: 'points' }, list.map((one) => h('li', {}, words(one, note(one, more(one))))))];
+  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => h('li', {}, words(one, note(one, more(one))))))];
   const waits = (one) => (one.waits || []).filter((id) => open.has(id)).map((id) => `waits for: ${open.get(id)}`);
   return [
-    about.outcome && h('p', { class: 'outcome' }, about.outcome),
+    about.outcome && [h('h3', {}, 'Outcome'), h('p', { class: 'outcome' }, about.outcome)],
     part('Agreed', about.agreed, (one, said) => [one.what, said]),
     part(many(about.tickets.length, 'ticket'), about.tickets, (one, said) => [one.title, said, one.why && h('span', { class: 'text' }, `Why it's added: ${one.why}`), one.text && h('span', { class: 'text' }, one.text)],
-      (one) => [!one.ticket ? `new ${one.type || 'ticket'}` : one.text ? `#${one.ticket}` : `#${one.ticket}, from the backlog`, one.costs_money && 'costs money', one.cant_be_undone && 'can\'t be undone', ...waits(one)].filter(Boolean)),
+      (one) => [!one.ticket ? `new ${one.type || 'ticket'}` : one.text ? `#${one.ticket}` : `#${one.ticket}, from the backlog`, one.costs_money && 'costs money', one.cant_be_undone && 'can\'t be undone', ...waits(one)].filter(Boolean), 'tickets'),
     part('Still open', about.open, (one, said) => [one.what, said]),
     about.hours > 0 && h('p', { class: 'muted' }, `About ${many(about.hours, 'hour')}.`, about.tickets.some((one) => waits(one).length) && ' What waits starts once you\'ve decided it.'),
     about.epic && h('p', { class: 'muted' }, `Its epic is #${about.epic}.`),
