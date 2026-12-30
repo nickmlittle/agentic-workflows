@@ -6,6 +6,7 @@ import { clock, draft, drafts, h, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
+import { working } from './moves.js';
 import { today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
@@ -200,6 +201,8 @@ const canSend = (it) => !ctx.down && !says.finished(it.attempt) && (!it.trouble 
 
 /* ---- the header ---- */
 
+const atWork = (conversation) => !ctx.down && [...ctx.kept.sessions.values()].filter((one) => one.conversation === conversation).at(-1)?.state === 'working';
+
 function header(it) {
   const { conv } = it;
   // The tabs are of the chat's own stream, so there are none while it's read for another.
@@ -210,7 +213,9 @@ function header(it) {
   return [
     h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),
     h('h1', {}, it.home && [h('a', { class: 'crumb', href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
-    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Main' : one.title || 'Side chat'))),
+    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null },
+      // The open chat says it in its talk.
+      one.id !== id && atWork(one.id) && [working(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'))),
     it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
       tabs.length > 1 ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat')),
     h('span', { class: 'gap' }),
@@ -282,7 +287,7 @@ function talkOf(it) {
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       h('span', { class: 'quietline' }, 'Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')))),
-    it.working && !ctx.down && h('p', { class: 'quietline' }, 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
+    it.working && !ctx.down && h('p', { class: 'quietline' }, working(), 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
 }
 
 async function takeBack(entry) {

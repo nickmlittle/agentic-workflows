@@ -4,6 +4,7 @@
 import * as api from '../api.js';
 import { h } from '../kit.js';
 import { plan as agreed } from './covered.js';
+import { chevron } from './moves.js';
 import * as says from './now-rules.js';
 import * as asking from './ask.js';
 
@@ -30,7 +31,7 @@ export function pane({ plan, stream, waits, shown, mine, streams = null, here = 
     h('div', { class: 'planned' },
       // What's asked about is what's shown, also while what was agreed before is being built.
       shown ? [agreed({ about: shown.about, conversation: shown.conversation }, ctx), building && ctx.building(stream)]
-        : building ? [ctx.building(stream), plan && h('details', {}, h('summary', {}, 'What was agreed', h('span', { class: 'chev', 'aria-hidden': 'true' })), agreed(plan, ctx))]
+        : building ? [ctx.building(stream), plan && h('details', {}, h('summary', {}, 'What was agreed', chevron(false)), agreed(plan, ctx))]
           : plan ? agreed(plan, ctx) : h('p', { class: 'muted' }, 'Nothing is agreed yet.'),
       others.map((w) => h('p', { class: 'muted' }, `Another plan waits: ${w.about.outcome || w.question} `, h('button', { type: 'button', class: 'underlined', 'data-f': `pick:${w.decision}`, onclick: () => ctx.pick(w.decision) }, 'Show')))),
     // Also with nothing left to ask: an answer that was just pressed keeps its Undo here. An empty one takes no room.

@@ -5,6 +5,7 @@
 import { bullets, h, prose } from '../kit.js';
 import { many } from '../rules.js';
 import { labelOf, reviewsOf, takesUp, whoLine } from '../work-rules.js';
+import { arrivals, moving } from './moves.js';
 import * as says from './now-rules.js';
 
 export function plan(it, ctx) {
@@ -17,7 +18,8 @@ export function plan(it, ctx) {
     const words = [...more, some && added.includes(one.id) && 'just added', from && `from “${from}”`].filter(Boolean).join(' · ');
     return words && h('span', { class: 'muted note' }, h('span', { class: 'unseen' }, ' · '), words);
   };
-  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => h('li', {}, words(one, note(one, more(one))))))];
+  const since = arrivals(`plan:${it.conversation}`, [...about.agreed, ...about.tickets, ...about.open].map((one) => one.id));
+  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => moving(h('li', {}, words(one, note(one, more(one)))), 'just', since(one.id))))];
   const waits = (one) => (one.waits || []).filter((id) => open.has(id)).map((id) => `waits for: ${open.get(id)}`);
   return [
     about.outcome && [h('h3', {}, 'Outcome'), h('p', { class: 'outcome' }, about.outcome)],

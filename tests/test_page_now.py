@@ -280,7 +280,7 @@ def test_it_is_served_by_ae():
     from ae.service.web import KINDS, _files
 
     served = _files(PAGE)
-    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "decided.js", "look.css", "tokens.css", "inter.css"):
+    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "decided.js", "moves.js", "look.css", "tokens.css", "inter.css"):
         assert f"/new/{name}" in served, name
     assert ".js" in KINDS
 
@@ -329,3 +329,29 @@ def test_an_answer_that_comes_after_one_that_was_asked_for_later_is_dropped():
         waiting[1]('second'); waiting[0]('first'); waiting[2]('third');
         return [await first, await second, await third];
     })()""") == [None, "second", "third"]
+
+
+@needs_node
+def test_only_what_was_just_added_is_new_and_only_once():
+    assert js("""['first', 'more', 'later', 'gone', 'back'].map((when) => {
+        const [items, now] = { first: [['a'], 0], more: [['a', 'b'], 5000], later: [['a', 'b'], 5400],
+            gone: [[], 8000], back: [['b'], 9000] }[when];
+        const since = r.arrivals('next:s1', items, 100000 + now);
+        return items.map(since);
+    })""", rules=NEW / "moves.js") == [[None], [None, 0], [None, 400], [], [None]]
+
+
+@needs_node
+def test_what_is_drawn_again_goes_on_from_where_it_was():
+    assert js("""['', 'just'].map((_, n) => {
+        const el = { classes: [], style: {}, classList: { add(c) { el.classes.push(c); } } };
+        r.moving(el, 'just', n ? 400 : null);
+        return [el.classes, el.style.animationDelay ?? null];
+    })""", rules=NEW / "moves.js") == [[[], None], [["just"], "-400ms"]]
+
+
+def test_nothing_moves_when_less_movement_is_asked_for():
+    css = (NEW / "look.css").read_text("utf-8")
+    held = re.search(r"^@media \(prefers-reduced-motion: no-preference\) \{\n.*?^\}\n", css, re.M | re.S)
+    rest = re.sub(r"^@keyframes .*?(\}\n\}|\} \})\n", "", css.replace(held.group(0), ""), flags=re.M | re.S)
+    assert not re.search(r"(animation(-name|-duration)?|transition(-[a-z]+)?) *:", rest)
