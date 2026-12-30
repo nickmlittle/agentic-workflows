@@ -2595,6 +2595,10 @@ class Store:
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
+                # The builder's latest chat of each piece of work, also of work that's over.
+                "built": {one["task"]: one["id"] for one in self._db.execute(
+                    "SELECT attempt.task, conversation.id FROM conversation JOIN attempt ON conversation.attempt = attempt.id "
+                    "WHERE attempt.role = 'builder' ORDER BY attempt.rowid, conversation.rowid")},
                 # Also of approved work that can't begin, which is held or paused and still counts as proposed.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},
@@ -2623,16 +2627,22 @@ class Store:
         """Its last entries, or the last ones before a place, and the decisions among them.
 
         There's no `rev` to go on from, as other things may have changed too: that's `state`'s.
+        A worker's also comes with whose it is, as `state` leaves that out once the work is over.
         """
         most = max(1, min(most, MOST))
         with self._reading():
-            self._one("conversation", id)
+            talk = self._one("conversation", id)
+            whose = {}
+            if talk["attempt"]:
+                attempt = self._one("attempt", talk["attempt"])
+                whose = {"of": {"conversations": [talk], "attempts": [attempt], "tasks": [self._one("task", attempt["task"])]}}
             found = self._all(
                 "entry", "conversation = ? AND place < ?", id,
                 2**62 if before is None else before, order=f"place DESC LIMIT {most + 1}",
             )
             entries = found[:most][::-1]
             return {
+                **whose,
                 "entries": entries,
                 "decisions": [
                     self._one("decision", one["decision"]) for one in entries if one["decision"]

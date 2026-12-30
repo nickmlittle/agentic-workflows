@@ -22,7 +22,7 @@ export function left(seconds) {
 /** The parts of a stream's line: its phase, how far it is, and how long still. */
 export function line(s) {
   const paused = s.state === 'paused';
-  return [paused ? 'Paused' : s.phase, `${s.done} of ${s.total}`, paused ? '' : left(s.left)].filter(Boolean);
+  return [paused ? 'Paused' : s.state === 'done' ? 'Finished' : s.phase, `${s.done} of ${s.total}`, paused ? '' : left(s.left)].filter(Boolean);
 }
 
 /** One for each ticket of a stream: done before, done since the owner was here, or still open. */
@@ -36,7 +36,9 @@ export const finishing = (s) => s.state === 'paused' && Boolean(s.flight?.some((
 
 export function flight(f) {
   const kind = f.state === 'stuck' || f.state === 'stopped' ? f.state : '';
-  const says = f.state === 'waits' ? 'Waits for you' : f.why || f.name;
+  const why = f.state === 'waits' ? 'Waits for you' : f.why;
+  // What goes on names its step itself, also while it's finishing one before a pause. Anything else is told after it.
+  const says = f.state === 'working' ? why || f.name : `${f.name} · ${why}`;
   const at = f.step - 1 + (f.state === 'working' ? 0.5 : 0);
   return { says, kind, along: Math.round((at / f.of) * 100) };
 }
@@ -93,16 +95,16 @@ export function allWork({ stopped, projects }) {
   return projects.some((p) => p.streams.length || p.fixes) ? 'stop' : '';
 }
 
-/** What was done since they were last here, by stream. Each goes to the chat that asked for it. */
+/** What was done since they were last here, by stream. */
 export function doneBy({ projects, done }) {
   const names = new Map(projects.flatMap((p) => p.streams.map((s) => [s.id, s.title])));
   const found = new Map();
   for (const one of done) {
     const name = names.get(one.stream) || `${projects.find((p) => p.project === one.project)?.name || ''}, ${one.stream ? 'another stream' : 'small fixes'}`;
     if (!found.has(name)) found.set(name, []);
-    found.get(name).push({ task: one.task, title: one.title, chat: one.conversation });
+    found.get(name).push(one);
   }
-  return [...found].map(([name, work]) => ({ name, work }));
+  return [...found].map(([name, its]) => ({ name, done: its }));
 }
 
 /** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own. */

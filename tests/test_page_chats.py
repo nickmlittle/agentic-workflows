@@ -1,6 +1,7 @@
 """The new chat screens: what goes where, and what may be sent (run with Node where that's installed)."""
 
 from test_page_now import NEW, js as now_js, needs_node, wait
+from test_page_work import OLDER, SHA, attempt, saw, work
 
 
 def js(expression, **given):
@@ -191,3 +192,43 @@ def test_a_builder_that_has_finished_is_told_nothing():
 @needs_node
 def test_earlier_goes_back_from_the_first_place_on_screen():
     assert js("r.firstPlace(e)", e=[{"place": 512}, {"place": 500}, {"place": 530}]) == 500
+
+
+@needs_node
+def test_a_builders_steps_are_those_of_its_work():
+    one = work("first review", [attempt("build"), attempt("first review", state="going")])
+    shown = js("r.steps(one)", one=one)
+    assert [step["name"] for step in shown["list"]] == ["Build", "First review", "Fix", "Second review", "Final fixes",
+                                                        "Merge"]
+    assert [step["how"] for step in shown["list"]] == ["done", "going", "waiting", "waiting", "waiting", "waiting"]
+    assert [step["current"] for step in shown["list"]] == [False, True, False, False, False, False]
+    assert shown["list"][-1]["words"] == "by itself"
+
+
+@needs_node
+def test_a_skipped_step_says_that_it_was_skipped():
+    one = work("done", skipped=("second review", "final fixes"))
+    skipped = [(step["name"], step["words"]) for step in js("r.steps(one)", one=one)["list"] if step["how"] == "skipped"]
+    assert skipped == [("Second review", "not needed"), ("Final fixes", "not needed")]
+    one["stages"][3]["skipped_by"] = "lead"
+    assert js("r.steps(one)", one=one)["list"][3]["words"] == "skipped"
+
+
+@needs_node
+def test_tests_that_go_on_are_told_before_those_that_failed_earlier():
+    failed = saw("checks", "build", passed=False, sha=OLDER, command="make check", seconds=96.0,
+                 said="2 failed, 610 passed in 96s")
+    one = work("second review", [attempt("build"), attempt("first review"), attempt("fix"),
+                                 attempt("second review", state="going", sha=SHA)], [failed])
+    one["stages"][0]["sha"] = OLDER  # what Build made, and the tests failed on
+    one["checking"] = {"seconds": 42.0, "said": "", "count": None}
+    told = js("r.steps(one)", one=one)["tests"]
+    assert [run["name"] for run in told] == ["Tests, after the fix", "Tests, after the build"]
+    assert [run["cls"] for run in told] == ["", "bad"]
+
+
+@needs_node
+def test_a_finished_stream_is_still_found_for_its_chat():
+    now = {"projects": [{"streams": [{"id": "s1"}]}], "over": [{"id": "s2", "state": "done"}]}
+    assert js("r.progress(now, 's2')", now=now) == {"id": "s2", "state": "done"}
+    assert js("r.progress(now, 's1')", now=now) == {"id": "s1"}

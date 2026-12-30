@@ -90,6 +90,15 @@ def test_only_streams_under_way_or_paused_have_a_row(bench):
     assert row(bench)["state"] == "paused" and row(bench)["left"] is None
 
 
+def test_a_done_stream_still_says_how_its_items_went(bench):
+    its, (gate,) = stream(bench, "Over", "The gate", state="done")
+    bench.tickets.set_status(gate, "done")
+    look(bench)
+    (over,) = on_now(bench)["over"]
+    assert (over["id"], over["state"], over["done"], over["total"]) == (its["id"], "done", 1, 1)
+    assert [one["title"] for one in over["finished"]] == ["The gate"]
+
+
 def test_streams_are_in_their_order(bench):
     one, _ = stream(bench, "One")
     two, _ = stream(bench, "Two")
@@ -250,6 +259,23 @@ def test_what_was_done_since_they_were_last_here(bench):
     (done,) = on_now(bench)["done"]
     assert (done["task"], done["ticket"], done["title"], done["conversation"]) == (second, fence, "The fence", bench.chat)
     assert row(bench)["done_since"] == 1 and on_now(bench)["decided"] == []
+
+
+@pytest.mark.git
+def test_finished_work_still_opens_its_builders_chat(bench):
+    _, (gate, fence) = stream(bench, "The garden", "The gate", "The fence")
+    task = bench.propose("The gate", ticket=gate)
+    bench.goes_all_the_way()
+    bench.tickets.set_status(fence, "done")  # by hand: ae did no work on it
+    look(bench)
+    first, second = sorted(row(bench)["finished"], key=lambda one: one["ticket"] != gate)
+    assert (first["title"], first["task"]) == ("The gate", task) and first["chat"]
+    assert (second["ticket"], second["task"], second["chat"]) == (fence, None, None)
+    # Its chat says whose it is, as the page isn't told about work that's over.
+    said = bench.store.conversation(first["chat"])
+    assert [one["id"] for one in said["of"]["tasks"]] == [task]
+    assert said["of"]["attempts"][0]["role"] == "builder" and said["of"]["conversations"][0]["id"] == first["chat"]
+    assert "of" not in bench.store.conversation(bench.chat)
 
 
 def test_what_was_decided_without_them_since_they_were_last_here(bench):
