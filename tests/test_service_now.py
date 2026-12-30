@@ -402,6 +402,17 @@ def test_the_chats_that_a_row_opens_come_with_it(bench):
     assert found["flight"][0]["chat"] == talk["id"]
 
 
+@pytest.mark.git
+def test_a_streams_row_opens_the_chat_that_planned_it_first(bench):
+    its, _ = stream(bench, "The garden", "The gate", state="planned")
+    project = project_of(bench)["id"]
+    earlier = bench.store.new_chat(project, its["id"])["id"]
+    planner = bench.store.new_chat(project)["id"]
+    bench.store.change_plan(planner, {}, epic=its["epic"])
+    bench.store.change_stream(its["id"], state="under way")
+    assert row(bench)["chats"] == [planner, earlier]
+
+
 def test_ending_ae_does_not_wait_for_a_look_that_now_began(bench, monkeypatch):
     bench.chat
     requests = web.Requests(bench.store, bench.works)

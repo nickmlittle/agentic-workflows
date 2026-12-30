@@ -102,10 +102,11 @@ function look() {
   const stream = conv.stream && ctx.kept.streams.get(conv.stream);
   const shown = conv.stream && ctx.now?.projects.flatMap((p) => p.streams).find((s) => s.id === conv.stream);
   const conversations = [...ctx.kept.conversations.values()];
-  const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations) : [];
-  const plans = says.planFor(conv, [...ctx.kept.plans.values()]);
+  const allPlans = [...ctx.kept.plans.values()];
+  const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations, allPlans) : [];
+  const plans = says.planFor(conv, allPlans);
   return {
-    conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan: plans,
+    conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan: plans, allPlans,
     trouble: rules.trouble(entries),
     list: rules.items(entries, decisions, working),
     // The plan's own question is pinned beside the talk, the rest are under it.
@@ -119,20 +120,20 @@ const canSend = (it) => !ctx.down && !says.finished(it.attempt) && (!it.trouble 
 
 function header(it) {
   const { conv } = it;
-  const tabs = says.tabs(conv, it.conversations);
+  const tabs = says.tabs(conv, it.conversations, it.allPlans);
   // A chat in which a new stream is being planned goes by the plan's outcome, as in the list.
   const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || conv.title || 'New chat';
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
   return [
     h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),
-    h('h1', {}, it.task && it.stream && h('a', { class: 'crumb', href: says.talk(it.conversations.find((c) => c.stream === it.stream.id && !c.attempt)?.id || id), 'data-f': 'crumb' }, `${it.stream.title} ›`), ' ', name),
+    h('h1', {}, it.task && it.stream && h('a', { class: 'crumb', href: says.talk(says.mainChat(it.stream.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' }, `${it.stream.title} ›`), ' ', name),
     tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Talk' : one.title || 'Side chat'))),
     it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, conv.stream), 'plus', h('span', { 'aria-hidden': 'true' }, '+'), h('span', { class: 'unseen' }, 'Another chat about this')),
     h('span', { class: 'gap' }),
     says.hasPane(it) && press('planopen', () => { sheet = true; asking.stir(); draw(); }, 'underlined planopen', 'The plan'),
     pause?.note && h('span', { class: 'muted' }, pause.note),
     pause?.press && !ctx.down && press('pausetask', () => ctx.tell(() => api.post(pause.press === 'Continue' ? 'resume' : 'pause', { task: it.task.id })), 'underlined', pause.press),
-    says.canPutAway(conv, it.conversations) && !ctx.down && press('away', () => ctx.tell(() => api.post('put_away', { conversation: id, away: !conv.away })), 'underlined', conv.away ? 'Bring back' : 'Put away'),
+    says.canPutAway(conv, it.conversations, it.allPlans) && !ctx.down && press('away', () => ctx.tell(() => api.post('put_away', { conversation: id, away: !conv.away })), 'underlined', conv.away ? 'Bring back' : 'Put away'),
     h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
   ];
 }

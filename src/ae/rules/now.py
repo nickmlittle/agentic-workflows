@@ -110,10 +110,19 @@ def _stream(stream: Row, tasks: Sequence[Row], records: Mapping[str, Any], fligh
         "id": stream["id"], "epic": stream["epic"], "title": stream["title"], "outcome": stream["outcome"],
         "state": stream["state"], "phase": stream["phase"], "phases": stream["phases"],
         "total": total, "done": len(done), "done_since": len(recent & set(done)),
-        "chats": [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]],
+        "chats": _chats(stream, records),
         "flight": flight, "next": lined, "held_off": [],  # nothing can be held off yet
         "left": None if records["stopped"] else _left(stream, work, total - len(done), flight, took),
     }
+
+
+def _chats(stream: Row, records: Mapping[str, Any]) -> list[str]:
+    """A stream's chats. The first is the one that its links go to: where it was planned, if that's one of them, as
+    `mainChat` has it on the page."""
+    mine = [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]]
+    plans = [one for one in records["plans"] if one["stream"] == stream["id"] and one["conversation"] in mine]
+    first = [max(plans, key=lambda one: one["made"])["conversation"]] if plans else []
+    return list(dict.fromkeys(first + mine))
 
 
 def _fixes(tasks: Sequence[Row], flights: Mapping[str, Row], since: str) -> dict[str, Any] | None:

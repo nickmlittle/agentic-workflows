@@ -80,6 +80,18 @@ def test_a_streams_questions_are_in_its_first_chat():
 
 
 @needs_node
+def test_the_chat_that_planned_a_stream_is_its_main_one():
+    plans = [{"id": "a", "stream": "s1", "conversation": "c4", "made": "5"}]
+    assert js("r.mainChat('s1', all, p)", all=ALL, p=plans)["id"] == "c4"
+    assert js("r.mainChat('s1', all)", all=ALL)["id"] == "c3"
+    assert ids(js("r.tabs(c, all, p)", c=TALK, all=ALL, p=plans)) == ["c4", "c3"]
+    assert [js("r.canPutAway(c, all, p)", c=one, all=ALL, p=plans) for one in (TALK, SIDE)] == [True, False]
+    from_builder = {**wait(), "conversation": "c5", "stream": "s1"}
+    assert js("r.waitsHere(w, c, all, p)", w=[from_builder], c=SIDE, all=ALL, p=plans) == [from_builder]
+    assert js("r.waitsHere(w, c, all, p)", w=[from_builder], c=TALK, all=ALL, p=plans) == []
+
+
+@needs_node
 def test_a_typed_yes_is_never_taken_for_an_answer():
     assert js("r.refusesYes('yes', w)", w=[wait()]) is True
     assert js("r.refusesYes('yes, but first the harbour', w)", w=[wait()]) is False

@@ -5,7 +5,7 @@ import * as api from '../api.js';
 import { $, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as chat from './chat.js';
-import { loose, route } from './chat-rules.js';
+import { loose, mainChat, route } from './chat-rules.js';
 import * as says from './now-rules.js';
 import * as stopping from './stop.js';
 
@@ -143,6 +143,7 @@ function side() {
   const { quick, planning, away } = loose([...kept.conversations.values()], [...kept.streams.values()], [...kept.plans.values()], now?.waits || []);
   const of = (c) => (projects.length > 1 ? kept.projects.get(c.project)?.name : '');
   const finished = [...kept.streams.values()].filter((s) => s.state === 'done');
+  const main = (s) => mainChat(s.id, talks, [...kept.plans.values()])?.id;
   return [
     h('h1', { class: 'first' }, 'Chats'),
     h('ul', { class: 'top' },
@@ -155,7 +156,7 @@ function side() {
       const inside = [
         ...streams.map((s) => {
           const its = rows.get(s.id), own = talks.filter((c) => c.stream === s.id);
-          return row(own[0]?.id, `s:${s.id}`, s.title, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id), own.some((c) => c.id === at.id), () => start(p.id, s.id));
+          return row(main(s), `s:${s.id}`, s.title, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id), own.some((c) => c.id === at.id), () => start(p.id, s.id));
         }),
         ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name, 'planning')),
       ];
@@ -163,7 +164,7 @@ function side() {
     }),
     h('div', { class: 'foot' },
       finished.length + away.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length + away.length}`), ui.open.has('finished') && h('ul', {},
-        finished.map((s) => row(talks.find((c) => c.stream === s.id)?.id, `f:${s.id}`, s.title, '', false)),
+        finished.map((s) => row(main(s), `f:${s.id}`, s.title, '', false)),
         away.map((c) => chatRow(c)))],
       link(says.today(), 'today', 'quiet todays', 'Settings, backlog and the rest'),
       stopControl('side')),

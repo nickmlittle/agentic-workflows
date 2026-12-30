@@ -864,6 +864,9 @@ def make_talks(store, state_of: str) -> None:
 
     store.know(["harbor-shop", "tide-tables", "recipe-box"])
     store.make_project("house-move", [])
+    for project in store.state()["projects"]:
+        if project["settings"]:  # one that ae found has no chat till one's started
+            store.new_chat(project["id"], once=f"first-{project['id']}")
     state = store.state()
     for project in state["projects"]:
         talk = next(one["id"] for one in state["conversations"] if one["project"] == project["id"])

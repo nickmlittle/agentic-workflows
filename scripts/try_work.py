@@ -142,7 +142,7 @@ class Talk:
         state = self.get("state")
         if not state["projects"]:
             raise SystemExit("There's no project.")
-        self.lead = state["conversations"][0]["id"]
+        self.lead = self.lead_chat(state)
         for one in state["worker_conversations"]:
             self.workers[one["id"]] = one
         for one in state["decisions"]:
@@ -356,8 +356,14 @@ class Talk:
     def kept(self) -> tuple:
         """The designs, and what was said."""
         state = self.get("state")
-        lead = state["conversations"][0]["id"]
+        lead = self.lead_chat(state)
         return state["design_sets"], [one["text"] for one in self.get(f"conversation?id={lead}")["entries"] if one["kind"] == "message"]
+
+    def lead_chat(self, state: dict) -> str:
+        """The talk with the lead. A project that ae found has none till one's started."""
+        if state["conversations"]:
+            return state["conversations"][0]["id"]
+        return self.post("new_chat", project=state["projects"][0]["id"], once="first")["id"]
 
     # The service.
 

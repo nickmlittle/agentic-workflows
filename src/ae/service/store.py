@@ -142,7 +142,9 @@ class Store:
     ) -> Row:
         """A project with a conversation. With the `once` of an earlier one, that one.
 
-        `settings` is what the terminal ae calls it, if that can have it too.
+        `settings` is what the terminal ae calls it, if that can have it too. Only today's page asks for
+        this, and it opens that conversation. A project that's found by `know` has none till the owner
+        starts one.
         """
         name = name.strip()
         if not name or len(name) > LONGEST_NAME or not name.isprintable():
@@ -155,7 +157,9 @@ class Store:
                     _must_be_a_folder(folder)
                 if settings and self._all("project", "settings = ?", settings):
                     raise AeError(f"{settings} is one of your projects already.")
-                return self._add_project(name, folders, once=once or None, settings=settings or None)
+                project = self._add_project(name, folders, once=once or None, settings=settings or None)
+                conversation = self._add("conversation", project=project["id"], title="", made=project["made"])
+                return {"project": project, "conversation": conversation}
             if (before["name"], before["folders"]) != (name, folders):
                 raise AeError("Another project was made with that id.", "Try again.")
             conversation = self._all("conversation", "project = ?", before["id"])[0]
@@ -406,6 +410,8 @@ class Store:
                 self._put("session", session, state="working")
             elif kind in ("saying", "said"):
                 text, state = _text(event["text"]), "going" if kind == "saying" else "done"
+                if agent == "lead":  # it can be put away while its lead is at work, and this is unread
+                    self._put_if_new("conversation", self._one("conversation", conversation), away=None)
                 if going is None:
                     self._add_entry(
                         conversation, "message", agent, text,
@@ -1515,8 +1521,8 @@ class Store:
             return self._put_if_new("conversation", talk, stream=stream or None)
 
     def put_away(self, conversation: str, away: bool) -> Row:
-        """Out of the way, with all that was said kept. Saying something there brings it back, and so does news for its
-        lead."""
+        """Out of the way, with all that was said kept. Saying something there brings it back, whether it's the owner or
+        its lead, and so does news for its lead."""
         with self._change():
             talk = self._one("conversation", conversation)
             if talk["attempt"]:
@@ -2702,10 +2708,7 @@ class Store:
             self.ended(id, workflow.FAILED, workflow.NOT_NEW, why)
 
     def _add_project(self, name: str, folders: list[str], **more: Any) -> Row:
-        now = _now()
-        project = self._add("project", name=name, folders=folders, made=now, **more)
-        conversation = self._add("conversation", project=project["id"], title="", made=now)
-        return {"project": project, "conversation": conversation}
+        return self._add("project", name=name, folders=folders, made=_now(), **more)
 
     def _add_entry(
         self, conversation: str, kind: str, by: str, text: str, *,

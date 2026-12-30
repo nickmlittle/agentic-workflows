@@ -14,15 +14,24 @@ export function route(hash) {
 const byMade = (a, b) => (a.made < b.made ? -1 : a.made > b.made ? 1 : 0);
 const ofStream = (stream, conversations) => conversations.filter((one) => one.stream === stream && !one.attempt).sort(byMade);
 
-/** The chats beside this one in the header: a stream's, without those put away. */
-export function tabs(conv, conversations) {
-  if (!conv.stream || conv.attempt) return [conv];
-  return ofStream(conv.stream, conversations).filter((one) => !one.away || one.id === conv.id);
+/** The chat that a stream's links go to: the one it was planned in. Without a plan that's on record in one of its chats,
+ *  its first. */
+export function mainChat(stream, conversations, plans = []) {
+  const own = ofStream(stream, conversations);
+  const made = plans.filter((one) => one.stream === stream).sort(byMade).reverse();
+  return made.map((plan) => own.find((one) => one.id === plan.conversation)).find(Boolean) || own[0];
 }
 
-export function canPutAway(conv, conversations) {
+/** The chats beside this one in the header: a stream's, without those put away. Its main one comes first. */
+export function tabs(conv, conversations, plans = []) {
+  if (!conv.stream || conv.attempt) return [conv];
+  const main = mainChat(conv.stream, conversations, plans);
+  return [main, ...ofStream(conv.stream, conversations).filter((one) => one !== main)].filter((one) => !one.away || one.id === conv.id);
+}
+
+export function canPutAway(conv, conversations, plans = []) {
   if (conv.attempt) return false;
-  return !conv.stream || ofStream(conv.stream, conversations)[0]?.id !== conv.id;
+  return !conv.stream || mainChat(conv.stream, conversations, plans)?.id !== conv.id;
 }
 
 /** The chats that aren't under a stream in the list: the quick ones, those in which a new stream is being planned, and
@@ -44,10 +53,10 @@ export function loose(conversations, streams, plans, waits) {
   return { quick, planning, away };
 }
 
-/** The questions that belong under this chat. A stream's first chat also has those from its builders. */
-export function waitsHere(waits, conv, conversations) {
+/** The questions that belong under this chat. A stream's main chat also has those from its builders. */
+export function waitsHere(waits, conv, conversations, plans = []) {
   const own = new Set(conv.stream && !conv.attempt ? ofStream(conv.stream, conversations).map((one) => one.id) : []);
-  const main = own.size > 0 && ofStream(conv.stream, conversations)[0].id === conv.id;
+  const main = own.size > 0 && mainChat(conv.stream, conversations, plans).id === conv.id;
   return waits.filter((w) => w.conversation === conv.id || (main && w.stream === conv.stream && !own.has(w.conversation)));
 }
 
