@@ -112,9 +112,21 @@ MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
 LONGEST_YES = 2_000  # letters of the message that's kept with what it started. The message has the rest
 
+# When projects stopped getting a lead chat as they're made. Every one from before this has one.
+NO_MORE_LEADS = "2026-12-30T09:54:15.000Z"
+# A project's old lead chat: the first of its chats, made at the very time the project was. A quick chat can look the
+# same, so there has to be more to go by: the project is from when all got one, or was made by a press, which made one
+# too, or both were saved in one go and neither has changed since. Where none of that holds, the chat isn't taken for one.
+OLD_LEAD = """attempt IS NULL AND once IS NULL AND title = ''
+    AND rowid = (SELECT MIN(rowid) FROM conversation AS first WHERE first.project = conversation.project)
+    AND EXISTS (SELECT 1 FROM project WHERE project.id = conversation.project AND project.made = conversation.made
+        AND (project.made < ? OR project.once IS NOT NULL OR project.rev = conversation.rev))"""
+
 
 class Store:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, settle: bool = True) -> None:
+        """Without `settle`, what was going on when ae was killed stays as it was left. That's for whoever has to see
+        or copy it first, and runs nothing."""
         self._changed = threading.Condition(threading.RLock())
         self._closed = False
         self._touched = False
@@ -122,7 +134,8 @@ class Store:
         self.path, self._db = path, schema.connect(path)
         try:
             self._rev = self._db.execute("SELECT rev FROM clock").fetchone()[0]
-            self._settle_what_was_going_on()
+            if settle:
+                self._settle_what_was_going_on()
         except BaseException:
             self._db.close()
             raise
@@ -1394,12 +1407,14 @@ class Store:
     def know_streams(self, project: str, epics: Iterable[Mapping[str, Any]], wanted: str = "") -> None:
         """What the tickets say now: these epics, each with its `tickets`, or None if those weren't looked at. One that isn't
         among them stays as it is. A new stream is made only of an epic that has a plan or work, or that's `wanted` for one
-        that's about to be made. Nothing begins here: it's planned, whatever its epic's status."""
+        that's about to be made. One whose stream was cleared away needs a plan or `wanted`: the work it had doesn't
+        bring it back. Nothing begins here: it's planned, whatever its epic's status."""
         with self._change():
             self._one("project", project)
             known = {one["epic"]: one for one in self._streams(project)}
             planned = {wanted, *(one["content"]["epic"] for one in self._all("plan", "project = ?", project))}
             worked = {one["ticket"] for one in self._all("task", "project = ?", project)}
+            cleared = {one["epic"] for one in self._db.execute("SELECT epic FROM cleared_epic WHERE project = ?", (project,))}
             place = max((one["place"] for one in known.values()), default=0)
             now, looked = {}, set()
             for epic in epics:
@@ -1408,9 +1423,9 @@ class Store:
                 if its is None:
                     if epic["status"] in streams.OVER:
                         continue  # it was over before anyone here heard of it
-                    if epic["id"] not in planned and not any(
-                            one["id"] in worked and one["type"] != streams.EPIC for one in epic["tickets"] or ()):
-                        continue  # only a ticket in the backlog
+                    if epic["id"] not in planned and (epic["id"] in cleared or not any(
+                            one["id"] in worked and one["type"] != streams.EPIC for one in epic["tickets"] or ())):
+                        continue  # only a ticket in the backlog, or it was cleared away
                     place += 1
                     its = self._add("stream", project=project, epic=epic["id"], state=streams.PLANNED, phases=[streams.PLAN],
                                     phase=streams.PLAN, place=place, comes_after=[], made=_now(), **says)
@@ -1531,6 +1546,118 @@ class Store:
             if stream and self._one("stream", stream)["project"] != talk["project"]:
                 raise AeError("That stream is another project's.")
             return self._put_if_new("conversation", talk, stream=stream or None)
+
+    # What's left from before a project had only streams with their chats, and quick chats.
+
+    def clear_old(self) -> Row:
+        """Delete the projects' old lead chats, and the streams that never got a plan. Tickets, decisions, work and its
+        records all stay, as does a chat with anything of those. A copy of all of it is made first, and without one
+        nothing is deleted.
+
+        It gives the `chats` and `streams` that it deleted, the old lead chats that it `kept` and `why`, and where the
+        `copy` is, if there was anything to delete."""
+        with self._changed:
+            with self._reading():
+                projects = {one["id"]: one["name"] for one in self._all("project")}
+                plans, every = self._all("plan"), self._all("stream", order="place, rowid")
+                gone = [one for one in every if not streams.plans_of(one, plans)]
+                planned = {one["id"] for one in every} - {one["id"] for one in gone}
+                chats, kept = [], []
+                for chat in self._all("conversation", OLD_LEAD, NO_MORE_LEADS):
+                    why = self._why_keep(chat, planned)
+                    if why:
+                        kept.append({"project": projects[chat["project"]], "why": why})
+                    else:
+                        chats.append(chat)
+            copy = schema.keep_a_copy(self._db, self.path) if chats or gone else None
+            with self._change():
+                for chat in chats:
+                    self._delete_chat(chat["id"])
+                for stream in gone:
+                    self._delete_stream(stream)
+            return {
+                "chats": [{"project": projects[one["project"]]} for one in chats],
+                "streams": [{"project": projects[one["project"]], "title": one["title"]} for one in gone],
+                "kept": kept, "copy": copy,
+            }
+
+    def _why_keep(self, chat: Row, planned: set[str]) -> str:
+        """Why an old lead chat stays. Empty if nothing needs it."""
+        for table, why in (
+            ("decision", "it has questions or decisions"), ("task", "it has work"), ("plan", "it has a plan"),
+            ("design_set", "it has designs"), ("news", "it has news of work"), ("aside", "it has work"),
+        ):
+            if self._all(table, "conversation = ?", chat["id"]):
+                return why
+        if chat["stream"] in planned:
+            return "it's a chat of a stream with a plan"
+        if self.waiting(chat["id"]):
+            return "a message in it still waits for its lead"
+        if self.cut_off_until(chat["id"]) is not None:
+            return "a usage limit cut its lead off, which goes on later"
+        if self._was_cut_off(chat["id"]):
+            return "its lead was at work when ae stopped"
+        return ""
+
+    def _was_cut_off(self, conversation: str) -> bool:
+        """Whether ae stopping, or being killed, cut off what its lead was at, and nothing was finished there since.
+        Also for a session that nobody has settled yet: see `_settle_what_was_going_on`."""
+        sessions = self._all("session", "conversation = ?", conversation, order="began, rowid")
+        if not sessions:
+            return False
+        if any(one["state"] == "working" for one in sessions):
+            return True
+        turn = self._db.execute(
+            "SELECT how FROM span WHERE kind = 'turn' AND session IN (SELECT id FROM session WHERE conversation = ?) "
+            "ORDER BY began DESC, rowid DESC LIMIT 1", (conversation,)).fetchone()
+        if turn and turn["how"] in ("going", workflow.LOST, "ae stopped"):
+            return True
+        last = self._all("entry", "conversation = ?", conversation, order="place DESC LIMIT 1")
+        if last and last[0]["kind"] == "note" and last[0]["data"].get("how") == "ae stopped":
+            return True  # also if how long it took couldn't be saved
+        # A helper can go on after its lead's turn is over.
+        return any(one["data"].get("what") == "helper" for one in self._all(
+            "entry", "session = ? AND kind = 'activity' AND state IN ('going', 'cut off')", sessions[-1]["id"]))
+
+    def _delete_chat(self, id: str) -> None:
+        """With what was said in it. How long its lead took, and on what kind of thing, stays on record: see
+        `ae.service.times`, which this is for."""
+        from ae.service import times  # it imports this module
+
+        self._db.execute("INSERT INTO gone_chat (id, project) SELECT id, project FROM conversation WHERE id = ?", (id,))
+        # One that ae was killed in, and nobody settled, is recorded as `_settle_what_was_going_on` would.
+        self._db.execute(
+            "INSERT INTO gone_session (id, conversation, tool, state, why, began, ended) SELECT id, conversation, tool, "
+            "'ended', CASE state WHEN 'ended' THEN why ELSE 'ae stopped.' END, began, ended "
+            "FROM session WHERE conversation = ?", (id,))
+        for step in self._db.execute(
+            "SELECT id, session, text, data, state, made, ended FROM entry WHERE conversation = ? AND kind = 'activity'",
+            (id,),
+        ).fetchall():
+            data = json.loads(step["data"])
+            what = data.get("what") or "other"
+            if what == "run" and commands.runs_tests(step["text"], ""):
+                what = "tests"
+            self._db.execute(
+                "INSERT INTO gone_step (id, conversation, session, what, went_on, state, made, ended) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (step["id"], id, step["session"], what, times._went_on(str(data.get("output") or "")),
+                 step["state"], step["made"], step["ended"]))
+        theirs = "SELECT id FROM session WHERE conversation = ?"
+        self._db.execute(f"UPDATE span SET was = session, session = NULL WHERE session IN ({theirs})", (id,))
+        for table, column in (("entry", "conversation"), ("session", "conversation"), ("conversation", "id")):
+            self._db.execute(f"DELETE FROM {table} WHERE {column} = ?", (id,))
+
+    def _delete_stream(self, stream: Row) -> None:
+        """Only the stream itself. What was of it stays, as of no stream."""
+        self._db.execute(
+            "INSERT OR IGNORE INTO cleared_epic (project, epic) VALUES (?, ?)", (stream["project"], stream["epic"]))
+        for table in ("conversation", "task", "stream_ticket", "decided"):
+            for one in self._all(table, "stream = ?", stream["id"]):
+                self._put(table, one["id"], stream=None)
+        for other in self._streams(stream["project"]):
+            self._put_if_new("stream", other, comes_after=[one for one in other["comes_after"] if one != stream["id"]])
+        self._db.execute("DELETE FROM stream WHERE id = ?", (stream["id"],))
 
     def put_away(self, conversation: str, away: bool) -> Row:
         """Out of the way, with all that was said kept. Saying something there brings it back, whether it's the owner or
