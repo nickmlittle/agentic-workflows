@@ -436,6 +436,16 @@ STEPS: tuple[tuple[str, ...], ...] = (
             rev INTEGER NOT NULL
         )""",
     ),
+    (
+        # When the owner pressed an answer that can still be taken back: it's in `choices` and `words`, and the decision
+        # stays open, so that nothing acts on it yet.
+        """ALTER TABLE decision ADD COLUMN pressed TEXT""",
+        # The chat where it was decided, the ticket that was added by it, and whether the owner kept it or had it undone.
+        """ALTER TABLE decided ADD COLUMN conversation TEXT REFERENCES conversation (id)""",
+        """ALTER TABLE decided ADD COLUMN ticket TEXT""",
+        """ALTER TABLE decided ADD COLUMN changed TEXT NOT NULL DEFAULT ''""",
+        """ALTER TABLE decided ADD COLUMN how TEXT CHECK (how IN ('kept', 'undone'))""",
+    ),
 )
 
 

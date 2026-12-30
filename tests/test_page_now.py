@@ -79,6 +79,8 @@ def test_a_streams_line():
     assert js("r.line(s)", s=stream(left=1500)) == ["Build", "8 of 14", "25 min left"]
     assert js("r.line(s)", s=stream(left=None)) == ["Build", "8 of 14"]
     assert js("r.line(s)", s=stream(state="paused")) == ["Paused", "8 of 14"]
+    assert js("r.line(s)", s={**stream(), "added": 2}) == ["Build", "8 of 14", "2 added", "5 h left"]
+    assert js("r.line(s)", s={**stream(), "added": 0}) == ["Build", "8 of 14", "5 h left"]
     assert js("r.strips(s)", s=stream(total=4, done=3, done_since=2)) == ["done", "since", "since", "open"]
 
 
@@ -214,7 +216,7 @@ def test_it_is_served_by_ae():
     from ae.service.web import KINDS, _files
 
     served = _files(PAGE)
-    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "look.css", "tokens.css", "inter.css"):
+    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "decided.js", "look.css", "tokens.css", "inter.css"):
         assert f"/new/{name}" in served, name
     assert ".js" in KINDS
 

@@ -5,7 +5,7 @@ from planning_tools import WINTER, Talk
 from simulated_work import AGENTS, AGREED, a_moment_later
 
 from ae.errors import AeError
-from ae.rules import decisions, going
+from ae.rules import decisions, going, now
 
 
 @pytest.fixture
@@ -66,6 +66,8 @@ def test_a_small_ticket_that_is_added_later_is_made_and_starts_without_asking(ag
                                 f"Close ticket {banner.id}, and stop its work if it has begun.")]
     agreed.plan()
     assert len(agreed.all_tickets()) == 4 and len(decided(agreed)) == 1  # once
+    (project,) = now.answer(agreed.store.records_of_now())["projects"]
+    assert [one["added"] for one in project["streams"]] == [1]  # not the two that they agreed to
 
 
 def test_one_from_the_backlog_is_taken_into_the_stream_without_asking(agreed):

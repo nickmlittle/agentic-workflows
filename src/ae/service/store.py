@@ -22,6 +22,7 @@ from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
 from ae.rules import backlog, commands, decisions, designs, going, planning, prototypes, rip, streams, switch, workflow
+from ae.rules import now as now_rules
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -44,7 +45,7 @@ TOLD = {
     "decision": (
         "id", "project", "conversation", "session", "ask", "kind", "question", "about", "options",
         "many", "pick", "pick_why", "state", "why", "choices", "words", "asked", "answered",
-        "told", "replaces", "replaces_why", "outcome", "task", "rev",
+        "told", "replaces", "replaces_why", "outcome", "task", "pressed", "rev",
     ),
     "task": (
         "id", "project", "conversation", "ticket", "title", "agreed", "workflow", "version", "state",
@@ -56,7 +57,7 @@ TOLD = {
     ),
     "stream_ticket": ("id", "project", "ticket", "stream", "title", "status", "rev"),
     "plan": ("id", "project", "conversation", "stream", "content", "made", "rev"),
-    "decided": ("id", "project", "stream", "what", "why", "back", "made", "rev"),
+    "decided": ("id", "project", "stream", "what", "why", "back", "made", "conversation", "ticket", "how", "changed", "rev"),
     "stage": (
         "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
         "skipped_by", "tried_from", "began", "ended", "rev",
@@ -531,14 +532,11 @@ class Store:
                 raise AeError("You've answered that already.")
             if asked["state"] == "withdrawn":
                 raise AeError(f"That question is closed. {asked['why']}")
-            _must_fit(asked, choices, words)
-            if asked["kind"] == decisions.WORK and asked["about"]["agreed"].get("design") and choices == [decisions.YES]:
-                work = self._work(asked["task"])  # another window can have an older page, without what came just now
-                _refuse(workflow.why_not_this_design(work) or (workflow.UNREAD if work.unread else ""))
+            self._may_answer(asked, choices, words)
             before = self._switched(asked["project"]) if asked["kind"] == decisions.SWITCH else {}
             answered = self._put(
                 "decision", decision, state="answered", choices=choices, words=words,
-                answered=_now(),
+                answered=_now(), pressed=None,
             )
             if decisions.replaces(answered):
                 for other in self._all("decision", "state = 'open' AND replaces = ?", asked["replaces"]):
@@ -550,6 +548,53 @@ class Store:
                     self._nobody_waits_for(before.get(asked["about"]["repo"]))
                 self._look_at_questions(asked["project"])
             return answered
+
+    def _may_answer(self, asked: Row, choices: list[str] | None, words: str) -> None:
+        _must_fit(asked, choices, words)
+        if asked["kind"] == decisions.WORK and asked["about"]["agreed"].get("design") and choices == [decisions.YES]:
+            work = self._work(asked["task"])  # another window can have an older page, without what came just now
+            _refuse(workflow.why_not_this_design(work) or (workflow.UNREAD if work.unread else ""))
+
+    # An answer that can still be taken back. It's saved, so it isn't lost, but the decision stays open until it's
+    # settled, so nothing acts on it.
+
+    def hold_answer(self, decision: str, choices: Sequence[str] | None = None, words: str = "") -> Row:
+        """The owner's answer, not to act on yet. Only for a request that names the decision, never for an agent."""
+        choices = None if choices is None else list(choices)
+        with self._change():
+            asked = self._one("decision", decision)
+            if asked["state"] == "open" and not asked["pressed"]:
+                self._may_answer(asked, choices, words)
+                return self._put("decision", decision, choices=choices, words=words, pressed=_now())
+            if asked["state"] == "withdrawn":
+                raise AeError(f"That question is closed. {asked['why']}")
+            if (asked["choices"], asked["words"]) != (choices, words):
+                raise AeError("You've answered that already.")
+            return asked  # sent again
+
+    def take_answer_back(self, decision: str) -> Row:
+        with self._change():
+            asked = self._one("decision", decision)
+            if asked["state"] == "open":
+                return self._put("decision", decision, choices=None, words="", pressed=None) if asked["pressed"] else asked
+            raise AeError("ae has your answer already, so it can't be taken back.")
+
+    def settle_answer(self, decision: str, pressed: str | None = None) -> Row | None:
+        """An answer that could be taken back becomes the answer. With `pressed`, only the one that was pressed then. The
+        decision if it's answered now, so that whoever acts on it can be told."""
+        with self._change():
+            asked = self._one("decision", decision)
+            if asked["state"] == "open" and asked["pressed"] and pressed in (None, asked["pressed"]):
+                try:
+                    return self.answer(decision, asked["choices"], asked["words"])
+                except AeError:  # it can't be answered like that any more, so it's asked again
+                    self._put("decision", decision, choices=None, words="", pressed=None)
+                    return None
+            return asked if asked["state"] == "answered" else None
+
+    def pressed_answers(self) -> list[Row]:
+        with self._reading():
+            return self._all("decision", "state = 'open' AND pressed IS NOT NULL", order="pressed, rowid")
 
     # Whether work can be built in a project. `ae.rules.switch` has what the owner is asked.
 
@@ -870,6 +915,8 @@ class Store:
         """Nobody needs the answer any more. One that was given stays."""
         with self._change():
             asked = self._one("decision", decision)
+            if asked["state"] == "open" and asked["pressed"]:  # they gave it, so it stays
+                asked = self.settle_answer(decision) or self._one("decision", decision)
             if asked["state"] != "open":
                 return asked
             return self._put("decision", decision, state="withdrawn", why=why, withdrawn=_now())
@@ -1740,12 +1787,29 @@ class Store:
             yes, no = self._answered_to(its)
             return [one["title"] for one in planning.declined(its["content"], yes and yes["about"], no and no["about"])]
 
-    def record_decided(self, conversation: str, what: str, why: str, back: str, stream: str | None = None) -> Row:
-        """Something that was added or decided without the owner, with what it takes to undo it."""
+    def record_decided(self, conversation: str, what: str, why: str, back: str, stream: str | None = None,
+                       ticket: str = "", changed: str = "") -> Row:
+        """Something that was added or decided without the owner, with what it takes to undo it. `ticket` is the one
+        that was added by it, if one was."""
         with self._change():
             talk = self._one("conversation", conversation)
             return self._add("decided", project=talk["project"], stream=stream or talk["stream"], what=what, why=why,
-                             back=back, made=_now())
+                             back=back, made=_now(), conversation=conversation, ticket=ticket or None, changed=changed)
+
+    def look_over(self, decided: str, how: str) -> Row:
+        """The owner kept what was decided without them, or had it undone. Undoing only asks the lead to, in words of
+        theirs, so that nothing is deleted by the press. The first of the two that they press stands."""
+        if how not in ("kept", "undone"):
+            raise AeError("It's kept or undone.")
+        with self._change():
+            row = self._one("decided", decided)
+            if row["how"]:
+                return row
+            if how == "undone":
+                if not now_rules.can_undo(row, self._all("task", "project = ?", row["project"])):
+                    raise AeError("ae can't undo that now without the risk of losing work.", "Talk about it instead.")
+                self.say(row["conversation"], now_rules.undo_words(row), f"undo:{decided}")
+            return self._put("decided", decided, how=how)
 
     def start_agreed(self, task: str) -> tuple[bool, str]:
         """Start a piece of work on the owner's yes to its stream's plan. Whether that was one for it, and if it was but
@@ -2443,10 +2507,19 @@ class Store:
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
+                "pressed": self.pressed_answers(), "agreed": self._first_yes(),
                 # Also of approved work that can't begin, which is held or paused and still counts as proposed.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},
             }
+
+    def _first_yes(self) -> dict[str, list[str]]:
+        """Plan -> the ids of the tickets that were in it when the owner first agreed to it, the first agreed first."""
+        found: dict[str, list[str]] = {}
+        for one in self._all("decision", "kind = ? AND state = 'answered'", decisions.PLAN, order="answered, rowid"):
+            if one["choices"] == [decisions.YES]:
+                found.setdefault(one["about"]["plan"], [ticket["id"] for ticket in one["about"]["tickets"]])
+        return found
 
     @property
     def closed(self) -> bool:

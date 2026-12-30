@@ -252,17 +252,78 @@ def test_what_was_done_since_they_were_last_here(bench):
     assert row(bench)["done_since"] == 1 and on_now(bench)["decided"] == []
 
 
-def test_what_was_decided_without_them_since_they_were_last_here(bench):
+def test_what_was_decided_without_them_stays_until_they_keep_it_or_undo_it(bench):
     its, _ = stream(bench, "The garden", "The gate")
-    say = lambda what: bench.store.record_decided(bench.chat, what, "It was needed.", "Take it out again.", its["id"])
-    say("Before")
-    assert on_now(bench)["decided"] == []  # they were never here
-    bench.store.was_here(on_now(bench)["at"])
+
+    def say(what, **more):
+        return bench.store.record_decided(bench.chat, what, "It was needed.", "Take it out again.", its["id"], **more)
+
+    first = say("First")
+    bench.store.was_here(on_now(bench)["at"])  # having been here isn't having looked it over
     time.sleep(0.01)
-    say("Since")
-    (one,) = on_now(bench)["decided"]
-    assert (one["what"], one["why"], one["back"], one["stream"], one["project"]) == (
-        "Since", "It was needed.", "Take it out again.", its["id"], project_of(bench)["id"])
+    second = say("Second", changed="The stream has one ticket more.")
+    one, other = on_now(bench)["decided"]
+    assert one == {
+        "id": second["id"], "project": project_of(bench)["id"], "stream": its["id"], "what": "Second",
+        "why": "It was needed.", "changed": "The stream has one ticket more.", "back": "Take it out again.",
+        "made": second["made"], "chat": bench.chat, "undo": True,
+    }
+    assert other["id"] == first["id"]
+    bench.store.look_over(second["id"], "kept")
+    assert [one["id"] for one in on_now(bench)["decided"]] == [first["id"]]
+    assert bench.store.look_over(second["id"], "undone")["how"] == "kept"  # the first press stands
+    with pytest.raises(AeError):
+        bench.store.look_over(first["id"], "gone")
+
+
+def test_undo_asks_the_lead_and_is_not_offered_once_work_has_begun_on_it(bench):
+    its, (gate, fence) = stream(bench, "The garden", "The gate", "The fence")
+
+    def say(ticket):
+        return bench.store.record_decided(bench.chat, f"Added {ticket}", "Needed.", "Close it.", its["id"], ticket=ticket)
+
+    one, other = say(gate), say(fence)
+    bench.propose("The gate", ticket=gate)  # only proposed, so there's nothing to lose yet
+    assert [found["undo"] for found in on_now(bench)["decided"]] == [True, True]
+    bench.goes_all_the_way()
+    assert {found["id"]: found["undo"] for found in on_now(bench)["decided"]} == {one["id"]: False, other["id"]: True}
+    with pytest.raises(AeError, match="losing work"):
+        bench.store.look_over(one["id"], "undone")
+    assert bench.store.look_over(other["id"], "undone")["how"] == "undone"
+    said = bench.store.conversation(bench.chat)["entries"][-1]
+    assert said["kind"] == "message" and f"Added {fence}" in said["text"] and "Close it." in said["text"]
+
+
+def test_an_answer_that_can_be_taken_back_does_nothing_until_it_is_settled(bench):
+    options = [{"id": "a", "label": "Now"}, {"id": "b", "label": "Later"}]
+    asked = bench.store.ask(bench.chat, "When?", options=options)
+    pressed = bench.store.hold_answer(asked["id"], ["b"])
+    assert pressed["state"] == "open" and pressed["pressed"]
+    found = on_now(bench)
+    assert found["waits"] == []
+    assert [(one["decision"], one["choices"]) for one in found["pressed"]] == [(asked["id"], ["b"])]
+    assert bench.store.hold_answer(asked["id"], ["b"]) == pressed  # sent again
+    with pytest.raises(AeError, match="already"):
+        bench.store.hold_answer(asked["id"], ["a"])
+
+    back = bench.store.take_answer_back(asked["id"])
+    assert (back["state"], back["choices"], back["pressed"]) == ("open", None, None)
+    assert [one["decision"] for one in on_now(bench)["waits"]] == [asked["id"]]
+
+    again = bench.store.hold_answer(asked["id"], ["a"])
+    assert bench.store.settle_answer(asked["id"], "an earlier press") is None
+    settled = bench.store.settle_answer(asked["id"], again["pressed"])
+    assert (settled["state"], settled["choices"], settled["pressed"]) == ("answered", ["a"], None)
+    assert on_now(bench)["pressed"] == []
+    with pytest.raises(AeError, match="can't be taken back"):
+        bench.store.take_answer_back(asked["id"])
+
+
+def test_an_answer_that_was_pressed_is_not_lost_when_the_question_is_withdrawn(bench):
+    asked = bench.store.ask(bench.chat, "Beans?")
+    bench.store.hold_answer(asked["id"], words="Yes, beans.")
+    after = bench.store.withdraw(asked["id"], "No matter.")
+    assert (after["state"], after["words"]) == ("answered", "Yes, beans.")
 
 
 def test_when_they_were_here_never_goes_back_and_is_never_in_the_future(path):

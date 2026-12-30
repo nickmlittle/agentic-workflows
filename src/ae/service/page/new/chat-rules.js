@@ -8,7 +8,7 @@ export function route(hash) {
   try {
     if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }) };
   } catch { return { view: 'now', id: '' }; }
-  return { view: view === 'chats' ? view : 'now', id: '' };
+  return { view: view === 'chats' || view === 'decided' ? view : 'now', id: '' };
 }
 
 const byMade = (a, b) => (a.made < b.made ? -1 : a.made > b.made ? 1 : 0);

@@ -22,7 +22,7 @@ export function left(seconds) {
 /** The parts of a stream's line: its phase, how far it is, and how long still. */
 export function line(s) {
   const paused = s.state === 'paused';
-  return [paused ? 'Paused' : s.phase, `${s.done} of ${s.total}`, paused ? '' : left(s.left)].filter(Boolean);
+  return [paused ? 'Paused' : s.phase, `${s.done} of ${s.total}`, s.added > 0 && `${s.added} added`, paused ? '' : left(s.left)].filter(Boolean);
 }
 
 /** One for each ticket of a stream: done before, done since the owner was here, or still open. */

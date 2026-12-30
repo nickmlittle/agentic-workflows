@@ -104,7 +104,8 @@ def add(store: Store, tracker: tickets.Store, plan: str) -> list[Row]:
         store.plan_made(plan, tickets={item["id"]: number}, own=item["id"])
         store.record_decided(its["conversation"], f"Added ticket {number} to the stream: {item['title']}",
                              item.get("why") or "The lead added it while the stream ran.",
-                             f"Close ticket {number}, and stop its work if it has begun.", its["stream"])
+                             f"Close ticket {number}, and stop its work if it has begun.", its["stream"], number,
+                             "The stream has one ticket more.")
         done.append({**item, "ticket": number})
     if done:
         looking.look(store, its["project"], tracker)

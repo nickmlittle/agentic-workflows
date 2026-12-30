@@ -91,7 +91,9 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
     "say": ({"conversation": TEXT, "text": TEXT, "once": TEXT}, {"set": TEXT, "key": TEXT}),
-    "answer": ({"decision": TEXT}, {"choices": TEXTS, "words": TEXT}),
+    "answer": ({"decision": TEXT}, {"choices": TEXTS, "words": TEXT, "undoable": SWITCH}),
+    "take_answer_back": ({"decision": TEXT}, {}),
+    "look_over": ({"decided": TEXT, "how": TEXT}, {}),
     "stop": ({"conversation": TEXT}, {}),
     "here": ({"at": TEXT}, {}),
     "take_back": ({"entry": TEXT}, {}),
@@ -126,6 +128,7 @@ NEW = "/new/index.html"  # the front page
 OPEN_HEADER = "X-AE-Open"  # another site can't send this without the browser asking us first
 CODE_LASTS = 30  # seconds, as a browser can be slow to start
 OPENS_AGAIN = 2  # seconds
+UNDO_WITHIN = 6  # seconds that an answer can be taken back, as long as the new screens say it
 
 
 class Refused(Exception):
@@ -259,10 +262,43 @@ class Requests:
         self._tell(self.runner.said, conversation)
         return {"entry": entry}
 
-    def answer(self, decision: str, choices: list[str] | None = None, words: str = "") -> dict:
+    def answer(self, decision: str, choices: list[str] | None = None, words: str = "", undoable: bool = False) -> dict:
+        """With `undoable`, it can be taken back for some seconds, and nothing acts on it before those are over."""
+        if undoable:
+            pressed = self.store.hold_answer(decision, choices, words)
+            if pressed["state"] == "open":
+                timer = threading.Timer(UNDO_WITHIN, self._settle, (decision, pressed["pressed"]))
+                timer.daemon = True
+                timer.start()
+                return {"decision": pressed, "seconds": UNDO_WITHIN}
+            return {"decision": pressed, "seconds": 0}
         answered = self.store.answer(decision, choices, words)
         self._tell(self.runner.answered, answered)
         return {"decision": answered}
+
+    def _settle(self, decision: str, pressed: str | None = None) -> None:
+        if self._stopping.is_set():  # it's saved, and settled when ae starts again
+            return
+        try:
+            answered = self.store.settle_answer(decision, pressed)
+            if answered:
+                self._tell(self.runner.answered, answered)
+        except Exception:
+            traceback.print_exc()
+
+    def settle_pressed(self) -> None:
+        """What was pressed just before ae was ended is the answer now."""
+        for one in self.store.pressed_answers():
+            self._settle(one["id"])
+
+    def take_answer_back(self, decision: str) -> dict:
+        return {"decision": self.store.take_answer_back(decision)}
+
+    def look_over(self, decided: str, how: str) -> dict:
+        looked = self.store.look_over(decided, how)
+        if looked["how"] == "undone":
+            self._tell(self.runner.said, looked["conversation"])
+        return {"decided": looked}
 
     def stop(self, conversation: str) -> dict:
         self.store.conversation(conversation, most=1)  # refuses one that isn't there
@@ -700,6 +736,7 @@ class Server(ThreadingHTTPServer):
         TCPServer.server_bind(self)  # not HTTPServer's, which looks the name up and can take long
 
     def start(self) -> None:
+        self.requests.settle_pressed()
         self._thread.start()
 
     def show_page(self) -> None:

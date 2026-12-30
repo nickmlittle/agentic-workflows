@@ -7,6 +7,7 @@ import { covered } from './covered.js';
 import * as says from './now-rules.js';
 
 const TOLD = 6000; // ms that what was just answered stays
+const LATE = 4000; // and that it says it can't be taken back any more
 const born = new Map(), before = new Map(), placed = new Map(), sending = new Set(), told = new Map(), ticked = new Map();
 
 /** Call before a page is drawn: a card that wasn't drawn last time is a new one. */
@@ -89,6 +90,27 @@ function presses(w, ticks, busy) {
   ];
 }
 
+/** What was just answered stays a while. It can be taken back for as long as ae says, and then says that it can't. */
+function answered(w, words, seconds, draw) {
+  const one = { wait: w, words, undo: seconds > 0, late: false };
+  told.set(w.decision, one);
+  const later = (ms, then) => setTimeout(() => { if (told.get(w.decision) === one) { then(); draw(); } }, ms);
+  const gone = () => told.delete(w.decision);
+  if (!one.undo) return later(TOLD, gone);
+  later(seconds * 1000, () => { one.undo = false; one.late = true; later(LATE, gone); });
+}
+
+/** The line that stands where the card was, with Undo while nothing has acted on the answer. */
+function line({ wait, words, undo, late }, { down, tell }) {
+  const take = () => tell(async () => {
+    await api.post('take_answer_back', { decision: wait.decision });
+    told.delete(wait.decision);
+  });
+  return h('p', { class: 'answered' }, words,
+    undo && [' ', h('button', { type: 'button', class: 'underlined', 'data-f': `undo:${wait.decision}`, disabled: down, onkeydown: held, onclick: take }, 'Undo')],
+    late && ' ae has it now, so it can\'t be taken back.');
+}
+
 /** A question as a card. `tell` does what's asked of ae and draws again. `here` is the chat it's drawn in, if any, and
  *  `full` says that all of a plan is on the screen beside it. */
 export function card(w, ctx) {
@@ -104,12 +126,11 @@ export function card(w, ctx) {
     const it = born.get(w.decision);
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
     sending.add(w.decision);
-    const done = await tell(async () => {
-      await api.post('answer', { decision: w.decision, choices: press.choices });
-      told.set(w.decision, { wait: w, words: `${press.said}: ${w.title || w.question}` });
+    await tell(async () => {
+      const { seconds } = await api.post('answer', { decision: w.decision, choices: press.choices, undoable: true });
+      answered(w, `${press.said}: ${w.title || w.question}`, seconds, draw);
     });
     sending.delete(w.decision);
-    if (done) setTimeout(() => { told.delete(w.decision); draw(); }, TOLD);
   };
   return h('div', { class: all ? 'asked whole' : 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
     h('div', { class: 'what' },
@@ -130,8 +151,11 @@ export function card(w, ctx) {
 
 /** These questions, and what was just answered of those that `here` picks. */
 export function cards(waits, here, ctx) {
+  // Pressed before this page was loaded, or in another one.
+  const elsewhere = (ctx.now?.pressed || []).filter((w) => !told.has(w.decision))
+    .map((w) => ({ wait: w, words: `You answered: ${w.title || w.question}`, undo: true }));
   return [
-    [...told.values()].filter((one) => here(one.wait)).map((one) => h('p', { class: 'answered' }, one.words)),
+    [...told.values(), ...elsewhere].filter((one) => here(one.wait)).map((one) => line(one, ctx)),
     waits.filter((w) => !told.has(w.decision)).map((w) => card(w, ctx)),
   ];
 }

@@ -57,9 +57,11 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "projects": projects,
         "planned": planned,  # apart from `projects`, as nothing of these has started
         "opens": {one["id"]: _opens(one, records) for one in listed},
-        "waits": _waits(records),
+        "waits": _waits(records, [one for one in records["decisions"] if not one["pressed"]]),
+        # Answers just pressed, that can still be taken back: nothing has acted on these yet.
+        "pressed": [{**one, "choices": row["choices"]} for row in records["pressed"] for one in _waits(records, [row])],
         "done": _done(tasks, since),
-        "decided": _decided(records["decided"], since),
+        "decided": _decided(records),
         "stopped": records["stopped"],  # all work, by the owner
     }
 
@@ -111,7 +113,7 @@ def _stream(stream: Row, tasks: Sequence[Row], records: Mapping[str, Any], fligh
     return {
         "id": stream["id"], "epic": stream["epic"], "title": stream["title"], "outcome": stream["outcome"],
         "state": stream["state"], "phase": stream["phase"], "phases": stream["phases"],
-        "total": total, "done": len(done), "done_since": len(recent & set(done)),
+        "total": total, "done": len(done), "done_since": len(recent & set(done)), "added": _added(stream, records),
         "chats": [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]],
         "flight": flight, "next": lined, "held_off": [],  # nothing can be held off yet
         "left": None if records["stopped"] else _left(stream, work, total - len(done), flight, took),
@@ -178,13 +180,13 @@ def _task_of(decision: Row, records: Mapping[str, Any]) -> str | None:
     return attempt["task"] if attempt else None
 
 
-def _waits(records: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Each open question, the oldest first, with what it's about."""
+def _waits(records: Mapping[str, Any], asked: Sequence[Row]) -> list[dict[str, Any]]:
+    """Each of these open questions, the oldest first, with what it's about."""
     tasks = {one["id"]: one for one in records["tasks"]}
     talks = {one["id"]: one for one in (*records["conversations"], *records["worker_conversations"])}
     by_id = {one["id"]: one for one in records["streams"]}
     found = []
-    for one in sorted(records["decisions"], key=lambda one: one["asked"]):
+    for one in sorted(asked, key=lambda one: one["asked"]):
         task = tasks.get(_task_of(one, records) or "")
         stream = by_id.get((task or talks.get(one["conversation"]) or {}).get("stream") or "")
         # A plan to agree to, and any question in a chat of a stream that nobody has begun, which is about its plan.
@@ -206,10 +208,39 @@ def _done(tasks: Sequence[Row], since: str) -> list[dict[str, Any]]:
             for one in sorted((one for one in tasks if _new(one, since)), key=lambda one: one["ended"], reverse=True)]
 
 
-def _decided(rows: Sequence[Row], since: str) -> list[dict[str, Any]]:
-    """What was added or decided without the owner since they were last here, the latest first."""
-    return [{name: one[name] for name in ("project", "stream", "what", "why", "back", "made")}
-            for one in sorted(rows, key=lambda one: one["made"], reverse=True) if since and one["made"] > since]
+def _decided(records: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What was added or decided without the owner, and they haven't kept or undone, the latest first."""
+    return [{**{name: one[name] for name in ("id", "project", "stream", "what", "why", "changed", "back", "made")},
+             "chat": one["conversation"], "undo": can_undo(one, records["tasks"])}
+            for one in sorted(records["decided"], key=lambda one: one["made"], reverse=True) if not one["how"]]
+
+
+def can_undo(decided: Row, tasks: Sequence[Row]) -> bool:
+    """Whether the owner can have it undone without the risk of losing anything: there's a chat to ask in, and no work has
+    begun on a ticket that was added by it."""
+    return bool(decided["conversation"]) and not (decided["ticket"] and any(
+        one["project"] == decided["project"] and one["ticket"] == decided["ticket"]
+        and (one["state"] != workflow.PROPOSED or one["worktree"]) for one in tasks))
+
+
+def undo_words(decided: Row) -> str:
+    """What goes to the lead as the owner's message when they press Undo."""
+    return (f"Undo this, which you decided without me: {decided['what']}\n{decided['back']}\n"
+            "Don't delete any work or data for it. If it can't be undone without that, ask me first.")
+
+
+def _added(stream: Row, records: Mapping[str, Any]) -> int:
+    """How many tickets of the stream were added to its plan after the owner first agreed to it."""
+    plans = {one["id"]: one for one in streams.plans_of(stream, records["plans"])}
+    first = next((id for id in records["agreed"] if id in plans), None)
+    if first is None:
+        return 0
+    then = {(first, id) for id in records["agreed"][first]}
+    tickets = [(plan["id"], one) for plan in plans.values() for one in plan["content"]["tickets"] if one.get("ticket")]
+    had = {one["ticket"] for plan, one in tickets if (plan, one["id"]) in then}
+    in_it = {one["ticket"] for one in records["stream_tickets"]
+             if one["stream"] == stream["id"] and one["status"] != streams.DROPPED}
+    return len(({one["ticket"] for _, one in tickets} - had) & in_it)
 
 
 def _new(task: Row, since: str) -> bool:

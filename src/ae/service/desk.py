@@ -158,6 +158,8 @@ class Desk:
                      "drop": {"type": "array", "items": TEXT, "description": "The ids of tickets and open points to take out"},
                      "decided": {"type": "array", "description": "What you decided without the owner, which goes on record",
                                  "items": _object({"what": TEXT, "why": {"type": "string", "description": "In a sentence"},
+                                                   "changed": {"type": "string",
+                                                               "description": "What's different now, for the owner, in a sentence"},
                                                    "back": {"type": "string", "description": "What it takes to undo it"}},
                                                   "what", "why", "back")},
                      "change": {"type": "array", "description": "What would go against something agreed. It isn't changed: the owner is asked",
