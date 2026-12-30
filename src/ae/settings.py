@@ -97,6 +97,7 @@ class ProjectSettings:
     page_command: str = ""  # starts its page with made-up data, for a picture of it
     page_address: str = ""  # where that answers, such as http://127.0.0.1:8000/
     page_files: str = ""  # what it needs to start, with a comma between: nothing else of the project goes to it
+    page_setup: str = ""  # fetches what its page needs. Only the owner runs it, in `ae screens set-up`
 
 
 def config_dir() -> Path:

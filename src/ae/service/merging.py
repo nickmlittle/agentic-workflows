@@ -561,13 +561,18 @@ class Merging:
         gone = "" if why else _what_it_lost(self._main(work.task), work.task["agreed"].get(workflow.BRANCH), sha)
         # The pictures that ae took for this work, and what stands for the files as they are now, so that an older one
         # is told apart.
-        taken = looking.records(data_dir(), task)[-SHOWN:]
+        every = looking.records(data_dir(), task)
+        taken = every[-SHOWN:]
         screens: dict[str, Any] = {"screens": taken} if taken else {}
-        if taken and sha and not (why or gone):
+        if taken:
             named = self.store.project_of(work.task["conversation"])["settings"]
             here = load_project(named) if named else None
-            screens["tree"] = looking.mark_of_commit(
-                self._tree(work).folder, sha, looking.declared(here.page_files) if here else [])
+            files = looking.declared(here.page_files) if here else []
+            readable = sha if not (why or gone) else ""
+            if readable:
+                screens["tree"] = looking.mark_of_commit(self._tree(work).folder, sha, files)
+            # Whether what an agent saw and says could have the owner's own data in it.
+            screens["screens_private"] = looking.beyond(self._tree(work).folder, readable or "", files, every)
         seen = self.store.saw(task, workflow.LOOK, sha, not (why or gone), {
             "why": why or gone, "secrets": secret, **({"rewritten": True} if gone else {}), **screens}, _last(work))
         _begun(task).unlink(missing_ok=True)
@@ -614,6 +619,9 @@ class Merging:
     def _look_for_merge(self, work: workflow.Work) -> Row:
         sha, main = work.last["sha"], self._main(work.task)
         told = self._where_merged(work.task, main, self._base(work.task, main), sha)
+        # What was clicked, seen and not checked stays with the merge, also where nobody was asked before it.
+        if told is not None and (looked_at := workflow.on_screen(work)):
+            told = {**told, "looked": looked_at}
         return self.store.saw(work.task["id"], workflow.MERGED, sha, told is not None, told or {}, work.last["id"])
 
     def _where_merged(self, task: Row, main: Path, base: Base, sha: str) -> dict[str, Any] | None:
@@ -758,7 +766,7 @@ class Merging:
         now = self._base(task, main)
         if not _contains(main, sha, now.main_ref):
             raise Moved(base.main)
-        address, about = _address(main), _about(task)
+        address, about = _address(main), _about(self.store.work(task["id"]))
         if _by_itself(self.store.work(task["id"])):
             try:
                 why = self._look_at_main(task["id"], repo, main, now).broken
@@ -776,7 +784,7 @@ class Merging:
 
     def _open(self, repo: str, task: Row, main: Path) -> Row:
         done = _gh(main, "pr", "create", "--repo", repo, "--head", task["branch"], "--base", task["agreed"]["into"],
-                   "--title", task["title"], "--body-file", "-", text=_about(task))
+                   "--title", task["title"], "--body-file", "-", text=_about(self.store.work(task["id"])))
         until = self._clock() + SHOWS_WITHIN
         while True:
             # Asked for, whatever `gh` said: it may have been opened all the same.
@@ -871,10 +879,14 @@ def _name(task: Row) -> str:
     return name[:LONGEST_NAME] + ("-design" if design and task["ticket"] else "") + (f"-v{version}" if version > 1 else "")
 
 
-def _about(task: Row) -> str:
-    """The text of the pull request and of its commit: only what the owner agreed to."""
-    agreed = task["agreed"]
-    return "\n".join([agreed["what"].strip(), "", "It's right when:", *(f"- {one}" for one in agreed["right"])])
+def _about(work: workflow.Work) -> str:
+    """The text of the pull request and of its commit: what the owner agreed to, and where ae looked at it on a screen,
+    what was clicked, seen and not checked."""
+    agreed = work.task["agreed"]
+    said = [agreed["what"].strip(), "", "It's right when:", *(f"- {one}" for one in agreed["right"])]
+    if screens := workflow.on_screen(work, public=True):
+        said += ["", "Looked at on a screen:", *screens]
+    return "\n".join(said)
 
 
 # git, in the worktree and in the main checkout.

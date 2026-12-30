@@ -22,8 +22,8 @@ from typer.testing import CliRunner
 
 from ae import cli, settings
 from ae.errors import AeError
-from ae.rules import workflow
-from ae.service import looking, screens_tried
+from ae.rules import looked, workflow
+from ae.service import leads, looking, merging, screens_tried
 from ae.service.work import Works
 
 PNG = looking.PNG + b"made up"
@@ -36,13 +36,45 @@ def says(picture=PNG):
 
 @pytest.fixture
 def shut(monkeypatch):
-    """A laptop that can look, where the container is a stand-in. It says what was asked of it."""
-    asked = []
-    monkeypatch.setattr(looking, "why_not", lambda: "")
-    monkeypatch.setattr(looking, "pack", lambda folder, only=(), named=(): (b"tar", "mark"))
+    """A laptop that can look, where the container is a stand-in. It says what was asked of it: for each load what the
+    screen was started with, and for each thing done on it what was done."""
+    asked = Asked()
+
+    class Screen:
+        def __init__(self, *given, **more):
+            self.closed = False
+            self._shows(more.get("frames", 0))
+            asked.append(given)
+            asked.screens.append(self)
+
+        def _shows(self, frames):
+            self.frames = [(number * 200, PNG + bytes([number])) for number in range(frames)] or [(0, PNG)]
+
+        def do(self, act, within=0):
+            asked.done.append(act)
+            if {"click": "#gone"} in act["steps"]:
+                raise looking.Stopped("Step 2 couldn't be done: it isn't there", 1)
+            self._shows(act["frames"])
+            return self.frames[-1][1]
+
+        def ended(self):
+            return self.closed
+
+        def close(self):
+            self.closed = True
+
+    marks = {"tree": "mark", "with_new": "mark"}
+    monkeypatch.setattr(looking, "why_not", lambda **more: "")
+    monkeypatch.setattr(looking, "pack", lambda folder, only=(), named=(), also=(): (b"tar", marks))
     monkeypatch.setattr(looking.settings, "load_settings", lambda: SimpleNamespace(look_at_screens=looking.SCREENSHOTS))
-    monkeypatch.setattr(looking, "take", lambda *given: asked.append(given) or PNG)
+    monkeypatch.setattr(looking, "Screen", Screen)
     return asked
+
+
+class Asked(list):
+    def __init__(self):
+        super().__init__()
+        self.screens, self.done = [], []
 
 
 # Whether there's anything to look with
@@ -123,8 +155,10 @@ def container(monkeypatch):
 
 
 def test_the_container_has_no_network_and_nothing_of_the_laptops(container):
-    assert looking.take(b"files", "serve", "http://127.0.0.1:8000/", 390, 800) == PNG
-    words, given = container[0].words, container[0].stdin.was
+    screen = looking.Screen(b"files", "serve", "http://127.0.0.1:8000/", 390, 800)
+    assert screen.picture == PNG
+    screen.close()
+    words, given =container[0].words, container[0].stdin.was
     flags = words[:words.index(looking.IMAGE)]
     assert flags[flags.index("--network") + 1] == "none" and flags.count("--network") == 1
     assert {"--read-only", "--rm", "--cap-drop"} <= set(flags) and flags[flags.index("--pull") + 1] == "never"
@@ -140,12 +174,37 @@ def test_the_container_has_no_network_and_nothing_of_the_laptops(container):
 ])
 def test_takes_nothing_but_a_picture_from_a_container(said):
     with pytest.raises(AeError):
-        looking.read_answer(said)
+        looking.read_frames(said)
 
 
 def test_a_problem_in_the_container_is_told():
     with pytest.raises(AeError, match="didn't start"):
-        looking.read_answer(looking.MARK.encode() + b'{"problem": "Its page didn\'t start"}')
+        looking.read_frames(looking.MARK.encode() + b'{"problem": "Its page didn\'t start"}')
+
+
+def test_frames_come_back_with_when_each_was_taken():
+    told = [[at, base64.b64encode(PNG).decode()] for at in (0, 200, 400)]
+    assert looking.read_frames(looking.MARK.encode() + json.dumps({"frames": told}).encode()) == [
+        (0, PNG), (200, PNG), (400, PNG)]
+    with pytest.raises(looking.Stopped) as stopped:
+        looking.read_frames(looking.MARK.encode() + b'{"problem": "Step 3", "done": 2}')
+    assert stopped.value.done == 2
+
+
+@pytest.mark.parametrize("given", [{"frames": 1}, {"frames": 9}, {"frames": "3"}, {"frames": 3, "every": 10}])
+def test_refuses_a_movement_it_cannot_take(given):
+    with pytest.raises(AeError):
+        looking.motion_for(given)
+    assert looking.motion_for({"frames": 3}) == (3, looking.USUALLY) and looking.motion_for({}) == (0, 0)
+
+
+def test_a_project_with_a_set_up_has_an_image_of_its_own(monkeypatch):
+    own = looking.project_image("shop", "npm install")
+    assert looking.project_image("shop", "  ") == looking.IMAGE != own
+    assert own not in (looking.project_image("shop", "npm ci"), looking.project_image("other", "npm install"))
+    answers = [DESKTOP, DESKTOP, FAILED]
+    assert looking.why_not("darwin", lambda name: "docker", lambda words, **more: answers.pop(0), [SOCKET],
+                           image=own) == looking.NOT_READY
 
 
 @pytest.mark.git
@@ -155,7 +214,7 @@ def test_only_the_folders_own_files_go_in(tmp_path):
     for place in (folder / "web", outside):
         place.mkdir(parents=True)
     (outside / "private.txt").write_text("not the project's", encoding="utf-8")
-    for name, text in (("web/index.html", "<p>Beans"), (".env", "KEY=made-up"), (".gitignore", "built/\n")):
+    for name, text in (("web/index.html", "<p>Beans"), (".env", "KEY=made-up"), (".gitignore", "built/\nstock.json\n")):
         (folder / name).write_text(text, encoding="utf-8")
     (folder / "built").mkdir()
     (folder / "built" / "out.js").write_text("x", encoding="utf-8")
@@ -164,22 +223,62 @@ def test_only_the_folders_own_files_go_in(tmp_path):
     os.link(outside / "private.txt", folder / "twin.txt")
     subprocess.run(["git", "init", "--quiet"], cwd=folder, check=True)
     (folder / "web" / "notes.txt").write_text("only on this laptop", encoding="utf-8")
-    (folder / "data.json").write_text("the owner's own", encoding="utf-8")
+    (folder / "data.json").write_text("not named for the page", encoding="utf-8")
+    (folder / "stock.json").write_text("the owner's own, which git ignores", encoding="utf-8")
+    (folder / "web" / ".env").write_text("KEY=made-up", encoding="utf-8")
+    (folder / "web" / "key.pem").write_text("made-up", encoding="utf-8")
+    (folder / "web" / "out").symlink_to(outside / "private.txt")
     subprocess.run(["git", "add", ".env", ".gitignore", "web/index.html", "link.txt", "linked", "twin.txt"], cwd=folder, check=True)
 
-    def packed(named=("web", ".env", ".gitignore", "link.txt", "linked", "twin.txt")):
-        tar, mark = looking.pack(folder, named=named)
-        return tarfile.open(fileobj=io.BytesIO(tar)).getnames(), mark
+    def packed(named=("web", "stock.json", ".env", ".gitignore", "link.txt", "linked", "twin.txt")):
+        tar, marks = looking.pack(folder, named=named)
+        return tarfile.open(fileobj=io.BytesIO(tar)).getnames(), marks
 
-    names, mark = packed()
-    assert names == [".gitignore", "web/index.html"]  # neither what git doesn't track, nor what isn't named
-    assert packed(("web",))[0] == ["web/index.html"]
-    with pytest.raises(AeError, match="git add"):
-        packed(("data.json",))
+    names, marks = packed()
+    # What's named goes, also where git doesn't track it. Nothing secret, linked or unnamed does.
+    assert names == [".gitignore", "stock.json", "web/index.html", "web/notes.txt"]
+    assert marks["untracked"] == ["stock.json", "web/notes.txt"]
+    assert packed((".gitignore",)) == packed((".gitignore",)) and "untracked" not in packed((".gitignore",))[1]
+    with pytest.raises(AeError, match="secrets"):
+        packed(("web/.env",))
     assert looking.pack(folder, ("linked/private.txt", "../outside/private.txt"))[0] == looking.pack(folder, (".env",))[0]
-    assert packed()[1] == mark
+    assert packed()[1] == marks
+    (folder / "stock.json").write_text("changed", encoding="utf-8")
+    assert packed()[1] == marks  # an ignored file is never in a commit, so it says nothing about which one this is
     (folder / "web" / "index.html").write_text("<p>Peas", encoding="utf-8")
-    assert packed()[1] != mark
+    assert packed()[1]["tree"] != marks["tree"]
+
+
+@pytest.mark.git
+@pytest.mark.skipif(os.name == "nt", reason="pictures are only taken on a Mac")
+def test_data_that_a_copy_lacks_comes_from_where_the_work_is(repo, commit, tmp_path):
+    sha = commit(repo, "page.html", "<p>Beans")
+    copy, kept = tmp_path / "copy", tmp_path / "kept"
+    subprocess.run(["git", "clone", "--quiet", str(repo), str(copy)], check=True)
+    kept.mkdir()
+    (kept / "stock.json").write_text("made up", encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet"], cwd=kept, check=True)
+    named = ["page.html", "stock.json"]
+    tar, marks = looking.pack(copy, named=named, also=[kept])
+    assert marks["untracked"] == ["stock.json"]
+    assert tarfile.open(fileobj=io.BytesIO(tar)).getnames() == ["page.html", "stock.json"]
+    assert tarfile.open(fileobj=io.BytesIO(looking.pack_of_commit(repo, sha, named, [kept]))).getnames() == [
+        "page.html", "stock.json"]
+    assert looking.beyond(repo, sha, named, [marks]) and looking.beyond(repo, "", named, [marks])
+    assert not looking.beyond(repo, sha, named, [{"untracked": ["page.html"]}, {}])
+
+
+@pytest.mark.git
+@pytest.mark.skipif(os.name == "nt", reason="pictures are only taken on a Mac")
+def test_a_set_up_gets_what_is_committed_and_no_secret(repo, commit):
+    commit(repo, "package.json", "{}")
+    commit(repo, ".env", "KEY=made-up")
+    (repo / "notes.txt").write_text("only on this laptop", encoding="utf-8")
+    tar = tarfile.open(fileobj=io.BytesIO(looking.set_up_context(repo, "npm install")))
+    names = tar.getnames()
+    assert {"Dockerfile", "set-up.sh", "code/package.json"} <= set(names)
+    assert not {"code/.env", "code/notes.txt"} & set(names)
+    assert tar.extractfile("set-up.sh").read() == b"set -e\nnpm install\n"
 
 
 @pytest.mark.git
@@ -189,9 +288,9 @@ def test_what_is_tried_at_the_merge_is_what_the_commit_has(repo, commit):
     (repo / "page.html").write_text("<p>Peas", encoding="utf-8")
     tar = tarfile.open(fileobj=io.BytesIO(looking.pack_of_commit(repo, sha, ["page.html"])))
     assert tar.extractfile("page.html").read() == b"<p>Beans"
-    assert looking.mark_of_commit(repo, sha, ["page.html"]) != looking.pack(repo, named=["page.html"])[1]
+    assert looking.mark_of_commit(repo, sha, ["page.html"]) != looking.pack(repo, named=["page.html"])[1]["tree"]
     subprocess.run(["git", "checkout", "--quiet", "page.html"], cwd=repo, check=True)
-    assert looking.mark_of_commit(repo, sha, ["page.html"]) == looking.pack(repo, named=["page.html"])[1]
+    assert looking.mark_of_commit(repo, sha, ["page.html"]) == looking.pack(repo, named=["page.html"])[1]["tree"]
 
 
 @pytest.mark.parametrize("address", [
@@ -238,7 +337,7 @@ def test_what_the_owner_chose_last_holds_for_open_work(tmp_path, shut, monkeypat
     with pytest.raises(AeError, match="screenshots"):
         one(tmp_path, {**ASKED, "steps": [{"click": "#add"}]})
     chose(monkeypatch, looking.NONE)
-    monkeypatch.setattr(looking, "why_not", lambda: pytest.fail("Docker was asked"))
+    monkeypatch.setattr(looking, "why_not", lambda **more: pytest.fail("Docker was asked"))
     with pytest.raises(AeError) as refused:
         one(tmp_path, ASKED)
     assert str(refused.value) == looking.NOT_ALLOWED and not shut
@@ -269,11 +368,40 @@ def test_keeps_the_picture_and_hands_the_agent_a_copy(tmp_path, shut):
 
 
 def test_where_it_cannot_look_it_says_why_and_tries_nothing_else(tmp_path, shut, monkeypatch):
-    monkeypatch.setattr(looking, "why_not", lambda: looking.NO_DOCKER)
+    monkeypatch.setattr(looking, "why_not", lambda **more: looking.NO_DOCKER)
     with pytest.raises(AeError) as refused:
         looks(tmp_path)(tmp_path, ASKED)
     assert str(refused.value) == looking.NO_DOCKER and "Don't try another way" in refused.value.next_step
     assert not shut and looking.records(tmp_path / "data", "t1")[0]["why"] == looking.NO_DOCKER
+
+
+def test_the_screen_stays_open_and_each_thing_done_adds_to_the_last(tmp_path, shut, monkeypatch):
+    chose(monkeypatch, looking.STEER)
+    one = looks(tmp_path, mode=looking.STEER)
+    with pytest.raises(AeError) as refused:
+        one(None, {"go_on": True})
+    assert str(refused.value) == looking.NOT_OPEN
+    one(None, {**ASKED, "steps": [{"click": "#add"}]})
+    one(None, {"go_on": True, "steps": [{"click": "#add"}]})
+    assert len(shut) == 1 and shut.done == [{"steps": [{"click": "#add"}], "frames": 0, "every": 0}]
+    with pytest.raises(AeError) as stopped:
+        one(None, {"go_on": True, "steps": [{"press": "Tab"}, {"click": "#gone"}]})
+    assert "still open" in stopped.value.next_step
+    one(None, {"go_on": True})
+    records = looking.records(tmp_path / "data", "t1")
+    assert [each["steps"] for each in records] == [1, 2, 3, 3]
+    assert records[-1]["did"] == [{"click": "#add"}, {"click": "#add"}, {"press": "Tab"}]
+    assert [bool(each["why"]) for each in records] == [False, False, True, False]
+    one.close()
+    assert shut.screens[0].closed
+
+
+def test_several_frames_of_a_movement_come_with_the_answer(tmp_path, shut):
+    said = looks(tmp_path)(tmp_path, {**ASKED, "frames": 3})
+    assert len(said.pictures) == 3 and said.startswith("3 frames, taken 0, 200, 400 ms")
+    assert len(list(tmp_path.glob("screen-*.png"))) == 3
+    (one,) = looking.records(tmp_path / "data", "t1")
+    assert len(one["frames"]) == 3 and one["picture"] == one["frames"][-1]
 
 
 def test_a_project_that_does_not_say_how_its_page_starts_is_not_looked_at(tmp_path, shut):
@@ -311,7 +439,22 @@ def test_a_worker_with_look_gets_the_picture(run, name, shut, tmp_path):
     one = run("use look " + json.dumps(ASKED), looks=looks(tmp_path))
     assert soon(lambda: heard(one, "said"))
     assert heard(one, "said")[0].text.startswith("worked: The picture is in ")
+    assert heard(one, "said")[0].text.endswith("It comes with this answer too. [1 seen, image/png]")
     assert shut and looking.records(tmp_path / "data", "t1")[0]["by"] == "builder"
+
+
+@pytest.mark.parametrize("mode", ["none", "screenshots"])
+def test_the_lead_has_look_at_the_main_folder_once_the_owner_chose(mode):
+    settings.save_settings(settings.Settings(look_at_screens=mode))
+    settings.save_project("shop", settings.ProjectSettings(page_command="serve", page_address="http://127.0.0.1:8000/",
+                                                           page_files="serve.py", page_setup="npm ci"))
+    lead = SimpleNamespace(_close_screen=lambda: None, _looks=None)
+    tools = leads.Lead._screen_tools(lead, {"settings": "shop"})
+    assert [one.name for one in tools] == ([] if mode == "none" else ["look"])
+    if tools:
+        assert (lead._looks.task, lead._looks.by) == ("", "lead")
+        assert lead._looks.folder == settings.load_settings().projects_path / "shop"
+        assert lead._looks.image == looking.project_image("shop", "npm ci")
 
 
 def test_a_worker_without_it_has_none(run, name, shut):
@@ -359,7 +502,7 @@ def test_the_merge_question_says_that_no_agent_has_seen_it(here):
 @pytest.fixture
 def screens(monkeypatch, container):
     """What the owner tries, where the container is a stand-in and the design is made up."""
-    monkeypatch.setattr(screens_tried.looking, "why_not", lambda: "")
+    monkeypatch.setattr(screens_tried.looking, "why_not", lambda **more: "")
     chose(monkeypatch, looking.SCREENSHOTS)
     monkeypatch.setattr(screens_tried.designs, "read", lambda store, set, key: b"<p>Way A")
     task = {"agreed": {"design": {"set": "s1", "key": "A"}}}
@@ -395,6 +538,48 @@ def test_nothing_else_can_be_done_on_a_screen(screens, act):
 
 
 def test_only_the_owner_makes_the_image(monkeypatch):
-    monkeypatch.setattr(looking, "set_up", lambda: pytest.fail("it was made"))
+    monkeypatch.setattr(looking, "set_up", lambda *given, **more: pytest.fail("it was made"))
     done = CliRunner().invoke(cli.app, ["screens", "set-up"])
     assert done.exit_code == 1 and "owner" in done.output
+
+
+# What the merge keeps of it
+
+
+def a_look(did=(), **more):
+    return {"picture": "a.png", "why": "", "width": 390, "height": 800, "path": "/", "by": "builder", "tree": "now",
+            "did": list(did), **more}
+
+
+ADD, NAME = {"click": "#add"}, {"fill": "#name", "text": "a made-up crate"}
+A_HOME = "/".join(("", "Users", "someone"))  # in parts, as the privacy check refuses such a path anywhere
+UNSEEN = [{"stage": "build", "text": f"the dark theme, on {A_HOME}/shop for @someone at #12, https://example.com/x"}]
+
+
+def test_the_merge_record_says_what_was_clicked_seen_and_not_checked():
+    screens = [a_look([ADD]), a_look([ADD, NAME], frames=["a.png", "b.png"]), a_look(tree="older"),
+               {"why": "Its page didn't start. It said: something of the laptop's", "path": "/"}]
+    said = looked.lines(screens, "now", [{"stage": "review", "text": "the count went up"}], UNSEEN)
+    assert said[0] == "- Clicked, by the builder on /: clicked “#add”, then typed “a made-up crate” into “#name”."
+    assert said[1] == "- Seen: 4 pictures, 3 of them of the files as they are now: / at 390×800."
+    assert "- Seen, in the review's own words: the count went up" in said
+    assert "- Not checked: Its page didn't start." in said
+    assert any(one.startswith("- Not checked, says the build: the dark theme") for one in said)
+    assert not looked.lines([], "now", [], UNSEEN)
+
+
+def test_what_leaves_the_laptop_has_no_name_link_or_data_of_the_owners():
+    screens = [a_look([ADD, NAME])]
+    public = "\n".join(looked.lines(screens, "now", (), UNSEEN, public=True))
+    assert A_HOME not in public and "example.com" not in public
+    assert "@someone" not in public and "#12" not in public and "#add" not in public.replace("\u200b", "-")
+    private = "\n".join(looked.lines(screens, "now", [{"stage": "build", "text": "a made-up sum"}], UNSEEN, private=True,
+                                     public=True))
+    assert "1 click, 1 text typed and 0 keys pressed" in private and "1 thing that they didn't check" in private
+    assert not any(word in private for word in ("made-up", "#add", "#name", "dark theme"))
+
+
+def test_the_pull_request_has_what_was_looked_at(here):
+    looking.record(settings.data_dir(), here.task, a_look([ADD]), PNG)
+    here.go("ask done")
+    assert "Looked at on a screen:\n- Clicked, by the builder on /:" in merging._about(here.work)

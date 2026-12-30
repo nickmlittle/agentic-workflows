@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -475,9 +476,11 @@ class CodexSession(Session):
 
     def _use(self, id: Any, name: str, given: Any) -> None:
         worked, said = use(self._start.tools, name, given)
+        seen = [{"type": "inputImage", "imageUrl": f"data:image/png;base64,{base64.b64encode(picture).decode()}"}
+                for picture in getattr(said, "pictures", ())]
         with contextlib.suppress(AeError):  # it has gone meanwhile
             self._write({"id": id, "result": {
-                "contentItems": [{"type": "inputText", "text": said}], "success": worked}})
+                "contentItems": [{"type": "inputText", "text": str(said)}, *seen], "success": worked}})
 
     def _could_show(self, method: str, given: Mapping[str, Any]) -> shown.Held:
         """Of the files that are shut to it."""

@@ -324,6 +324,8 @@ class Claude(Agent):
         self.uses(id, f"mcp__ae__{name}", given)
         result = self.ours("tools/call", name=name, arguments=given)
         said, bad = result["content"][0]["text"], bool(result.get("isError"))
+        if pictures := [one for one in result["content"] if one["type"] == "image"]:
+            said += f" [{len(pictures)} seen, {pictures[0]['mimeType']}]"
         self.used_it(id, said, bad=bad)
         return not bad, said
 
@@ -835,7 +837,10 @@ class Codex(Agent):
         answer = self.requests("item/tool/call", callId=id, tool=name, arguments=given)
         self.item(True, **item, status="completed" if answer["success"] else "failed", success=answer["success"],
                   contentItems=answer["contentItems"])
-        return answer["success"], answer["contentItems"][0]["text"]
+        said = answer["contentItems"][0]["text"]
+        if pictures := [one for one in answer["contentItems"] if one["type"] == "inputImage"]:
+            said += f" [{len(pictures)} seen, {pictures[0]['imageUrl'].partition(';')[0].removeprefix('data:')}]"
+        return answer["success"], said
 
     def do_settings(self, _):
         self.says(json.dumps({**self.settings, "effort": self.effort}))
