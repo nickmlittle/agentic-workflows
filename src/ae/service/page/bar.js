@@ -36,6 +36,9 @@ function leadRow(p, its) {
   return { key: p.project.id, level: 1, project: p.project.id, open: its.length ? !shut : null, on: here, cls: 'lead', sig: [p.name, words, cls, its.length > 0], name: `${p.name}, the lead: ${words.replace('● ', '')}`, press: () => page.goLead(p.id),
     draw: () => [its.length ? chevron() : h('span'), h('b', {}, p.name), h('span', { class: `is ${cls}` }, words)] };
 }
+/** A project that has no chat yet. Pressing it makes one, and only that does. */
+const bareRow = ({ id, name }) => ({ key: id, level: 1, project: id, open: null, cls: 'lead', sig: [name], name: `${name}, the lead: no chat yet`, press: () => page.startChat(id),
+  draw: () => [h('span'), h('b', {}, name), h('span', { class: 'is' }, 'No chat yet')] });
 function jobRow({ one, more }, project) {
   const how = bar.howIs(one, more), stage = bar.stageOf(one, more), far = bar.far(one, more), still = bar.isStill(how), rest = (still && how !== 'quiet') || ['turn', 'refused'].includes(how), { title } = one.task;
   return { key: one.task.id, level: 2, project, work: one, says: bar.detail(one, more), cls: `job ${how === 'asks' ? 'you' : ''} ${rest ? 'rest' : ''}`, sig: [title, how, stage, far], name: `${title}. ${stage}. ${bar.detail(one, more)}`, press: () => open(one.task.id),
@@ -57,7 +60,7 @@ const isOpen = (one) => one.task.id === (ui.beside || ui.desk?.task);
 
 /* ---- drawing ---- */
 export function draw() {
-  rows = page.all().flatMap((p) => { const its = work.inBar(p.id), lead = leadRow(p, its); return [lead, ...(lead.open ? [...its.filter((it) => !it.merged).map((it) => jobRow(it, p.project.id)), ...goneRows(its, p.project.id)] : [])]; });
+  rows = page.all().flatMap((p) => { const its = work.inBar(p.id), lead = leadRow(p, its); return [lead, ...(lead.open ? [...its.filter((it) => !it.merged).map((it) => jobRow(it, p.project.id)), ...goneRows(its, p.project.id)] : [])]; }).concat(page.bare().map(bareRow));
   const box = $('tree'), had = new Map([...box.children].map((el) => [el.dataset.key, el])), was = document.activeElement;
   if (!rows.some((one) => one.key === focused)) focused = (rows.find((one) => one.on) || rows[0])?.key || '';
   let before = null;

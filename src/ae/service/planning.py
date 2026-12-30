@@ -190,7 +190,5 @@ def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: 
     state = streams.PAUSED if stream["state"] == streams.PAUSED else streams.UNDER_WAY  # only Continue ends a pause
     store.change_stream(stream["id"], state=state, phases=phases, phase=streams.BUILD)
     store.plan_made(plan, stream=stream["id"])
-    talk = next(each for each in store.state()["conversations"] if each["id"] == one["conversation"])
-    if not talk["stream"]:
-        store.tie(talk["id"], stream["id"])
+    store.take_as_its_chat(one["conversation"], stream["id"])
     return True

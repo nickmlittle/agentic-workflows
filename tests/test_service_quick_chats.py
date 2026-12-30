@@ -36,6 +36,14 @@ def test_saying_something_in_it_brings_it_back(talk):
     assert not chat_of(talk, chat)["away"]
 
 
+def test_a_reply_from_its_lead_brings_it_back(talk):
+    chat = talk.store.new_chat(talk.project)["id"]
+    lead = talk.store.begin_session(chat, "claude")["id"]
+    talk.store.put_away(chat, True)
+    talk.store.record(lead, {"kind": "said", "id": "1", "text": "The fix is in."})
+    assert not chat_of(talk, chat)["away"]
+
+
 def test_the_talk_with_a_worker_is_not_put_away(talk):
     said = talk.says("Yes, fix the gate.")
     piece = {"ticket": "1", "title": "The gate", "agreed": talk_agreed(), "agents": talk_agents()}
@@ -44,6 +52,20 @@ def test_the_talk_with_a_worker_is_not_put_away(talk):
     attempt = talk.store.start(task["id"], "a" * 40)["id"]
     with pytest.raises(AeError, match="worker"):
         talk.store.put_away(talk.store.talk_of(attempt)["id"], True)
+
+
+def test_news_for_its_lead_brings_it_back(talk):
+    chat = talk.store.new_chat(talk.project)["id"]
+    said = talk.store.say(chat, "Yes, fix the gate.", "")
+    talk.store.given(said["id"], talk.session)
+    piece = {"ticket": "1", "title": "The gate", "agreed": talk_agreed(), "agents": talk_agents()}
+    (task,) = talk.store.propose_together(chat, [piece], said["id"])
+    talk.store.placed(task["id"], "/made/up", "gate", "a" * 40)
+    attempt = talk.store.start(task["id"], "a" * 40)["id"]
+    talk.store.put_away(chat, True)
+    worker = talk.store.begin_session(talk.store.talk_of(attempt)["id"], "claude")["id"]
+    talk.store.record(worker, {"kind": "asks", "id": "1", "text": "Which hinge?"})
+    assert not chat_of(talk, chat)["away"]
 
 
 def talk_agreed():
@@ -76,7 +98,8 @@ def test_two_chats_of_a_project_are_both_here_and_neither_in_a_terminal(bench, h
     save_settings(Settings(projects_folder=str(home / "Projects")))
     save_project("shop", ProjectSettings())
     bench.store.know(["shop"])
-    first = bench.store.state()["conversations"][-1]["id"]
+    assert bench.store.state()["conversations"] == []  # none till the owner starts one
+    first = bench.store.new_chat(bench.store.state()["projects"][-1]["id"])["id"]
     bench.chats["shop"] = first
     bench.say(first, "Beans?")
     bench.answer(bench.question("trust"), ["yes"])

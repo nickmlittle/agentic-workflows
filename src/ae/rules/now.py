@@ -68,13 +68,14 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
 
 def _opens(stream: Row, records: Mapping[str, Any]) -> dict[str, str | None]:
     """The chat where the stream is read, and the plan to show beside it: a chat can have plans of several streams. It's
-    the stream's first chat, or else the quick chat that its latest plan came from. `chat` is None if one has to be made."""
+    the stream's own chat, or else the chat that its latest plan came from, which may be another stream's by now. `chat` is
+    None if one has to be made."""
     plans = sorted(streams.plans_of(stream, records["plans"]), key=lambda one: one["made"], reverse=True)
-    own = sorted((one for one in records["conversations"] if one["stream"] == stream["id"]), key=lambda one: one["made"])
+    own = _chats(stream, records)
     if own:
-        return {"chat": own[0]["id"], "plan": plans[0]["id"] if plans else None}
-    untied = {one["id"] for one in records["conversations"] if one["project"] == stream["project"] and not one["stream"]}
-    plan = next((one for one in plans if one["conversation"] in untied), None)
+        return {"chat": own[0], "plan": plans[0]["id"] if plans else None}
+    there = {one["id"] for one in records["conversations"] if one["project"] == stream["project"]}
+    plan = next((one for one in plans if one["conversation"] in there), None)
     if plan:
         return {"chat": plan["conversation"], "plan": plan["id"]}
     return {"chat": None, "plan": plans[0]["id"] if plans else None}
@@ -119,10 +120,19 @@ def _stream(stream: Row, tasks: Sequence[Row], records: Mapping[str, Any], fligh
         "state": stream["state"], "phase": stream["phase"], "phases": stream["phases"],
         "total": total, "done": len(done), "done_since": len(recent & {one["ticket"] for one in done}),
         "finished": finished_items,
-        "chats": [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]],
+        "chats": _chats(stream, records),
         "flight": flight, "next": lined, "held_off": [],  # nothing can be held off yet
         "left": None if records["stopped"] else _left(stream, work, total - len(done), flight, took),
     }
+
+
+def _chats(stream: Row, records: Mapping[str, Any]) -> list[str]:
+    """A stream's chats. The first is the one that its links go to: where it was planned, if that's one of them, as
+    `mainChat` has it on the page."""
+    mine = [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]]
+    plans = [one for one in records["plans"] if one["stream"] == stream["id"] and one["conversation"] in mine]
+    first = [max(plans, key=lambda one: one["made"])["conversation"]] if plans else []
+    return list(dict.fromkeys(first + mine))
 
 
 def _fixes(tasks: Sequence[Row], flights: Mapping[str, Row], since: str) -> dict[str, Any] | None:
@@ -209,7 +219,7 @@ def _waits(records: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _done(tasks: Sequence[Row], since: str, built: Mapping[str, str]) -> list[dict[str, Any]]:
     """The latest first."""
     return [{"task": one["id"], "project": one["project"], "stream": one["stream"], "ticket": one["ticket"],
-             "title": one["title"], "ended": one["ended"], "chat": built.get(one["id"])}
+             "title": one["title"], "ended": one["ended"], "conversation": one["conversation"], "chat": built.get(one["id"])}
             for one in sorted((one for one in tasks if _new(one, since)), key=lambda one: one["ended"], reverse=True)]
 
 

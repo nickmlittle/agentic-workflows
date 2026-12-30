@@ -809,7 +809,7 @@ def known(bench, home, monkeypatch):
     save_settings(Settings(projects_folder=str(home / "Projects")))
     save_project("shop", ProjectSettings())
     bench.store.know(["shop"])
-    chat = bench.store.state()["conversations"][-1]["id"]
+    chat = bench.store.new_chat(bench.store.state()["projects"][-1]["id"])["id"]
     bench.chats["shop"] = chat
     bench.say(chat, "Beans?")
     asked = bench.question("trust")
