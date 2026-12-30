@@ -253,6 +253,15 @@ def where_design_is(file: str) -> str:
     return f"The design that this is built from is in `{file}`. It's a copy for you to read, outside the project."
 
 
+def where_pictures_are(pictures: Sequence[tuple[str, str]]) -> str:
+    """For a reviewer, at the end of what it's asked. Each is what it shows, and the file of its own copy."""
+    lines = "".join(f"\n- `{file}`: {what}" for what, file in pictures)
+    return (
+        "ae took these pictures of the screens while the work was made. Read them. What they show is from then, which may not be "
+        f"how it is now.{lines}"
+    )
+
+
 def _asked_to_design(work: Work, given: Mapping[str, Any]) -> list[str]:
     asked, ticket = given["agreed"], work.task["ticket"]
     change, version = asked.get("change"), designs.version_of(asked)
@@ -640,7 +649,7 @@ ASKED = {
     HELD: "The owner is asked what should happen.", FOLDER: "The owner is asked what should happen to its folder.",
     ASKS: "The agent that's at it asks the owner something.", MERGED: "It's merged.",
     DESIGNED: "They're in this talk now, for the owner to try. The page shows what each is called, the pick and what to look at "
-              "first. No agent has seen them. `work` has what each one is, and what the designer left for whoever builds it.",
+              "first. No agent has tried them as the owner will. `work` has what each one is, and what the designer left for whoever builds it.",
     IDEA_DROPPED: "The owner dropped this idea themselves, with the button. Nothing comes of it, and the designs stay. It can't be built until they "
                   "pick it up again. Do nothing for it, and don't ask why.",
     UNSAID: "Its ticket has designs by now, and this doesn't say whether it's built from one. So a yes that the owner gave to it doesn't count any more, and they "

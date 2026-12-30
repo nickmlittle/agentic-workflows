@@ -573,6 +573,11 @@ export const redIn = (question) => /(?:\S+ is broken: |ae can't tell whether \S+
 const unheard = (question) => [...question.matchAll(/You said, as you let it go on: “[\s\S]*?” No agent has done anything about that\.|No agent heard what you said last: [\s\S]*$/g)].map(([one]) => one).join('\n');
 /** What changed up to one commit, and never what changed up to another. */
 export const onlyOf = (told, sha) => (!told || told.problem || told.to === sha ? told : { files: [], problem: `The work isn't at ${short(sha)} any more, so its files can't be shown here. You'll be asked again.` });
+/** The picture that was taken to show one of the differences, in the words that the agent gave it. The last one, if several. */
+export function pictureOf(pictures, point) {
+  const words = [point.head, point.text, ...(point.said || []).map((one) => one.text)].filter(Boolean).map((one) => one.trim().replace(/\.$/, ''));
+  return pictures.findLast((one) => words.includes((one.shows || '').trim().replace(/\.$/, ''))) || null;
+}
 export function mergeAsks(decision, work) {
   const { about, options } = decision, sha = short(about.sha), plain = options.some((one) => one.id === 'yes'), reviewed = work.stages.findLast((one) => reviews(one) && one.state === 'done');
   const reader = TOOL[reviewed?.plan.tool] || '', earlier = work.decisions.findLast((one) => one !== decision && one.id !== decision.id && said(one));
@@ -582,7 +587,8 @@ export function mergeAsks(decision, work) {
   if (!read) nobody.push({ head: 'The last changes.', text: about.reviewed ? `No reviewer has read what came after ${short(about.reviewed)}.` : 'No reviewer has read it.' });
   if (!works) nobody.push({ head: 'Whether it works.', text: about.checked ? 'The checks haven\'t passed for this commit.' : 'This project has no checks, so ae checked nothing.' });
   for (const name of about.skipped || []) nobody.push({ head: `The ${name}.`, text: 'You said that it can be skipped.' });
-  if (!about.seen?.length && !about.design) nobody.push({ head: 'How it looks.', text: 'Nobody has seen it on a screen.' });
+  const pictures = about.pictures || [];
+  if (!about.seen?.length && !about.design && !pictures.length) nobody.push({ head: 'How it looks.', text: about.blind ? `No agent has seen this: ${about.blind}` : 'No agent has seen this. If it changes a screen, look first at what it was to change, under What changes.' });
   if (about.leaves_out) nobody.push({ head: 'What the checks leave out.', text: about.leaves_out });
   nobody.push(...together(work, about.unchecked || []));
   const secret = [false, true].map((gone) => [gone, (about.secrets || []).filter((one) => one.gone === gone).map((one) => one.name)]).filter(([, names]) => names.length)
@@ -603,7 +609,7 @@ export function mergeAsks(decision, work) {
     round: about.fits ? ['Have it reviewed again first', `Another review${reader ? `, by ${reader}` : ''}. You're asked again afterwards.`] : ['Have it repaired, and reviewed again', 'Then you\'re asked again.'],
   };
   return {
-    design: about.design || null, look: about.design ? about.design.look : [], differs: together(work, (about.differs || []).filter((one) => !one.earlier), false), differed: together(work, (about.differs || []).filter((one) => one.earlier), false),
+    design: about.design || null, look: about.design ? about.design.look : [], pictures, blind: pictures.length ? '' : about.blind || '',differs: together(work, (about.differs || []).filter((one) => !one.earlier), false), differed: together(work, (about.differs || []).filter((one) => one.earlier), false),
     leftOut: leftOut(work) ? `The second review was left out. ${leftOut(work).why}` : '',
     sha, plain, works, secret, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, broken: redIn(decision.question.replace(answered, '')), unheard: unheard(decision.question.replace(answered, '')),
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),

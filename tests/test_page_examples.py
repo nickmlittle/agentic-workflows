@@ -98,7 +98,7 @@ def test_the_merge_question_names_one_commit_and_keeps_apart_who_says_what(appro
     assert asked["about"]["sha"] == git("rev-parse", "HEAD", cwd=approved.folder)
     checked, nobody = [[one["text"] for one in asks[name]] for name in ("checked", "nobody")]
     assert checked == ["make check", "It goes into main without conflicts", "The last review was of this commit"]
-    assert "Nobody has seen it on a screen." in nobody and "Whether it shuts in the wind." in nobody
+    assert nobody[0].startswith("No agent has seen this.") and "Whether it shuts in the wind." in nobody
     assert not set(checked) & set(nobody)
 
 

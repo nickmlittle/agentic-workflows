@@ -1248,6 +1248,12 @@ select:hover { border-color: var(--ink); }
 #view > .part, :is(#wline, #aline), :is(#wkeys, #akeys) { max-width: 860px; }
 #view .stagehead h3 { display: flex; flex-wrap: wrap; gap: 0 1.5ch; }
 .beside { margin-top: 14px; padding: 10px 14px; border: 1px solid var(--line); }
+/* What ae pictured, beside the design that was chosen */
+.saw figure { margin: 0 0 8px; min-width: 0; }
+.saw figcaption { font: var(--small); margin-bottom: 4px; }
+.saw img { display: block; max-width: 100%; max-height: 520px; border: 1px solid var(--line); }
+.saw iframe { display: block; width: 100%; height: 520px; border: 1px solid var(--line); background: var(--behind); }
+.saw .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; align-items: start; }
 .beside p + .far { margin-top: 2px; }
 .far .bar { max-width: 420px; height: 5px; margin: 7px 0 6px; }
 .far { font-variant-numeric: tabular-nums; }

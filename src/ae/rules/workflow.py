@@ -476,7 +476,7 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         # The agents' own word, each with its stage. ae can't tell what else they left out.
         "unchecked": unchecked(work),
         **({"leaves_out": task["agreed"]["leaves_out"]} if task["agreed"].get("leaves_out") else {}),
-        "seen": seen_on_screen(work),
+        "seen": seen_on_screen(work), **_screens(work),
         # What an agent put right by itself since the last review, as main had moved on.
         "repaired": [{name: one[name] for name in ("main", "why", "files")} for one in _repaired(work)],
         # Files that may hold a secret, by their names.
@@ -484,6 +484,20 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         **({"design": {**{name: design[name] for name in ("set", "key", "name", "version", "one_of", "called", "look")}, "code": code_of(task)},
             "differs": differs(work)} if (design := task["agreed"].get("design")) else {}),
     }
+
+
+def _screens(work: Work) -> dict[str, Any]:
+    """The pictures that ae took for it, as the last look found them, or why it couldn't take one."""
+    look = work.seen(LOOK)
+    taken = (look["data"].get("screens") or []) if look else []
+    if not taken:
+        return {}
+    pictures = [{
+        **{name: one.get(name) for name in ("picture", "width", "height", "path", "shows", "by")},
+        # Whether it's of the files as they are now.
+        "current": bool(one.get("tree")) and one.get("tree") == look["data"].get("tree"),
+    } for one in taken if one.get("picture") and not one.get("why")]
+    return {"pictures": pictures} if pictures else {"blind": str(taken[-1].get("why") or "")}
 
 
 def code_of(task: Row) -> str:
@@ -512,10 +526,17 @@ def _how_many_differ(found: Sequence[Row]) -> str:
     return before if not now else f"{things(now)} {'differs' if now == 1 else 'differ'} from it" + (f", and that {before}" if earlier else ".")
 
 
-def look_first(design: Row, claimed: Sequence[Row] = ()) -> str:
-    """What the owner should look at themselves. An agent can say that it looked, but ae can't tell, so they look all the same."""
+def look_first(design: Row, claimed: Sequence[Row] = (), pictures: int = 0) -> str:
+    """What the owner should look at themselves. An agent can say that it looked, but ae can't tell what it made of it,
+    so they look all the same."""
     how = "An agent says that it saw how it looks, and ae can't tell" if claimed else "No agent has seen how it looks"
+    if pictures:
+        how = f"ae took {_pictures(pictures)} of it for the agents, and can't tell what they made of {'them' if pictures > 1 else 'it'}"
     return f"{how}. Look at this first: {'; '.join(one.rstrip('.') for one in design['look'])}."
+
+
+def _pictures(many: int) -> str:
+    return f"{many} picture{'s' if many != 1 else ''}"
 
 
 def _secrets(work: Work) -> list[Row]:
@@ -668,7 +689,11 @@ def question(work: Work, kind: str) -> str:
         count = len(now["unchecked"])
         said.append(f"The agents say that they couldn't check {'1 thing' if count == 1 else f'{count} things'}.")
     if "design" in now:
-        said += [f"It's built from {designs.which(now['design'])}. The agents say that {_how_many_differ(now['differs'])}", look_first(now["design"], now["seen"])]
+        said += [f"It's built from {designs.which(now['design'])}. The agents say that {_how_many_differ(now['differs'])}", look_first(now["design"], now["seen"], len(now.get("pictures", ())))]
+    elif now.get("pictures"):
+        said.append(f"ae took {_pictures(len(now['pictures']))} of its screens. Look at them.")
+    if now.get("blind"):
+        said.append(f"No agent has seen this: {now['blind']}")
     return " ".join(said)
 
 

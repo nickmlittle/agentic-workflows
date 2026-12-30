@@ -79,6 +79,24 @@ def doctor() -> None:
     typer.echo(f"  {settings_path()}{done}")
     note = laptop_setup.folder_note(settings.projects_folder)
     typer.echo(f"  Projects folder: {settings.projects_folder}{note and f'   ({note})'}")
+    if settings.look_at_screens != "none":
+        from ae.service import looking  # the service is slow to load, and a hook never needs it
+
+        typer.echo("\nLooking at screens")
+        why = looking.why_not()
+        typer.echo(f"  {tick(not why)} {why or 'ae can take pictures.'}")
+
+
+def screens_set_up() -> None:
+    """Make what ae looks at a screen with, on a Mac with Docker. It fetches from the internet."""
+    owner.must_be_here(
+        "Only the owner makes this, at a terminal, as it fetches from the internet.",
+        "Ask them to run `ae screens set-up`.",
+    )
+    from ae.service import looking
+
+    looking.set_up()
+    typer.echo("\nMade. Now choose how agents look at a screen, in the page's settings.")
 
 
 def _list(title: str, looks: tuple[Look, ...], chosen: str) -> None:

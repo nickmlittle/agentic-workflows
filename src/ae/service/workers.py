@@ -16,13 +16,14 @@ import time
 import traceback
 from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from ae import process, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, going, secrets, worker
-from ae.service import pythons, shown, shut
+from ae.service import looking, pythons, shown, shut
 from ae.service.known import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
@@ -110,6 +111,8 @@ class Job:
     agreed: str = ""  # the checks that the owner approved with the work
     makes: Sequence[Path] = ()  # the files that a designer is asked for. Their folder is there, and it writes nothing else
     design: bytes = b""  # the page that the work is built from, exactly as the owner said yes to it. It gets a copy to read
+    looks: looking.Looks | None = None  # its `look`, if the owner lets agents look at screens
+    shown: Sequence[tuple[str, bytes]] = ()  # pictures that ae took for this work, and what each shows. For a reviewer
 
 
 @dataclass(frozen=True)
@@ -262,11 +265,18 @@ class Worker:
             gets.append(sessions.Tool(
                 "tick", "Say that you're done with one of the findings you were given, right after you are. Then go on.",
                 worker.TICK, job.ticks, "ticks", "finding"))
+        if job.looks:
+            gets.append(sessions.Tool(
+                "look", job.looks.about(), job.looks.takes(), partial(job.looks, temporary)))
         start = _start(job, temporary, *gets, held=not tool.no_sandbox(), judges=tool.judges)
+        self._first = job.asked
         if job.design:
-            (its,) = start.limits.may_read  # each try has a copy of its own, so no agent before it can have changed this one
+            its = start.limits.may_read[0]  # each try has a copy of its own, so no agent before it can have changed this one
             its.write_bytes(job.design)
-            self._first = f"{job.asked}\n\n{going.where_design_is(str(its))}"
+            self._first += f"\n\n{going.where_design_is(str(its))}"
+        if job.shown:
+            pictures = [(what, str(looking.hand_over(temporary, picture))) for what, picture in job.shown]
+            self._first += f"\n\n{going.where_pictures_are(pictures)}"
         with self._lock:
             if self._ending:
                 return Outcome(self._ending, self._why, session=self._id)
@@ -424,6 +434,8 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True, j
     handed = (temporary.resolve() / DESIGN,) if job.design else ()
     # It can write such a path with either slash. Both are the same to Windows, and there's one kind elsewhere.
     called = [name for one in handed for name in (str(one), one.as_posix())]
+    # Where `look` puts its pictures, and a reviewer's.
+    pictured = (temporary.resolve(),) if job.looks or job.shown else ()
 
     def made_from(python: str) -> str | None:
         return pythons.made_from(folder, python)
@@ -451,10 +463,10 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True, j
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
         permissions="auto" if judged else "ask",  # whatever the owner's settings say
-        instructions=worker.told(job.role, network, job.merges, held, stand, judged, job.agreed), tools=gets,
+        instructions=worker.told(job.role, network, job.merges, held, stand, judged, job.agreed, bool(job.looks)), tools=gets,
         limits=sessions.Limits(
             edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
-            runs=job.role != worker.DESIGNER, may_read=handed,
+            runs=job.role != worker.DESIGNER, may_read=(*handed, *pictured),
             judged=sessions.Judged(refused, worker.NOT_JUDGED, job.network) if judged else None),
         env={**_environment(temporary, network, cache_of(folder) if job.role == worker.BUILDER else temporary),
              **_found_first([*ahead, *job.python_path])},

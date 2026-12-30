@@ -315,6 +315,7 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 | `ae task ABC-123` | Opens one agent in a worktree of that name, for a quick task. `--project shop` does it from anywhere |
 | `ae review 45` | Opens an agent to review a pull request, in a worktree called `pr-45` |
 | `ae doctor` | Checks what's installed |
+| `ae screens set-up` | Makes what `ae` [looks at a screen](#agents-looking-at-screens) with, on a Mac with Docker |
 | `ae ticket list` | Shows a project's tickets. `ae ticket --help` lists the rest |
 | `ae open <name>` | Makes a worktree and opens an agent there. `--ticket 12` gives it a ticket. Opens one that has stopped again |
 | `ae list` | Shows each agent and what it's doing |
@@ -367,6 +368,16 @@ Run it again to change an answer, or use Setup in the panel or [the settings on 
 `ae setup` saves them in `~/.config/ae/config.json`, and so does `settings` on the page. Opening an agent needs them.
 
 A file from an older `ae` is kept as `config.old.json` beside it.
+
+## Agents looking at screens
+
+Agents that design, build and review a screen can get a picture of it, so they can see what they made. It's off until you choose, and it needs a Mac with Docker. [How it works, what holds it shut and what it can't tell](agents-see-screens.md).
+
+1. Run `ae screens set-up` once, with Docker running. It makes an image with a browser in it, and fetches from the internet for that.
+2. In the page's settings, choose "How agents look at a screen": only take screenshots, or steer the browser.
+3. In a project's settings, say how its page is started with made-up data: the command, and the address where it then answers, such as `http://127.0.0.1:8000/`. It starts without network, with the project's files and Python's standard library only.
+
+The question about a merge then shows what the agents saw, beside the chosen design if there is one. Where nothing could be looked at, it says "No agent has seen this".
 
 ## What agents are told
 

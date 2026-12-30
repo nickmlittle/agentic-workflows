@@ -67,6 +67,9 @@ for name, function in {
     ticket.command(name, cls=tickets.TextCommand)(function)
 
 app.add_typer(ticket, name="ticket")
+screens = _group("The pictures that agents get of the screens they make.")
+screens.command("set-up", cls=Command)(setup.screens_set_up)
+app.add_typer(screens, name="screens")
 
 
 def main() -> None:

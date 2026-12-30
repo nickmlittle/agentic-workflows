@@ -207,6 +207,9 @@ OFFLINE = (
 )
 NO_NETWORK = "There's no network, and nobody can open it for you."
 ONLINE = "There's network for what the work needs, such as packages. You're not signed in anywhere."
+CANT_SEE = """\
+You can't see it: you have no browser here. So read it once more as a browser would, line by line, and say in `unchecked` what \
+only someone who looks at it can tell."""
 ROLE = {
     BUILDER: """\
 You build. You're in a folder of your own, on a branch of your own.
@@ -261,9 +264,18 @@ form that's really sent, no going back and no loading itself again. What's typed
 - Don't call `focus()` as it opens, or it's stopped in the talk. `autofocus` on a field is fine, and so is `focus()` after a press.
 - If a script throws an error as it opens, it counts as one that doesn't open. ae tells the lead so.
 
-You can't see it: you have no browser here. So read it once more as a browser would, line by line, and say in `unchecked` what \
-only someone who looks at it can tell.""",
+""" + CANT_SEE,
 }
+# Instead of CANT_SEE, and at the end for the others.
+SEES = """\
+You can see it with `look`: ae takes a picture of the page in a shut browser, at the size you name. Read the picture it gives. \
+Look at each screen you made or changed, at a phone's width and a desktop's, and put right what you see. Say in `seen` what you \
+looked at, and in `unchecked` what a picture can't tell. If `look` fails, don't try another way: go on without it, and say in \
+`unchecked` that you haven't seen it."""
+SEES_AS_REVIEWER = """\
+You have `look`: ae takes a picture of the page in a shut browser, at the size you name. Read the picture it gives. If the change \
+is one of a screen, look at it at a phone's width and a desktop's. If `look` fails, don't try another way: say in `unchecked` that \
+you haven't seen it."""
 NO_MERGING = "You can't push, merge or change a ticket. ae does that once the owner has agreed."
 AGREED = "The owner always allows these here, so they go by themselves"
 WRITE_IT_SO = AGREED + """: {these}. Write them exactly so each time, from the beginning on, with only what to test after it, such as \
@@ -353,14 +365,17 @@ def never(role: str, merges: bool = False) -> tuple[str, ...]:
 
 def told(
     role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = (), judged: bool = False, agreed: str = "",
+    looks: bool = False,
 ) -> str:
     """Its instructions, for the whole conversation. `held` is whether a sandbox holds its commands. If not, it's told
     which ones the owner has a standing yes for, as another way to write one would be asked about. `judged` is whether
     its tool should judge them. That only shows once it's at work, so it's told both. `agreed` are the checks that the
-    owner approved with the work."""
+    owner approved with the work. `looks` is whether it has `look`."""
     own = ROLE[role]
     if role == BUILDER:
         own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
+    if looks:
+        own = own.replace(CANT_SEE, SEES) if role == DESIGNER else f"{own}\n\n{SEES if role == BUILDER else SEES_AS_REVIEWER}"
     more = f"\n\n{UNHELD.format(**UNHELD_FOR[role])}" if not held and role in UNHELD_FOR else ""  # a designer runs nothing
     if more and role == BUILDER and standing:
         ways = [commands.ways_to_write(one) for one in dict.fromkeys(standing)]

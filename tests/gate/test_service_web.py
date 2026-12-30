@@ -229,6 +229,7 @@ EVERY_REQUEST = [
     ("POST", "drop_designs", {"set": "{set}"}),
     ("POST", "pick_up", {"entry": "{entry}"}),
     ("GET", "settings", None),
+    ("GET", "picture?task={task}&name=1", None),
     ("GET", "project_settings?project={project}", None),
     ("POST", "save_settings", {"mark": "", "changed": {"agents_at_once": "2"}}),
     ("POST", "save_project", {"project": "{project}", "mark": "", "changed": {}, "agreed": []}),

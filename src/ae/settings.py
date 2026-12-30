@@ -21,6 +21,8 @@ AUTO = "auto"  # leave the choice of model or effort to the AI tool
 ALLOWED = {
     "permissions": ("ask", "auto"),
     "tickets": ("files", "github"),
+    # None until the owner chooses, and then ae goes by it and never by another. See `ae.service.looking`.
+    "look_at_screens": ("none", "screenshots", "steer"),
 }
 
 
@@ -55,6 +57,7 @@ class Settings:
     projects_folder: str = "~/Projects"
     agents_at_once: int = 3
     tools: dict[str, ToolSettings] = field(default_factory=dict)
+    look_at_screens: str = "none"
 
     @property
     def is_set_up(self) -> bool:
@@ -91,6 +94,8 @@ class ProjectSettings:
     install_dependencies: bool = True
     lead_may_merge_small_fixes: bool = False
     local_main: str = ""  # this laptop's own main branch, when work stays here and is never pushed
+    page_command: str = ""  # starts its page with made-up data, for a picture of it
+    page_address: str = ""  # where that answers, such as http://127.0.0.1:8000/
 
 
 def config_dir() -> Path:

@@ -29,7 +29,7 @@ from ae import process, worktrees
 from ae.errors import AeError
 from ae.rules import designs as designs_rules
 from ae.rules import workflow
-from ae.service import checks, copies, designs, drawn, shut, workers
+from ae.service import checks, copies, designs, drawn, looking, shut, workers
 from ae.service.known import with_folders
 from ae.service.sharing import Locks, Tests
 from ae.service.store import Store
@@ -40,6 +40,7 @@ from ae.worktrees import Base, Worktree, _ask, _contains, _git, _git_folders, _w
 Row = Mapping[str, Any]
 LAPTOP, GITHUB = workflow.LANDS
 
+SHOWN = 12  # pictures that a merge question can show, the newest
 MARK = "ae-task"  # in the worktree's own git folder: which piece of work it was made for
 LONGEST_NAME = 40
 NAMED = 20  # files, in what's kept
@@ -556,8 +557,14 @@ class Merging:
             self._cut_off(work, sha, why, note)
         secret = _may_hold_secrets(work, self._tree(work), sha)
         gone = "" if why else _what_it_lost(self._main(work.task), work.task["agreed"].get(workflow.BRANCH), sha)
+        # The pictures that ae took for this work, and what stands for the files as they are now, so that an older one
+        # is told apart.
+        taken = looking.records(data_dir(), task)[-SHOWN:]
+        screens: dict[str, Any] = {"screens": taken} if taken else {}
+        if taken and sha and not (why or gone):
+            screens["tree"] = looking.mark_of_commit(self._tree(work).folder, sha)
         seen = self.store.saw(task, workflow.LOOK, sha, not (why or gone), {
-            "why": why or gone, "secrets": secret, **({"rewritten": True} if gone else {})}, _last(work))
+            "why": why or gone, "secrets": secret, **({"rewritten": True} if gone else {}), **screens}, _last(work))
         _begun(task).unlink(missing_ok=True)
         return seen
 

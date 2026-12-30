@@ -12,7 +12,7 @@ export const begin = (given) => { page = given; mode.told = () => page.changed()
 
 const LAPTOP = 'laptop'; // the others are projects, by their id
 const TABS = [['general', 'General'], ['tools', 'AI tools'], ['projects', 'Projects']];
-const TYPED = ['projects_folder', 'agents_at_once', 'check_command', 'tickets_repo']; // these aren't drawn again at each letter
+const TYPED = ['projects_folder', 'agents_at_once', 'check_command', 'tickets_repo', 'page_command', 'page_address']; // these aren't drawn again at each letter
 const told = new Map(); // what ae has, as this page last read it
 const edits = new Map(); // what the owner changed and hasn't saved, by field. Empty for answers that are fine as they are
 let wrong = {}, trouble = '', failed = '', asking = null, saved = null, saving = false, elsewhere = new Map(); // `trouble` is with reading them, `failed` with saving
@@ -65,8 +65,9 @@ function putBack() {
 
 /* In words, for what's to be saved and what was */
 const WORK = [['everyday', 'Everyday work', 'Leads, and whoever builds. Most tickets are this.'], ['risky', 'Risky work', 'A mistake there could expose secrets, lose work or data, or merge or delete the wrong thing.'], ['reviews', 'Reviews', 'Whoever checks finished work. Left on auto, it goes by the level of the work.']];
-const NAMES = { tool: 'The leads\' AI tool', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes' };
+const NAMES = { tool: 'The leads\' AI tool', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes', look_at_screens: 'How agents look at a screen', page_command: 'Command that starts its page', page_address: 'Where its page answers' };
 const PERMISSIONS = { ask: 'ask me', auto: 'auto' };
+const SCREENS = [['steer', 'they steer a browser'], ['screenshots', 'they only take screenshots'], ['none', 'none']];
 function called(field) {
   if (NAMES[field]) return NAMES[field];
   const [tool, work, part] = field.split('.');
@@ -76,6 +77,7 @@ function inWords(scope, field, value) {
   if (field === 'tool') return toolOf(value)?.label || value;
   if (field === 'stays') return value === 'yes' ? 'stays on this laptop' : told.get(scope).on_github ? 'goes to GitHub' : 'may be pushed';
   if (field === 'tickets') return value === 'github' ? 'GitHub Issues' : 'files on this laptop';
+  if (field === 'look_at_screens') return SCREENS.find(([one]) => one === value)?.[1] || value;
   if (field.endsWith('permissions')) return PERMISSIONS[value] || value;
   return value || 'none';
 }
@@ -116,7 +118,7 @@ async function save(agreed = {}) {
   if (tools) await fetchTools(); // what's proposed can be given to another agent, with these
   forgetForm();
   const first = Object.keys(wrong)[0];
-  if (first && ui.settings) ui.settings = { ...ui.settings, ...(first === LAPTOP ? { tab: /^(projects_folder|agents_at_once)$/.test(Object.keys(wrong[first])[0]) ? 'general' : 'tools' } : { tab: 'projects', project: first }) };
+  if (first && ui.settings) ui.settings = { ...ui.settings, ...(first === LAPTOP ? { tab: /^(projects_folder|agents_at_once|look_at_screens)$/.test(Object.keys(wrong[first])[0]) ? 'general' : 'tools' } : { tab: 'projects', project: first }) };
   if (ui.settings) look();
   page.changed();
   if (!ui.settings) return;
@@ -133,7 +135,7 @@ function keepPlace() {
   const again = unsaved() && !elsewhere.size && !ui.down;
   ((again && $('setbar').querySelector('[data-f="savesettings"]')) || $('setname')).focus({ preventScroll: true });
 }
-const AT_ONCE = ['projects_folder', 'agents_at_once', 'tickets', 'tickets_repo']; // ae reads these anew each time
+const AT_ONCE = ['projects_folder', 'agents_at_once', 'tickets', 'tickets_repo', 'look_at_screens', 'page_command', 'page_address']; // ae reads these anew each time
 function whenItCounts() {
   const list = saved.list.filter((one) => !one.same), now = list.filter((one) => AT_ONCE.includes(one.field)), later = [...new Set(list.map((one) => one.later).filter(Boolean))];
   const rest = list.some((one) => !one.later && !AT_ONCE.includes(one.field));
@@ -182,10 +184,11 @@ function looks() {
   h('p', { class: 'muted', role: 'status' }, `${chosen === 'system' ? `It's ${mode.now()} now, as this computer is, and changes when that does.` : 'It counts at once, without saving.'} Each browser keeps its own.`)));
 }
 function general() {
-  const { most, folder_note: note } = told.get(LAPTOP);
+  const { most, folder_note: note, screens_note: screens } = told.get(LAPTOP);
   return [looks(), h('div', { class: 'two' }, box('This laptop',
     text(LAPTOP, 'projects_folder', NAMES.projects_folder, ['Where your repos are. The whole path, or one that starts with ~. It counts at once, also for work that\'s going, and ae doesn\'t move your repos there.', note && ` ${note}`]),
-    text(LAPTOP, 'agents_at_once', NAMES.agents_at_once, `How many pieces of work go on at once, over all projects. More than ${most} counts as ${most} here. It counts at once, and nothing that goes on is stopped. In a terminal it's for each project.`, { inputmode: 'numeric' })),
+    text(LAPTOP, 'agents_at_once', NAMES.agents_at_once, `How many pieces of work go on at once, over all projects. More than ${most} counts as ${most} here. It counts at once, and nothing that goes on is stopped. In a terminal it's for each project.`, { inputmode: 'numeric' }),
+    choose(LAPTOP, 'look_at_screens', NAMES.look_at_screens, SCREENS, 'For the agents that design, build and review screens. ae takes the pictures in a shut Docker container, which only a Mac can have here. Where it can\'t, it says so and work goes on. It never tries another way.', screens)),
   box('What\'s elsewhere', h('dl', {},
     h('dt', {}, 'Alerts on your desktop'), h('dd', {}, 'At the top right of the first page. Each browser keeps its own.'),
     h('dt', {}, 'Whether work is on'), h('dd', {}, 'At the top of each project.'),
@@ -239,6 +242,8 @@ function drawProject(id) {
     choose(id, 'tickets', NAMES.tickets, [['files', 'files on this laptop', !at.has_gh && github], ['github', 'GitHub Issues', !at.has_gh]], !at.has_gh && 'GitHub Issues need gh, which isn\'t on this laptop or doesn\'t run.', at.has_gh && 'Tickets it has now stay where they are. They don\'t move along. It counts at once, also for a lead that\'s open. It can\'t be changed while work or ticket changes go by the ones it has.'),
     github && text(id, 'tickets_repo', NAMES.tickets_repo, 'As owner/name. Saving tries it, and asks you before agents use it.', { placeholder: at.origin || 'someone/shop' }),
     text(id, 'check_command', NAMES.check_command, 'Such as its tests. Saving it runs nothing. The lead proposes it when it asks you to switch work on.'),
+    text(id, 'page_command', NAMES.page_command, 'With made-up data, for a picture of it. It runs in a shut container that has Python, with a copy of the project\'s files. Saving it runs nothing.', { placeholder: 'python3 demo.py' }),
+    text(id, 'page_address', NAMES.page_address, 'On the laptop itself, with its port.', { placeholder: 'http://127.0.0.1:8000/' }),
     tick(id, 'install_dependencies', 'Install dependencies in each new worktree', 'The lead proposes that too when it asks you to switch work on.'),
     terminalOnly('No agent of this app goes by these.', tick(id, 'copy_env_files', 'Copy .env files into each new worktree', 'This app never does: they stay out of an agent\'s folder.'),
       tick(id, 'lead_may_merge_small_fixes', 'The lead may merge small fixes without asking you', only, stays || !at.has_gh)));
@@ -246,7 +251,7 @@ function drawProject(id) {
 
 function drawTabs() {
   const { tab } = ui.settings, touched = { general: false, tools: false, projects: false };
-  for (const [scope, all] of edits) if (scope !== LAPTOP) touched.projects = true; else for (const field of Object.keys(all)) touched[/^(projects_folder|agents_at_once)$/.test(field) ? 'general' : 'tools'] = true;
+  for (const [scope, all] of edits) if (scope !== LAPTOP) touched.projects = true; else for (const field of Object.keys(all)) touched[/^(projects_folder|agents_at_once|look_at_screens)$/.test(field) ? 'general' : 'tools'] = true;
   if (fresher('settabs', [tab, touched])) redraw($('settabs'), TABS.map(([id, words]) => h('button', { type: 'button', 'data-f': `tab${id}`, 'aria-current': id === tab && 'page', onclick: () => goTo(id) }, words, touched[id] && h('span', { class: 'dot' }, ' *', h('span', { class: 'unseen' }, 'not saved')))));
 }
 function drawBar() {
