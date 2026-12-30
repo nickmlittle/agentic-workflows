@@ -13,6 +13,20 @@ export function route(hash) {
 }
 
 const byMade = (a, b) => (a.made < b.made ? -1 : a.made > b.made ? 1 : 0);
+
+/** The name of each chat that's tied to no stream, by its id. Where an older chat of the project has the name already,
+ *  a number goes after it, so no two are called the same. */
+export function namesApart(conversations) {
+  const names = new Map(), taken = new Set();
+  for (const one of conversations.filter((c) => !c.attempt && !c.stream).sort(byMade)) {
+    const name = one.title || 'New chat';
+    let its = name;
+    for (let n = 2; taken.has(`${one.project}\n${its}`); n++) its = `${name} ${n}`;
+    taken.add(`${one.project}\n${its}`);
+    names.set(one.id, its);
+  }
+  return names;
+}
 const ofStream = (stream, conversations) => conversations.filter((one) => one.stream === stream && !one.attempt).sort(byMade);
 
 /** The chat that a stream's links go to: the one it was planned in. Without a plan that's on record in one of its chats,

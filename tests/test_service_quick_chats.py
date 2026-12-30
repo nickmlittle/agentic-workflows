@@ -29,6 +29,21 @@ def test_it_is_put_away_and_brought_back(talk):
     assert not chat_of(talk, chat)["away"]
 
 
+@pytest.mark.parametrize("title,said,named,later", [
+    ("", "late orders, SHOP-212.\nThey double up.", "Late orders, SHOP-212", "Late orders, SHOP-212"),
+    ("New stream", "I'd like to plan a new stream: a tide table for next week please", "A tide table for next week…",
+     "A tide table for next week…"),
+    ("New stream", "I'd like to plan a new stream: ", "New stream", "And another matter"),
+    ("A thought", "Something else entirely", "A thought", "A thought"),
+])
+def test_an_unnamed_chat_is_named_from_what_is_first_said_in_it(talk, title, said, named, later):
+    chat = talk.store.new_chat(talk.project, title=title, once="press")["id"]
+    talk.store.say(chat, said, "")
+    assert chat_of(talk, chat)["title"] == named
+    talk.store.say(chat, "And another matter", "")
+    assert chat_of(talk, chat)["title"] == later
+
+
 def test_saying_something_in_it_brings_it_back(talk):
     chat = talk.store.new_chat(talk.project)["id"]
     talk.store.put_away(chat, True)

@@ -19,6 +19,14 @@ ALL = [QUICK, LEAD, SIDE, TALK, BUILDER]
 
 
 @needs_node
+def test_two_quick_chats_of_a_project_are_never_called_the_same():
+    chats = [conv("c2", made="2"), conv("c1"), conv("c3", made="3", project="p2"),
+             conv("c4", made="4", title="Fees"), conv("c5", made="5", title="Fees"), TALK, BUILDER]
+    assert js("[...r.namesApart(chats)]", chats=chats) == [
+        ["c1", "New chat"], ["c2", "New chat 2"], ["c3", "New chat"], ["c4", "Fees"], ["c5", "Fees 2"]]
+
+
+@needs_node
 def test_the_address_says_which_screen():
     assert js("r.route(h)", h="#chat/c%201") == {"view": "chat", "id": "c 1"}
     assert js("r.route(h)", h="#chats") == {"view": "chats", "id": ""}

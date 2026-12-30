@@ -113,6 +113,8 @@ MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
 SAID_OVER = 10  # seconds that Now still has what became of a pressed answer, for the pages to say it
 LONGEST_YES = 2_000  # letters of the message that's kept with what it started. The message has the rest
+UNNAMED = ("", "New stream")  # what a new chat is called until something is said in it
+STREAM_OPENING = "I'd like to plan a new stream:"  # what the page puts in a new stream's box
 
 # When projects stopped getting a lead chat as they're made. Every one from before this has one.
 NO_MORE_LEADS = "2026-12-30T09:54:15.000Z"
@@ -123,6 +125,18 @@ OLD_LEAD = """attempt IS NULL AND once IS NULL AND title = ''
     AND rowid = (SELECT MIN(rowid) FROM conversation AS first WHERE first.project = conversation.project)
     AND EXISTS (SELECT 1 FROM project WHERE project.id = conversation.project AND project.made = conversation.made
         AND (project.made < ? OR project.once IS NOT NULL OR project.rev = conversation.rev))"""
+
+
+def _name_from(said: str) -> str:
+    """A short name for a chat, from the first line of what's said in it, so that chats can be told apart. Nothing if
+    there's nothing to name it by."""
+    words = said.strip().removeprefix(STREAM_OPENING).strip().split("\n", 1)[0].split()
+    name = " ".join(words[:6])
+    if len(name) > 40:
+        name = name[:40].rsplit(" ", 1)[0]
+    cut = name != " ".join(words)
+    name = name.rstrip(" .,:;!?-–")
+    return name[:1].upper() + name[1:] + ("…" if cut else "") if name else ""
 
 
 def with_pictures(shared: dict, count: Callable[[str], int]) -> dict:
@@ -222,7 +236,12 @@ class Store:
                     raise AeError("That agent is done, so it can't be told anything.", "Tell the lead instead.")
                 if looking:
                     self._its_design(conversation, looking["set"], looking["key"])
-                self._put_if_new("conversation", self._one("conversation", conversation), away=None)
+                its_chat = self._one("conversation", conversation)
+                # Only a chat that a press made, which has its `once`: an old lead chat is known by having neither.
+                unnamed = (not its_chat["attempt"] and not its_chat["stream"] and its_chat["title"] in UNNAMED
+                           and self._all("conversation", "id = ? AND once IS NOT NULL", conversation))
+                named = _name_from(text) if unnamed else ""
+                self._put_if_new("conversation", its_chat, away=None, **({"title": named} if named else {}))
                 made = self._add_entry(
                     conversation, "message", "owner", text, state="waiting", once=once or None,
                     data={"looking": dict(looking)} if looking else None,

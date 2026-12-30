@@ -5,7 +5,7 @@ import * as api from '../api.js';
 import { $, draft, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as chat from './chat.js';
-import { loose, route } from './chat-rules.js';
+import { loose, namesApart, route } from './chat-rules.js';
 import * as decided from './decided.js';
 import * as says from './now-rules.js';
 import * as stopping from './stop.js';
@@ -165,7 +165,7 @@ function headed(key, heading, label, items) {
   const open = ui.menu === key;
   return h('div', { class: 'menubox' },
     h('div', { class: 'headed' }, heading,
-      h('button', { type: 'button', class: 'dots', 'data-f': `menu:${key}`, 'aria-expanded': String(open), onclick: () => { ui.menu = open ? '' : key; draw(); } },
+      h('button', { type: 'button', class: 'dots', 'data-f': `menu:${key}`, title: label, 'aria-expanded': String(open), onclick: () => { ui.menu = open ? '' : key; draw(); } },
         icon('more'), h('span', { class: 'unseen' }, label))),
     open && h('ul', { class: 'menu' }, items.map((one) => h('li', {}, one))));
 }
@@ -236,8 +236,6 @@ const opener = (key, cls, ...inside) => h('button', { type: 'button', 'data-f': 
 
 /* ---- the list on the left ---- */
 
-const chatName = (c) => c.title || 'New chat';
-
 /** Which project a new chat is of. */
 const picking = () => [...kept.projects.values()].map((p) => press(`new:${p.id}`, () => start(p.id), 'row', h('span', { class: 'name' }, `New chat in ${p.name}`)));
 
@@ -249,6 +247,8 @@ function side() {
   const talks = [...kept.conversations.values()].filter((c) => !c.attempt);
   const row = (id, f, name, tail, needs, current = id === at.id, make, plan) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id, plan) : null, onclick: id ? null : make, title: name },
     needs && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && h('span', { class: 'tail' }, tail)));
+  const names = namesApart(talks);
+  const chatName = (c) => names.get(c.id) || c.title || 'New chat';
   const chatRow = (c, name = chatName(c), tail = '') => row(c.id, `c:${c.id}`, name, tail, waiting.has(c.id));
   const streamRow = (s, f, tail, needs) => {
     const { chat, plan } = now.opens[s.id], own = talks.filter((c) => c.stream === s.id);
@@ -258,7 +258,6 @@ function side() {
     return row(chat, f, s.title, tail, needs, current, () => firstChat(s.project, s.id), plan);
   };
   const { quick, planning, away } = loose([...kept.conversations.values()], [...kept.streams.values()], [...kept.plans.values()], now?.waits || []);
-  const of = (c) => (projects.length > 1 ? kept.projects.get(c.project)?.name : '');
   const listedStreams = [...kept.streams.values()].filter((s) => now && s.id in now.opens);
   const finished = listedStreams.filter((s) => s.state === 'done');
   return [
@@ -267,9 +266,6 @@ function side() {
       h('li', {}, press('new', fresh, 'row new', icon('plus'), h('span', { class: 'name' }, 'New'))),
       ui.pick && !ui.more && picking().map((one) => h('li', {}, one)),
       h('li', {}, h('a', { class: `row gonow${view === 'now' ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now')))),
-    quick.length > 0 && h('section', {}, h('h2', {}, 'Quick chats'), h('ul', {}, quick.map((c) => chatRow(c, chatName(c), of(c))))),
-    headed('projects', h('h2', {}, 'Projects'), 'Projects menu', [press('addproject', openAdd, 'row', 'New project')]),
-    ui.adding && addForm(),
     projects.map((p) => {
       const streams = listedStreams.filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
       const inside = [
@@ -277,17 +273,21 @@ function side() {
           const its = rows.get(s.id);
           return streamRow(s, `s:${s.id}`, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id));
         }),
-        ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name, 'planning')),
+        // One with no plan's outcome to go by is named as any chat is.
+        ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name === (one.chat.title || 'New chat') ? chatName(one.chat) : one.name, 'planning')),
+        ...quick.filter((c) => c.project === p.id).map((c) => chatRow(c)),
       ];
       // Listed also with nothing in it, as its menu is how a stream is begun there.
       return h('section', {}, headed(p.id, h('h3', {}, p.name), `${p.name} menu`, projectItems(p, talks)), inside.length > 0 && h('ul', {}, inside));
     }),
     h('div', { class: 'foot' },
+      ui.adding && addForm(),
       finished.length + away.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length + away.length}`), ui.open.has('finished') && h('ul', {},
         finished.map((s) => streamRow(s, `f:${s.id}`, '', false)),
         away.map((c) => chatRow(c)))],
-      link(says.today(), 'today', 'quiet todays', 'Settings, backlog and the rest'),
-      stopControl('side')),
+      // The Projects menu has no heading of its own: its "…" stands at the foot, beside Stop all work.
+      headed('projects', h('div', {}, stopControl('side')), 'Projects menu',
+        [press('addproject', openAdd, 'row', 'New project'), link(says.today(), 'today', 'row todays', 'Settings, backlog and the rest')])),
   ];
 }
 
@@ -343,9 +343,9 @@ function header() {
   const words = says.heading(now);
   return h('header', {},
     h('h1', {}, now.waits.length ? press('jump', jump, 'jump', words) : words),
-    now.decided.length > 0 && link('#decided', 'decided', 'underlined', `${now.decided.length} decided without you`),
     now.done.length > 0 && h('div', { class: 'since' }, opener('since', 'quiet', h('span', { class: 'strip since', 'aria-hidden': 'true' }), `${now.done.length} done since you left`),
-      ui.open.has('since') && h('div', { class: 'pop' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.done.map((one) => h('li', {}, doneLink(one, `pop:${one.task}`)))))))));
+      ui.open.has('since') && h('div', { class: 'pop' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.done.map((one) => h('li', {}, doneLink(one, `pop:${one.task}`)))))))),
+    now.decided.length > 0 && link('#decided', 'decided', 'underlined decidedlink', `${now.decided.length} decided without you`));
 }
 
 /** The builder's chat of a piece of work, or the work in today's page while there's none. */
@@ -374,22 +374,32 @@ function lined(key, next) {
 }
 const listed = (key, cls, items) => ui.open.has(key) && h('ol', { class: `list ${cls}` }, items.map((words) => h('li', {}, words)));
 
+/** A stream's line, as `says.line` has it, with how many are done in bold. */
+function progress(s) {
+  const [first, , ...rest] = says.line(s);
+  return h('span', {}, `${first}, `, h('b', {}, String(s.done)), ` of ${s.total}`, rest.map((words) => `, ${words}`));
+}
+
 function stream(project, s) {
-  const whole = says.strips(s), words = says.line(s), doneKey = `done:${s.id}`, nextKey = `next:${s.id}`;
-  const done = (now.done || []).filter((one) => one.stream === s.id);
+  const doneKey = `done:${s.id}`, nextKey = `next:${s.id}`;
+  // What was done since they left also has the chat that asked for it, for a piece that has no builder's chat.
+  const since = new Map((now.done || []).map((one) => [one.task, one]));
+  const done = s.finished.map((one) => ({ ...since.get(one.task), ...one }));
   const paused = s.state === 'paused';
+  const idle = s.total > 0 && s.done === s.total ? 'All done' : s.state === 'under way' && s.next.length ? 'Nothing is being built' : '';
   return h('section', { class: 'goal' },
     h('div', { class: 'bar-of' },
       h('div', { class: 'stem' },
         opens(project, s.id, 'stream', `open:${s.id}`, s.title),
-        h('span', { class: 'strips', 'aria-hidden': 'true' }, whole.map((kind) => h('span', { class: `strip ${kind}` }))),
-        h('div', { class: 'far' },
-          done.length ? opener(doneKey, 'quiet', words.join(', ')) : h('span', {}, words.join(', ')),
-          !ui.down && press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'underlined', paused ? 'Continue' : 'Pause'),
-          !ui.down && says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'underlined', 'Stop now'))),
-      flights(s.flight),
-      lined(nextKey, s.next)),
-    done.length > 0 && listed(doneKey, 'done-list', done.map((one) => doneLink(one, `was:${one.task}`))),
+        h('span', { class: 'strips', 'aria-hidden': 'true' }, says.strips(s).map((kind) => h('span', { class: `strip ${kind}` }))),
+        done.length ? opener(doneKey, 'of', progress(s)) : h('span', { class: 'of' }, progress(s))),
+      s.flight.length ? flights(s.flight) : h('p', { class: 'idle' }, idle),
+      lined(nextKey, s.next),
+      // In the empty top of the right column. Pause shows once the stream is pointed at or has the keyboard.
+      !ui.down && h('div', { class: paused ? 'goes on' : 'goes' },
+        press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'underlined', paused ? 'Continue' : 'Pause'),
+        says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'underlined', 'Stop now'))),
+    done.length > 0 && listed(doneKey, 'done-list', done.map((one) => doneLink(one, `was:${one.ticket}`))),
     listed(nextKey, 'next-list', s.next.map((one) => one.title)),
     asks((w) => w.stream === s.id));
 }

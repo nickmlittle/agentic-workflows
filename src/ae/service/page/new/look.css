@@ -17,7 +17,8 @@ button:disabled { cursor: default; opacity: .6; }
 .quiet:hover { color: var(--ink-strong); }
 .underlined { color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .underlined:hover { color: var(--ink-strong); text-decoration-color: currentColor; }
-.chev { color: var(--quiet); }
+/* The font draws it low in its line, so it's lifted to stand beside the words. */
+.chev { display: inline-block; white-space: pre; transform: translateY(-2px); color: var(--quiet); }
 .ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .told-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -37,8 +38,9 @@ button:disabled { cursor: default; opacity: .6; }
 .newproject label { display: grid; gap: 2px; color: var(--quiet); }
 .newproject input { width: 100%; min-width: 0; min-height: 32px; padding: 0 var(--space-sm); background: var(--page); color: var(--ink); border: 1px solid var(--edge); border-radius: var(--r); font: inherit; }
 .newproject > div { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
-.row { display: flex; align-items: center; gap: var(--space-sm); width: 100%; min-height: 28px; padding: 0 var(--space-sm) 0 26px; border-radius: var(--r); position: relative; }
-.top .row { padding-left: var(--space-sm); }
+.row { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 6px 0 26px; border-radius: var(--r); position: relative; }
+/* The plus stands where the other rows have their dot, and its word starts where their names do. */
+.row.new { gap: 6px; padding-left: var(--space-sm); }
 a.row:hover, button.row:hover { background: var(--ground-hover); }
 .row.on { background: var(--ground-selected); color: var(--ink-strong); }
 .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -46,14 +48,18 @@ a.row:hover, button.row:hover { background: var(--ground-hover); }
 .row.needs { color: var(--ink-strong); font-weight: var(--fw-find); }
 .row.needs .tail { font-weight: var(--fw-read); }
 .dot { position: absolute; left: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
-.new .ico { width: 16px; height: 16px; }
+.new .ico { width: 12px; height: 12px; }
 .foot { margin-top: auto; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-sm); padding: var(--space-md) var(--space-sm) var(--space-xs); border-top: 1px solid var(--line); }
-.foot ul { align-self: stretch; }
+.foot ul, .foot .menubox, .foot .newproject { align-self: stretch; }
+.foot .newproject { padding: 0; }
+.foot .menu { margin-inline: -4px; }
+.foot .menu .row { padding-inline: 4px; }
 
 /* Now */
 #main { margin-left: 248px; padding: 0 var(--space-2xl) var(--space-3xl); min-width: 0; }
-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-xl); padding: 8px 0 9px; }
-header h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight: var(--fw-find); line-height: 28px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-xl); padding: 6px 0 7px; }
+header h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight: var(--fw-find); line-height: 30px; }
+.decidedlink { margin-left: auto; }
 .jump { color: var(--needs); font-weight: var(--fw-find); text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1px; }
 .since { position: relative; }
 .since > button { display: flex; align-items: center; gap: var(--space-sm); color: var(--ink); }
@@ -62,41 +68,55 @@ header h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight
 .trouble { padding: var(--space-sm) 0; color: var(--bad); }
 
 .proj { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 0 var(--space-md); padding: 7px 0; border-top: 1px solid var(--line); }
-.proj > h2 { padding-top: 8px; color: var(--quiet); font-size: var(--fs-small); overflow-wrap: anywhere; }
-.rows { display: grid; gap: var(--space-md); min-width: 0; }
-.goal { display: grid; gap: var(--space-sm); min-width: 0; }
-.bar-of { display: grid; grid-template-columns: 208px minmax(0, 1fr) 104px; gap: var(--space-md); align-items: start; }
-.stem { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding-top: 6px; }
-.stream { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); overflow-wrap: anywhere; }
+.proj > h2 { padding-top: 8px; color: var(--quiet); font-size: var(--fs-small); line-height: 21px; overflow-wrap: anywhere; }
+.rows { display: grid; gap: 7px; min-width: 0; }
+.goal { display: grid; gap: 7px; min-width: 0; }
+/* A stream's name and line, its work under way, and what's lined up. All in one row, also the Pause over the last. */
+.bar-of { display: grid; grid-template-columns: 208px minmax(0, 1fr) 104px; gap: 0 var(--space-md); align-items: start; }
+.bar-of > * { grid-row: 1; }
+.stem { grid-column: 1; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding-top: 7px; }
+.stream { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); line-height: 21px; overflow-wrap: anywhere; }
 a.stream, button.stream { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
-.far { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-md); font-size: var(--fs-small); }
-.far > .underlined { color: var(--quiet); }
+.stem .strips { margin: 8px 0 7px; }
+.of { font-size: var(--fs-small); line-height: 18px; }
+.of b { color: var(--ink-strong); font-weight: var(--fw-find); }
+.of .chev { margin-left: 2px; }
+.far { font-size: var(--fs-small); line-height: 18px; margin-top: 3px; }
+.goes { grid-column: 3; justify-self: end; display: flex; flex-direction: column; align-items: flex-end; padding-top: 3px; font-size: var(--fs-small); line-height: 18px; }
+/* With both of them, what's lined up starts below them. */
+.bar-of:has(.goes > :nth-child(2)) > .next { padding-top: 42px; }
+.goes > .underlined { color: var(--quiet); }
+.goes:not(.on) { opacity: 0; }
+.goal:hover .goes, .goal:focus-within .goes { opacity: 1; }
+@media (hover: none) { .goes:not(.on) { opacity: 1; } }
 .strips { display: flex; gap: 2px; width: 100%; }
 .strip { flex: 1; min-width: 3px; height: 8px; background: var(--edge); }
 .strip.since { background: var(--ink-strong); }
 .strip.open { background: var(--raised); border: 1px solid var(--edge); }
 .since .strip { flex: none; width: 8px; height: 14px; }
-.blocks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-sm); min-width: 0; }
-.block { display: flex; flex-direction: column; padding: 4px 0; min-width: 0; overflow-wrap: anywhere; }
+.blocks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px var(--space-sm); min-width: 0; }
+.bar-of > .blocks, .bar-of > .idle { grid-column: 2; }
+.block { display: flex; flex-direction: column; gap: 1px; min-height: 44px; height: 100%; padding: 4px 0 6px; min-width: 0; overflow-wrap: anywhere; }
 a.block:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .block b { color: var(--ink-strong); font-weight: var(--fw-press); }
-.block .says { color: var(--quiet); font-size: var(--fs-small); }
+.block .says { color: var(--quiet); font-size: var(--fs-small); margin-bottom: 3px; }
 .block.stuck b { color: var(--bad); }
+.block.stuck b > span { margin-right: 4px; }
+.block.stuck .says { color: var(--ink); }
 .along { display: block; height: 2px; margin-top: auto; background: var(--line-strong); }
 .along i { display: block; height: 2px; background: var(--ink-strong); }
 .block.stuck .along i { background: var(--bad); }
-.idle { padding-top: 6px; color: var(--quiet); }
-.next { grid-column: 3; display: flex; flex-direction: column; padding-top: 10px; }
+.idle { padding-top: 7px; line-height: 21px; color: var(--quiet); }
+.next { grid-column: 3; display: flex; flex-direction: column; padding-top: 36px; }
 .next button { display: block; width: 100%; font-size: var(--fs-small); }
 .next button .strips { margin-bottom: 6px; }
-.list { margin-left: 220px; padding-left: 22px; color: var(--ink); }
-.list li { overflow-wrap: anywhere; }
-.done-list { list-style: none; color: var(--quiet); }
+.list { columns: 2; column-gap: var(--space-2xl); padding: var(--space-sm) 14px var(--space-sm) 32px; border-radius: var(--r); background: var(--ground); color: var(--ink); }
+.list li { overflow-wrap: anywhere; break-inside: avoid; }
+.done-list { list-style: none; padding-left: 14px; color: var(--quiet); }
 
-.asked { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-md) var(--space-lg); align-items: center; margin-left: 220px; padding: var(--space-sm) var(--space-md); border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--page); overflow-wrap: anywhere; }
-.rows > .asked, .rows > .answered { margin-left: 0; }
+.asked { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-sm) var(--space-lg); align-items: center; padding: 7px var(--space-md) 7px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--page); overflow-wrap: anywhere; }
 .what { display: grid; gap: var(--space-xs); min-width: 0; }
-.what h3 { color: var(--ink-strong); font-weight: var(--fw-find); }
+.what h3 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
 .what b { font-weight: var(--fw-find); color: var(--ink-strong); }
 pre { max-height: 240px; overflow: auto; padding: var(--space-sm); background: var(--ground); border-radius: var(--r-chip); font-size: var(--fs-small); white-space: pre-wrap; overflow-wrap: anywhere; }
 .do { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-sm); max-width: 420px; }
@@ -105,7 +125,7 @@ pre { max-height: 240px; overflow: auto; padding: var(--space-sm); background: v
 .btn.yes, .btn.yes:hover:not(:disabled) { background: var(--needs); border-color: var(--needs); color: var(--on-needs); }
 .btn.yes:hover:not(:disabled) { background: var(--needs-hover); }
 .btn.quiet { border-color: transparent; background: none; color: var(--quiet); }
-.answered { margin-left: 220px; padding: var(--space-xs) 0; color: var(--quiet); overflow-wrap: anywhere; }
+.answered { padding: var(--space-xs) 0; color: var(--quiet); overflow-wrap: anywhere; }
 
 /* Decided without you */
 header .back { color: var(--quiet); font-size: var(--fs-title); text-decoration: none; }
@@ -175,7 +195,6 @@ body[data-view="chat"].planned .chat { margin-right: 372px; }
 .below { flex: none; padding: 0 var(--space-lg) var(--space-md); }
 .under { display: grid; gap: var(--space-sm); max-height: 40vh; overflow-y: auto; }
 .under:not(:empty) { padding-bottom: var(--space-sm); }
-.under .asked, .under .answered, .pinned .asked, .pinned .answered { margin-left: 0; }
 .under .asked, .pinned .asked { grid-template-columns: minmax(0, 1fr); }
 .under .do, .pinned .do { justify-content: flex-start; max-width: none; }
 .box { display: grid; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--ground); }
@@ -228,16 +247,15 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .proj { grid-template-columns: minmax(0, 1fr); }
   .proj > h2 { padding-top: 0; }
   .bar-of { grid-template-columns: 176px minmax(0, 1fr) 92px; }
-  .asked, .answered, .list { margin-left: 188px; }
   .asked { grid-template-columns: minmax(0, 1fr); }
   .do { justify-content: flex-start; }
 }
 
 @media (min-width: 1600px) {
   body { font-size: var(--fs-title); }
-  .proj { grid-template-columns: 112px minmax(0, 1fr); }
-  .bar-of { grid-template-columns: 264px minmax(0, 1fr) 136px; }
-  .asked, .answered, .list { margin-left: 276px; }
+  .proj { grid-template-columns: 110px minmax(0, 1fr); gap: 0 var(--space-xl); padding: 14px 0; }
+  .rows { gap: 14px; }
+  .bar-of { grid-template-columns: 260px minmax(0, 1fr) 180px; gap: 0 var(--space-xl); }
 }
 
 @media (max-width: 899px) {
@@ -245,6 +263,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   #main { margin-left: 0; padding: 0 var(--space-lg) 104px; }
   header { flex-direction: column; align-items: flex-start; padding: var(--space-md) 0 var(--space-lg); }
   header h1 { font-size: 28px; line-height: 34px; }
+  .decidedlink { margin-left: 0; }
   .since > button { min-height: 44px; }
   .proj { display: block; padding: var(--space-md) 0; }
   .proj > h2 { padding: 0 0 var(--space-sm); }
@@ -252,7 +271,10 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   /* One column, with a question above what's lined up. */
   .goal { display: flex; flex-direction: column; }
   .bar-of { display: contents; }
-  .stem { order: 1; }
+  .stem, .goes { order: 1; }
+  .goes { justify-self: start; flex-direction: row; gap: var(--space-lg); padding-top: 0; }
+  .goes:not(.on) { opacity: 1; }
+  .idle:empty { display: none; }
   .goal > .done-list { order: 2; }
   .goal > .bar-of > .blocks, .goal > .bar-of > .idle { order: 3; }
   .goal > .asked, .goal > .answered { order: 4; }
@@ -260,10 +282,11 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .goal > .next-list { order: 6; }
   .blocks { grid-template-columns: minmax(0, 1fr); }
   .block b { font-size: var(--fs-title); }
-  .asked { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
+  .asked { grid-template-columns: minmax(0, 1fr); }
   .do { justify-content: flex-start; max-width: none; }
-  .answered, .list { margin-left: 0; }
-  .btn, a.stream, button.stream, .far button, .next button, a.block { min-height: 44px; }
+  .list { columns: 1; }
+  .next, .bar-of:has(.goes > :nth-child(2)) > .next { padding-top: 0; }
+  .btn, a.stream, button.stream, .goes button, button.of, .next button, a.block { min-height: 44px; }
   a.stream, button.stream { display: inline-flex; align-items: center; }
   .tick, .planned-line a, .planned-line button { display: flex; min-height: 44px; align-items: center; }
   .tick input { margin-top: 0; }
