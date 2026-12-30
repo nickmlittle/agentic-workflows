@@ -208,7 +208,8 @@ def clear_old() -> dict[str, Any] | None:
         if installed.was_left():
             raise AeError("You went back to the ae from before the update, and this is still the newer one.",
                           "Run `ae app --clear-old` again.")
-        with closing(Store(folder / "ae.db")) as store:
+        # Not settled, or what was under way when ae was killed would be changed before it's copied.
+        with closing(Store(folder / "ae.db", settle=False)) as store:
             return store.clear_old()
 
 

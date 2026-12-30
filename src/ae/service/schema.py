@@ -436,6 +436,38 @@ STEPS: tuple[tuple[str, ...], ...] = (
             rev INTEGER NOT NULL
         )""",
     ),
+    (
+        # What stays on record of what `ae app --clear-old` deletes. `ae app --times` still says how long a deleted
+        # chat's lead took, and on what kind of thing, but nothing of what was said or run.
+        """CREATE TABLE gone_chat (id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES project (id))""",
+        """CREATE TABLE gone_session (
+            id TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL REFERENCES gone_chat (id),
+            tool TEXT NOT NULL,
+            state TEXT NOT NULL,
+            why TEXT NOT NULL,
+            began TEXT NOT NULL,
+            ended TEXT
+        )""",
+        """CREATE TABLE gone_step (
+            id TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL REFERENCES gone_chat (id),
+            session TEXT REFERENCES gone_session (id),
+            what TEXT NOT NULL,
+            went_on INTEGER NOT NULL,
+            state TEXT NOT NULL,
+            made TEXT NOT NULL,
+            ended TEXT
+        )""",
+        # The session of a span, once that's deleted.
+        """ALTER TABLE span ADD COLUMN was TEXT REFERENCES gone_session (id)""",
+        # An epic whose stream was deleted. It gets none again just for the work it had.
+        """CREATE TABLE cleared_epic (
+            project TEXT NOT NULL REFERENCES project (id),
+            epic TEXT NOT NULL,
+            PRIMARY KEY (project, epic)
+        )""",
+    ),
 )
 
 

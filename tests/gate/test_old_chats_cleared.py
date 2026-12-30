@@ -6,11 +6,11 @@ from contextlib import closing
 
 import pytest
 from planning_tools import WINTER, Talk
-from simulated_work import a_moment_later
+from simulated_work import AGENTS, AGREED, a_moment_later, switched_on
 
 from ae import files, owner, settings
 from ae.errors import AeError
-from ae.service import clear_old
+from ae.service import clear_old, times
 from ae.service.store import Store
 
 # What must be there afterwards, row for row, but for what says which stream a thing is of.
@@ -43,6 +43,36 @@ def made(store, name):
     """A new project, with its old lead chat."""
     both = store.make_project(name)
     return both["project"]["id"], both["conversation"]["id"]
+
+
+def from_before(path):
+    """The projects so far, and their lead chats, are from when every project got one."""
+    with closing(sqlite3.connect(path)) as db, db:
+        for table, column in (("project", "id"), ("conversation", "project")):
+            db.execute(f"UPDATE {table} SET made = '2026-01-01' || substr(made, 11) "
+                       f"WHERE {column} IN (SELECT id FROM project)" + (" AND once IS NULL" if table == "conversation" else ""))
+
+
+def found_by_know(store, name):
+    """A project that the terminal ae has settings for, as it was found: with no lead chat."""
+    store.know([name])
+    return next(one["id"] for one in store.state()["projects"] if one["settings"] == name)
+
+
+def at_work(store, project):
+    """A lead chat that's in the middle of an answer, with all of the owner's message heard."""
+    chat = store.new_chat(project)["id"]
+    session = store.begin_session(chat, "claude")["id"]
+    store.given(store.say(chat, "Count the beds.", f"count {chat}")["id"], session)
+    store.record(session, {"kind": "turn_began"})
+    return chat, session
+
+
+def as_lead_chat(path, chat):
+    """Make a chat that was made just now into its project's old lead chat: the only one of it, from the same moment."""
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE project SET made = '2026-01-01T00:00:00.000Z' WHERE id = (SELECT project FROM conversation WHERE id = ?)", (chat,))
+        db.execute("UPDATE conversation SET made = '2026-01-01T00:00:00.000Z' WHERE id = ?", (chat,))
 
 
 class Old:
@@ -78,6 +108,7 @@ class Old:
         store.say(self.waits, "How deep?", "2")
         _, self.untouched = made(store, "Shed")
         store.close()
+        from_before(path)
 
 
 @pytest.fixture
@@ -163,3 +194,117 @@ def test_an_agent_cannot_clear_anything(old, path, ae):
 def test_with_nothing_kept_yet_nothing_is_made(path):
     assert clear_old() is None
     assert not path.exists()
+
+
+def test_a_quick_chat_from_the_same_moment_as_its_project_stays(path):
+    """A project found by `know` has no lead chat, so a quick chat made just then can look just like one."""
+    store = Store(path)
+    project = found_by_know(store, "shop")
+    quick = store.new_chat(project)["id"]
+    store.close()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE conversation SET made = (SELECT made FROM project)")
+
+    assert clear_old()["chats"] == []
+    assert ids(path, "conversation") == {quick}
+
+
+def test_the_lead_chat_of_a_project_found_before_the_change_is_deleted_also_once_used(path):
+    store = Store(path)
+    chat = store.new_chat(found_by_know(store, "shop"))["id"]
+    session = store.begin_session(chat, "claude")["id"]
+    store.given(store.say(chat, "Beans or peas?", "1")["id"], session)
+    store.record(session, {"kind": "saying", "id": "a", "text": "Peas."})
+    store.see(chat, 2)
+    store.close()
+    as_lead_chat(path, chat)
+
+    assert [one["project"] for one in clear_old()["chats"]] == ["shop"]
+    assert ids(path, "conversation") == set()
+
+
+@pytest.mark.parametrize("stopped", ["as it should", "killed", "killed and started again", "a helper at work"])
+def test_a_lead_chat_that_was_at_work_stays(path, stopped):
+    store = Store(path)
+    chat, session = at_work(store, found_by_know(store, "shop"))
+    if stopped == "as it should":
+        store.record(session, {"kind": "turn_ended", "how": "ae stopped"})
+        store.record(session, {"kind": "ended"})
+    elif stopped == "a helper at work":
+        store.record(session, {"kind": "doing", "id": "h", "what": "helper", "about": "Look at the beds."})
+        store.record(session, {"kind": "turn_ended", "how": "finished"})
+        store.record(session, {"kind": "ended"})
+    store.close()
+    if stopped == "killed and started again":
+        Store(path).close()
+    as_lead_chat(path, chat)
+
+    done = clear_old()
+
+    assert done["kept"] == [{"project": "shop", "why": "its lead was at work when ae stopped"}]
+    assert ids(path, "conversation") == {chat}
+
+
+def test_nothing_that_was_going_on_is_changed_before_the_copy(path):
+    store = Store(path)
+    chat, session = at_work(store, found_by_know(store, "shop"))
+    store.ask(chat, "Which beds?", options=[{"id": "a", "label": "Raised"}], session=session, ask="q")
+    made(store, "Shed")
+    store.close()
+    tables = ("decision", "session", "entry", "span", "conversation")
+    before = {table: rows(path, table) for table in tables}
+
+    (path.parent / "older").write_text("In the way of the folder for copies.")
+    with pytest.raises(AeError, match="Couldn't keep a copy"):
+        clear_old()
+    assert {table: rows(path, table) for table in tables} == before
+
+    (path.parent / "older").unlink()
+    done = clear_old()
+    assert {table: rows(done["copy"], table) for table in tables} == before
+    assert dict(rows(path, "session", "id, state")) == {session: "working"}
+
+
+def test_the_times_of_a_deleted_chat_stay(path):
+    store = Store(path)
+    chat, session = at_work(store, found_by_know(store, "shop"))
+    store.record(session, {"kind": "doing", "id": "r", "what": "run", "about": "pytest -q"})
+    store.record(session, {"kind": "did", "id": "r", "worked": True, "output": "Passed."})
+    store.record(session, {"kind": "turn_ended", "how": "finished"})
+    store.record(session, {"kind": "ended"})
+    store.close()
+    as_lead_chat(path, chat)
+    before = times.read(path)
+    assert {"session", "turn", "step"} <= {one["kind"] for one in before}
+
+    assert clear_old()["chats"]
+
+    assert times.read(path) == before
+    with closing(sqlite3.connect(path)) as db:
+        assert not [line for line in db.iterdump() if "pytest -q" in line or "Count the beds" in line]
+
+
+def test_a_deleted_stream_stays_away_until_it_has_a_plan(path):
+    store = Store(path)
+    project = found_by_know(store, "shop")
+    chat = store.new_chat(project, once="c")["id"]
+    switched_on(store, chat, AGREED)
+    task = store.propose_together(chat, [
+        {"ticket": "71", "epic": "7", "title": "Lay them", "agreed": AGREED, "agents": AGENTS}])[0]["id"]
+    ticket = {"id": "71", "title": "Lay them", "type": "work", "status": "ready"}
+    epics = [{"id": "7", "title": "Paths", "text": "", "status": "ready", "tickets": [ticket]}]
+    store.know_streams(project, epics)
+    assert store.stream_of(project, "7")
+    store.close()
+
+    assert [one["title"] for one in clear_old()["streams"]] == ["Paths"]
+    store = Store(path)
+    store.know_streams(project, epics)  # as the Now screen does
+    assert store.streams(project) == [] and dict(rows(path, "task", "id, stream")) == {task: None}
+    store.close()
+    assert clear_old()["streams"] == []
+
+    store = Store(path)
+    store.know_streams(project, epics, wanted="7")  # as for a plan of it
+    assert store.stream_of(project, "7")
+    store.close()
