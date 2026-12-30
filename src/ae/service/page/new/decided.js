@@ -14,7 +14,7 @@ let shown = null; // the one on the screen, and since when
 /** Call when the screen is left. */
 export function leave() { looked.kept = looked.undone = trail.length = 0; wanted = ''; shown = null; }
 
-export function screen({ now, kept, tell, down }) {
+export function screen({ now, kept, tell, down, start }) {
   const left = now.decided, one = left.find((d) => d.id === wanted) || left[0];
   if (one && shown?.id !== one.id) shown = { id: one.id, since: Date.now() };
   // A second press of the last one's button mustn't count for this one, and neither must a held key.
@@ -54,6 +54,8 @@ export function screen({ now, kept, tell, down }) {
       back && h('div', {}, back))];
   }
   const change = says.preview(now, one);
+  // One whose Undo didn't finish is only kept by its own button.
+  const settled = left.filter((d) => !d.undoing);
   return [top, h('section', { class: 'did' },
     h('p', { class: 'muted' }, kept.projects.get(one.project)?.name || ''),
     h('h2', {}, one.what),
@@ -67,12 +69,19 @@ export function screen({ now, kept, tell, down }) {
     h('div', { class: 'acts' },
       button(`keep:${one.id}`, 'btn yes', 'Keep', look([one], 'kept')),
       one.undo && button(`undo:${one.id}`, 'btn', 'Undo', look([one], 'undone')),
-      one.chat && h('a', {
+      one.chat ? h('a', {
         class: 'btn', href: says.talk(one.chat), 'data-f': `talk:${one.id}`,
         onclick: () => draft(one.chat, says.aboutDecided(one.what, drafts[one.chat])),
-      }, 'Talk about it')),
+      }, 'Talk about it')
+        // With no chat to take it to, one is started: in its stream, or else in no stream.
+        : button(`talk:${one.id}`, 'btn', 'Talk about it', () => {
+          if (!meant()) return;
+          if (shown) shown.since = Date.now();
+          start(one.project, now.opens[one.stream] ? one.stream : undefined, { words: says.aboutDecided(one.what) });
+        })),
+    one.undoing && h('p', {}, `Undo didn't finish, so work on this ticket waits. ${one.undo ? 'Press Undo again, or Keep.' : 'Keep lets it go on.'}`),
     h('p', { class: 'muted' }, one.undo ? 'Nothing is deleted: a dropped ticket keeps its text.'
-      : `ae can't undo this one safely by itself. ${one.chat ? 'Talk about it' : 'Start a chat in this project'} to change it.`),
-    (left.length > 1 || back) && h('div', { class: 'acts' },
-      left.length > 1 && button('keepAll', 'underlined', `Keep all ${left.length}`, look(left, 'kept')), back))];
+      : 'ae can\'t undo this one safely by itself. Talk about it to change it.'),
+    (settled.length > 1 || back) && h('div', { class: 'acts' },
+      settled.length > 1 && button('keepAll', 'underlined', `Keep all ${settled.length}`, look(settled, 'kept')), back))];
 }

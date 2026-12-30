@@ -102,10 +102,13 @@ def add(store: Store, tracker: tickets.Store, plan: str) -> list[Row]:
         if not fresh:
             _into(tracker, its["content"]["epic"], number)
         store.plan_made(plan, tickets={item["id"]: number}, own=item["id"])
+        # Undo drops the ticket, so it's only for one that was made just now. One that was there before is the owner's,
+        # and it isn't known where in the backlog it was.
+        back = (f"ae takes ticket {number} out of the plan and drops it, while no work has begun on it." if fresh
+                else f"Talk about it. Ticket {number} was in the tracker before, so ae won't drop it.")
         store.record_decided(its["conversation"], f"Added ticket {number} to the stream: {item['title']}",
-                             item.get("why") or "The lead added it while the stream ran.",
-                             f"ae takes ticket {number} out of the plan and drops it, while no work has begun on it.", its["stream"], number,
-                             "The stream has one ticket more.")
+                             item.get("why") or "The lead added it while the stream ran.", back, its["stream"],
+                             number if fresh else "", "The stream has one ticket more.")
         done.append({**item, "ticket": number})
     if done:
         looking.look(store, its["project"], tracker)
@@ -210,8 +213,7 @@ def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: 
         time.sleep(WAITS)
     phases = [phase for phase in streams.PHASES if phase in (*stream["phases"], streams.PLAN, streams.BUILD)]
     state = streams.PAUSED if stream["state"] == streams.PAUSED else streams.UNDER_WAY  # only Continue ends a pause
-    if stream["state"] == streams.PLANNED:  # one that runs already had its start, whether that was noted or not
-        store.had_when_agreed(stream["id"], made)
+    store.had_when_agreed(stream["id"], made)  # only the first time: what comes in after is added
     store.change_stream(stream["id"], state=state, phases=phases, phase=streams.BUILD)
     store.plan_made(plan, stream=stream["id"])
     store.take_as_its_chat(one["conversation"], stream["id"])

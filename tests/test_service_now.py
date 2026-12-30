@@ -292,7 +292,7 @@ def test_what_was_decided_without_them_stays_until_they_keep_it_or_undo_it(bench
     assert one == {
         "id": second["id"], "project": project_of(bench)["id"], "stream": its["id"], "what": "Second",
         "why": "It was needed.", "changed": "The stream has one ticket more.", "back": "Take it out again.",
-        "made": second["made"], "ticket": None, "chat": bench.chat,
+        "made": second["made"], "ticket": None, "undoing": None, "chat": bench.chat,
         "undo": False,  # ae added no ticket by it, so can't undo it itself
     }
     assert other["id"] == first["id"]
@@ -351,6 +351,23 @@ def test_an_answer_that_can_be_taken_back_does_nothing_until_it_is_settled(bench
     assert found["pressed"] == [] and [(one["press"], one["state"]) for one in found["settled"]] == [(again["pressed"], "answered")]
     with pytest.raises(AeError, match="can't be taken back"):
         bench.store.take_answer_back(asked["id"], again["pressed"])
+
+
+def test_nothing_that_reads_decisions_sees_an_answer_that_can_still_be_taken_back(bench):
+    options = [{"id": decisions.ALWAYS, "label": "Always here"}, {"id": "no", "label": "No"}]
+    asked = bench.store.ask(bench.chat, "May it?", kind=decisions.PERMISSION, about={"always": "make tea"}, options=options)
+    yes = [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+    plans = [bench.store.ask(bench.chat, f"The plan, {n}?", kind=decisions.PLAN, about={"plan": "one"}, options=yes)
+             for n in (1, 2)]
+    bench.store.answer(plans[0]["id"], ["yes"])
+    bench.store.hold_answer(plans[1]["id"], ["yes"])
+    pressed = bench.store.hold_answer(asked["id"], [decisions.ALWAYS])
+
+    made = bench.store.decisions(project_of(bench)["id"])
+    assert decisions.standing_yeses(made) == []
+    assert decisions.standing(made)[plans[0]["id"]] == decisions.COUNTS
+    bench.store.settle_answer(asked["id"], pressed["pressed"])
+    assert decisions.standing_yeses(bench.store.decisions(project_of(bench)["id"])) == ["make tea"]
 
 
 def test_an_answer_that_was_only_pressed_is_not_taken_when_the_question_is_withdrawn(bench):

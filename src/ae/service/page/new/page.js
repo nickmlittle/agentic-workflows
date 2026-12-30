@@ -432,7 +432,7 @@ function main() {
   if (!now) return h('p', { class: 'trouble' }, ui.down ? 'ae isn\'t running.' : '');
   if (route(location.hash).view === 'decided') {
     return [ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'), ui.hint && h('p', { class: 'trouble' }, ui.hint),
-      decided.screen({ now, kept, tell, down: Boolean(ui.down) })];
+      decided.screen({ now, kept, tell, down: Boolean(ui.down), start })];
   }
   const shown = new Set(now.projects.map((p) => p.project));
   return [

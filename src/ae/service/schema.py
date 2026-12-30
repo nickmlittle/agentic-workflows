@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,8 +14,32 @@ from ae.errors import AeError
 
 OURS = 0x61655F31  # written in the file, to tell it from another program's
 
+
+def _note_what_streams_had(db: sqlite3.Connection) -> None:
+    """For each stream that had started before ae noted what was in it: all that's in it now, without what was added by a
+    plan after the owner's first yes to one. From here on, whatever else comes into it counts as added."""
+    plans = db.execute("SELECT id, project, stream, content FROM plan").fetchall()
+    yes = [json.loads(about) for about, choices in db.execute(
+        "SELECT about, choices FROM decision WHERE kind = 'plan' AND state = 'answered' ORDER BY answered, rowid")
+        if json.loads(choices) == ["yes"]]
+    for stream in db.execute("SELECT id, project, epic FROM stream WHERE state != 'planned'").fetchall():
+        mine = {one["id"]: json.loads(one["content"]) for one in plans}
+        mine = {one["id"]: mine[one["id"]] for one in plans if one["stream"] == stream["id"]
+                or (one["project"], mine[one["id"]]["epic"]) == (stream["project"], stream["epic"])}
+        first = next((about for about in yes if about["plan"] in mine), None)
+        added: set[str] = set()
+        if first:
+            agreed = {(first["plan"], ticket["id"]) for ticket in first["tickets"]}
+            tickets = [(plan, one) for plan, content in mine.items() for one in content["tickets"] if one.get("ticket")]
+            added = ({one["ticket"] for _, one in tickets}
+                     - {one["ticket"] for plan, one in tickets if (plan, one["id"]) in agreed})
+        there = db.execute("SELECT ticket FROM stream_ticket WHERE stream = ? ORDER BY rowid", (stream["id"],))
+        had = [ticket for ticket, in there if ticket not in added]
+        db.execute("UPDATE stream SET had = ? WHERE id = ?", (json.dumps(had), stream["id"]))
+
+
 # Each step makes the next version. Never change one that people have: add another.
-STEPS: tuple[tuple[str, ...], ...] = (
+STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
     (
         """CREATE TABLE clock (rev INTEGER NOT NULL)""",
         """INSERT INTO clock VALUES (0)""",
@@ -469,17 +495,21 @@ STEPS: tuple[tuple[str, ...], ...] = (
         )""",
     ),
     (
-        # When the owner pressed an answer that can still be taken back: it's in `choices` and `words`, and the decision
-        # stays open, so that nothing acts on it yet.
+        # When the owner pressed an answer that can still be taken back, and that answer. It isn't in `choices` and
+        # `words` yet, and the decision stays open, so that nothing that reads those can act on it.
         """ALTER TABLE decision ADD COLUMN pressed TEXT""",
+        """ALTER TABLE decision ADD COLUMN pending TEXT""",
+        # When an Undo began that hasn't finished: no work on the ticket begins while it says so.
+        """ALTER TABLE decided ADD COLUMN undoing TEXT""",
         # The chat where it was decided, the ticket that was added by it, and whether the owner kept it or had it undone.
         """ALTER TABLE decided ADD COLUMN conversation TEXT REFERENCES conversation (id)""",
         """ALTER TABLE decided ADD COLUMN ticket TEXT""",
         """ALTER TABLE decided ADD COLUMN changed TEXT NOT NULL DEFAULT ''""",
         """ALTER TABLE decided ADD COLUMN how TEXT CHECK (how IN ('kept', 'undone'))""",
         # The tickets that were in a stream when its agreed plan was put in place, to count those that were added after.
-        # None for a stream that was under way before this was noted.
+        # None until then. A stream that was under way already starts from what's in it now.
         """ALTER TABLE stream ADD COLUMN had TEXT""",
+        _note_what_streams_had,
     ),
 )
 
@@ -566,7 +596,10 @@ def _bring_up_to_date(db: sqlite3.Connection, version: int) -> None:
     try:
         for step in STEPS[version:]:
             for statement in step:
-                db.execute(statement)
+                if isinstance(statement, str):
+                    db.execute(statement)
+                else:
+                    statement(db)
         db.execute(f"PRAGMA application_id = {OURS}")
         db.execute(f"PRAGMA user_version = {len(STEPS)}")
         db.execute("COMMIT")
