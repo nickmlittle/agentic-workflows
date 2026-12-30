@@ -26,13 +26,17 @@ class Shop:
         self.project, self.chat = made["project"]["id"], made["conversation"]["id"]
         self.tracker = tickets_of(made["project"])
         switched_on(self.store, self.chat, AGREED)
+        self.planned = []
 
     def epic(self, title, text="", *beneath, **more):
+        """An epic that's about to be planned, so the next look makes a stream of it."""
         epic = self.tracker.new(tickets.Draft(title, text, "epic", **more)).id
+        self.planned.append(epic)
         return epic, *(self.tracker.new(tickets.Draft(one, parent=epic)).id for one in beneath)
 
     def look(self):
-        assert streams.look(self.store, self.project, self.tracker) == ""
+        for epic in [one for one in self.planned if not self.stream(one)] or [""]:
+            assert streams.look(self.store, self.project, self.tracker, wanted=epic) == ""
 
     def work(self, ticket, chat="", **more):
         return self.store.propose(chat or self.chat, ticket=ticket, title="The gate", agreed=AGREED, agents=AGENTS, **more)
@@ -54,7 +58,17 @@ def shop(home):
 # From the tickets.
 
 
-def test_every_open_epic_is_a_stream_that_nobody_started(shop):
+def test_an_epic_with_no_plan_and_no_work_is_only_a_ticket(shop):
+    idle, _ = shop.epic("Someday", "", "A shed")
+    worked, slots = shop.epic("Prices", "", "Slots")
+    shop.work(slots)
+    assert streams.look(shop.store, shop.project, shop.tracker) == ""
+    assert [one["epic"] for one in shop.store.streams(shop.project)] == [worked]
+    assert shop.stream(idle) is None
+    assert idle in [one.id for one in shop.tracker.epics()]  # still in the backlog
+
+
+def test_every_open_epic_that_is_planned_is_a_stream_that_nobody_started(shop):
     first, *beneath = shop.epic("Delivery", "Orders arrive\nthe same day.\n\nAgreed: no weekends.", "Vans", "Slots", status="in progress")
     second, = shop.epic("Prices")
     old, = shop.epic("Old", status="done")
@@ -308,8 +322,10 @@ def test_the_work_that_a_lead_proposes_knows_its_stream(office, chat, on):
         {"kind": "add", "title": "The lamp", "type": "epic", "why": "It's a thing of its own"}, {"kind": "edit", "ticket": "1", "parent": "", "why": "It's small"}])
     assert worked, told
     office.answer(office.question("tickets"), ["1", "2"])
-    office.until(lambda: len(office.store.streams(project["id"])) == 2, "the other stream")  # in the same change
-    assert office.store.tasks()[0]["stream"] is None
+    office.until(lambda: office.store.tasks()[0]["stream"] is None, "the work to leave the stream")
+    # The new epic has no plan and no work, so it's only a ticket.
+    assert "The lamp" in [one.title for one in tracker.epics()]
+    assert [one["epic"] for one in office.store.streams(project["id"])] == [epic]
 
 
 def test_a_lead_never_waits_for_the_epics(office, chat, on, monkeypatch):

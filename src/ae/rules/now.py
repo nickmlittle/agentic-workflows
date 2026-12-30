@@ -1,7 +1,8 @@
 """What Now shows: all of it in one answer, so that the page only draws it.
 
-A row for each stream that's under way or paused, one for each project's small fixes, a line for a project whose epics
-are only planned, what waits for the owner, what was done since they were last here, and what was decided without them.
+A row for each stream that's under way or paused, one for each project's small fixes, each stream that's only planned, what
+waits for the owner, what was done since they were last here, what was decided without them, and the chat that each stream
+opens.
 """
 
 from __future__ import annotations
@@ -35,6 +36,9 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
     flights = {one["id"]: _flight(one, stages.get(one["id"], []), records) for one in going}
     took = {one["id"]: seconds for one in tasks if one["state"] == workflow.DONE and (seconds := _took(stages.get(one["id"], [])))}
 
+    listed = [one for one in records["streams"]
+              if streams.shows(one, records["plans"], records["tasks"], records["conversations"])]
+
     projects, planned = [], []
     for project in records["projects"]:
         its = [one for one in records["tasks"] if one["project"] == project["id"]]
@@ -43,13 +47,16 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         fixes = _fixes([one for one in its if not one["stream"] and not workflow.is_design(one)], flights, since)
         if rows or fixes:
             projects.append({"project": project["id"], "name": project["name"], "streams": rows, "fixes": fixes})
-        elif line := _planned(project, records):
-            planned.append(line)
+        mine = [{"id": one["id"], "title": one["title"]} for one in listed
+                if one["project"] == project["id"] and one["state"] == streams.PLANNED]
+        if mine:
+            planned.append({"project": project["id"], "name": project["name"], "streams": mine})
 
     return {
         "since": since,
         "projects": projects,
-        "planned": planned,  # apart from `projects`, as nothing of theirs has started
+        "planned": planned,  # apart from `projects`, as nothing of these has started
+        "opens": {one["id"]: _opens(one, records) for one in listed},
         "waits": _waits(records),
         "done": _done(tasks, since),
         "decided": _decided(records["decided"], since),
@@ -57,22 +64,18 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _planned(project: Row, records: Mapping[str, Any]) -> dict[str, Any] | None:
-    """For a project whose streams are only planned: one line, so that it doesn't look empty. One plan has its own name, and
-    goes to the chat it's being made in. Several are counted, and the line goes to the lead's chat."""
-    mine = [one for one in records["streams"] if one["project"] == project["id"] and one["state"] == streams.PLANNED]
-    if not mine:
-        return None
-    chats = sorted((one for one in records["conversations"] if one["project"] == project["id"]), key=lambda one: one["made"])
-    own = []
-    if len(mine) == 1:  # a plan from a quick chat is on record there, though the chat isn't the stream's
-        its = [one for one in records["plans"] if one["project"] == project["id"]
-               and (one["stream"] == mine[0]["id"] or one["content"]["epic"] == mine[0]["epic"])]
-        own = [one["conversation"] for one in sorted(its, key=lambda one: one["made"], reverse=True)]
-        own += [one["id"] for one in chats if one["stream"] == mine[0]["id"]]
-    title = mine[0]["title"] if len(mine) == 1 else f"{len(mine)} plans"
-    return {"project": project["id"], "name": project["name"], "title": title,
-            "chat": next(iter([*own, *(one["id"] for one in chats)]), None)}
+def _opens(stream: Row, records: Mapping[str, Any]) -> dict[str, str | None]:
+    """The chat where the stream is read, and the plan to show beside it: a chat can have plans of several streams. It's
+    the stream's first chat, or else the quick chat that its latest plan came from. `chat` is None if one has to be made."""
+    plans = sorted(streams.plans_of(stream, records["plans"]), key=lambda one: one["made"], reverse=True)
+    own = sorted((one for one in records["conversations"] if one["stream"] == stream["id"]), key=lambda one: one["made"])
+    if own:
+        return {"chat": own[0]["id"], "plan": plans[0]["id"] if plans else None}
+    untied = {one["id"] for one in records["conversations"] if one["project"] == stream["project"] and not one["stream"]}
+    plan = next((one for one in plans if one["conversation"] in untied), None)
+    if plan:
+        return {"chat": plan["conversation"], "plan": plan["id"]}
+    return {"chat": None, "plan": plans[0]["id"] if plans else None}
 
 
 def _in_flight(task: Row, records: Mapping[str, Any]) -> bool:

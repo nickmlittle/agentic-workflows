@@ -105,8 +105,8 @@ export function doneBy({ projects, done }) {
   return [...found].map(([name, titles]) => ({ name, titles }));
 }
 
-/** A chat's own screen. */
-export const talk = (conversation) => `#chat/${encodeURIComponent(conversation)}`;
+/** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own. */
+export const talk = (conversation, plan) => `#chat/${encodeURIComponent(conversation)}${plan ? `/${encodeURIComponent(plan)}` : ''}`;
 /** Today's page, for what isn't drawn here yet. */
 export const today = (conversation = '') => `../index.html${conversation ? `#${encodeURIComponent(conversation)}` : ''}`;
 /** Today's page opens only a lead's talk by its own id, so a worker's goes by its piece of work. */

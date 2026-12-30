@@ -153,6 +153,16 @@ def test_after_the_yes_neither_a_small_new_ticket_nor_what_they_decide_is_asked_
     assert "- The basket too" in talk.tracker.show(talk.stream["epic"]).text
 
 
+def test_an_epic_is_a_stream_only_once_a_plan_of_it_is_saved(talk):
+    epic = talk.in_the_backlog("Winter", type="epic")
+    assert "no plan" in talk.plan(stream=epic)
+    with pytest.raises(AeError):
+        talk.plan(stream=epic, hours="soon")
+    assert talk.store.streams(talk.project) == []
+    talk.plan(stream=epic, hours=2)
+    assert talk.stream["epic"] == epic and talk.its["stream"] == talk.stream["id"]
+
+
 def test_an_epic_that_is_there_already_keeps_its_text_and_gets_what_is_agreed(talk):
     epic = talk.in_the_backlog("Winter", type="epic", text="Cheap in winter.\n\nSomebody's notes.", status="in progress")
     vans = talk.in_the_backlog("Vans", parent=epic)
