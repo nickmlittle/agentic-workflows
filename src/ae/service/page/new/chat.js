@@ -174,14 +174,25 @@ function look() {
   // How the building goes, beside the chat: of the stream the plan is of, which the chat may not be tied to.
   const of = plan?.stream || conv.stream;
   const shown = of && ctx.now && says.progress(ctx.now, of);
+  const planAsks = says.planQuestions(ctx.now?.waits || [], waits, conv, wanted);
+  // And those of the plan that were just answered, whose line stays where the question was pinned.
+  const answeredHere = says.waitsHere(answered, conv, conversations, allPlans);
+  const planSaid = says.planQuestions(answered, answeredHere, conv, wanted);
+  const asked = says.asked(planAsks, picked, wanted && plan?.id);
+  // Whose questions the pane has: the stream of the plan that's on the screen in it.
+  const onScreen = asked ? allPlans.find((one) => one.id === asked.about.plan) : plan;
+  const of_ = onScreen ? onScreen.stream : conv.stream;
+  const others = (list, here) => says.pinned(list, here, conv, of_).filter((w) => !planAsks.includes(w));
   return {
     conv, talk, entries, decisions, task, attempt, flight, working, stream, home, shown, conversations, waits, plan, allPlans,
     trouble: rules.trouble(entries),
     list: rules.items(entries, decisions, working),
-    // The plan's own question is pinned beside the talk, the rest are under it.
-    planAsks: says.planQuestions(ctx.now?.waits || [], waits, conv, wanted),
-    // And those of the plan that were just answered, whose line stays where the question was pinned.
-    planSaid: says.planQuestions(answered, says.waitsHere(answered, conv, conversations, allPlans), conv, wanted),
+    // The plan's own question and the stream's others are pinned beside the talk, the rest are under it.
+    planAsks, planSaid, asked, answeredHere,
+    pinned: others(ctx.now?.waits || [], waits),
+    pinnedSaid: others(answered, answeredHere),
+    /** Whether a line about an answer is the plan's own. */
+    isPlans: (w) => w.kind === 'plan' && (w.about.plan === plan?.id || w.conversation === (planAsks[0] || planSaid[0])?.conversation),
   };
 }
 
@@ -234,7 +245,8 @@ function question(it, one) {
     // One that `now` doesn't have is put in today's page only.
     if (!it.waits.some((w) => w.decision === d.id)) return elsewhere(it, about);
     const planned = d.kind === 'plan' && !it.task;
-    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : paned(it) ? 'waits beside' : 'waits below');
+    const atSide = paned(it) && [...it.pinned, ...it.planAsks].some((w) => w.decision === d.id);
+    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : atSide ? 'waits beside' : 'waits below');
   }
   if (d.state === 'withdrawn') return h('p', { class: 'quietline' }, `Not answered: ${about}`);
   return h('p', { class: 'quietline said' }, says.answeredLine(d, one.also));
@@ -289,7 +301,7 @@ let sending = false;
 async function send() {
   const it = look(), typed = parts.box.value.trim(), at = id;
   if (!it || !typed || sending || !canSend(it)) return;
-  if (says.refusesYes(typed, [...it.waits, ...it.planAsks])) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
+  if (says.refusesYes(typed, [...it.waits, ...it.planAsks, ...it.pinned])) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
   if (!once.has(at)) once.set(at, crypto.randomUUID());
   sending = true;
   const sent = await ctx.tell(() => api.post('say', { conversation: at, text: typed, once: once.get(at) }));
@@ -317,15 +329,17 @@ function beside(it) {
   const has = says.hasPane(it);
   document.body.classList.toggle('planned', has);
   box.classList.toggle('open', has && sheet);
-  const asked = says.asked(it.planAsks, picked, wanted && it.plan?.id);
-  const other = asked && it.plan && asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
+  const other = it.asked && it.plan && it.asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
+  // A line about an answer stands in the talk, if it was asked there. A phone's pane is over the talk, so it has its own.
+  const talked = paned(it) ? talkedIn(it) : new Set();
   redraw(box, has ? pane({
-    plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: asked,
-    streams: paned(it) ? it.waits.filter((w) => !it.planAsks.includes(w)) : null, here: id,
-    said: new Set(it.list.map((one) => one.decision?.id)), // their lines stand in the talk already
-    mine: (w) => w.kind === 'plan' && (w.about.plan === it.plan?.id || w.conversation === (it.planAsks[0] || it.planSaid[0])?.conversation),
+    plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: it.asked, here: id,
+    mine: (w) => it.isPlans(w) && !talked.has(w.decision),
+    streams: paned(it) ? { waits: it.pinned, said: (w) => it.pinnedSaid.includes(w) && !it.isPlans(w) && !talked.has(w.decision) } : null,
   }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
 }
+
+const talkedIn = (it) => new Set(it.list.map((one) => one.decision?.id));
 
 /* ---- drawing it ---- */
 
@@ -343,10 +357,12 @@ export function draw() {
   redraw(parts.head, header(it));
   drawSteps(it);
   redraw(parts.talk, talkOf(it));
-  // Over the box are only those without a pane to be in. What was just answered stands in the talk, if it was asked there.
-  const talked = new Set(it.list.map((one) => one.decision?.id));
-  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), paned(it) ? null
-    : asking.cards(it.waits.filter((w) => !it.planAsks.includes(w)), (w) => w.conversation === id && !talked.has(w.decision), ctx.forCards(id)));
+  // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
+  const talked = talkedIn(it), atSide = paned(it);
+  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), asking.cards(
+    it.waits.filter((w) => !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
+    (w) => it.answeredHere.includes(w) && !talked.has(w.decision) && !(atSide && (it.isPlans(w) || it.pinnedSaid.includes(w))),
+    ctx.forCards(id)));
   foot();
   beside(it);
   asking.drawn();

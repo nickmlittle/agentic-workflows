@@ -14,9 +14,9 @@ function counted(stream) {
 }
 
 /** `it` has the plan's row, the stream as `now` gives it, the plans waiting here with the one of them that's `shown`,
- *  and which answers go with it. Only the plan that's on the screen has its buttons. `streams` are the stream's other
- *  open questions, asked `here`. */
-export function pane({ plan, stream, waits, shown, mine, streams = null, here = '', said = new Set() }, ctx) {
+ *  and which answers go with it. Only the plan that's on the screen has its buttons. `streams` has the stream's other
+ *  open questions and which answers go with those, and `here` is the chat beside. */
+export function pane({ plan, stream, waits, shown, mine, streams = null, here = '' }, ctx) {
   const building = stream && stream.state !== 'planned';
   const others = waits.filter((w) => w !== shown);
   const paused = stream?.state === 'paused';
@@ -34,8 +34,10 @@ export function pane({ plan, stream, waits, shown, mine, streams = null, here = 
           : plan ? agreed(plan, ctx) : h('p', { class: 'muted' }, 'Nothing is agreed yet.'),
       others.map((w) => h('p', { class: 'muted' }, `Another plan waits: ${w.about.outcome || w.question} `, h('button', { type: 'button', class: 'underlined', 'data-f': `pick:${w.decision}`, onclick: () => ctx.pick(w.decision) }, 'Show')))),
     // Also with nothing left to ask: an answer that was just pressed keeps its Undo here. An empty one takes no room.
-    h('div', { class: 'pinned' }, asking.cards(shown ? [shown] : [], mine, { ...ctx, full: true }),
+    // The questions come first, and starting the plan after them.
+    h('div', { class: 'pinned' },
       // With all that their yes covers, as they're not the plan that's on the screen.
-      streams && asking.cards(streams, (w) => w.conversation === here && !mine(w) && !said.has(w.decision), { ...ctx, here })),
+      streams && asking.cards(streams.waits, streams.said, { ...ctx, here }),
+      asking.cards(shown ? [shown] : [], mine, { ...ctx, full: true })),
   ];
 }

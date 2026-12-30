@@ -260,3 +260,17 @@ def test_the_same_answer_to_work_that_follows_is_one_line():
     said = answered(kind="said", id="s")
     opened = answered(title="E", id="E", state="open")
     assert len(js("r.inShort(list)", list=[said, said, opened, opened])) == 4
+
+
+@needs_node
+def test_the_pane_pins_the_questions_of_the_stream_it_shows():
+    def question(conversation, stream):
+        return {**wait(), "conversation": conversation, "stream": stream}
+
+    own, builder, none, other = question("c3", "s1"), question("c5", "s1"), question("c3", None), question("c9", "s2")
+    every = [own, builder, none, other]
+    ask = "r.pinned(w, here, c, shown)"
+    assert js(ask, w=every, here=[own, builder, none], c=TALK, shown="s1") == [own, builder, none]
+    # Read for another stream than the chat's: that one's, and none of the chat's own, which go under the box.
+    assert js(ask, w=every, here=[own, builder, none], c=TALK, shown="s2") == [other]
+    assert js(ask, w=every, here=[own, none], c=QUICK, shown=None) == [none]

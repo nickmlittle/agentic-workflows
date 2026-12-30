@@ -61,6 +61,13 @@ export function waitsHere(waits, conv, conversations, plans = []) {
   return waits.filter((w) => w.conversation === conv.id || (main && w.stream === conv.stream && !own.has(w.conversation)));
 }
 
+/** The questions to pin in the pane, of the stream `shown` in it: those waiting `here` that are its own or no stream's.
+ *  Read for another stream than the chat's, it has that one's, wherever they're asked. */
+export function pinned(waits, here, conv, shown) {
+  if (shown && shown !== conv.stream) return waits.filter((w) => w.stream === shown);
+  return here.filter((w) => !w.stream || w.stream === shown);
+}
+
 /** A typed "yes" isn't an answer: only a press on the answer's own button is. */
 export const refusesYes = (typed, waits) => likeAnAnswer(typed) && waits.some((w) => !['work', 'tickets'].includes(w.kind));
 
