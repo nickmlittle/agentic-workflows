@@ -119,6 +119,51 @@ def test_what_now_can_answer_itself():
     assert ok(wait("permission", ("yes", "no"), about={"what": "run", "plainly": {"does": [], "outside": []}}))
 
 
+TOOLS = [{"name": "claude", "label": "Claude Code", "there": True, "not_held": False},
+         {"name": "codex", "label": "Codex", "there": False, "not_held": False}]
+
+
+def work_about(tool="claude", **agreed):
+    stages = [{"name": name, "tool": tool, "model": "auto"} for name in ("build", "first review", "second review")]
+    return {"agreed": {"what": "A tide table.", "right": ["It shows."], "into": "main", "lands": "local", **agreed}, "workflow": stages}
+
+
+@needs_node
+def test_work_is_answered_on_now_only_where_all_of_it_is_shown():
+    ok = lambda about: js("r.answersHere(w, t)", w=wait("work", ("yes", "change"), about=about), t=TOOLS)
+    assert ok(work_about())
+    assert ok(work_about(designs="none", level="everyday", checks="pytest", know="Slow."))
+    assert not ok(work_about(design="s"))
+    assert not ok(work_about(designs="s"))
+    assert not ok(work_about(something_new="x"))  # a part of what's agreed that has no place on the card
+    assert not ok(work_about(tool="codex"))  # it isn't on this laptop
+    assert not ok({})
+    assert not js("r.answersHere(w)", w=wait("work", ("yes", "change"), about=work_about()))  # the tools aren't known yet
+
+
+@needs_node
+def test_ticket_changes_are_answered_on_now_when_each_is_shown_with_its_own_tick():
+    ok = lambda changes, ids: js("r.answersHere(w)", w=wait("tickets", ids, many=True, about={"changes": changes}))
+    rows = [{"id": one, "what": "New ticket", "title": "A bench", "now": "Nothing", "then": "There"} for one in ("1", "2")]
+    assert ok(rows, ("1", "2"))
+    assert not ok(rows, ("1",))
+    assert not ok(rows, ("1", "3"))
+    assert not ok([{**rows[0], "then": None}], ("1",))
+    assert not ok([], ("1",))
+
+
+@needs_node
+def test_a_plan_is_answered_on_now_when_all_of_it_came():
+    about = {"outcome": "Beds all year.", "agreed": [], "tickets": [], "open": []}
+    ok = lambda about: js("r.answersHere(w)", w=wait("plan", ("yes",), about=about))
+    assert ok(about)
+    assert not ok({name: value for name, value in about.items() if name != "open"})
+    new = {"id": "t1", "title": "A bench", "text": "Oak, by the gate.", "waits": []}
+    assert ok({**about, "tickets": [new]})
+    # One from the backlog comes with its number and title only.
+    assert not ok({**about, "tickets": [new, {"id": "t2", "ticket": "7", "title": "A path", "waits": []}]})
+
+
 @needs_node
 def test_the_files_that_a_yes_would_delete_go_by_their_names():
     about = {"files": [{"name": "a.txt", "size": 3}, {"name": "b/c.log", "size": 4}]}
@@ -169,7 +214,7 @@ def test_it_is_served_by_ae():
     from ae.service.web import KINDS, _files
 
     served = _files(PAGE)
-    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "chat.js", "chat-rules.js", "plan.js", "look.css", "tokens.css", "inter.css"):
+    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "look.css", "tokens.css", "inter.css"):
         assert f"/new/{name}" in served, name
     assert ".js" in KINDS
 

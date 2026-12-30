@@ -167,6 +167,26 @@ def test_work_without_a_stream_is_in_the_row_of_small_fixes(bench):
 def test_a_project_with_nothing_going_on_is_left_out(bench):
     bench.chat
     assert on_now(bench)["projects"] == []
+    assert on_now(bench)["planned"] == []
+
+
+@pytest.mark.git
+def test_a_project_whose_epics_are_only_planned_has_a_line_that_says_so(bench):
+    its, _ = stream(bench, "The garden", "The gate", state="planned")
+    found = on_now(bench)
+    assert found["projects"] == []
+    (one,) = found["planned"]
+    assert (one["project"], one["title"], one["chat"]) == (project_of(bench)["id"], "The garden", bench.chat)
+
+    own = bench.store.new_chat(project_of(bench)["id"], its["id"])["id"]
+    assert on_now(bench)["planned"][0]["chat"] == own  # the plan's own lead
+
+    quick = bench.store.new_chat(project_of(bench)["id"])["id"]  # not tied to the stream
+    bench.store.change_plan(quick, {"outcome": "A garden to sit in."}, epic=its["epic"])
+    assert on_now(bench)["planned"][0]["chat"] == quick  # where the plan is made
+
+    stream(bench, "The shed")
+    assert on_now(bench)["planned"] == []  # it has a row of its own now
 
 
 # What waits for the owner.
