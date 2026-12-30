@@ -15,9 +15,10 @@ from ae.service.store import Store
 _one_at_a_time = threading.Lock()  # or what was read first could be saved last
 
 
-def look(store: Store, project: str, tracker: tickets.Store, stopping: Callable[[], bool] = lambda: False) -> str:
+def look(store: Store, project: str, tracker: tickets.Store, stopping: Callable[[], bool] = lambda: False, wanted: str = "") -> str:
     """Why it couldn't, or nothing. It never raises, as the next look catches up. It can take some seconds, so have it done
-    in the background: see `Lead.look`. Once ae is `stopping` it asks nothing more. GitHub can take a moment to show an epic that was made just now."""
+    in the background: see `Lead.look`. Once ae is `stopping` it asks nothing more. GitHub can take a moment to show an epic that was made just now.
+    `wanted` is an epic that a plan or work is about to be made for: see `Store.know_streams`."""
     try:
         with _one_at_a_time:
             if stopping():  # it may have waited for its turn
@@ -25,7 +26,8 @@ def look(store: Store, project: str, tracker: tickets.Store, stopping: Callable[
             epics = [asdict(one) for one in tracker.epics()]
             there = {one["id"] for one in epics}
             missing = [one["epic"] for one in store.streams(project) if one["epic"] not in there and one["state"] not in streams.OVER]
-            store.know_streams(project, [*epics, *filter(None, (_what_became_of(tracker, epic) for epic in missing if not stopping()))])
+            became = [_what_became_of(tracker, epic) for epic in missing if not stopping()]
+            store.know_streams(project, [*epics, *filter(None, became)], wanted)
         return ""
     except AeError as error:
         return f"{error} {error.next_step}".strip()

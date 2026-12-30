@@ -137,7 +137,7 @@ def in_a_stream(bench, title="Delivery"):
     tracker = bench.tickets
     epic = tracker.new(tickets.Draft(title, "Orders arrive the same day.", "epic")).id
     inside = tracker.new(tickets.Draft("Vans", parent=epic)).id
-    assert streams.look(bench.store, project, tracker) == ""
+    assert streams.look(bench.store, project, tracker, wanted=epic) == ""
     stream = bench.store.stream_of(project, epic)["id"]
     bench.store.change_stream(stream, state="under way")
     assert chat

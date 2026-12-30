@@ -143,12 +143,17 @@ function side() {
   const rows = new Map((now?.projects || []).flatMap((p) => p.streams.map((s) => [s.id, s])));
   const waiting = new Set((now?.waits || []).map((w) => w.conversation)), waits = new Set((now?.waits || []).map((w) => w.stream).filter(Boolean));
   const talks = [...kept.conversations.values()].filter((c) => !c.attempt);
-  const row = (id, f, name, tail, needs, current = id === at.id) => h('li', {}, h(id ? 'a' : 'span', { class: `row${needs ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id) : null, title: name },
+  const row = (id, f, name, tail, needs, current = id === at.id, make) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id) : null, onclick: id ? null : make, title: name },
     needs && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && h('span', { class: 'tail' }, tail)));
   const chatRow = (c, name = chatName(c)) => row(c.id, `c:${c.id}`, name, '', waiting.has(c.id));
+  const streamRow = (s, f, tail, needs) => {
+    const chat = now.opens[s.id], own = talks.filter((c) => c.stream === s.id);
+    return row(chat, f, s.title, tail, needs, at.id === chat || own.some((c) => c.id === at.id), () => start(s.project, s.id));
+  };
+  const listedStreams = [...kept.streams.values()].filter((s) => now && s.id in now.opens);
   const sets = projects.map((p) => ({ p, ...loose(p.id) }));
   const quick = sets.flatMap((one) => one.quick);
-  const finished = [...kept.streams.values()].filter((s) => s.state === 'done');
+  const finished = listedStreams.filter((s) => s.state === 'done');
   const away = sets.flatMap((one) => one.away);
   return [
     h('h1', { class: 'first' }, 'Chats'),
@@ -158,17 +163,17 @@ function side() {
       h('li', {}, h('a', { class: `row gonow${view === 'now' ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now')))),
     quick.length > 0 && h('section', {}, h('h2', {}, 'Quick chats'), h('ul', {}, quick.map((c) => chatRow(c)))),
     sets.map(({ p, lead }) => {
-      const streams = [...kept.streams.values()].filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
+      const streams = listedStreams.filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
       return h('section', {}, h('h2', {}, p.name), h('ul', {},
         lead && chatRow(lead, lead.title || 'Lead'),
         streams.map((s) => {
-          const its = rows.get(s.id), own = talks.filter((c) => c.stream === s.id);
-          return row(own[0]?.id, `s:${s.id}`, s.title, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id), own.some((c) => c.id === at.id));
+          const its = rows.get(s.id);
+          return streamRow(s, `s:${s.id}`, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id));
         })));
     }),
     h('div', { class: 'foot' },
       finished.length + away.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length + away.length}`), ui.open.has('finished') && h('ul', {},
-        finished.map((s) => row(talks.find((c) => c.stream === s.id)?.id, `f:${s.id}`, s.title, '', false)),
+        finished.map((s) => streamRow(s, `f:${s.id}`, '', false)),
         away.map((c) => chatRow(c)))],
       link(says.today(), 'today', 'quiet todays', 'Settings, backlog and the rest'),
       stopControl('side')),
@@ -183,6 +188,13 @@ function stopControl(where) {
 }
 
 /* ---- Now ---- */
+
+/** A stream's name, which opens its chat and plan. One with no chat yet gets one when it's pressed. */
+function opens(project, id, cls, f, words) {
+  const chat = now.opens[id];
+  if (chat) return h('a', { class: cls, href: says.talk(chat), 'data-f': f }, words);
+  return press(f, () => start(project, id), cls, words);
+}
 
 function header() {
   const jump = () => {
@@ -224,15 +236,14 @@ function lined(key, next) {
 }
 const listed = (key, cls, items) => ui.open.has(key) && h('ol', { class: `list ${cls}` }, items.map((words) => h('li', {}, words)));
 
-function stream(s) {
+function stream(project, s) {
   const whole = says.strips(s), words = says.line(s), doneKey = `done:${s.id}`, nextKey = `next:${s.id}`;
   const done = (now.done || []).filter((one) => one.stream === s.id);
-  const chat = s.chats[0];
   const paused = s.state === 'paused';
   return h('section', { class: 'goal' },
     h('div', { class: 'bar-of' },
       h('div', { class: 'stem' },
-        h(chat ? 'a' : 'span', { class: 'stream', href: chat ? says.talk(chat) : null, 'data-f': `open:${s.id}` }, s.title),
+        opens(project, s.id, 'stream', `open:${s.id}`, s.title),
         h('span', { class: 'strips', 'aria-hidden': 'true' }, whole.map((kind) => h('span', { class: `strip ${kind}` }))),
         h('div', { class: 'far' },
           done.length ? opener(doneKey, 'quiet', words.join(', ')) : h('span', {}, words.join(', ')),
@@ -258,22 +269,23 @@ function fixes(p) {
 /** The questions that belong here, and what was just answered here. */
 const asks = (here) => asking.cards(now.waits.filter(here), here, context.forCards(''));
 
+/** A line for each stream of a project that's only planned. */
+const planned = (id) => (now.planned.find((one) => one.project === id)?.streams || []).map((s) => h('p', { class: 'planned-line' },
+  opens(id, s.id, '', `planned:${s.id}`, `${s.title} · Not started`)));
+
 function project(p) {
   const ids = new Set(p.streams.map((s) => s.id));
   return h('section', { class: 'proj' }, h('h2', {}, p.name), h('div', { class: 'rows' },
-    p.streams.map(stream), fixes(p), asks((w) => w.project === p.project && !ids.has(w.stream))));
+    p.streams.map((s) => stream(p.project, s)), fixes(p), planned(p.project), asks((w) => w.project === p.project && !ids.has(w.stream))));
 }
 
 /** The projects with nothing under way or paused: what's only planned there, and what waits, each under its name. */
 function others(shown) {
-  const planned = now.planned || [];
-  const ids = new Set([...planned, ...now.waits].map((one) => one.project).concat([...kept.projects.keys()]));
+  const ids = new Set([...now.planned, ...now.waits].map((one) => one.project).concat([...kept.projects.keys()]));
   return [...ids].filter((id) => !shown.has(id)).map((id) => {
-    const its = planned.find((one) => one.project === id), inside = asks((w) => w.project === id).flat();
-    if (!its && !inside.length) return null;
-    return h('section', { class: 'proj' }, h('h2', {}, its?.name || kept.projects.get(id)?.name || ''), h('div', { class: 'rows' },
-      its && h('p', { class: 'planned-line' }, h(its.chat ? 'a' : 'span', { href: its.chat ? says.talk(its.chat) : null, 'data-f': `planned:${id}` }, `${its.title} · Not started`)),
-      inside));
+    const lines = planned(id), inside = asks((w) => w.project === id).flat();
+    if (!lines.length && !inside.length) return null;
+    return h('section', { class: 'proj' }, h('h2', {}, kept.projects.get(id)?.name || ''), h('div', { class: 'rows' }, lines, inside));
   });
 }
 
@@ -287,7 +299,7 @@ function main() {
     ui.hint && h('p', { class: 'trouble' }, ui.hint),
     now.projects.map(project),
     others(shown),
-    !now.projects.length && !now.waits.length && !now.planned?.length && h('p', { class: 'muted' }, 'Nothing is under way.'),
+    !now.projects.length && !now.waits.length && !now.planned.length && h('p', { class: 'muted' }, 'Nothing is under way.'),
   ];
 }
 

@@ -1383,14 +1383,17 @@ class Store:
             if seconds:
                 self._db.execute("INSERT INTO test_limit VALUES (?, ?)", (project, seconds))
 
-    # Streams: `ae.rules.streams`. One is there because its epic is, and what a ticket is in is for the tickets to say.
+    # Streams: `ae.rules.streams`. One comes from a plan or from work, and what a ticket is in is for the tickets to say.
 
-    def know_streams(self, project: str, epics: Iterable[Mapping[str, Any]]) -> None:
+    def know_streams(self, project: str, epics: Iterable[Mapping[str, Any]], wanted: str = "") -> None:
         """What the tickets say now: these epics, each with its `tickets`, or None if those weren't looked at. One that isn't
-        among them stays as it is. Nothing begins here: a new one is planned, whatever its epic's status."""
+        among them stays as it is. A new stream is made only of an epic that has a plan or work, or that's `wanted` for one
+        that's about to be made. Nothing begins here: it's planned, whatever its epic's status."""
         with self._change():
             self._one("project", project)
             known = {one["epic"]: one for one in self._streams(project)}
+            planned = {wanted, *(one["content"]["epic"] for one in self._all("plan", "project = ?", project))}
+            worked = {one["ticket"] for one in self._all("task", "project = ?", project)}
             place = max((one["place"] for one in known.values()), default=0)
             now, looked = {}, set()
             for epic in epics:
@@ -1399,6 +1402,9 @@ class Store:
                 if its is None:
                     if epic["status"] in streams.OVER:
                         continue  # it was over before anyone here heard of it
+                    if epic["id"] not in planned and not any(
+                            one["id"] in worked and one["type"] != streams.EPIC for one in epic["tickets"] or ()):
+                        continue  # only a ticket in the backlog
                     place += 1
                     its = self._add("stream", project=project, epic=epic["id"], state=streams.PLANNED, phases=[streams.PLAN],
                                     phase=streams.PLAN, place=place, comes_after=[], made=_now(), **says)

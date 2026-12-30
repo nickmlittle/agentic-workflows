@@ -163,7 +163,7 @@ class Desk:
                                 "items": _object({"agreed": {"type": "string", "description": "Its id in the plan"},
                                                   "to": {"type": "string", "description": "What it'd be instead. Empty to take it out"},
                                                   "why": {"type": "string", "description": "For the owner, in one sentence"}}, "agreed", "why")},
-                     "stream": {"type": "string", "description": "To plan a stream that's there already: the id of its epic"},
+                     "stream": {"type": "string", "description": "To plan an epic or a stream that's there already: the id of the epic"},
                      "plan": {"type": "string", "description": "Its id, if it isn't the one you changed last here"},
                      "another": {"type": "boolean", "description": "Begin a second plan in this talk, for another outcome"},
                      "again": {"type": "boolean", "description": "Only if ae told you that it couldn't make all of a plan they agreed to: try once more"},
@@ -428,7 +428,7 @@ class Desk:
         plan, epic = str(given.pop("plan", "")).strip(), str(given.pop("stream", "")).strip().lstrip("#")
         another, again = bool(given.pop("another", False)), bool(given.pop("again", False))
         if epic and not self._store.stream_of(self._project["id"], epic):
-            streams.look(self._store, self._project["id"], tickets_of(self._project))  # it may have been made just now
+            streams.look(self._store, self._project["id"], tickets_of(self._project), wanted=epic)  # this plan makes it one
         its = None if another else self._store.plan_in(self._conversation, plan, epic)
         if again:
             return self._make_again(its)
@@ -630,7 +630,8 @@ class Desk:
             self._store.switched(self._project["id"]), self._called(self._repo(str(given.get("repo") or "")))))
         ticket = tickets_of(self._project).show(id)
         if ticket.parent and not self._store.stream_of(self._project["id"], ticket.parent):
-            streams.look(self._store, self._project["id"], tickets_of(self._project))  # or it could pass for a small fix
+            # or it could pass for a small fix
+            streams.look(self._store, self._project["id"], tickets_of(self._project), wanted=ticket.parent)
         agreed = {**self._agreed(given, {}), workflow.LEVEL: ticket.level}
         _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool(), ticket.level)
