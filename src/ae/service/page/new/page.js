@@ -202,8 +202,10 @@ function doneLink(one, f) {
   return h('a', { class: 'underlined', href: chat ? says.talk(chat) : says.work(one.task), 'data-f': f }, one.title);
 }
 
-/** Each item of a stream: done, being built with its step, and lined up. */
+/** Each item of a stream: done, being built with its step, and lined up. What a finished stream didn't do is left in the
+ *  backlog. */
 function building(s) {
+  const rest = s.state === 'done' ? 'left in the backlog' : 'lined up';
   const doneKey = `pane-done:${s.id}`, nextKey = `pane-next:${s.id}`;
   const bar = (kinds) => h('span', { class: 'strips', 'aria-hidden': 'true' }, kinds.map((kind) => h('span', { class: `strip ${kind}` })));
   return [
@@ -211,7 +213,7 @@ function building(s) {
     s.finished.length > 0 && h('div', { class: 'items' }, opener(doneKey, 'quiet', 'Done'),
       ui.open.has(doneKey) && h('ul', { class: 'points' }, s.finished.map((one) => h('li', {}, doneLink(one, `item:${one.ticket}`))))),
     flights(s.flight),
-    s.next.length > 0 && h('div', { class: 'items' }, bar(s.next.map(() => 'open')), opener(nextKey, 'quiet', `${s.next.length} lined up`),
+    s.next.length > 0 && h('div', { class: 'items' }, bar(s.next.map(() => 'open')), opener(nextKey, 'quiet', `${s.next.length} ${rest}`),
       ui.open.has(nextKey) && h('ul', { class: 'points' }, s.next.map((one) => h('li', {}, one.title)))),
   ];
 }

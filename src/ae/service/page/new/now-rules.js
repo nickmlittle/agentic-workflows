@@ -36,7 +36,9 @@ export const finishing = (s) => s.state === 'paused' && Boolean(s.flight?.some((
 
 export function flight(f) {
   const kind = f.state === 'stuck' || f.state === 'stopped' ? f.state : '';
-  const says = f.state === 'waits' ? 'Waits for you' : f.why || f.name;
+  const why = f.state === 'waits' ? 'Waits for you' : f.why;
+  // What goes on names its step itself, also while it's finishing one before a pause. Anything else is told after it.
+  const says = f.state === 'working' ? why || f.name : `${f.name} · ${why}`;
   const at = f.step - 1 + (f.state === 'working' ? 0.5 : 0);
   return { says, kind, along: Math.round((at / f.of) * 100) };
 }
