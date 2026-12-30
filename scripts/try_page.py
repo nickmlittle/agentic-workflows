@@ -20,6 +20,8 @@ Press Ctrl-C to stop. It's all in one folder, "ae-try-page", which you can delet
     --folder DIR   Where to keep it all
     --port N       Another port than 8243
     --no-browser   Only says where the page is
+    --door N       Also answers on port N, and sends whoever comes there on to the page, signed in. For a browser
+                   that can't be handed the one-time address, as the one that agents look at this page with
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ import threading
 import time
 import traceback
 import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -1241,6 +1244,23 @@ class Drives:
         self.world.arrived()
 
 
+def a_door(port: int, to) -> ThreadingHTTPServer:
+    """Sends each who comes on to a new one-time address. Only for the made-up page, as it lets anyone in who asks."""
+    class Door(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", to())
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    door = ThreadingHTTPServer(("127.0.0.1", port), Door)
+    threading.Thread(target=door.serve_forever, daemon=True).start()
+    return door
+
+
 def main(argv: list[str] | None = None) -> int:
     asked = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     asked.add_argument("state", nargs="?", default="start", choices=STATES, metavar="STATE")
@@ -1249,6 +1269,7 @@ def main(argv: list[str] | None = None) -> int:
     asked.add_argument("--still", action="store_true")
     asked.add_argument("--no-browser", action="store_true")
     asked.add_argument("--port", type=int, default=PORT)
+    asked.add_argument("--door", type=int)
     asked.add_argument("--folder", default=str(Path(tempfile.gettempdir(), "ae-try-page")))
     given = asked.parse_args(argv)
     if given.list:
@@ -1305,6 +1326,8 @@ def main(argv: list[str] | None = None) -> int:
             print(running.one_time_url(), flush=True)
         else:
             webbrowser.open(running.one_time_url())
+        if given.door:
+            a_door(given.door, lambda: running.one_time_url())
         print("Press Ctrl-C to stop.", flush=True)
         if given.state == "down" and not given.again:
             time.sleep(12)

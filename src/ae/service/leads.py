@@ -14,6 +14,7 @@ import threading
 import time
 import traceback
 from contextlib import ExitStack, suppress
+from functools import partial
 from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Sequence
@@ -21,7 +22,7 @@ from typing import Any, Callable, NamedTuple, Sequence
 from ae import agents, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets
-from ae.service import Runner, held, making, opened, planning, pythons, shown, streams
+from ae.service import Runner, held, looking, making, opened, planning, pythons, shown, streams
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
 from ae.service.notes import Notes
@@ -219,6 +220,7 @@ class Lead:
         self._passed: dict[str, Told] = {}  # while it was at work, and it hasn't heard it yet
         self._unheard: dict[str, float] = {}  # of those, when the first turn ended without it
         self._gave_back = False  # its last turn came to nothing, by a limit
+        self._looks: looking.Looks | None = None  # its session's `look`
         self._tell_at = 0.0  # when to tell it of the work, as more may happen until then
         self._looked = 0.0  # when it last looked whether that's now
         self._spoke = self._used = self._goes_on = False
@@ -369,6 +371,8 @@ class Lead:
         for thread in list(self._threads):
             thread.join()
         self._leads.leave_place(self)
+        if self._looks:
+            self._looks.close()
         if self._held:
             self._held.close()
 
@@ -648,7 +652,8 @@ class Lead:
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
                 self._store.briefing(row["id"]) or self._briefing(), *_in_words(notes),
                 *lead.shut(shown.every(secrets_in)), *lead.opened(may_read), rip.told(self._holds)]),
-            tools=Desk(self._store, project, self._conversation, self._leads.works, notes, self._make_now, self.look).tools(),
+            tools=(*Desk(self._store, project, self._conversation, self._leads.works, notes, self._make_now, self.look).tools(),
+                   *self._screen_tools(project)),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder, lead.NEVER)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder, secrets_in=secrets_in,
@@ -680,6 +685,28 @@ class Lead:
         self._run(self._listen, session, row["id"])
         if self._closing:
             session.stop()
+
+    def _screen_tools(self, project: Row) -> tuple[sessions.Tool, ...]:
+        """Its `look`, at the project's page as its main folder has it. Nothing while the owner has chosen none, or the
+        project doesn't say how its page is started."""
+        self._close_screen()
+        chosen = settings.load_settings()
+        if chosen.look_at_screens == looking.NONE or not project["settings"]:
+            return ()
+        here = settings.load_project(project["settings"]) or settings.ProjectSettings()
+        files = looking.declared(here.page_files)
+        if not (here.page_command and here.page_address and files):
+            return ()
+        self._looks = looking.Looks(
+            chosen.look_at_screens, chosen.projects_path / project["settings"], settings.data_dir(), "", "lead",
+            here.page_command, here.page_address, files=files,
+            image=looking.project_image(project["settings"], here.page_setup))
+        return (sessions.Tool("look", self._looks.about(), self._looks.takes(), partial(self._looks, None)),)
+
+    def _close_screen(self) -> None:
+        looks, self._looks = self._looks, None
+        if looks:
+            self._run(looks.close)
 
     def _begin_row(self, tool: str = "") -> Row:
         self._cut_off = False  # a new one has said nothing yet
@@ -748,6 +775,7 @@ class Lead:
         session.stop()
         with self._lock:
             self._session, self._row, self._busy, self._asks = None, "", False, set()
+            self._close_screen()
             self._passed.clear()
             self._unheard.clear()
             self._leads.leave_place(self)
@@ -829,6 +857,7 @@ class Lead:
             self._wake_works()
         elif isinstance(event, sessions.Ended):
             self._session, self._row, self._busy = None, "", False
+            self._close_screen()
             self._passed.clear()  # all of it still waits
             self._unheard.clear()
             self._leads.leave_place(self)

@@ -296,6 +296,8 @@ class Worker:
                 self._new.notify_all()
             session.stop()
             watch.join()
+            if job.looks:
+                job.looks.close()  # the screen it had open
 
     def _listen(self, session: sessions.Session) -> Outcome:
         sent = False

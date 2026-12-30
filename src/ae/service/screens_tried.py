@@ -36,7 +36,7 @@ class Screens:
         """Start one side. With `name`, at the size of that picture, and the finished screen in the state it shows."""
         if side not in SIDES or not SHA.fullmatch(sha):
             raise AeError("That isn't a screen of this work.")
-        if why := _why_not():
+        if why := _why_not(self._image(task, side)):
             return {"problem": why}
         shown = next((one for one in looking.records(settings.data_dir(), task)
                       if name and one.get("picture") == name and not one.get("why")), None)
@@ -50,12 +50,13 @@ class Screens:
                 packed, command, address, path = self._built(task, sha)
                 steps = (shown or {}).get("did") or []
                 path = shown["path"] if shown else path
+                image = self._image(task, side)
                 try:
-                    screen = looking.Screen(packed, command, address, width, height, path, steps, live=True)
+                    screen = looking.Screen(packed, command, address, width, height, path, steps, live=True, image=image)
                 except AeError:
                     if not steps:
                         raise
-                    screen = looking.Screen(packed, command, address, width, height, path, live=True)
+                    screen = looking.Screen(packed, command, address, width, height, path, live=True, image=image)
                     note = "ae couldn't repeat what was done before that picture, so this is the page before it."
         except (AeError, OSError) as error:
             return {"problem": str(error)}
@@ -68,7 +69,7 @@ class Screens:
         if not found:
             return {"problem": "It was closed. Start it again."}
         one, lock = found
-        if why := _why_not():
+        if why := _why_not():  # not by the project's image, as this one is running already
             self.close(screen)
             return {"problem": why}
         try:
@@ -107,14 +108,26 @@ class Screens:
             one.close()
         return {"screen": word, "url": _url(screen.picture)}
 
-    def _built(self, task: str, sha: str) -> tuple[bytes, str, str, str]:
+    def _project(self, task: str) -> tuple[str, settings.ProjectSettings]:
         work = self.store.work(task)
         named = self.store.project_of(work.task["conversation"])["settings"]
-        here = (settings.load_project(named) if named else None) or settings.ProjectSettings()
+        return named, (settings.load_project(named) if named else None) or settings.ProjectSettings()
+
+    def _image(self, task: str, side: str) -> str:
+        """A design is a single file, so it needs none of the project's."""
+        if side != "built":
+            return looking.IMAGE
+        named, here = self._project(task)
+        return looking.project_image(named, here.page_setup)
+
+    def _built(self, task: str, sha: str) -> tuple[bytes, str, str, str]:
+        work = self.store.work(task)
+        named, here = self._project(task)
         files = looking.declared(here.page_files)
         if not (here.page_command and here.page_address and files):
             raise AeError(looking.NO_PAGE)
-        packed = looking.pack_of_commit(Path(work.task["worktree"]), sha, files)
+        main = [settings.load_settings().projects_path / named] if named else []
+        packed = looking.pack_of_commit(Path(work.task["worktree"]), sha, files, main)
         return packed, here.page_command, here.page_address, looking.path_of(here.page_address)
 
     def _chosen(self, task: str) -> tuple[bytes, str, str, str]:
@@ -125,11 +138,11 @@ class Screens:
         return looking.one_file("design.html", content), looking.DRAWING_COMMAND, looking.DRAWING_ADDRESS, "/design.html"
 
 
-def _why_not() -> str:
+def _why_not(image: str = looking.IMAGE) -> str:
     """As the owner has it set now."""
     if settings.load_settings().look_at_screens == looking.NONE:
         return looking.NOT_ALLOWED
-    return looking.why_not()
+    return looking.why_not(image=image)
 
 
 def _url(picture: bytes) -> str:

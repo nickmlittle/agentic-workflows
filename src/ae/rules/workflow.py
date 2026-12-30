@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import decisions, designs
+from ae.rules import decisions, designs, looked
 from ae.rules.decisions import DELETE, FIRST, FOLDER, HELD, KEEP, MERGE, NO, SKIP, WORK, YES
 
 Row = Mapping[str, Any]
@@ -496,12 +496,26 @@ def _screens(work: Work) -> dict[str, Any]:
     pictures = [{
         **{name: one.get(name) for name in ("picture", "width", "height", "path", "shows", "by")},
         # Whether it's of the files as they are now.
-        "current": bool(one.get("tree")) and one.get("tree") == look["data"].get("tree"),
+        "current": looked.current(one, look["data"].get("tree") or ""),
     } for one in taken if one.get("picture") and not one.get("why")]
     found: dict[str, Any] = {"pictures": pictures} if pictures else {}
     if not any(one["current"] for one in pictures):
         found["blind"] = str(taken[-1].get("why") or "") or "Every picture is from before the last change."
     return found
+
+
+def on_screen(work: Work, public: bool = False) -> list[str]:
+    """What was clicked, seen and not checked, in plain words. Nothing where ae never tried to look. `public` is for
+    what can leave the laptop."""
+    look = work.seen(LOOK)
+    data = look["data"] if look else {}
+    return looked.lines(data.get("screens") or (), data.get("tree") or "", seen_on_screen(work), unchecked(work), public)
+
+
+def on_screen_in_short(work: Work) -> str:
+    look = work.seen(LOOK)
+    data = look["data"] if look else {}
+    return looked.in_short(data.get("screens") or (), data.get("tree") or "", unchecked(work))
 
 
 def code_of(task: Row) -> str:
@@ -531,12 +545,19 @@ def _how_many_differ(found: Sequence[Row]) -> str:
 
 
 def look_first(design: Row, claimed: Sequence[Row] = (), pictures: int = 0) -> str:
-    """What the owner should look at themselves. An agent can say that it looked, but ae can't tell what it made of it,
-    so they look all the same."""
-    how = "An agent says that it saw how it looks, and ae can't tell" if claimed else "No agent has seen how it looks"
+    """What the owner should look at themselves. Where an agent had pictures of the files as they are, that's enough, and
+    they don't have to. An agent can also say that it looked, but without a picture ae can't tell."""
+    listed = "; ".join(one.rstrip(".") for one in design["look"])
     if pictures:
-        how = f"ae took {_pictures(pictures)} of it for the agents, and can't tell what they made of {'them' if pictures > 1 else 'it'}"
-    return f"{how}. Look at this first: {'; '.join(one.rstrip('.') for one in design['look'])}."
+        return (f"An agent looked at it on a screen, in {_pictures(pictures)} that ae took, so you don't have to look first. "
+                f"If you want to, look at: {listed}.")
+    how = "An agent says that it saw how it looks, and ae can't tell" if claimed else "No agent has seen how it looks"
+    return f"{how}. Look at this first: {listed}."
+
+
+def pictures_now(work: Work) -> int:
+    """How many of ae's pictures are of the files as they are now."""
+    return sum(one["current"] for one in _screens(work).get("pictures", ()))
 
 
 def _pictures(many: int) -> str:
@@ -696,7 +717,7 @@ def question(work: Work, kind: str) -> str:
     if "design" in now:
         said += [f"It's built from {designs.which(now['design'])}. The agents say that {_how_many_differ(now['differs'])}", look_first(now["design"], [] if now.get("blind") else now["seen"], current)]
     elif current:
-        said.append(f"ae took {_pictures(current)} of its screens. Look at them.")
+        said.append(f"An agent looked at it on a screen, so you don't have to look first. ae took {_pictures(current)} there, if you want to see.")
     if now.get("blind"):
         said.append(f"No agent has seen this: {now['blind']}")
         if "design" not in now:

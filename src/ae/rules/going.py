@@ -686,10 +686,15 @@ def news(
 
 def _look_at_it(work: Work, what: str) -> str:
     """What was merged from a design, and the owner didn't see. By itself, the owner wasn't asked before it, so they have to hear it now."""
-    design = work.task["agreed"].get("design")
-    if what != MERGED or not design:
+    if what != MERGED:
         return ""
-    return f" It was built from {designs.which(design)}. Tell the owner to look at it now, with these words: {_in_one_line(workflow.look_first(design, workflow.seen_on_screen(work)))}"
+    design, short = work.task["agreed"].get("design"), workflow.on_screen_in_short(work)
+    on_screen = f" On screen: {_in_one_line(short)} Say that to the owner in a few words." if short else ""
+    if not design:
+        return on_screen
+    pictures = workflow.pictures_now(work)
+    words = _in_one_line(workflow.look_first(design, workflow.seen_on_screen(work), pictures))
+    return f"{on_screen} It was built from {designs.which(design)}. Tell the owner {'this' if pictures else 'to look at it now'}, with these words: {words}"
 
 
 def _left(work: Work) -> list[str]:
@@ -767,7 +772,9 @@ def described(work: Work) -> str:
     if not_checked:
         parts.append(_listed("What the agents say they didn't check. ae doesn't know more about that:", not_checked))
     seen = [f"{one['stage']}: {one['text']}" for one in workflow.seen_on_screen(work)]
-    if seen:
+    if on_screen := workflow.on_screen(work):  # it has their words too
+        parts.append(_listed("Looked at on a screen:", [one.removeprefix("- ") for one in on_screen]))
+    elif seen:
         parts.append(_listed("What the agents say they looked at on a screen:", seen))
     other = [f"{one['stage']}{', before the last review' if one.get('earlier') else ''}: {one['text']}" for one in workflow.differs(work)] if agreed.get("design") else []
     if other:

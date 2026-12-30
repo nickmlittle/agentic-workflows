@@ -63,6 +63,17 @@ class Closed(AeError):
     """The question was answered already, or isn't asked any more."""
 
 
+class Pictured(str):
+    """What a tool tells the agent, with pictures that it gets to see along with the words. Each is a PNG."""
+
+    pictures: tuple[bytes, ...]
+
+    def __new__(cls, words: str, pictures: Iterable[bytes] = ()) -> Pictured:
+        made = super().__new__(cls, words)
+        made.pictures = tuple(pictures)
+        return made
+
+
 @dataclass(frozen=True)
 class Tool:
     """Something that ae does for the agent, in this program. So the agent needs no key for it."""

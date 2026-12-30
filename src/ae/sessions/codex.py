@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -18,11 +19,11 @@ from concurrent.futures import TimeoutError as TooLate
 from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from ae.errors import AeError
 from ae.sessions import (
-    CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN,
+    CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, PLAIN, READ, RUN,
     SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, Heard, NoSuchSession, Session, SessionTool, Start, Used,
     _real, named, new_id, reason, use,
 )
@@ -31,7 +32,7 @@ from ae.rules.lead import FROM_AE
 from ae.service import shown
 from ae.sessions import never
 from ae.sessions.program import WINDOWS, Program
-from ae.settings import AUTO
+from ae.settings import AUTO, data_dir
 
 MAC = sys.platform == "darwin"
 ANSWERS_WITHIN = 30  # seconds
@@ -51,6 +52,10 @@ UNREADABLE = (AttributeError, KeyError, TypeError, ValueError)
 # the owner's rules always allow stays in it too. With `sandbox`, those get out.
 PROXY = "network_proxy"  # what holds an agent to this laptop. Codex calls it experimental
 PROFILE = "ae-worker"
+# Codex is only given an agent's tools when a conversation begins, and keeps them with it. So ae notes which
+# conversations began with this one, to see that one that's resumed for it doesn't have it.
+ADDED = "look"
+MOST_CARRIED = 200_000  # characters of what was said that go on to a new conversation
 # The system's own. The agent can choose another, which can be a program it wrote itself.
 SHELLS = tuple(f"{folder}/{name}" for folder in ("/bin", "/usr/bin") for name in ("bash", "zsh", "sh"))
 
@@ -122,17 +127,15 @@ class CodexSession(Session):
                           config=self._sandbox(start, self._profile))
         if start.limits.never or start.limits.sandbox or start.limits.secrets_in:
             wanted["config"] = {**wanted.get("config", {}), **self._held(wanted)}
-        if session:
-            try:
+        adds = any(one.name == ADDED for one in start.tools)
+        # Nothing to carry over where it has the tool, or where nothing was said.
+        said = self._earlier(session) if session and adds and not _began_with_it(session) else []
+        if session and not said:
+            with _known(session):
                 begun = self._request(
                     "thread/resume", {**wanted, "threadId": session, "excludeTurns": True}, STARTS_WITHIN
                 )
-            except Refused as error:
-                if any(words in str(error) for words in ("no rollout found", "not found", "invalid thread")):
-                    raise NoSuchSession(f"Codex doesn't have the conversation {session}.") from error
-                raise
         else:
-            # It keeps these with the conversation, for when that's resumed.
             tools = [
                 {"type": "function", "name": one.name, "description": one.about, "inputSchema": dict(one.takes)}
                 for one in start.tools
@@ -140,6 +143,8 @@ class CodexSession(Session):
             begun = self._request(
                 "thread/start", {**wanted, **({"dynamicTools": tools} if tools else {})}, STARTS_WITHIN
             )
+            if said:
+                self._request("thread/inject_items", {"threadId": begun["thread"]["id"], "items": said})
         self._model = str(begun.get("model") or "")
         self._thinks = str(self._effort.get("effort") or begun.get("reasoningEffort") or "")
         if (start.limits.never or start.limits.secrets_in) and not self._hook(begun["thread"]["id"], "trusted"):
@@ -154,7 +159,41 @@ class CodexSession(Session):
                 hook["enabled"] and hook["trustStatus"] != "untrusted" for hook in self._others(begun["thread"]["id"])):
             raise AeError("Codex didn't switch off the owner's hooks, which run outside of its sandbox.",
                           "Update Codex, or choose Claude Code.")
+        if adds and (said or not session):
+            _note_that_it_has_it(begun["thread"]["id"])
         self._begins(begun["thread"]["id"])
+
+    def _earlier(self, thread: str) -> list[dict[str, Any]]:
+        """What the two said in a conversation, to go on with in a new one. Not what was run, or what came of it."""
+        with _known(thread):
+            read = self._request("thread/read", {"threadId": thread, "includeTurns": True}, STARTS_WITHIN)
+        said = []
+        try:
+            for item in (item for turn in read["thread"]["turns"] for item in turn["items"]):
+                if item["type"] == "userMessage":
+                    words = "\n".join(part["text"] for part in item["content"] if part["type"] == "text")
+                    said.append(("user", "input_text", words))
+                elif item["type"] == "agentMessage":
+                    said.append(("assistant", "output_text", item["text"]))
+        except UNREADABLE as error:
+            raise AeError("ae can't read this Codex conversation, to go on with it where it has the newer tools.",
+                          "Update Codex, or choose Claude Code.") from error
+        said = [one for one in said if one[2]]
+        if not said:
+            return []
+        # The first says what the work is. After it, the newest count most.
+        kept, left = [], MOST_CARRIED - len(said[0][2])
+        for one in reversed(said[1:]):
+            left -= len(one[2])
+            if left < 0:
+                break
+            kept.append(one)
+        gone = len(said) - 1 - len(kept)
+        note = (f"{FROM_AE} This goes on from an earlier conversation, in a new one, so that you have the tools you're "
+                "given now. What the two of you said there follows. What you ran, and what came of it, isn't in it: "
+                "look again before you rely on it." + (f" {gone} older messages are left out." if gone else ""))
+        return [{"type": "message", "role": role, "content": [{"type": kind, "text": words}]}
+                for role, kind, words in (("user", "input_text", note), said[0], *reversed(kept))]
 
     def _sandbox_is_ready(self) -> None:
         """On Windows somebody has to set it up once. The one that needs no setting up leaves the network
@@ -475,9 +514,11 @@ class CodexSession(Session):
 
     def _use(self, id: Any, name: str, given: Any) -> None:
         worked, said = use(self._start.tools, name, given)
+        seen = [{"type": "inputImage", "imageUrl": f"data:image/png;base64,{base64.b64encode(picture).decode()}"}
+                for picture in getattr(said, "pictures", ())]
         with contextlib.suppress(AeError):  # it has gone meanwhile
             self._write({"id": id, "result": {
-                "contentItems": [{"type": "inputText", "text": said}], "success": worked}})
+                "contentItems": [{"type": "inputText", "text": str(said)}, *seen], "success": worked}})
 
     def _could_show(self, method: str, given: Mapping[str, Any]) -> shown.Held:
         """Of the files that are shut to it."""
@@ -516,6 +557,27 @@ def _without(start: Start) -> dict[str, str]:
     its = ("OPENAI_", "CODEX_", *(("AWS_",) if "amazon-bedrock" in named else ()))
     return {name: "" for name in start.without
             if not name.upper().startswith(its) and not re.search(rf"\b{re.escape(name)}\b", named)}
+
+
+@contextlib.contextmanager
+def _known(thread: str) -> Iterator[None]:
+    try:
+        yield
+    except Refused as error:
+        if any(words in str(error) for words in ("no rollout found", "not found", "not loaded", "invalid thread")):
+            raise NoSuchSession(f"Codex doesn't have the conversation {thread}.") from error
+        raise
+
+
+def _began_with_it(thread: str) -> bool:
+    return (data_dir() / "codex-looks" / thread).exists()
+
+
+def _note_that_it_has_it(thread: str) -> None:
+    if PLAIN.fullmatch(thread):
+        with contextlib.suppress(OSError):  # then it's carried over once more than it had to be
+            (data_dir() / "codex-looks").mkdir(parents=True, exist_ok=True)
+            (data_dir() / "codex-looks" / thread).touch()
 
 
 def _dict(found: Any) -> dict[str, Any]:

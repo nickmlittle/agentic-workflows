@@ -992,7 +992,8 @@ class Works:
         """What an agent has of the screens: its `look`, and for a reviewer the pictures taken before. Nothing while the
         owner has chosen none, and `look` only where there's something to look at: a drawing, or a page that the project
         says how to start."""
-        mode = settings.load_settings().look_at_screens
+        chosen = settings.load_settings()
+        mode = chosen.look_at_screens
         if mode == looking.NONE:
             return {}
         folder = copy.folder if copy else Path(work.task["worktree"])
@@ -1001,8 +1002,13 @@ class Works:
         given: dict[str, Any] = {}
         files = looking.declared(here.page_files)
         if drawings or (here.page_command and here.page_address and files):
-            given["looks"] = looking.Looks(mode, folder, settings.data_dir(), work.task["id"], role, here.page_command,
-                                           here.page_address, drawings, files)
+            # What git doesn't track isn't in a copy, so it's looked for where the work and the project are.
+            also = [Path(work.task["worktree"])] if copy else []
+            if project["settings"]:
+                also.append(chosen.projects_path / project["settings"])
+            given["looks"] = looking.Looks(
+                mode, folder, settings.data_dir(), work.task["id"], role, here.page_command, here.page_address, drawings,
+                files, also, looking.project_image(project["settings"], here.page_setup))
         if role == workflow.REVIEWER:
             given["shown"] = looking.for_a_reviewer(settings.data_dir(), work.task["id"])
         return given
