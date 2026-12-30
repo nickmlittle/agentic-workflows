@@ -305,7 +305,7 @@ def test_it_is_served_by_ae():
     from ae.service.web import KINDS, _files
 
     served = _files(PAGE)
-    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "decided.js", "moves.js", "look.css", "tokens.css", "inter.css"):
+    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "decided.js", "moves.js", "starter.js", "look.css","tokens.css", "inter.css"):
         assert f"/new/{name}" in served, name
     assert ".js" in KINDS
 

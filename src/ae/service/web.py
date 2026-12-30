@@ -114,6 +114,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "pause": ({}, {"task": TEXT, "stream": TEXT, "now": SWITCH}),
     "resume": ({}, {"task": TEXT, "stream": TEXT}),
     "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT, "stream": TEXT}),
+    "start_chat": ({"project": TEXT, "words": TEXT, "once": TEXT}, {}),
     "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
@@ -567,6 +568,11 @@ class Requests:
 
     def new_chat(self, project: str, once: str, title: str = "", stream: str | None = None) -> dict:
         return self.store.new_chat(project, stream=stream, title=title, once=once)
+
+    def start_chat(self, project: str, words: str, once: str) -> dict:
+        made = self.store.start_chat(project, words, once)
+        self._tell(self.runner.said, made["id"])
+        return made
 
     def put_away(self, conversation: str, away: bool) -> dict:
         return self.store.put_away(conversation, away)

@@ -214,6 +214,7 @@ EVERY_REQUEST = [
     ("POST", "pause", {"task": "{task}"}),
     ("POST", "resume", {"stream": "s"}),
     ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),
+    ("POST", "start_chat", {"project": "{project}", "words": "Why twice?", "once": "c2"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
