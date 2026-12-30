@@ -509,6 +509,8 @@ class Requests:
             "next": {"do": now.do, "stage": now.stage, "why": now.why}, "waits": workflow.why_it_waits(work),
             "doing": doing, **self._checks(work.task),
             "landing": self._landing(work),
+            # The newest that ae took of the page as it's being built, which the new page shows on a phone.
+            "pictures": [one for one in looking.records(settings.data_dir(), id) if one.get("picture")][-1:],
         }
 
     def _landing(self, work: workflow.Work) -> dict | None:

@@ -17,7 +17,7 @@ from simulated_work import AGENTS, AGREED, switched_on
 from ae import service, settings, tickets
 from ae.errors import AeError
 from ae.rules.counting import Counting
-from ae.service import web
+from ae.service import looking, web
 from ae.service.desk import tickets_of
 
 
@@ -1037,7 +1037,13 @@ def test_all_of_a_piece_of_work_is_told_with_what_comes_next(served, chat):
     assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch", "idea_dropped", "idea", "drawn", "no_words", "unread", "broken"}
     assert told["next"] == {"do": "ask", "stage": None, "why": ""} and told["waits"] == ""
     assert (told["doing"], told["worker_conversations"]) == ("Running the checks.", [])
+    assert told["pictures"] == []
     assert api(served, "work?id=nothing")[0] == 400
+
+    # The newest picture ae took of the page, and no try that has none.
+    for path, picture in (("/", b"first"), ("/pay", b"second"), ("/gone", b"")):
+        looking.record(settings.data_dir(), task, {"width": 390, "height": 800, "path": path}, picture)
+    assert [one["path"] for one in api(served, f"work?id={task}")[1]["pictures"]] == ["/pay"]
 
 
 def test_how_far_the_tests_are_is_told_with_what_they_took_the_last_time(served, chat, monkeypatch, tmp_path):

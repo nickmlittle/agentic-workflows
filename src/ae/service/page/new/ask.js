@@ -9,6 +9,7 @@ import * as says from './now-rules.js';
 
 const LATE = 4000; // ms that it says what became of an answer that was pressed
 const born = new Map(), before = new Map(), placed = new Map(), sending = new Set(), ticked = new Map();
+const opened = new Set(); // the questions whose "Why" is open
 // By press: what was pressed here in this page's words, and until when by this page's clock something is shown.
 const told = new Map(), ends = new Map();
 
@@ -152,16 +153,23 @@ export function card(w, ctx) {
   };
   // What it means for them, what happens otherwise and what's recommended are one paragraph. In a chat, where there's
   // room, each choice's detail is told by itself.
-  const short = !here && answers ? says.consequences(w) : { words: w.about.means, rest: w.options.filter((one) => one.detail) };
-  const advised = pick && answers && [h('b', {}, `Recommended: ${pick.label}`), w.pick_why && `, ${w.pick_why}`];
+  // In a chat on a phone (`phone`) a question is as short as on Now, and the rest of it is under "Why".
+  const folded = Boolean(ctx.phone && here && answers) && w.kind === 'question';
+  const short = (!here || folded) && answers ? says.consequences(w) : { words: w.about.means, rest: w.options.filter((one) => one.detail) };
+  const rest = answers && !ticks ? short.rest.map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)) : [];
+  const reason = folded && pick ? says.reasonUnderWhy(w, short.rest) : '';
+  const advised = pick && answers && [h('b', {}, `Recommended: ${pick.label}`), !reason && w.pick_why && `, ${w.pick_why}`];
   const cost = (short.words || advised) && h('p', {}, short.words, short.words && advised && ' ', advised);
+  const more = folded && Boolean(w.about.background || rest.length || reason), shut = more && !opened.has(w.decision);
+  const why = () => { if (!opened.delete(w.decision)) opened.add(w.decision); draw(); };
   return h('div', { class: all ? 'asked whole' : 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
     h('div', { class: 'what' },
       h('h3', {}, exact ? 'May it do this?' : w.question),
       exact && h('pre', {}, w.question),
-      facts(w, cost),
+      facts(shut ? { ...w, about: { ...w.about, background: '' } } : w, cost),
       all,
-      answers && !ticks && short.rest.map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)),
+      !shut && rest,
+      !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`),
       busy && h('p', { class: 'muted' }, 'They can be approved once the lead has finished.')),
     h('div', { class: 'do' },
       answers
@@ -169,7 +177,8 @@ export function card(w, ctx) {
         : h('a', { class: 'btn', href: says.lookAt(w), 'data-f': `look:${w.decision}` }, 'Look and answer'),
       // In a chat, where they've come to talk it over, as words of their own are given in today's page.
       answers && here && says.takesWords(w) && h('a', { class: 'btn quiet', href: says.lookAt(w), 'data-f': `own:${w.decision}` }, 'Something else'),
-      answers && w.conversation !== here && h('a', { class: 'btn quiet', href: says.talk(w.conversation), 'data-f': `talk:${w.decision}` }, 'Talk about it')));
+      answers && w.conversation !== here && h('a', { class: 'btn quiet', href: says.talk(w.conversation), 'data-f': `talk:${w.decision}` }, 'Talk about it'),
+      more && h('button', { type: 'button', class: 'underlined why', 'data-f': `why:${w.decision}`, 'aria-expanded': String(!shut), onclick: why }, shut ? 'Why' : 'Less')));
 }
 
 /** These questions, and what was just answered of those that `here` picks. */

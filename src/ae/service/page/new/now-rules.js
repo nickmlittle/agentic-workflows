@@ -52,6 +52,10 @@ export function consequences({ kind, many, about, options, pick }) {
   return { words: [about.means, told].filter(Boolean).map(ended).join(' '), rest: detailed.filter((one) => one !== other) };
 }
 
+/** In a chat on a phone, what's recommended stands with its reason, and "Why" holds what else there is: the background,
+ *  and the `rest` of the choices' details. With neither, the reason is what "Why" holds, so that there always is one. */
+export const reasonUnderWhy = ({ about, pick_why }, rest) => (about.background || rest.length ? '' : pick_why || '');
+
 /** The parts of a stream's line: its phase, how far it is, and how long still. */
 export function line(s) {
   const paused = s.state === 'paused';

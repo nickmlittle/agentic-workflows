@@ -199,8 +199,9 @@ body[data-view="chat"].planned .chat { margin-right: 372px; }
 .chathead > .underlined { flex: none; color: var(--quiet); }
 .chathead > .underlined.planopen { display: none; }
 .chattabs { display: flex; flex-shrink: .1; gap: var(--space-xs); min-width: 0; overflow-x: auto; }
-.chattabs a { flex: none; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 6px 10px; border-radius: var(--r); color: var(--quiet); }
-.chattabs a[aria-current] { background: var(--selected); color: var(--ink-strong); font-weight: var(--fw-find); }
+.chattabs a, .chattabs button { flex: none; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 6px 10px; border-radius: var(--r); color: var(--quiet); }
+.chattabs [aria-current] { background: var(--selected); color: var(--ink-strong); font-weight: var(--fw-find); }
+.pictured { display: none; }
 .plus { flex: none; min-width: 28px; height: 28px; margin-left: -6px; padding: 0 var(--space-sm); border-radius: var(--r); text-align: center; white-space: nowrap; color: var(--quiet); }
 .plus:hover { color: var(--ink-strong); }
 .talk { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px 22px; line-height: 21px; }
@@ -312,7 +313,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   #main { margin-left: 0; padding: 0 var(--space-lg) 104px; }
   header { flex-direction: column; align-items: flex-start; padding: var(--space-md) 0 var(--space-lg); }
   header h1 { font-size: 28px; line-height: 34px; }
-  .decidedlink { margin-left: 0; }
+  .decidedlink { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; margin-left: 0; }
   .since > button { min-height: 44px; }
   .proj { display: block; padding: var(--space-md) 0; }
   .proj > h2 { padding: 0 0 var(--space-sm); }
@@ -349,7 +350,12 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .fab { position: fixed; z-index: 4; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: center; width: 58px; height: 58px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-float); color: var(--ink-strong); }
   .scrim { display: block; position: fixed; z-index: 5; inset: 0; width: 100%; background: var(--scrim); }
   .sheet { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: stretch; padding: var(--space-sm) var(--space-lg) calc(var(--space-lg) + env(safe-area-inset-bottom)); background: var(--overlay); border-radius: var(--r-card) var(--r-card) 0 0; box-shadow: var(--shadow-float); }
-  .sheet > * { display: flex; align-items: center; min-height: 48px; }
+  .sheet > * { display: flex; align-items: center; min-height: 48px; font-size: 16px; }
+  .sheet > .underlined { text-decoration: none; }
+  .answered button, .do > .why, .column > .todays, .column > button.underlined { min-height: 44px; min-width: 44px; }
+  .plan summary { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
+  .do > .why { padding: 0 var(--space-sm); color: var(--quiet); }
+  .column > .todays { display: inline-flex; align-items: center; align-self: flex-end; margin-block: -12px; color: var(--quiet); font-size: var(--fs-small); }
 
   /* "Chats" is the list, on the whole screen. */
   body[data-view="chats"] #main { display: none; }
@@ -358,28 +364,52 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   body[data-view="chats"] .top, body[data-view="chats"] .foot button.underlined, body[data-view="chats"] .foot .held { display: none; }
   body[data-view="chats"] .row, body[data-view="chats"] .foot > * { min-height: 44px; display: flex; align-items: center; }
   body[data-view="chats"] .foot ul { display: block; }
+  /* The drawing has no Projects menu here: what was in it is under More. */
+  body[data-view="chats"] .foot > .menubox { display: none; }
+  body[data-view="chats"] .foot:not(:has(> button, > ul, > .newproject)) { border-top: 0; }
   .dots { width: 44px; height: 44px; }
   .menu .row { min-height: 44px; }
   .newproject input { min-height: 44px; font-size: 16px; }
 
-  /* A chat has the whole screen, without the bar. The plan opens over it from "needs you". */
+  /* A chat has the whole screen, without the bar. The plan takes the talk's place, under the header and its tabs. */
   body[data-view="chat"] .tabs { display: none; }
   body[data-view="chat"] .chat, body[data-view="chat"].planned .chat { margin: 0; }
   body[data-view="chat"].planned .plan { display: none; }
-  body[data-view="chat"].planned .plan.open { display: flex; z-index: 5; inset: 0; width: auto; border: 0; padding-bottom: env(safe-area-inset-bottom); }
+  body[data-view="chat"].planned .plan.open { display: flex; z-index: 5; inset: var(--under, 0px) 0 0 0; width: auto; border: 0; padding-bottom: env(safe-area-inset-bottom); }
+  #chat.sided .talk, #chat.sided .below { visibility: hidden; }
+  #chat.paged .talk, #chat.paged .below { display: none; }
+  #chat.paged .pictured { display: flex; flex: 1; min-height: 0; flex-direction: column; align-items: center; gap: var(--space-sm); overflow-y: auto; padding: var(--space-md) var(--space-lg) calc(var(--space-lg) + env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
+  .pictured img { flex: none; max-width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: var(--r); }
   .plan .shut { display: inline-block; }
-  .chathead > .underlined.planopen { display: inline-flex; }
   .back { display: flex; align-items: center; justify-content: center; flex: none; width: 44px; min-height: 44px; margin-left: -12px; font-size: 28px; }
-  .chathead { flex-direction: row; align-items: center; flex-wrap: wrap; padding: 0 var(--space-lg); }
+  .chathead { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 0; padding: 0 var(--space-lg); }
   .chathead h1 { flex: 1; max-width: none; font-size: var(--fs-title); line-height: 22px; }
-  .chathead .crumb, .chathead .sep, .chathead .gap { display: none; }
-  .chattabs { order: 1; flex: 1 0 100%; }
+  .chathead .back { justify-content: flex-start; margin-left: 0; width: 44px; margin-right: -16px; font-size: 22px; }
+  /* A row each: the name, where it's from with what can be done, and the tabs. */
+  .headrow { display: flex; flex: 1 0 100%; min-width: 0; align-items: center; gap: var(--space-sm); min-height: 44px; }
+  .nwait { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; min-width: 44px; min-height: 44px; color: var(--needs); font-weight: var(--fw-find); }
+  .nwait > :last-child { text-decoration: underline; text-underline-offset: 3px; }
+  .reddot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
+  .where { flex-wrap: wrap; row-gap: 0; }
+  .up { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 var(--space-md); margin-left: auto; }
+  .tools > button { min-width: 44px; min-height: 44px; text-align: right; }
+  .tabrow { width: 100%; border-top: 1px solid var(--line); }
+  .chattabs { flex: 0 1 auto; }
+  .chattabs a, .chattabs button { display: block; min-width: 44px; min-height: 44px; padding: 0 10px; border-block: 6px solid transparent; background-clip: padding-box; border-radius: 12px; line-height: 32px; text-align: center; }
+  /* A builder's two tabs stand at either end. */
+  .paged .chattabs { flex: 1; justify-content: space-between; }
+  .planopen[aria-current] { color: var(--ink-strong); font-weight: var(--fw-find); }
+  .planopen { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; margin-left: auto; padding-left: var(--space-md); border-left: 1px solid var(--line); white-space: nowrap; }
   .talk { font-size: var(--fs-title); line-height: 22px; }
-  .box textarea { font-size: 16px; min-height: 24px; }
+  .box textarea { font-size: 16px; min-height: 44px; }
+  .plan header button { min-width: 44px; justify-content: flex-end; }
   .send { width: 44px; height: 44px; }
   .below { padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom)); }
-  .chattabs a, .chathead > .underlined, .plus, .plan header button, .act > button, button.needs { display: inline-flex; align-items: center; min-height: 44px; }
+  .plus, .plan header button, .act > button, button.needs { display: inline-flex; align-items: center; min-height: 44px; }
   .plus { min-width: 44px; justify-content: center; }
+  /* A button or a link within a line of the talk or of the plan. */
+  .quietline > button.underlined, .quietline > a, .troubled > a, .plan .planned p > button.underlined { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 
   /* Only the current step's name fits under the bar. It starts at the left, whichever step it is. With no current step
      the steps are listed under the bar. */
@@ -389,5 +419,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .steps .skips, .steps .went { display: block; }
   .steps ol.still { padding-bottom: 0; }
   .items > button, .items li a, .done-list a, .pop li a { display: inline-flex; align-items: center; min-height: 44px; }
+  /* The headline that leads to what waits: 44px to press, and no taller to look at. */
+  h1 > .jump { min-height: 44px; padding-block: 5px; margin-block: -5px; }
 
 }

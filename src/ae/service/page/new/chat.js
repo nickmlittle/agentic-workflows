@@ -4,6 +4,7 @@
 import * as api from '../api.js';
 import { clock, draft, drafts, h, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
+import { many } from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
 import { bring, working } from './moves.js';
@@ -17,8 +18,13 @@ const once = new Map(); // conversation -> the key of what's being sent, so that
 const open = new Set();
 const works = new Map(); // task -> /api/work of it, or null if it couldn't be had
 const fetching = new Set(), stale = new Set(); // the tasks asked for now, and those that changed meanwhile
+const shots = new Map(); // task and picture -> its address, '' if it's gone, null while it's fetched
 let gone = ''; // a chat that ae couldn't give
 let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
+let onPage = null; // a phone's "Page" tab, of a builder's chat. null until it's known whether there's a picture to open on
+
+/** The newest picture ae took of the page that a builder is making, if there's one. */
+const shotOf = (it) => (it?.task && works.get(it.task.id)?.pictures?.at(-1)) || null;
 
 const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
 
@@ -50,13 +56,19 @@ export function forget() { talks.clear(); works.clear(); gone = ''; }
 async function fetchWork(task) {
   if (fetching.has(task)) { stale.add(task); return; }
   fetching.add(task);
+  const had = works.get(task)?.pictures?.at(-1)?.picture;
   try {
     do { stale.delete(task); works.set(task, { ...flat(await api.get('work', { id: task })), asked: Date.now() }); } while (stale.has(task));
   } catch {
     if (!works.has(task)) works.set(task, null); // the next change asks again
   }
   fetching.delete(task);
-  drawSteps(look());
+  // A builder's chat that's just been opened, with no picture: its talk it is, also once one comes.
+  const undecided = onPage === null && look()?.task?.id === task;
+  if (undecided) onPage = Boolean(works.get(task)?.pictures?.length);
+  // A first or a newer picture changes the tabs too.
+  if (undecided || works.get(task)?.pictures?.at(-1)?.picture !== had) draw();
+  else drawSteps(look());
 }
 
 function drawSteps(it) {
@@ -93,7 +105,7 @@ setInterval(() => {
 export async function show(conversation, context, plan = '') {
   ctx = context;
   const changed = conversation !== id;
-  if (changed || plan !== wanted) { sheet = false; picked = ''; asking.stir(); }
+  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = ''; asking.stir(); }
   id = conversation;
   wanted = plan;
   if (!changed && talks.get(id)?.there) {
@@ -128,8 +140,9 @@ export function leave() {
 
 let narrow = null;
 
-/** Whether the pane is there beside the talk, to have the stream's open questions at its bottom. */
-const paned = (it) => says.hasPane(it) && !narrow.matches;
+/** Whether the pane is on the screen, to have the stream's open questions at its bottom. A phone's is once its tab is
+ *  pressed. */
+const paned = (it) => says.hasPane(it) && (!narrow.matches || sheet);
 
 function build() {
   const box = h('textarea', { rows: '1', 'data-f': 'box', 'aria-label': 'Message' });
@@ -139,10 +152,14 @@ function build() {
     e.preventDefault();
     if (!e.repeat) send();
   });
-  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
-  // A phone's plan is shut over the talk, so what's asked goes elsewhere there.
-  if (!narrow) { narrow = matchMedia('(max-width: 899px)'); narrow.addEventListener?.('change', draw); }
-  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
+  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
+  // A phone's plan takes the talk's place, so what's asked goes elsewhere there.
+  if (!narrow) {
+    narrow = matchMedia('(max-width: 899px)');
+    narrow.addEventListener?.('change', draw);
+    addEventListener('resize', () => sheet && draw()); // the header above a phone's plan may wrap anew
+  }
+  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.pictured, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
 }
 function grow() {
   parts.box.style.height = 'auto';
@@ -210,19 +227,57 @@ function header(it) {
   // A chat in which a new stream is being planned goes by the plan's outcome, as in the list.
   const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || says.namesApart(it.conversations, [...ctx.kept.streams.values()]).get(conv.id) || conv.title || 'New chat';
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
-  return [
-    h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),
-    h('h1', {}, it.home && [h('a', { class: 'crumb', href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
-    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null },
-      // The open chat says it in its talk.
-      one.id !== id && atWork(one.id) && [working(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'))),
-    it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
-      tabs.length > 1 ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat')),
-    h('span', { class: 'gap' }),
-    says.hasPane(it) && press('planopen', () => { sheet = true; asking.stir(); draw(); }, 'underlined planopen', 'The plan'),
+  const back = h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹');
+  const up = it.home && { href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' };
+  // The open chat says it in its talk.
+  const label = (one, n) => [one.id !== id && atWork(one.id) && [working(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'];
+  const links = tabs.length > 1 && tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, label(one, n)));
+  const nav = (inside) => h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, inside);
+  // On a phone the one "+" says nothing more, as the tabs stand beside it.
+  const plus = it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
+    links || narrow.matches ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat'));
+  const planOpen = (cls, ...words) => press('planopen', () => { sheet = true; onPage = false; asking.stir(); draw(); }, cls, ...words);
+  const tools = [
     pause?.note && h('span', { class: 'muted' }, pause.note),
     pause?.press && !ctx.down && press('pausetask', () => ctx.tell(() => api.post(pause.press === 'Continue' ? 'resume' : 'pause', { task: it.task.id })), 'underlined', pause.press),
     says.canPutAway(conv, it.conversations, it.allPlans) && !ctx.down && press('away', () => ctx.tell(() => api.post('put_away', { conversation: id, away: !conv.away })), 'underlined', conv.away ? 'Bring back' : 'Put away'),
+  ].filter(Boolean);
+  if (narrow.matches) {
+    // As drawn for a phone: the name and how many wait, then where it's from and what can be done, then the tabs.
+    const waiting = ctx.now?.waits.length || 0;
+    const asks = says.planCount(it.planAsks, it.pinned);
+    const shot = shotOf(it), viewing = sheet || (onPage && shot);
+    // The tab of this chat goes back to its talk from the plan or the page.
+    const toTalk = (e) => {
+      if (!viewing) return;
+      e.preventDefault();
+      sheet = onPage = false;
+      asking.stir();
+      draw();
+      if (shot) parts.talk.scrollTop = parts.talk.scrollHeight;
+    };
+    const tab = (one, words) => h('a', { href: says.talk(one), 'data-f': `tab:${one}`, 'aria-current': one === id && !viewing ? 'page' : null, onclick: one === id ? toTalk : null }, words);
+    const opener = says.hasPane(it) && planOpen('planopen', asks > 0 && h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, asks ? `Plan, ${many(asks, 'question')}` : 'Plan'));
+    if (opener && sheet) opener.setAttribute('aria-current', 'page');
+    const pageTab = shot && h('button', { type: 'button', 'data-f': 'page', 'aria-current': onPage ? 'page' : null, onclick: () => { onPage = true; asking.stir(); draw(); } }, 'Page');
+    return [
+      h('div', { class: 'headrow' }, back, h('h1', {}, name),
+        waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`))),
+      (up || tools.length > 0) && h('div', { class: 'headrow where' }, up && h('a', { class: 'up', ...up }, it.home.title), h('span', { class: 'tools' }, tools)),
+      (links || plus || shot || opener) && h('div', { class: `headrow tabrow${shot ? ' paged' : ''}` },
+        nav([links ? tabs.map((one, n) => tab(one.id, label(one, n))) : tab(id, 'Talk'), pageTab]),
+        plus,
+        opener),
+    ];
+  }
+  return [
+    back,
+    h('h1', {}, up && [h('a', { class: 'crumb', ...up }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
+    links && nav(links),
+    plus,
+    h('span', { class: 'gap' }),
+    says.hasPane(it) && planOpen('underlined planopen', 'The plan'),
+    tools,
     h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
   ];
 }
@@ -281,6 +336,8 @@ function item(it, one) {
 function talkOf(it) {
   const waiting = rules.waiting(it.entries);
   return h('div', { class: 'column' },
+    // A phone's header has no room for it, so it stands over the talk.
+    narrow.matches && h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
     it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
     says.inShort(it.list).map((one) => item(it, one)),
@@ -335,15 +392,19 @@ function beside(it) {
   document.body.classList.toggle('planned', has);
   box.classList.toggle('open', has && sheet);
   const other = it.asked && it.plan && it.asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
-  // A line about an answer stands in the talk, if it was asked there. A phone's pane is over the talk, so it has its own.
-  const talked = paned(it) ? talkedIn(it) : new Set();
+  // A line about an answer stands in the talk, if it was asked there. A phone's pane takes the talk's place, so it has its own.
+  const talked = narrow.matches ? new Set() : talkedIn(it);
+  // It starts under the chat's header, so that the tabs stay.
+  const under = narrow.matches && has && sheet;
+  document.getElementById('chat').classList.toggle('sided', under);
+  if (under) box.style.setProperty('--under', `${parts.head.getBoundingClientRect().bottom}px`);
   // Drawing it again makes a new element to scroll, which is put where the one before it was, for the same plan.
   const of = `${id}:${it.asked?.about.plan || it.plan?.id}`, at = box.querySelector(':scope > .planned')?.scrollTop;
   redraw(box, has ? pane({
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: it.asked, here: id,
     mine: (w) => it.isPlans(w) && !talked.has(w.decision),
     streams: paned(it) ? { waits: it.pinned, said: (w) => it.pinnedSaid.includes(w) && !it.isPlans(w) && !talked.has(w.decision) } : null,
-  }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
+  }, ctx.forCards('', { phone: narrow.matches, shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
   const scrolls = box.querySelector(':scope > .planned');
   if (!scrolls) return;
   if (box.dataset.of === of && at) scrolls.scrollTop = at;
@@ -352,6 +413,25 @@ function beside(it) {
 }
 
 const talkedIn = (it) => new Set(it.list.map((one) => one.decision?.id));
+
+/* ---- a builder's page, on a phone ---- */
+
+/** The picture that takes the talk's place while "Page" is the tab. Says whether it does. */
+function drawPicture(it) {
+  const shot = shotOf(it), shown = Boolean(narrow.matches && onPage && shot);
+  document.getElementById('chat').classList.toggle('paged', shown);
+  if (!shown) { redraw(parts.pictured); return false; }
+  const task = it.task.id, key = `${task} ${shot.picture}`;
+  if (!shots.has(key)) {
+    shots.set(key, null); // asked once
+    api.get('picture', { task, name: shot.picture }).then(({ url }) => { shots.set(key, url); draw(); }, () => shots.delete(key));
+  }
+  const url = shots.get(key), size = `${shot.width}×${shot.height} of ${shot.path}`;
+  redraw(parts.pictured,
+    url ? h('img', { src: url, alt: `The page, ${size}` }) : h('p', { class: 'quietline' }, url === '' ? 'ae doesn\'t have this picture any more.' : 'Getting the picture.'),
+    h('p', { class: 'quietline' }, `ae's newest picture of it: ${size}.`));
+  return true;
+}
 
 /* ---- drawing it ---- */
 
@@ -362,33 +442,39 @@ export function draw() {
     // A finished worker's chat is only known once it has been fetched.
     redraw(parts.head, h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'), h('h1', {}, ctx.now && (gone === id || talks.get(id)?.there) ? 'This chat isn\'t here' : ''));
     redraw(parts.steps);
+    redraw(parts.pictured);
     redraw(parts.talk);
+    document.getElementById('chat').classList.remove('paged', 'sided');
     return;
   }
   const stuck = parts.talk.scrollHeight - parts.talk.scrollTop - parts.talk.clientHeight < 40;
+  if (onPage === null && shotOf(it)) onPage = true; // fetched before, so it opens on it at once
   redraw(parts.head, header(it));
   drawSteps(it);
+  const pictured = drawPicture(it);
   redraw(parts.talk, talkOf(it));
   // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
   const talked = talkedIn(it), atSide = paned(it);
   redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), asking.cards(
     it.waits.filter((w) => !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
     (w) => it.answeredHere.includes(w) && !talked.has(w.decision) && !(atSide && (it.isPlans(w) || it.pinnedSaid.includes(w))),
-    ctx.forCards(id)));
+    ctx.forCards(id, { phone: narrow.matches })));
   foot();
   beside(it);
   asking.drawn();
   if (stuck) parts.talk.scrollTop = parts.talk.scrollHeight;
   const last = it.entries.at(-1)?.place || 0;
-  if (last > (seenAt.get(id) ?? it.conv.seen) && !document.hidden && !ctx.down) {
+  // Not read while the plan or the page is in the talk's place, or while it isn't known yet whether the page will be.
+  const covered = pictured || document.getElementById('chat').classList.contains('sided') || (narrow.matches && it.task && onPage === null);
+  if (last > (seenAt.get(id) ?? it.conv.seen) && !covered && !document.hidden && !ctx.down) {
     seenAt.set(id, last);
     api.post('seen', { conversation: id, place: last }).catch(() => {});
   }
 }
 
-/** The phone's plan is over the talk. */
+/** The phone's plan or page is in the talk's place. */
 export function shutPlan() {
-  if (!sheet) return false;
-  sheet = false; asking.stir(); draw();
+  if (!sheet && !onPage) return false;
+  sheet = onPage = false; asking.stir(); draw();
   return true;
 }

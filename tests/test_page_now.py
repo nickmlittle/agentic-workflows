@@ -122,6 +122,15 @@ def test_a_questions_line_has_the_cost_and_what_happens_otherwise():
 
 
 @needs_node
+def test_a_recommendations_reason_is_under_why_when_nothing_else_is():
+    held = lambda background, rest, why="It sells more.": js("r.reasonUnderWhy(w, rest)", w={"about": {"background": background}, "pick_why": why}, rest=rest)
+    assert held("", []) == "It sells more."
+    # With something else under "Why", the reason stands with what's recommended.
+    assert held("A guest has no account.", []) == held("", [{"id": "b"}]) == ""
+    assert held("", [], why=None) == ""
+
+
+@needs_node
 def test_what_a_flight_says():
     at = js("r.flight(f)", f=flight())
     assert (at["says"], at["kind"], at["along"]) == ("Build", "", 25)
