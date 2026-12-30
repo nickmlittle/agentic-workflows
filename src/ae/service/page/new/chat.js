@@ -6,7 +6,7 @@ import { clock, draft, drafts, h, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
-import { working } from './moves.js';
+import { bring, working } from './moves.js';
 import { today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
@@ -337,11 +337,18 @@ function beside(it) {
   const other = it.asked && it.plan && it.asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
   // A line about an answer stands in the talk, if it was asked there. A phone's pane is over the talk, so it has its own.
   const talked = paned(it) ? talkedIn(it) : new Set();
+  // Drawing it again makes a new element to scroll, which is put where the one before it was, for the same plan.
+  const of = `${id}:${it.asked?.about.plan || it.plan?.id}`, at = box.querySelector(':scope > .planned')?.scrollTop;
   redraw(box, has ? pane({
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: it.asked, here: id,
     mine: (w) => it.isPlans(w) && !talked.has(w.decision),
     streams: paned(it) ? { waits: it.pinned, said: (w) => it.pinnedSaid.includes(w) && !it.isPlans(w) && !talked.has(w.decision) } : null,
   }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
+  const scrolls = box.querySelector(':scope > .planned');
+  if (!scrolls) return;
+  if (box.dataset.of === of && at) scrolls.scrollTop = at;
+  box.dataset.of = of;
+  bring(scrolls, matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
 const talkedIn = (it) => new Set(it.list.map((one) => one.decision?.id));

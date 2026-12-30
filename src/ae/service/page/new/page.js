@@ -6,6 +6,7 @@ import { $, draft, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as chat from './chat.js';
 import { loose, namesApart, route } from './chat-rules.js';
+import { alreadyThere } from './covered.js';
 import * as decided from './decided.js';
 import { arrivals, chevron, moving } from './moves.js';
 import * as says from './now-rules.js';
@@ -32,6 +33,7 @@ async function load() {
   const state = await api.get('state');
   for (const map of Object.values(kept)) map.clear();
   merge(state); rev = state.rev;
+  alreadyThere(kept.plans.values()); // before the wait, so that nothing is drawn first
   now = await askNow() || now;
   fetchTools(); // not waited for, as only a question about work needs them
 }

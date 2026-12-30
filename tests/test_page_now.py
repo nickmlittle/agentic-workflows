@@ -355,3 +355,29 @@ def test_nothing_moves_when_less_movement_is_asked_for():
     held = re.search(r"^@media \(prefers-reduced-motion: no-preference\) \{\n.*?^\}\n", css, re.M | re.S)
     rest = re.sub(r"^@keyframes .*?(\}\n\}|\} \})\n", "", css.replace(held.group(0), ""), flags=re.M | re.S)
     assert not re.search(r"(animation(-name|-duration)?|transition(-[a-z]+)?) *:", rest)
+
+
+@needs_node
+def test_a_plan_made_after_the_data_came_is_all_new_and_each_plan_is_told_apart():
+    assert js("""(() => {
+        r.there('plan:p1', ['t1', 't2']);
+        const of = (plan, items, now) => items.map(r.arrivals(`plan:${plan}`, items, now, true));
+        return [of('p1', ['t1', 't2'], 100000), of('p2', ['t1'], 100000), of('p2', ['t1', 't2'], 100400)];
+    })()""", rules=NEW / "moves.js") == [[None, None], [0], [400, 0]]
+
+
+@needs_node
+def test_a_new_row_below_what_shows_is_brought_into_sight_once():
+    assert js("""(() => {
+        const went = [];
+        const rect = (bottom) => () => ({ bottom });
+        const row = (name, bottom, shows = true) => ({ dataset: { row: name }, closest: () => null,
+            getClientRects: () => (shows ? [1] : []), getBoundingClientRect: rect(bottom) });
+        const box = (one) => ({ scrollTop: 10, querySelectorAll: () => [one], getBoundingClientRect: rect(500),
+            scrollTo(to) { went.push([one.dataset.row, to.top, to.behavior]); } });
+        r.bring(box(row('hidden', 900, false)), false);
+        r.bring(box(row('a', 600)), false); r.bring(box(row('a', 550)), false); // drawn again on its way
+        r.bring(box(row('a', 480)), false); r.bring(box(row('a', 600)), false); // there, so it's left alone
+        r.bring(box(row('calm', 600)), true); r.bring(box(row('calm', 600)), true);
+        return went;
+    })()""", rules=NEW / "moves.js") == [["a", 124, "smooth"], ["a", 74, "smooth"], ["calm", 124, "auto"]]
