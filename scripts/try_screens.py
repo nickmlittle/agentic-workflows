@@ -1,8 +1,12 @@
 """Proves on your Mac, with your Docker Desktop, that ae can look at a screen. See docs/agents-see-screens.md.
 
     uv run python scripts/try_screens.py
+    uv run python scripts/try_screens.py --project FOLDER
 
-It makes a Node project and its data, all made up, in a temporary folder, makes that and ae's own page ready as
+With `--project` it only makes the made-up Node project in FOLDER, a new one, for the walkthrough with real agents in
+docs/agents-see-screens.md. No Docker and no internet for that.
+
+Without it, it makes a Node project and its data, all made up, in a temporary folder, makes that and ae's own page ready as
 `ae screens set-up` would, and then does in the shut container what an agent's `look` does. It fetches from the internet
 while it makes them ready, and no other time. No AI tool runs, and your settings and projects aren't read or changed.
 Of ae's own page it takes what's committed, so commit first.
@@ -28,6 +32,7 @@ NODE = "try-screens-node"
 NODE_SETUP = "npm install --no-audit --no-fund"
 NODE_COMMAND, ADDRESS = "node server.js", "http://127.0.0.1:8000/"
 NODE_FILES = ["package.json", "server.js", "data"]
+NODE_CHECK = 'git grep -q "Made-up shop" -- server.js'  # so that ae may merge by itself, with no Node on the Mac
 
 OWN = "try-screens-ae"
 # What the owner would set for ae's own project. `claude-agent-sdk` from source, as ae installs it.
@@ -149,7 +154,26 @@ def ae_itself(proof: Proof) -> None:
         screen.close()
 
 
+def a_project_to_keep(folder: Path) -> None:
+    """For the owner to add to ae, with what to put in its settings."""
+    if folder.exists():
+        sys.exit(f"{folder} is there already. Name a new folder.")
+    folder.mkdir(parents=True)
+    node_project(folder)
+    print(f"Made a made-up shop in {folder}. In its settings in ae:\n"
+          f"  Command that starts its page:            {NODE_COMMAND}\n"
+          f"  Where its page answers:                  {ADDRESS}\n"
+          f"  Files its page needs:                    {', '.join(NODE_FILES)}\n"
+          f"  Command that fetches what its page needs: {NODE_SETUP}\n"
+          f"  Command that checks it:                  {NODE_CHECK}")
+
+
 def main() -> None:
+    if sys.argv[1:2] == ["--project"] and len(sys.argv) == 3:
+        a_project_to_keep(Path(sys.argv[2]).expanduser().resolve())
+        return
+    if sys.argv[1:]:
+        sys.exit("Either nothing, or --project FOLDER.")
     kept = Path(tempfile.mkdtemp(prefix="ae-try-screens-"))
     folder, proof = kept / "made-up-shop", Proof(kept)
     folder.mkdir()

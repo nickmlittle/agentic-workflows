@@ -1,21 +1,21 @@
 """What the merge record says of the screens: what was clicked, what was seen, and what wasn't checked.
 
-The pictures and steps are as ae kept them. What the agents made of them is their own word, and said as that. The record
-of a merge can be public, and a page can show the owner's real data. So where files that the commit doesn't have went
-into a picture, only counts leave the laptop.
+The pictures and steps are as ae kept them. What the agents made of them is their own word, and said as that.
+
+A pull request and a commit's message can be public, and a page can show the owner's real data: also one whose files are
+all in the commit, as a tracked file can have changes that never land. So what goes there is only what ae can count or
+checked itself, such as a picture's size. What was clicked and typed, on which page, and anyone's words stay where ae
+runs.
 """
 
 from __future__ import annotations
 
-import re
 from typing import Any, Mapping, Sequence
 
 Row = Mapping[str, Any]
 
 LONGEST = 300  # characters of anyone's words
 MOST_LINES = 12  # of each kind
-LINK = re.compile(r"https?://(?!127\.0\.0\.1|localhost)\S+")
-HOME = re.compile(r"(/Users|/home)/[^/\s\"'”]+|[A-Za-z]:\\Users\\[^\\\s\"'”]+")
 
 
 def current(one: Row, tree: str) -> bool:
@@ -23,7 +23,7 @@ def current(one: Row, tree: str) -> bool:
     return bool(tree) and tree in (one.get("tree"), one.get("with_new"))
 
 
-def lines(screens: Sequence[Row], tree: str, seen: Sequence[Row], unchecked: Sequence[Row], private: bool = False,
+def lines(screens: Sequence[Row], tree: str, seen: Sequence[Row], unchecked: Sequence[Row],
           public: bool = False) -> list[str]:
     """Nothing where ae never tried to look. `seen` and `unchecked` are the agents' words, each with its stage. `public` is
     for what can leave the laptop."""
@@ -38,29 +38,31 @@ def lines(screens: Sequence[Row], tree: str, seen: Sequence[Row], unchecked: Seq
     counted = (f"{_many(sum('click' in one for one in steps), 'click')}, {_many(sum('fill' in one for one in steps), 'text')} "
                f"typed and {_many(sum('press' in one for one in steps), 'key')} pressed")
     of_now = f"{_many(pictures, 'picture')}, {now} of them of the files as they are now"
-    if public and private:
+    if public:
+        sizes = list(dict.fromkeys(f"{int(one['width'])}×{int(one['height'])}" for one in taken))
         return [
             f"- Clicked: {counted}.",
-            f"- Seen: {of_now}.",
-            "- Not checked: " + (f"ae couldn't look {_times(len(failed))}. " if failed else "")
+            f"- Seen: {of_now}" + (f", at {', '.join(sizes[:MOST_LINES])}." if sizes else "."),
+            "- Not checked: " + ("no picture is of the files as they are now. " if not now else "")
+            + (f"ae couldn't look {_times(len(failed))}. " if failed else "")
             + (f"The agents name {_many(len(unchecked), 'thing')} that they didn't check." if unchecked
                else "The agents name nothing."),
-            "- Files that aren't in this commit were in the pictures, so the words for all this are kept only where ae runs.",
+            "- What was clicked and typed, on which page, and the agents' own words are kept only where ae runs, as a "
+            "page can show the owner's own data.",
         ]
-    word = (lambda text: _safe(text)) if public else _short
-    found = [f"- Clicked, by the {one['by']} on {word(one['path'])}: {', then '.join(_step(step, word) for step in one['did'])}."
+    found = [f"- Clicked, by the {one['by']} on {_short(one['path'])}: {', then '.join(map(_step, one['did']))}."
              for one in sequences[-MOST_LINES:]]
     if not found:
         found = ["- Clicked: nothing. The pictures are of pages as they opened." if taken else "- Clicked: nothing."]
-    where = list(dict.fromkeys(f"{word(one['path'])} at {one['width']}×{one['height']}" for one in taken))
+    where = list(dict.fromkeys(f"{_short(one['path'])} at {one['width']}×{one['height']}" for one in taken))
     found.append(f"- Seen: {of_now}" + (f": {', '.join(where[:MOST_LINES])}." if where else "."))
-    found += [f"- Seen, in the {one['stage']}'s own words: {word(one['text'])}" for one in seen[-MOST_LINES:]]
+    found += [f"- Seen, in the {one['stage']}'s own words: {_short(one['text'])}" for one in seen[-MOST_LINES:]]
     if not now:
         found.append("- Not checked: no picture is of the files as they are now.")
     # What a server or a browser said of a failure can have anything in it, so only its first sentence goes on.
-    found += [f"- Not checked: {word(why)}" for why in list(dict.fromkeys(
+    found += [f"- Not checked: {_short(why)}" for why in list(dict.fromkeys(
         str(one["why"]).split(" It said: ")[0].split("\n")[0] for one in failed))[-MOST_LINES:]]
-    found += [f"- Not checked, says the {one['stage']}: {word(one['text'])}" for one in unchecked[:MOST_LINES]]
+    found += [f"- Not checked, says the {one['stage']}: {_short(one['text'])}" for one in unchecked[:MOST_LINES]]
     if len(unchecked) > MOST_LINES:
         found.append(f"- Not checked: {len(unchecked) - MOST_LINES} more things that the agents name.")
     return found
@@ -70,7 +72,7 @@ def in_short(screens: Sequence[Row], tree: str, unchecked: Sequence[Row]) -> str
     """For news of a merge that went by itself, in one line."""
     if not screens:
         return ""
-    clicked, seen, *_ = lines(screens, tree, (), unchecked, private=True, public=True)
+    clicked, seen, *_ = lines(screens, tree, (), unchecked, public=True)
     missed = f"the agents name {_many(len(unchecked), 'thing')} that they didn't check" if unchecked else "the agents name nothing unchecked"
     return f"{clicked[2:]} {seen[2:]} And {missed}."
 
@@ -91,23 +93,17 @@ def _sequences(screens: Sequence[Row]) -> list[dict[str, Any]]:
     return found
 
 
-def _step(step: Row, word: Any) -> str:
+def _step(step: Row) -> str:
     if "click" in step:
-        return f"clicked “{word(step['click'])}”"
+        return f"clicked “{_short(step['click'])}”"
     if "fill" in step:
-        return f"typed “{word(step['text'])}” into “{word(step['fill'])}”"
-    return f"pressed {word(step['press'])}"
+        return f"typed “{_short(step['text'])}” into “{_short(step['fill'])}”"
+    return f"pressed {_short(step['press'])}"
 
 
 def _short(text: str) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= LONGEST else f"{text[:LONGEST].rstrip()} (and more)"
-
-
-def _safe(text: str) -> str:
-    """Without links elsewhere or a home folder's name, and with nothing that GitHub acts on: a name or a ticket."""
-    text = HOME.sub("~", LINK.sub("(a link)", _short(text)))
-    return text.replace("@", "@\u200b").replace("#", "#\u200b")
 
 
 def _many(count: int, what: str) -> str:

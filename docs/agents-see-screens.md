@@ -19,6 +19,8 @@ Also tried, on this laptop and without Docker:
 - **A made-up Node project**, as `scripts/try_screens.py` makes it: its files pack with the data file that git doesn't track and without the `.env` beside it, `npm install` adds its package, and its server serves the page.
 - **`scripts/try_page.py --door`**, with its `none` state: the address it's given leads to the page, signed in, also a second time. Its other states weren't tried this way.
 - **What Codex is sent.** The shape of a tool's answer with a picture matches what `codex app-server generate-json-schema --experimental` says for Codex 0.180.0.
+- **A Codex conversation from before the tool**, resumed with the real Codex 0.180.0 and a stand-in for the model on this laptop: it goes on in a new thread that has the tool and what was said before.
+- **The script that runs in the container**, outside one, with a stand-in for the browser: a step that took effect is kept when what comes after it fails.
 
 **Not tried at all**, so nothing below is known to work until someone runs it:
 
@@ -36,6 +38,65 @@ uv run python scripts/try_screens.py
 
 The second command makes the images it needs, also for a made-up Node project, takes pictures of that and of `ae`'s own page, clicks on both, says what passed and keeps the pictures. `ae`'s page is made ready from what's committed. The images stay: `docker image ls --filter label=ae.screens`.
 
+That tries the container. It doesn't try the agents or the merge record: the walkthrough below does.
+
+## Trying it with real agents
+
+This has a lead and a Codex agent look at a made-up shop, and has `ae` merge a change to it by itself. It needs a Mac with Docker running, Claude Code and Codex signed in, and `ae setup` done. It uses your AI tools, so it counts against your usage. **Nobody has run it yet.** What you should see is what the code is written to do.
+
+1. In the checkout of `ae`, make the shop, in your projects folder (here `~/Projects`):
+
+   ```
+   uv run python scripts/try_screens.py --project ~/Projects/made-up-shop
+   ```
+
+2. Run `ae`, choose "Start on a repo I already have", pick `made-up-shop`, and have its work stay on this laptop.
+3. Run `ae app`. In the shop's settings:
+
+   | Setting | What to put |
+   | --- | --- |
+   | Command that starts its page | `node server.js` |
+   | Where its page answers | `http://127.0.0.1:8000/` |
+   | Files its page needs | `package.json, server.js, data` |
+   | Command that fetches what its page needs | `npm install --no-audit --no-fund` |
+   | Command that checks it | `git grep -q "Made-up shop" -- server.js` |
+
+   The check only looks for a word, so that `ae` has one to pass before it merges by itself.
+4. Run `ae screens set-up`. Then, in the page's settings, set "How agents look at a screen" to "they steer a browser".
+5. **The lead looks.** Write to the shop's lead:
+
+   > Open the shop's page with your look tool. Click "Add a box", then, on the same screen, "Add tape". Then take 5 frames of the moving square. Tell me what you see in each picture. Don't change anything.
+
+   It should name a made-up crate and a made-up lantern (from the file that git doesn't track), say "No secret file here.", say that the basket reads "In the basket: a box and tape.", and that the square is at different places in the frames.
+6. **A Codex agent builds.** Write to the lead:
+
+   > Have this built by Codex, as everyday work: a third button, "Add a label", that puts "a label" in the basket like the other two. The builder has to open the page with its look tool, click all three buttons on one screen, and say in its report what it saw and what it didn't check.
+
+   See that the work it proposes says Codex, and approve it. Say yes if `ae` asks to switch work on. If the lead can't have Codex build it, choose Codex as "The leads' AI tool" in the settings and write it again.
+7. **`ae` merges it by itself,** once the review and the check have passed. On the page, the merged work should have, for example:
+
+   ```
+   Clicked, by the builder on /: clicked “#first”, then clicked “#second”, then clicked “#third”.
+   Seen: 2 pictures, 2 of them of the files as they are now: / at 1200×800.
+   Seen, in the build's own words: …
+   Not checked, says the build: …
+   ```
+
+   The selectors, sizes, counts and words are the agent's, so yours will differ. There's a "Clicked" line for the reviewer too if it clicked something else.
+8. **What can be public only has counts.** The shop has no pull request, as its work stays on this laptop. To see that text too, do steps 1 to 7 again with a new shop that has a private repo on GitHub, and let its work leave the laptop. The pull request and its squashed commit should end with something like:
+
+   ```
+   Looked at on a screen:
+   - Clicked: 3 clicks, 0 texts typed and 0 keys pressed.
+   - Seen: 2 pictures, 2 of them of the files as they are now, at 1200×800.
+   - Not checked: The agents name 1 thing that they didn't check.
+   - What was clicked and typed, on which page, and the agents' own words are kept only where ae runs, as a page can show the owner's own data.
+   ```
+
+9. **Where it can't look.** Quit Docker Desktop and ask the lead to look again. It should say that it couldn't, and why, and not try another way.
+
+When you're done, you can delete `~/Projects/made-up-shop`.
+
 ## What holds a browser shut
 
 The code that makes a page is an agent's, so the question isn't only what the browser does but what that code can reach while it's looked at.
@@ -45,12 +106,12 @@ The code that makes a page is an agent's, so the question isn't only what the br
 **On a Mac, a container with no network does.** The page's server and the browser both run inside one container:
 
 - `--network none`: it has only its own loopback. No internet, no other computer, and no server on the laptop, `ae`'s included.
-- No folder of the Mac goes in, so no tabs, no sign-ins, no key and none of `ae`'s data. What goes in is sent through its input: only the files and folders that the owner named for the project's page. Of those, also files that git doesn't track, so **agents see the real data that you name there**. Files that usually hold secrets, by their names, are left out, no link is followed, and so is a file with a second name elsewhere.
+- No folder of the Mac goes in, so no tabs, no sign-ins, no key and none of `ae`'s data. What goes in is sent through its input: only the files and folders that the owner named for the project's page. Of those, also files that git doesn't track, so **agents see the real data that you name there**. Files that usually hold secrets, by their names, are left out, no link is followed, and so is a file with a second name elsewhere. Some names only count where git ignores the file, such as `credentials/settings.py`, as they're usual for code too: ignored, it stays out.
 - It can't write to its own system, has no rights to gain, runs as a plain user, and has limits on memory and processes.
 - It's removed when the agent ends, after 15 minutes with nothing done on it, or when `ae` ends.
 - It runs on this Mac. `ae` only uses Docker Desktop's own socket, whatever Docker context or `DOCKER_HOST` the owner has chosen, as those can name another machine. Where it can't find Docker Desktop there, it says so and takes no picture.
 
-**Making a project ready isn't shut.** Its set-up command runs with the network, so that it can fetch packages. It sees only what's committed in the project's main folder, without files that usually hold secrets, and only you can start it. It does run the code of the packages that it fetches, and whatever of the project's own code it calls.
+**Making a project ready isn't shut.** Its set-up command runs with the network, so that it can fetch packages. It sees only what's committed in the project's main folder, without files that usually hold secrets, and only you can start it. It does run the code of the packages that it fetches, and whatever of the project's own code it calls. Of the project's folder, the image the page runs in only keeps `node_modules` and `.venv`, so the rest of what's committed isn't there for the page to read.
 
 This is only as strong as Docker's own walls, and Docker has no label on what it lets through beyond those flags. Whoever can change what's at that socket on the Mac can also change where it leads.
 
@@ -63,10 +124,10 @@ This is only as strong as Docker's own walls, and Docker has no label on what it
 - **A setting per laptop, "How agents look at a screen":** none, only take screenshots, or steer the browser. It's none until you choose. With none, no agent has anything to look with, and `ae` doesn't even ask whether Docker is there. It's asked again at each look, so a change also holds for an agent that's already at work.
 - **Per project, how its page is started:** a command, the address on the container's own loopback where it then answers, and the files it needs, data included. Without all three, there's nothing to look at. A designer can still look at the drawing it's making, which is a single file.
 - **Per project, a set-up command**, if the page needs more than Node, git and Python's standard library: packages, say.
-- **`ae screens set-up`** makes the image, and one more for each project with a set-up command. It's the only step that fetches from the internet, and only you can run it. Run it again when a project's packages change. From what the set-up leaves in the project's folder, only `node_modules` and `.venv` are kept, besides what it installs on the system. Once you've chosen a way to look, `ae doctor` says whether pictures can be taken.
+- **`ae screens set-up`** makes the image, and one more for each project with a set-up command. It's the only step that fetches from the internet, and only you can run it. Run it again when a project's packages change. From what the set-up leaves in the project's folder, only `node_modules` and `.venv` are kept, besides what it installs on the system. So have it install what the project depends on and not the project itself (with `uv`, `uv sync --no-install-project`): anything that it builds elsewhere in the folder is gone. Once you've chosen a way to look, `ae doctor` says whether pictures can be taken.
 - **A `look` tool** for the lead, designers, builders and reviewers, both with Claude and Codex. It takes a width, a height and a path. With "steer", also up to 20 steps: click, fill in, press a key. The screen stays open, and `go_on` does more on it as it is. `frames` gives up to 8 pictures of a movement. The pictures come with the answer, and `ae` keeps them in its own data folder.
 - **A reviewer** also gets the last six pictures that others took for the work.
-- **The record of a merge**, on the question and in the pull request, says what was clicked, what was seen and what wasn't checked. Where the pictures had files that aren't in the commit, such as your data, the pull request only has counts, as the words could hold that data.
+- **The record of a merge**, on the question and in the pull request, says what was clicked, what was seen and what wasn't checked. The pull request, and the commit that it's squashed into, only have counts and sizes, as they can be public and the words could hold your data. The full words are kept where `ae` runs. A step that took effect is in it also where no picture came after.
 - **The question about a merge** shows the pictures. Where none of them is of the files as they are now, `ae` also says "No agent has seen this" and what to look at first. You don't have to look yourself.
 - **For work built from a chosen design**, that question has the finished screen beside the design, and you can try both. Each runs in a shut container of its own, the finished one from the files of the commit that you're asked about. Your browser only gets pictures of them, and sends your clicks, keys and scrolling. So none of an agent's code runs on the laptop. Without a design, you can try the finished screen the same way.
 - **"Show it"** on a difference opens the finished screen at the size and path of the agent's picture of that difference, and does its steps again. The design opens at its start, as it can't be told how to get there. Where no picture shows the difference, `ae` says so and opens both at their start.
@@ -93,7 +154,8 @@ The page shows made-up work from `scripts/try_page.py`, not yours.
 
 - **None of it was run with Docker.** See what was tried, above.
 - **It's a screen through pictures,** not the page itself. You can't select or copy text, hovering shows nothing, and each click takes a moment.
-- **A lead's Codex conversation that's resumed** may not get the tool. A new one does.
+- **A Codex conversation from before the tool** moves to a new thread to get it. What was said goes along, shortened if it's long, but not what its commands and tools answered.
+- **At most 200 MB and 20,000 files** go in. More than that, and `ae` says it can't look.
 - **Windows and Linux** have no way to look. Windows is [ticket 299](https://github.com/nickmlittle/agentic-workflows/issues/299).
 - **Pictures aren't cleared away** when a piece of work is. They're in `screens` in `ae`'s data folder.
 - **Images aren't cleared away** either. A changed set-up command makes a new one.

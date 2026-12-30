@@ -630,6 +630,17 @@ class Codex(Agent):
             refused = (Path.home() / "no-sandbox").exists()
             result = {"thread": {"id": self.session}, "model": "standin", "reasoningEffort": "medium",
                       "activePermissionProfile": {"id": named} if named and not refused else None}
+        elif method == "thread/read":
+            assert given["includeTurns"]
+            memory = self.memory().with_name(f"{given['threadId']}.jsonl")
+            if not memory.exists():
+                return self.put({"id": id, "error": {"code": -32600, "message": f"thread not loaded: {given['threadId']}"}})
+            turns = [{"items": [{"type": "userMessage", "content": [{"type": "text", "text": json.loads(line)}]},
+                                {"type": "agentMessage", "text": "noted"}]}
+                     for line in memory.read_text(encoding="utf-8").splitlines()]
+            result = {"thread": {"id": given["threadId"], "turns": turns}}
+        elif method == "thread/inject_items":
+            self.carried = given["items"]
         elif method == "config/read":
             settings = Path.home() / "codex-settings.json"
             kept = json.loads(settings.read_text()) if settings.exists() else {}
@@ -844,6 +855,10 @@ class Codex(Agent):
 
     def do_settings(self, _):
         self.says(json.dumps({**self.settings, "effort": self.effort}))
+
+    def do_carried(self, _):
+        """What was put into it from an earlier conversation."""
+        self.says(json.dumps([[one["role"], one["content"][0]["text"]] for one in getattr(self, "carried", [])]))
 
     def do_secret(self, _):
         answer = self.requests("item/tool/requestUserInput", itemId="q", isBlocking=True, questions=[

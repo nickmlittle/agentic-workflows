@@ -7,7 +7,9 @@ import base64
 import io
 import json
 import os
+import socket
 import subprocess
+import sys
 import tarfile
 from types import SimpleNamespace
 
@@ -186,9 +188,119 @@ def test_frames_come_back_with_when_each_was_taken():
     told = [[at, base64.b64encode(PNG).decode()] for at in (0, 200, 400)]
     assert looking.read_frames(looking.MARK.encode() + json.dumps({"frames": told}).encode()) == [
         (0, PNG), (200, PNG), (400, PNG)]
+
+
+@pytest.mark.parametrize(("answer", "kind"), [
+    (looking.MARK.encode() + b'{"problem": "Its server answered 404"}', looking.Stopped), (b"", looking.NoPicture)])
+def test_the_steps_that_were_done_are_known_also_where_no_picture_came(answer, kind):
+    with pytest.raises(kind) as none:
+        looking.read_frames(f"\n{looking.DID}\n\n{looking.DID}\n".encode() + answer)
+    assert none.value.done == 2
+
+
+# A browser for the container's script, where a click can end on a page that isn't there.
+BROWSER = """
+class Page:
+    main_frame = None
+
+    def on(self, event, heard):
+        self.heard = heard
+
+    def set_default_timeout(self, within):
+        pass
+
+    def goto(self, address):
+        self.answer(200)
+
+    def answer(self, status):
+        request = type("Request", (), {"is_navigation_request": lambda self: True})()
+        self.heard(type("Response", (), {"request": request, "frame": None, "status": status})())
+
+    def click(self, selector):
+        if selector == "#gone":
+            raise RuntimeError("it isn't there")
+        self.answer(404 if selector == "#broken" else 200)
+
+    def screenshot(self):
+        return PNG
+
+    def wait_for_timeout(self, milliseconds):
+        pass
+
+
+class Play:
+    chromium = property(lambda self: self)
+
+    def launch(self):
+        return self
+
+    def new_page(self, viewport):
+        return Page()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        pass
+
+
+def sync_playwright():
+    return Play()
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the script runs in a Linux container")
+@pytest.mark.parametrize(("first", "then", "done"), [
+    (["#add", "#broken"], None, 2), (["#add", "#gone"], None, 1), ([], ["#add", "#broken"], 2), ([], ["#gone"], 0)])
+def test_the_containers_script_says_each_step_that_it_did(tmp_path, first, then, done):
+    (tmp_path / "playwright").mkdir()
+    (tmp_path / "playwright" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "playwright" / "sync_api.py").write_text(f"PNG = {PNG!r}\n{BROWSER}", encoding="utf-8")
+    script = looking.SCRIPT
+    for there, here in (("/work", "work"), ("/ready", "ready"), ("/tmp/page.log", "page.log")):
+        script = script.replace(f'"{there}"', repr(str(tmp_path / here)))
+    packed = looking.one_file("made-up.txt", b"made up")
+    with socket.create_server(("127.0.0.1", 0)) as page:
+        asked = {"command": "true", "address": f"http://127.0.0.1:{page.getsockname()[1]}/", "path": "/", "width": 390,
+                 "height": 800, "steps": [{"click": one} for one in first], "size": len(packed), "frames": 0, "every": 0,
+                 "open": 30 if then else 0}
+        given = json.dumps(asked).encode() + b"\n" + packed
+        if then:
+            given += json.dumps({"steps": [{"click": one} for one in then]}).encode() + b"\n"
+        said = subprocess.run([sys.executable, "-c", script], input=given, capture_output=True, timeout=60,
+                              env={**os.environ, "PYTHONPATH": str(tmp_path)}, check=True).stdout
+    if then:  # what was said for the page as it opened isn't of what was done next
+        said = said.split(b'"}\n', 1)[1]
     with pytest.raises(looking.Stopped) as stopped:
-        looking.read_frames(looking.MARK.encode() + b'{"problem": "Step 3", "done": 2}')
-    assert stopped.value.done == 2
+        looking.read_frames(said)
+    assert stopped.value.done == done
+
+
+@pytest.mark.parametrize("problem", [looking.Stopped("Its server answered 404", 1), looking.NoPicture("Nothing came", 1)])
+def test_a_step_that_took_effect_is_kept_also_where_no_picture_came(tmp_path, shut, monkeypatch, problem):
+    chose(monkeypatch, looking.STEER)
+    screen = looking.Screen
+
+    class Fails(screen):
+        def __init__(self, *given, **more):
+            raise problem
+
+    monkeypatch.setattr(looking, "Screen", Fails)
+    one = looks(tmp_path, mode=looking.STEER)
+    with pytest.raises(AeError):
+        one(None, {**ASKED, "steps": [{"click": "#first"}, {"click": "#second"}]})
+    monkeypatch.setattr(looking, "Screen", screen)
+    one(None, ASKED)
+
+    def fails(self, act, within=0):
+        raise problem
+
+    monkeypatch.setattr(screen, "do", fails)
+    with pytest.raises(AeError):
+        one(None, {"go_on": True, "steps": [{"press": "Tab"}, {"click": "#second"}]})
+    records = looking.records(tmp_path / "data", "t1")
+    assert [each["did"] for each in records] == [[{"click": "#first"}], [], [{"press": "Tab"}]]
+    assert looked.lines(records, "mark", (), (), public=True)[0] == "- Clicked: 1 click, 0 texts typed and 1 key pressed."
 
 
 @pytest.mark.parametrize("given", [{"frames": 1}, {"frames": 9}, {"frames": "3"}, {"frames": 3, "every": 10}])
@@ -251,6 +363,22 @@ def test_only_the_folders_own_files_go_in(tmp_path):
 
 @pytest.mark.git
 @pytest.mark.skipif(os.name == "nt", reason="pictures are only taken on a Mac")
+def test_code_that_git_ignores_in_a_folder_for_secrets_stays_out(repo, commit, tmp_path):
+    sha = commit(repo, ".gitignore", "web/credentials/\nweb/secrets.py\n")
+    copy = tmp_path / "copy"
+    subprocess.run(["git", "worktree", "add", "--quiet", "--detach", str(copy)], cwd=repo, check=True)
+    (copy / ".gitignore").write_text("", encoding="utf-8")  # what the main folder ignores still counts
+    for folder in (repo, copy):
+        (folder / "web" / "credentials").mkdir(parents=True)
+        for name in ("web/credentials/settings.py", "web/secrets.py", "web/app.py"):
+            (folder / name).write_text("made up", encoding="utf-8")
+    for tar in (looking.pack(repo, named=["web"])[0], looking.pack(copy, named=["web"])[0],
+                looking.pack_of_commit(repo, sha, ["web"])):
+        assert tarfile.open(fileobj=io.BytesIO(tar)).getnames() == ["web/app.py"]
+
+
+@pytest.mark.git
+@pytest.mark.skipif(os.name == "nt", reason="pictures are only taken on a Mac")
 def test_data_that_a_copy_lacks_comes_from_where_the_work_is(repo, commit, tmp_path):
     sha = commit(repo, "page.html", "<p>Beans")
     copy, kept = tmp_path / "copy", tmp_path / "kept"
@@ -264,8 +392,6 @@ def test_data_that_a_copy_lacks_comes_from_where_the_work_is(repo, commit, tmp_p
     assert tarfile.open(fileobj=io.BytesIO(tar)).getnames() == ["page.html", "stock.json"]
     assert tarfile.open(fileobj=io.BytesIO(looking.pack_of_commit(repo, sha, named, [kept]))).getnames() == [
         "page.html", "stock.json"]
-    assert looking.beyond(repo, sha, named, [marks]) and looking.beyond(repo, "", named, [marks])
-    assert not looking.beyond(repo, sha, named, [{"untracked": ["page.html"]}, {}])
 
 
 @pytest.mark.git
@@ -281,8 +407,60 @@ def test_a_set_up_gets_what_is_committed_and_no_secret(repo, commit):
     assert tar.extractfile("set-up.sh").read() == b"set -e\nnpm install\n"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="pictures are only taken on a Mac")
+def test_only_the_packages_a_set_up_made_stay_in_a_projects_image(tmp_path):
+    recipe = looking.PROJECT_DOCKERFILE.replace("\\\n", " ")
+    assert not [line for line in recipe.splitlines() if line.startswith(("COPY", "ADD"))]  # nothing of it in a layer
+    step = next(line for line in recipe.splitlines() if line.startswith("RUN "))
+    step = step[step.index(" cp -a "):]
+    code, ready, set_up = tmp_path / "code", tmp_path / "ready", tmp_path / "set-up.sh"
+    for name in ("app.js", "src/private/rows.csv", "web/package.json"):
+        (code / name).parent.mkdir(parents=True, exist_ok=True)
+        (code / name).write_text("made up", encoding="utf-8")
+    set_up.write_text("mkdir -p web/node_modules/ms .venv/bin built\n"
+                      "touch web/node_modules/ms/index.js .venv/bin/python built/out.js\n", encoding="utf-8")
+    for there, here_ in (("/ae-code", code), ("/ready", ready), ("/ae-set-up.sh", set_up)):
+        step = step.replace(there, str(here_))
+    subprocess.run(["sh", "-c", step], check=True)
+    assert sorted(one.relative_to(ready).as_posix() for one in ready.rglob("*") if one.is_file()) == [
+        ".venv/bin/python", "web/node_modules/ms/index.js"]
+    assert not (ready / "src").exists() and not (ready / "built").exists()
+
+
 @pytest.mark.git
 @pytest.mark.skipif(os.name == "nt", reason="pictures are only taken on a Mac")
+@pytest.mark.git
+@pytest.mark.parametrize("limit", ["MOST_PACKED", "MOST_FILES"])
+def test_no_more_is_read_than_can_be_sent_in(repo, commit, monkeypatch, limit):
+    (repo / "data").mkdir()
+    for name in ("data/a.json", "data/b.json", "data/c.json"):
+        sha = commit(repo, name, "x" * 8)
+    for name in ("data/d.json", "data/e.json"):
+        (repo / name).write_text("y" * 8, encoding="utf-8")
+    monkeypatch.setattr(looking, limit, 20 if limit == "MOST_PACKED" else 2)
+    read, git, one = [], looking._git, looking._read
+
+    def asks(folder, *what):
+        said = git(folder, *what)
+        if what[0] == "cat-file":
+            read.append(len(said))
+        return said
+
+    def opens(folder, name, most):
+        found = one(folder, name, most)
+        read.append(len(found[0]))
+        return found
+
+    monkeypatch.setattr(looking, "_git", asks)
+    monkeypatch.setattr(looking, "_read", opens)
+    for send in (lambda: looking.pack(repo, named=["data"]), lambda: looking.pack_of_commit(repo, sha, ["data"]),
+                 lambda: looking.set_up_context(repo, "npm install")):
+        read.clear()
+        with pytest.raises(AeError, match="too many or too large"):
+            send()
+        assert len(read) <= 3 and sum(read) <= (21 if limit == "MOST_PACKED" else 24)  # of five: up to one too many
+
+
 def test_what_is_tried_at_the_merge_is_what_the_commit_has(repo, commit):
     sha = commit(repo, "page.html", "<p>Beans")
     (repo / "page.html").write_text("<p>Peas", encoding="utf-8")
@@ -568,18 +746,16 @@ def test_the_merge_record_says_what_was_clicked_seen_and_not_checked():
     assert not looked.lines([], "now", [], UNSEEN)
 
 
-def test_what_leaves_the_laptop_has_no_name_link_or_data_of_the_owners():
-    screens = [a_look([ADD, NAME])]
-    public = "\n".join(looked.lines(screens, "now", (), UNSEEN, public=True))
-    assert A_HOME not in public and "example.com" not in public
-    assert "@someone" not in public and "#12" not in public and "#add" not in public.replace("\u200b", "-")
-    private = "\n".join(looked.lines(screens, "now", [{"stage": "build", "text": "a made-up sum"}], UNSEEN, private=True,
-                                     public=True))
-    assert "1 click, 1 text typed and 0 keys pressed" in private and "1 thing that they didn't check" in private
-    assert not any(word in private for word in ("made-up", "#add", "#name", "dark theme"))
+def test_what_leaves_the_laptop_has_only_what_ae_counts():
+    screens = [a_look([ADD, NAME], path="/account?session=made-up-code"), {"why": "made-up sum", "path": "/made-up"}]
+    public = "\n".join(looked.lines(screens, "now", [{"stage": "build", "text": "a made-up sum"}], UNSEEN, public=True))
+    assert "1 click, 1 text typed and 0 keys pressed" in public and "1 thing that they didn't check" in public
+    assert "1 picture, 1 of them of the files as they are now, at 390×800." in public and "couldn't look once" in public
+    assert not any(word in public for word in ("made-up", "session", "#add", "#name", "dark theme", "example.com"))
 
 
-def test_the_pull_request_has_what_was_looked_at(here):
+def test_the_pull_request_has_what_was_looked_at_without_anyones_words(here):
     looking.record(settings.data_dir(), here.task, a_look([ADD]), PNG)
     here.go("ask done")
-    assert "Looked at on a screen:\n- Clicked, by the builder on /:" in merging._about(here.work)
+    about = merging._about(here.work)
+    assert "Looked at on a screen:\n- Clicked: 1 click, 0 texts typed and 0 keys pressed." in about and "#add" not in about

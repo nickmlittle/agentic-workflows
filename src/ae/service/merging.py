@@ -568,11 +568,8 @@ class Merging:
             named = self.store.project_of(work.task["conversation"])["settings"]
             here = load_project(named) if named else None
             files = looking.declared(here.page_files) if here else []
-            readable = sha if not (why or gone) else ""
-            if readable:
+            if not (why or gone):
                 screens["tree"] = looking.mark_of_commit(self._tree(work).folder, sha, files)
-            # Whether what an agent saw and says could have the owner's own data in it.
-            screens["screens_private"] = looking.beyond(self._tree(work).folder, readable or "", files, every)
         seen = self.store.saw(task, workflow.LOOK, sha, not (why or gone), {
             "why": why or gone, "secrets": secret, **({"rewritten": True} if gone else {}), **screens}, _last(work))
         _begun(task).unlink(missing_ok=True)

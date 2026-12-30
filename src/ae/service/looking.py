@@ -38,12 +38,14 @@ from urllib.parse import quote, urlsplit
 from ae import process, sessions, settings
 from ae.errors import AeError
 from ae.rules import secrets
+from ae.service import shut
 
 NONE, SCREENSHOTS, STEER = "none", "screenshots", "steer"
 IMAGE = "ae-screens:2"
 PROJECT_IMAGE = "ae-screens-project"
 LABEL = "ae.screens"
 MARK = "ae-picture "
+DID = "ae-did-a-step"  # what the container says after each step
 # git, as a page may need it, and Node, from its own image.
 DOCKERFILE = """FROM node:22-bookworm-slim AS node
 FROM python:3.12-slim-bookworm
@@ -58,12 +60,15 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 USER pwuser
 """
-# A project's own, on top of that: its set-up command runs once, with the network, over a copy of what was committed.
+# A project's own, on top of that: its set-up command runs once, with the network, over a copy of what was committed. A
+# page gets the files the owner named for it and no other, so that copy mustn't stay in the image: it's only lent to the
+# one step (a mount is in no layer), and of the folder it ran in, that step keeps just the packages.
 PROJECT_DOCKERFILE = f"""FROM {IMAGE}
 USER root
-COPY code /ready
-COPY set-up.sh /ae-set-up.sh
-RUN cd /ready && sh /ae-set-up.sh
+RUN --mount=type=bind,source=code,target=/ae-code --mount=type=bind,source=set-up.sh,target=/ae-set-up.sh \\
+    cp -a /ae-code /ready && cd /ready && sh /ae-set-up.sh && cd / \\
+    && find /ready -mindepth 1 -depth ! -path '*/node_modules/*' ! -path '*/.venv/*' ! -name node_modules ! -name .venv \\
+    \\( ! -type d -o -empty \\) -delete
 USER pwuser
 """
 SHUT = (
@@ -77,6 +82,7 @@ BUILDS_WITHIN = 20 * 60
 MOST_SAID = 40 * 1024 * 1024  # bytes that are taken from a container
 MOST_PACKED = 200 * 1024 * 1024
 MOST_FILES = 20_000
+TOO_MUCH = "The project's files are too many or too large to send to the browser."
 MOST_STEPS = 20
 FEWEST_FRAMES, MOST_FRAMES = 2, 8
 SOONEST, LATEST, USUALLY = 50, 2000, 200  # milliseconds from one frame to the next
@@ -156,7 +162,8 @@ try:
             return base64.b64encode(page.screenshot()).decode()
 
         def do(steps):
-            """Why one of them couldn't be done and how many were before it, or nothing."""
+            """Why one of them couldn't be done, or nothing. Each that is done is said at once, as what comes after can fail
+            or be cut off."""
             for count, step in enumerate(steps):
                 try:
                     if "click" in step:
@@ -166,7 +173,8 @@ try:
                     else:
                         page.keyboard.press(step["press"])
                 except Exception as error:
-                    return {"problem": "Step %d couldn't be done: %s" % (count + 1, str(error)[:1500]), "done": count}
+                    return {"problem": "Step %d couldn't be done: %s" % (count + 1, str(error)[:1500])}
+                print("\n%s" % DID, flush=True)
             return {}
 
         def seen(wanted, wait):
@@ -217,7 +225,7 @@ try:
             say(**seen({}, 250))
 except Exception as error:
     done(problem="The browser couldn't do that: %s" % str(error)[:1500])
-'''.replace("MARK", repr(MARK))
+'''.replace("MARK", repr(MARK)).replace("DID", repr(DID))
 
 
 def _sockets() -> list[Path]:
@@ -257,7 +265,8 @@ def project_image(project: str, setup: str) -> str:
     """What a project's pictures are taken in: with a set-up command, an image of its own."""
     if not setup.strip():
         return IMAGE
-    named = hashlib.sha256(f"{IMAGE}\0{project}\0{setup.strip()}".encode("utf-8", "surrogateescape")).hexdigest()
+    made = f"{PROJECT_DOCKERFILE}\0{project}\0{setup.strip()}"  # with the recipe: an older one's image isn't used
+    named = hashlib.sha256(made.encode("utf-8", "surrogateescape")).hexdigest()
     return f"{PROJECT_IMAGE}:{named[:16]}"
 
 
@@ -312,11 +321,10 @@ def set_up(projects: Sequence[tuple[str, Path, str]] = (), say: Callable[[str], 
 
 def set_up_context(folder: Path, command: str) -> bytes:
     """What Docker is given to make a project's image: the recipe, the command, and what's committed."""
-    listed = os.fsdecode(_git(folder, "ls-tree", "-r", "-z", "--full-tree", "HEAD"))
+    listed = os.fsdecode(_git(folder, "ls-tree", "-r", "-l", "-z", "--full-tree", "HEAD"))
     files = [("Dockerfile", PROJECT_DOCKERFILE.encode(), 0o644),
              ("set-up.sh", f"set -e\n{command.strip()}\n".encode(), 0o644)]
-    for name, (blob, mode) in sorted(_plain(listed).items()):
-        files.append((f"code/{name}", _git(folder, "cat-file", "blob", blob), mode))
+    files += [(f"code/{name}", content, mode) for name, content, mode in _committed(folder, _plain(listed), _Room())]
     if len(files) == 2:
         raise AeError("Nothing is committed in its main folder.")
     return _tar(files)[0]
@@ -409,7 +417,21 @@ def _names(folder: Path, named: Sequence[str], *which: str) -> list[str]:
     return [name for name in os.fsdecode(listed).split("\0") if name]
 
 
-def _untracked(folders: Sequence[Path], named: Sequence[str], but: Iterable[str]) -> dict[str, tuple[bytes, int]]:
+class _Room:
+    """What can still be sent in. It's counted as the files are collected, so that no more than that is held in memory."""
+
+    def __init__(self) -> None:
+        self.size, self.files = MOST_PACKED, MOST_FILES
+
+    def fill(self, size: int) -> None:
+        self.size -= size
+        self.files -= 1
+        if self.size < 0 or self.files < 0:
+            raise AeError(TOO_MUCH)
+
+
+def _untracked(folders: Sequence[Path], named: Sequence[str], but: Iterable[str],
+               room: _Room) -> dict[str, tuple[bytes, int]]:
     """What git doesn't track among the named files, also where it's told to ignore it, from the first of those folders
     that has it as a plain file."""
     found: dict[str, tuple[bytes, int]] = {}
@@ -421,10 +443,14 @@ def _untracked(folders: Sequence[Path], named: Sequence[str], but: Iterable[str]
             if not place:
                 raise
             continue  # one of the other folders has gone
+        names = [name for name in names
+                 if name not in skip and name not in found and not set(name.split("/")[:-1]) & set(NEVER_NEW)]
+        # Code with such a name, or in such a folder, counts where git ignores it, as for all else in ae. Each folder says
+        # that for its own files.
+        held = set(shut.of(names, folder, shut.main_of(folder)))
         for name in names:
-            if name in skip or name in found or not _goes(name) or set(name.split("/")[:-1]) & set(NEVER_NEW):
-                continue
-            if (content := _read(folder, name, MOST_PACKED)) is not None:
+            if name not in held and _goes(name) and (content := _read(folder, name, room.size)) is not None:
+                room.fill(len(content[0]))
                 found[name] = content
     return found
 
@@ -442,13 +468,16 @@ def pack(folder: Path, only: Sequence[str] = (), named: Sequence[str] = (),
     The mark `tree` is of what git tracks, and `with_new` has the new files too that it isn't told to ignore. So one of
     them is the mark of the commit that this folder becomes. `untracked` names what went along that git doesn't track."""
     tracked = set(only) if only or not named else set(_names(folder, named, "--cached"))
-    read = ((name, _read(folder, name, MOST_PACKED)) for name in sorted(tracked) if _goes(name))
-    files = {name: content for name, content in read if content is not None}
+    room, files = _Room(), {}
+    for name in sorted(tracked):
+        if _goes(name) and (content := _read(folder, name, room.size)) is not None:
+            room.fill(len(content[0]))
+            files[name] = content
     marks = {name: _blob(content) for name, (content, _) in files.items()}
     with_new = dict(marks)
     others: dict[str, tuple[bytes, int]] = {}
     if named and not only:
-        others = _untracked((folder, *also), named, tracked)
+        others = _untracked((folder, *also), named, tracked, room)
         files.update(others)
         new = set(_names(folder, named, "--others", "--exclude-standard"))
         with_new.update({name: _blob(content) for name, (content, _) in others.items() if name in new})
@@ -465,10 +494,11 @@ def pack_of_commit(folder: Path, sha: str, named: Sequence[str], also: Sequence[
     """The same files as this commit has them, whatever is in the folder by now, with what git doesn't track of them, as
     `pack` has it."""
     listed = _listed(folder, sha, named)
-    others = _untracked((folder, *also), named, listed) if named and folder.is_dir() else {}
+    room = _Room()
+    files = _committed(folder, listed, room)
+    others = _untracked((folder, *also), named, listed, room) if named and folder.is_dir() else {}
     if not listed and not others:
         raise AeError("The commit has none of the files that the project names for its page.")
-    files = [(name, _git(folder, "cat-file", "blob", blob), mode) for name, (blob, mode) in listed.items()]
     return _tar(sorted([*files, *((name, *content) for name, content in others.items())]))[0]
 
 
@@ -479,7 +509,7 @@ def _tar(files: Iterable[tuple[str, bytes, int]]) -> tuple[bytes, str]:
         for name, content, mode in files:
             size += len(content)
             if size > MOST_PACKED or len(marks) >= MOST_FILES:
-                raise AeError("The project's files are too many or too large to send to the browser.")
+                raise AeError(TOO_MUCH)
             entry = tarfile.TarInfo(name)
             entry.size, entry.mode = len(content), mode
             tar.addfile(entry, io.BytesIO(content))
@@ -524,30 +554,31 @@ def _mark(marks: Mapping[str, str]) -> str:
 
 def mark_of_commit(folder: Path, sha: str, named: Sequence[str]) -> str:
     """The mark that `pack` gives a folder that holds just this commit."""
-    return _mark({name: blob for name, (blob, _) in _listed(folder, sha, named).items()})
+    return _mark({name: blob for name, (blob, _, _) in _listed(folder, sha, named).items()})
 
 
-def beyond(folder: Path, sha: str, named: Sequence[str], looks: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether any of those looks had a file in it that this commit doesn't have. Without a commit, any that git didn't
-    track counts."""
-    went = {name for one in looks for name in one.get("untracked") or ()}
-    return bool(went - set(_listed(folder, sha, named) if went and sha else ()))
-
-
-def _listed(folder: Path, sha: str, named: Sequence[str]) -> dict[str, tuple[str, int]]:
-    """The plain files of a commit among those named, each with git's name for its content, and its mode."""
-    listed = _git(folder, "--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", sha, "--", *named) if named else b""
+def _listed(folder: Path, sha: str, named: Sequence[str]) -> dict[str, tuple[str, int, int]]:
+    """The plain files of a commit among those named, each with git's name for its content, its mode and its size."""
+    listed = (_git(folder, "--literal-pathspecs", "ls-tree", "-r", "-l", "-z", "--full-tree", sha, "--", *named)
+              if named else b"")
     return _plain(os.fsdecode(listed))
 
 
-def _plain(listed: str) -> dict[str, tuple[str, int]]:
+def _plain(listed: str) -> dict[str, tuple[str, int, int]]:
     found = {}
     for line in listed.split("\0"):
         about, _, name = line.partition("\t")
         if name and about.startswith("100") and _goes(name):
-            mode, _, blob = about.split()[:3]
-            found[name] = (blob, 0o755 if mode == "100755" else 0o644)
+            mode, _, blob, size = about.split()
+            found[name] = (blob, 0o755 if mode == "100755" else 0o644, int(size))
     return found
+
+
+def _committed(folder: Path, listed: Mapping[str, tuple[str, int, int]], room: _Room) -> list[tuple[str, bytes, int]]:
+    """Those files with their content. git says their sizes first, so none is read where they don't all fit."""
+    for _, _, size in listed.values():
+        room.fill(size)
+    return [(name, _git(folder, "cat-file", "blob", blob), mode) for name, (blob, mode, _) in sorted(listed.items())]
 
 
 # The picture.
@@ -588,7 +619,7 @@ class Screen:
         """Say that to it, and keep the pictures that it answers with."""
         clock = threading.Timer(within, self._program.kill)
         clock.start()
-        heard, size = b"", 0
+        heard, did, size = b"", [], 0
         try:
             try:
                 self._program.stdin.write(said)
@@ -600,9 +631,11 @@ class Screen:
                 if line.startswith(MARK.encode()):
                     heard = line
                     break
+                if line.strip() == DID.encode():
+                    did.append(line)
         finally:
             clock.cancel()
-        self.frames = read_frames(heard)
+        self.frames = read_frames(b"".join([*did, heard]))
 
     def do(self, act: Mapping[str, Any], within: float = 60.0) -> bytes:
         self._hear(json.dumps(act).encode() + b"\n", within)
@@ -627,30 +660,35 @@ class Screen:
             pass
 
 
-class Stopped(AeError):
-    """A step couldn't be done. `done` of those before it were."""
+class NoPicture(AeError):
+    """Nothing came of it to see. The first `done` of the steps were done all the same."""
 
     def __init__(self, problem: str, done: int = 0) -> None:
         super().__init__(problem)
         self.done = done
 
 
+class Stopped(NoPicture):
+    """The container told what went wrong, so its screen may still be open."""
+
+
 def read_frames(said: bytes) -> list[tuple[int, bytes]]:
     """The pictures in what a container said, each with its milliseconds. An agent's code ran in there, so nothing of it
     is taken on trust."""
-    lines = [line for line in said.decode("utf-8", "replace").splitlines() if line.startswith(MARK)]
+    every = said.decode("utf-8", "replace").splitlines()
+    done = min(every.count(DID), MOST_STEPS)
+    lines = [line for line in every if line.startswith(MARK)]
     try:
         answer = json.loads(lines[-1][len(MARK):])
         if "problem" in answer:
-            done = answer.get("done")
-            raise Stopped(str(answer["problem"])[:2000], done if type(done) is int and 0 < done <= MOST_STEPS else 0)
+            raise Stopped(str(answer["problem"])[:2000], done)
         told = answer["frames"] if "frames" in answer else [[0, answer["picture"]]]
         frames = [(int(at), base64.b64decode(picture, validate=True)) for at, picture in told[:MOST_FRAMES]]
         if frames and all(picture.startswith(PNG) for _, picture in frames):
             return frames
     except (IndexError, KeyError, TypeError, ValueError, binascii.Error):
         pass
-    raise AeError("No picture came back from the browser. It may have taken too long.")
+    raise NoPicture("No picture came back from the browser. It may have taken too long.", done)
 
 
 # Where pictures are kept: with ae's own data, which no agent can read or write.
@@ -818,7 +856,8 @@ class Looks:
             screen = Screen(packed, command, address, width, height, path, steps, live=True, image=image,
                             frames=frames, every=every)
         except (AeError, OSError) as error:
-            raise self._failed(about, error) from error
+            did = steps[:getattr(error, "done", 0)]
+            raise self._failed({**about, "steps": len(did), "did": did}, error) from error
         about = {**about, **marks, "did": steps}
         self._held.update(screen=screen, about=about)
         if self._held.get("closed"):  # the agent ended while it loaded
@@ -844,11 +883,12 @@ class Looks:
             did = [*about["did"], *steps[:error.done]]
             self._held["about"] = {**about, "did": did, "steps": len(did)}
             self._keep({**now, "did": did, "steps": len(did), "why": str(error)})
-            raise AeError(str(error), "The screen is still open, with the steps before that one done. See it with `go_on` "
+            raise AeError(str(error), f"The screen is still open, with {error.done} of those steps done. See it with `go_on` "
                                       "and no steps, or leave `go_on` out to load it anew.") from error
         except (AeError, OSError) as error:
             self._shut()
-            raise self._failed(now, error) from error
+            did = [*about["did"], *steps[:getattr(error, "done", 0)]]
+            raise self._failed({**now, "did": did, "steps": len(did)}, error) from error
         self._held["about"] = now
         return self._answer(temporary, now, screen.frames)
 

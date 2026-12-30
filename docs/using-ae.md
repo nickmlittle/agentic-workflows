@@ -374,11 +374,11 @@ A file from an older `ae` is kept as `config.old.json` beside it.
 Agents that design, build, review or lead can open a project's page, click through it and get pictures of it. It's off until you choose, and it needs a Mac with Docker. [How it works, what holds it shut and what it can't tell](agents-see-screens.md).
 
 1. In a project's settings, say how its page is started: the command, the address where it then answers, such as `http://127.0.0.1:8000/`, and the files it needs, such as `demo.py, web`. It starts without network, with only the named files. Those go in also where git doesn't track them, so agents see any data that you name. Files that usually hold secrets never go.
-2. If the page needs more than Node, git and Python's standard library, give a set-up command there too, such as `npm install`.
+2. If the page needs more than Node, git and Python's standard library, give a set-up command there too, such as `npm install`. It should only install what the project depends on: of the project's folder, only `node_modules` and `.venv` are kept from it.
 3. Run `ae screens set-up`, with Docker running. It makes an image with a browser in it, and one for each project with a set-up command. It fetches from the internet for that. Run it again when packages change.
 4. In the page's settings, choose "How agents look at a screen": only take screenshots, or steer the browser.
 
-The question about a merge then shows what the agents saw, clicked and didn't check. You can try the finished screen there, beside the chosen design if there is one. Where nothing of the files as they are now was looked at, it says "No agent has seen this".
+The question about a merge then shows what the agents saw, clicked and didn't check, and so does merged work that `ae` merged by itself. A pull request only has counts, as it can be public. You can try the finished screen there, beside the chosen design if there is one. Where nothing of the files as they are now was looked at, it says "No agent has seen this".
 
 ## What agents are told
 

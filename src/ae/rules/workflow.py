@@ -509,8 +509,7 @@ def on_screen(work: Work, public: bool = False) -> list[str]:
     what can leave the laptop."""
     look = work.seen(LOOK)
     data = look["data"] if look else {}
-    return looked.lines(data.get("screens") or (), data.get("tree") or "", seen_on_screen(work), unchecked(work),
-                        bool(data.get("screens_private")), public)
+    return looked.lines(data.get("screens") or (), data.get("tree") or "", seen_on_screen(work), unchecked(work), public)
 
 
 def on_screen_in_short(work: Work) -> str:
