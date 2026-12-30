@@ -1516,6 +1516,12 @@ class Store:
             made = self._add("conversation", project=project, title=title.strip(), made=_now(), once=once or None)
             return self.tie(made["id"], stream) if stream else made
 
+    def take_as_its_chat(self, conversation: str, stream: str) -> None:
+        """A quick chat that a new stream was planned in becomes its chat. One of another stream stays as it is."""
+        with self._change():
+            if not self._live_stream(self._one("conversation", conversation)):
+                self.tie(conversation, stream)
+
     def tie(self, conversation: str, stream: str | None) -> Row:
         """Make a talk a chat of this stream, or of none. What was said stays, and its work goes by the tickets."""
         with self._change():
@@ -1537,10 +1543,16 @@ class Store:
                 return talk
             return self._put("conversation", conversation, away=_now() if away else None)
 
+    def _live_stream(self, talk: Row) -> str | None:
+        """The stream that a talk is a chat of. One of a stream that was dropped is a quick chat again, so it has none,
+        and it becomes the chat of the next stream that's planned in it."""
+        its = talk["stream"]
+        return its if its and self._one("stream", its)["state"] != streams.DROPPED else None
+
     def _stream_for(self, talk: Row, ticket: str, epic: str | None) -> str | None:
         """The stream of new work: its ticket's. Without a ticket, such as designs for a thought, the talk's."""
         if not ticket:
-            return talk["stream"]
+            return self._live_stream(talk)
         if epic is not None:
             found = self._all("stream", "project = ? AND epic = ? AND state != ?", talk["project"], epic, streams.DROPPED)
             its = found[0]["id"] if found else None
@@ -1597,7 +1609,7 @@ class Store:
                 its = self._add("plan", project=talk["project"], conversation=conversation, content=content,
                                 stream=stream["id"] if stream else None, made=_now())
             # The chat that a new stream is planned in becomes its chat. One of a stream that was begun stays as it is.
-            if its["stream"] and not talk["stream"] and self._one("stream", its["stream"])["state"] == streams.PLANNED:
+            if its["stream"] and not self._live_stream(talk) and self._one("stream", its["stream"])["state"] == streams.PLANNED:
                 self.tie(conversation, its["stream"])
             if against:
                 self._ask_to_change(its, against, advice)
@@ -1607,7 +1619,7 @@ class Store:
     def stream_talked_about(self, conversation: str) -> Row | None:
         """The stream that this is a chat of, if it's one's."""
         with self._reading():
-            stream = self._one("conversation", conversation)["stream"]
+            stream = self._live_stream(self._one("conversation", conversation))
             return self._one("stream", stream) if stream else None
 
     def plan_in(self, conversation: str, plan: str = "", epic: str = "") -> Row | None:
@@ -1622,8 +1634,11 @@ class Store:
                 return found[0]
             if epic:
                 return next((one for one in all if one["content"]["epic"] == epic), None)
-            return (next((one for one in all if one["conversation"] == talk["id"]), None)
-                    or next((one for one in all if talk["stream"] and one["stream"] == talk["stream"]), None))
+            # A dropped stream's plan is only changed by name, or a new one planned here would go into it.
+            over = {one["id"] for one in self._streams(talk["project"]) if one["state"] == streams.DROPPED}
+            mine = self._live_stream(talk)
+            return (next((one for one in all if one["conversation"] == talk["id"] and one["stream"] not in over), None)
+                    or next((one for one in all if mine and one["stream"] == mine), None))
 
     def _owners(self, conversation: str, given: Mapping[str, Any], since: str = "") -> Row:
         """What's given as agreed, once it's sure that the owner decided it. What settles an open point they wrote `since`
@@ -1754,7 +1769,7 @@ class Store:
         """Something that was added or decided without the owner, with what it takes to undo it."""
         with self._change():
             talk = self._one("conversation", conversation)
-            return self._add("decided", project=talk["project"], stream=stream or talk["stream"], what=what, why=why,
+            return self._add("decided", project=talk["project"], stream=stream or self._live_stream(talk), what=what, why=why,
                              back=back, made=_now())
 
     def start_agreed(self, task: str) -> tuple[bool, str]:

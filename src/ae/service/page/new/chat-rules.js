@@ -66,7 +66,20 @@ export const refusesYes = (typed, waits) => likeAnAnswer(typed) && waits.some((w
 /** Whether there's a plan, or a building, to show beside the chat. */
 export const hasPane = (it) => Boolean(!it.task && (it.planAsks.length > 0 || it.shown || it.plan));
 
-/** The plan beside a chat: the one that was `wanted` by its id, or else the chat's own. */
+/** A chat and the plans as the list has them: one of a dropped stream is a quick chat again, and that stream's plan isn't
+ *  its own any more, unless the address names it. */
+export function asListed(conv, streams, plans, wanted = '') {
+  const dropped = new Set(streams.filter((one) => one.state === 'dropped').map((one) => one.id));
+  return {
+    conv: !conv.attempt && dropped.has(conv.stream) ? { ...conv, stream: null } : conv,
+    plans: plans.filter((one) => !dropped.has(one.stream) || one.id === wanted),
+  };
+}
+
+/** The stream that a chat is read for: that of the plan the address names, as two streams can open one chat. */
+export const selected = (conv, plan, wanted = '') => (wanted && plan?.id === wanted && plan.stream) || conv.stream;
+
+/** The plan beside a chat:the one that was `wanted` by its id, or else the chat's own. */
 export function planFor(conv, plans, wanted = '') {
   if (conv.attempt) return null;
   return plans.find((one) => one.id === wanted && one.project === conv.project)

@@ -145,6 +145,25 @@ def test_a_chat_keeps_its_plan_to_open_once_nothing_in_it_waits():
 
 
 @needs_node
+def test_a_chat_that_two_streams_open_is_read_for_the_one_whose_plan_the_link_names():
+    plan = {"id": "b", "stream": "s2"}
+    assert js("r.selected(c, p, 'b')", c=TALK, p=plan) == "s2"
+    assert js("r.selected(c, p)", c=TALK, p=plan) == "s1"  # no link names it
+    assert js("r.selected(c, p, 'b')", c=TALK, p={"id": "b", "stream": None}) == "s1"
+
+
+@needs_node
+def test_a_dropped_streams_chat_is_read_as_the_quick_chat_it_is_listed_as():
+    plans = [{"id": "a", "project": "p1", "stream": "s1", "conversation": "c3"},
+             {"id": "b", "project": "p1", "stream": None, "conversation": "c3"}]
+    given = {"c": TALK, "p": plans, "s": [{"id": "s1", "state": "dropped"}]}
+    listed = js("r.asListed(c, s, p)", **given)
+    assert listed["conv"]["stream"] is None and [one["id"] for one in listed["plans"]] == ["b"]
+    assert [one["id"] for one in js("r.asListed(c, s, p, 'a')", **given)["plans"]] == ["a", "b"]  # asked for by name
+    assert js("r.asListed(c, s, p).conv.stream", c=BUILDER, p=plans, s=given["s"]) == "s1"
+
+
+@needs_node
 def test_the_pane_shows_the_plan_that_was_asked_for():
     asks = [{"decision": "d1"}, {"decision": "d2"}]
     assert js("r.asked(a, 'd2')", a=asks) == {"decision": "d2"}
