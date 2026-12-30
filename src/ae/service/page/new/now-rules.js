@@ -111,6 +111,15 @@ export const talk = (conversation) => `#chat/${encodeURIComponent(conversation)}
 export const today = (conversation = '') => `../index.html${conversation ? `#${encodeURIComponent(conversation)}` : ''}`;
 /** Today's page opens only a lead's talk by its own id, so a worker's goes by its piece of work. */
 export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
+/** A project's settings, in today's page. */
+export const settingsOf = (project) => `../index.html#settings/projects/${encodeURIComponent(project)}`;
+/** A project's backlog is today's page too, at its lead: the project's first chat. */
+export const backlogOf = (project, conversations) => today(conversations.filter((c) => c.project === project && !c.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0]?.id);
+/** Why a new project can't be called this, or nothing. */
+export function refusedName(name, projects) {
+  if (!name.trim()) return 'It needs a name.';
+  return projects.some((one) => one.name.toLowerCase() === name.trim().toLowerCase()) ? `There's already a ${name.trim()}.` : '';
+}
 /** Where a question with no shape here is answered: in today's page. */
 // Work that's only proposed has no screen of its own there yet: its question is in the lead's talk.
 export const lookAt = (wait) => (wait.task && wait.kind !== 'work' ? work(wait.task) : today(wait.conversation));

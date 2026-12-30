@@ -2,7 +2,7 @@
 // What it says is in `now-rules.js`. Text from agents and tickets only ever goes in as text.
 
 import * as api from '../api.js';
-import { $, h, redraw, say } from '../kit.js';
+import { $, draft, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as chat from './chat.js';
 import { route } from './chat-rules.js';
@@ -12,7 +12,8 @@ import * as stopping from './stop.js';
 const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts'].map((name) => [name, new Map()]));
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
-const ui = { down: '', open: new Set(), more: false, pick: false, hint: '' };
+// `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
+const ui = { down: '', open: new Set(), more: false, pick: false, hint: '', menu: '', adding: null, toBox: false };
 let now = null, rev = 0, round = 0;
 let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
 
@@ -75,12 +76,97 @@ async function tell(doing) {
 /** They've seen what there was, up to when it was asked for. */
 const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? api.post('here', { at: now.at }).catch(() => {}) : Promise.resolve());
 
-/** A new chat of a project: a stream's, or a quick one that's tied to nothing. */
-async function start(project, stream) {
+/** A new chat of a project: a stream's, or a quick one that's tied to nothing. `words` are put in its box, not sent. */
+async function start(project, stream, { title, words } = {}) {
   ui.more = ui.pick = false;
+  ui.menu = '';
   let made;
-  if (await tell(async () => { made = await api.post('new_chat', { project, once: crypto.randomUUID(), ...(stream && { stream }) }); merge({ conversations: [made] }); })) location.hash = says.talk(made.id);
+  if (!await tell(async () => { made = await api.post('new_chat', { project, once: crypto.randomUUID(), ...(stream && { stream }), ...(title && { title }) }); merge({ conversations: [made] }); })) return;
+  if (words) { draft(made.id, words); ui.toBox = true; }
+  location.hash = says.talk(made.id);
 }
+
+const newStream = (project) => start(project, undefined, { title: 'New stream', words: 'I\'d like to plan a new stream: ' });
+
+/* ---- a new project ---- */
+
+async function openAdd() {
+  const form = ui.adding = { name: '', folder: '', wrong: '', busy: false, found: [], once: crypto.randomUUID() };
+  ui.menu = '';
+  draw();
+  $('side').querySelector('[data-f="project:name"]')?.focus();
+  try { form.found = (await api.get('folders')).folders; } catch { return; } // the folder can be typed all the same
+  if (ui.adding === form) draw();
+}
+
+function shutAdd() {
+  ui.adding = null;
+  draw();
+  toDots('projects');
+}
+
+async function addProject(e) {
+  e.preventDefault();
+  const form = ui.adding;
+  if (!form || form.busy) return;
+  form.wrong = says.refusedName(form.name, [...kept.projects.values()]);
+  if (form.wrong) { say(form.wrong); draw(); return; }
+  form.busy = true;
+  const folder = form.folder.trim();
+  let made;
+  const done = await tell(async () => {
+    made = await api.post('project', { name: form.name.trim(), folders: folder ? [folder] : [], once: form.once });
+    merge({ projects: [made.project], conversations: [made.conversation] });
+  });
+  form.busy = false;
+  if (ui.adding !== form) return; // they closed it meanwhile
+  if (!done) { form.wrong = ui.hint; ui.hint = ''; draw(); return; }
+  ui.adding = null;
+  draw();
+  location.hash = says.talk(made.conversation.id);
+}
+
+function addForm() {
+  const form = ui.adding;
+  const field = (name, label, more) => {
+    const box = h('input', { type: 'text', autocomplete: 'off', 'data-f': `project:${name}`, ...more, oninput: () => { form[name] = box.value; } });
+    box.value = form[name];
+    return h('label', {}, label, box);
+  };
+  return h('form', { class: 'newproject', 'aria-label': 'New project', onsubmit: addProject },
+    field('name', 'Name'),
+    field('folder', 'Folder, if it has one', { list: 'folders-found', placeholder: '~/Projects/my-app' }),
+    h('datalist', { id: 'folders-found' }, form.found.map((one) => h('option', { value: one.path }, one.name))),
+    form.wrong && h('p', { class: 'trouble', role: 'alert' }, form.wrong),
+    h('div', {},
+      h('button', { type: 'submit', class: 'btn', 'data-f': 'project:add' }, 'Add project'),
+      press('project:cancel', shutAdd, 'btn quiet', 'Cancel')));
+}
+
+/* ---- the "…" menus ---- */
+
+const toDots = (key) => $('side').querySelector(`[data-f="${CSS.escape(`menu:${key}`)}"]`)?.focus();
+
+/** A heading of the list with its "…" button, and what that opens beneath it. */
+function headed(key, heading, label, items) {
+  const open = ui.menu === key;
+  return h('div', { class: 'menubox' },
+    h('div', { class: 'headed' }, heading,
+      h('button', { type: 'button', class: 'dots', 'data-f': `menu:${key}`, 'aria-expanded': String(open), onclick: () => { ui.menu = open ? '' : key; draw(); } },
+        icon('more'), h('span', { class: 'unseen' }, label))),
+    open && h('ul', { class: 'menu' }, items.map((one) => h('li', {}, one))));
+}
+
+function shutMenu() {
+  ui.menu = '';
+  redraw($('side'), side());
+}
+
+const projectItems = (p, talks) => [
+  press(`newstream:${p.id}`, () => newStream(p.id), 'row', 'New stream'),
+  link(says.settingsOf(p.id), `settings:${p.id}`, 'row', 'Settings'),
+  link(says.backlogOf(p.id, talks), `backlog:${p.id}`, 'row', 'Backlog'),
+];
 
 function fresh() {
   const [only, more] = [...kept.projects.keys()];
@@ -157,9 +243,11 @@ function side() {
       ui.pick && !ui.more && picking().map((one) => h('li', {}, one)),
       h('li', {}, h('a', { class: `row gonow${view === 'now' ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now')))),
     quick.length > 0 && h('section', {}, h('h2', {}, 'Quick chats'), h('ul', {}, quick.map((c) => chatRow(c)))),
+    headed('projects', h('h2', {}, 'Projects'), 'Projects menu', [press('addproject', openAdd, 'row', 'New project')]),
+    ui.adding && addForm(),
     sets.map(({ p, lead }) => {
       const streams = [...kept.streams.values()].filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
-      return h('section', {}, h('h2', {}, p.name), h('ul', {},
+      return h('section', {}, headed(p.id, h('h3', {}, p.name), `${p.name} menu`, projectItems(p, talks)), h('ul', {},
         lead && chatRow(lead, lead.title || 'Lead'),
         streams.map((s) => {
           const its = rows.get(s.id), own = talks.filter((c) => c.stream === s.id);
@@ -333,12 +421,18 @@ const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
 addEventListener('hashchange', async (e) => {
   const from = route(new URL(e.oldURL).hash).view, to = route(location.hash).view;
   ui.more = ui.pick = false;
-  ui.hint = '';
+  ui.menu = ui.hint = '';
   asking.stir();
   if (from === 'now' && to !== 'now' && now && !ui.down) await api.post('here', { at: now.at }).catch(() => {});
   if (to === 'now' && now && !ui.down) try { now = await api.get('now'); } catch { /* the loop says so */ }
   draw();
   open();
+  if (ui.toBox && to === 'chat') {
+    ui.toBox = false;
+    const box = $('chat').querySelector('textarea');
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+  }
   if (to !== 'chat') scrollTo(0, 0);
 });
 
@@ -349,7 +443,17 @@ addEventListener('click', (e) => {
   e.preventDefault();
   Promise.race([seen(), new Promise((then) => { setTimeout(then, 800); })]).then(() => location.assign(to.href));
 });
+// A press anywhere else shuts an open menu. Drawn a moment later, as a link that's taken out of the page isn't followed.
+addEventListener('click', (e) => {
+  if (ui.menu && !e.composedPath().some((el) => el.classList?.contains('menu') || el.classList?.contains('dots'))) setTimeout(shutMenu);
+});
+// And so does leaving it with Tab.
+addEventListener('keyup', (e) => {
+  if (e.key === 'Tab' && ui.menu && !document.activeElement?.closest('.menubox')?.querySelector('.menu')) shutMenu();
+});
 addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
+  if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
   if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.pick || ui.open.has('since'))) return;
   ui.open.delete('since');
   shutSheet();
@@ -358,7 +462,7 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { seen(); return; }
   if (now && !ui.down) try { now = await api.get('now'); draw(); } catch { /* the loop says so */ }
 });
-addEventListener('pageshow', (e) => { if (e.persisted) listen(); });
+addEventListener('pageshow', (e) => { if (e.persisted) { ui.menu = ''; listen(); } });
 
 /** The kit's font is inside its style sheet as data, which the page's policy doesn't load from there. So its bytes are
  *  handed to the browser, which fetches nothing for them. */
