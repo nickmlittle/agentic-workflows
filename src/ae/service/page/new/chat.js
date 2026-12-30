@@ -185,7 +185,7 @@ function header(it) {
   // The tabs are of the chat's own stream, so there are none while it's read for another.
   const tabs = it.stream && it.stream.id !== conv.stream ? [] : says.tabs(conv, it.conversations, it.allPlans);
   // A chat in which a new stream is being planned goes by the plan's outcome, as in the list.
-  const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || conv.title || 'New chat';
+  const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || says.namesApart(it.conversations, [...ctx.kept.streams.values()]).get(conv.id) || conv.title || 'New chat';
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
   return [
     h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),

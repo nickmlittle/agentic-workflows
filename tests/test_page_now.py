@@ -99,6 +99,25 @@ def test_a_streams_line():
     assert js("r.line(s)", s=stream(state="paused")) == ["Paused", "8 of 14"]
     assert js("r.line(s)", s={**stream(), "added": 2}) == ["Build", "8 of 14", "2 added", "5 h left"]
     assert js("r.line(s)", s={**stream(), "added": 0}) == ["Build", "8 of 14", "5 h left"]
+    # The phase as ae stores it.
+    assert [js("r.line(s)", s=stream(phase=one))[0] for one in ("design", "build", "qa")] == ["Design", "Build", "QA"]
+
+
+@needs_node
+def test_a_questions_line_has_the_cost_and_what_happens_otherwise():
+    def said(details, pick=("b",), means="3 tickets, 3 h", **more):
+        w = wait(about={"means": means}, **more)
+        w["options"] = [{**one, "detail": detail} for one, detail in zip(w["options"], details)]
+        w["pick"] = list(pick)
+        its = js("r.consequences(w)", w=w)
+        return its["words"], [one["id"] for one in its["rest"]]
+
+    assert said(("", "If not, they must sign in.")) == ("3 tickets, 3 h. If not, they must sign in.", [])
+    assert said(("Guests must sign in", "")) == ("3 tickets, 3 h. A: Guests must sign in.", [])
+    # With both told, the line has the one that isn't recommended, and the other stays below.
+    assert said(("They can buy.", "They sign in.")) == ("3 tickets, 3 h. A: They can buy.", ["b"])
+    assert said(("One.", "Two."), pick=()) == ("3 tickets, 3 h.", ["a", "b"])
+    assert said(("One.", "", ""), options=("a", "b", "c")) == ("3 tickets, 3 h.", ["a"])
     assert js("r.strips(s)", s=stream(total=4, done=3, done_since=2)) == ["done", "since", "since", "open"]
 
 
