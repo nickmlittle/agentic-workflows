@@ -96,3 +96,17 @@ def test_work_thats_there_already_isnt_said_to_be_built(taken):
     assert ("The stages: build, first review, fix, second review, final fixes, done." in said) is not taken
     assert ("On a branch of its own, which begins at the last commit of old-gate that you see above. It goes into" in said) is taken
     assert ("Built on a branch of its own. It goes into" in said) is not taken
+
+
+def test_a_project_without_a_chat_has_a_row_that_starts_one():
+    """One that ae found by itself. Nothing is made till the row is pressed."""
+    before, asked, after = page("""
+        const rows = () => $$('tree').querySelectorAll('.lead');
+        out.push(rows().map((one) => one.textContent)); rows()[0].onclick(); await settle(); out.push(asked, rows().length);
+    """, setup=SETUP + r"""
+const asked = [];
+answers.state = () => ({ ...none(), rev, problem: '', projects: [{ id: 'p', rev: 1, name: 'shop', folders: [], settings: 'shop' }] });
+answers.new_chat = () => { asked.push('new_chat'); return { id: 'fresh', rev: 2, project: 'p', seen: 0 }; };
+""", ones=[], at="")
+    assert before == ["shopNo chat yet"]
+    assert asked == ["new_chat"] and after == 1

@@ -107,12 +107,12 @@ def test_what_a_flight_says():
     at = js("r.flight(f)", f=flight())
     assert (at["says"], at["kind"], at["along"]) == ("Build", "", 25)
     at = js("r.flight(f)", f=flight(state="stuck", why="The checks fail."))
-    assert (at["says"], at["kind"]) == ("The checks fail.", "stuck")
-    assert js("r.flight(f)", f=flight(state="queued", why="Starts when a builder is free"))["says"] == "Starts when a builder is free"
+    assert (at["says"], at["kind"]) == ("Build · The checks fail.", "stuck")
+    assert js("r.flight(f)", f=flight(state="queued", why="Starts when a builder is free"))["says"] == "Build · Starts when a builder is free"
     at = js("r.flight(f)", f=flight(state="stopped", why="You stopped it."))
-    assert (at["kind"], at["says"]) == ("stopped", "You stopped it.")
+    assert (at["kind"], at["says"]) == ("stopped", "Build · You stopped it.")
     assert js("r.flight(f)", f=flight(why="Finishing Build, then it pauses.", paused=True))["says"].startswith("Finishing")
-    assert js("r.flight(f)", f=flight(state="waits", why="Merge it?"))["says"] == "Waits for you"
+    assert js("r.flight(f)", f=flight(state="waits", why="Merge it?"))["says"] == "Build · Waits for you"
 
 
 @needs_node
@@ -201,10 +201,10 @@ def test_all_work_is_stopped_or_continued_by_one_control():
 
 @needs_node
 def test_done_since_by_stream():
-    done = [{"task": "a", "project": "p1", "stream": "s1", "ticket": "1", "title": "One", "ended": "2"},
-            {"task": "b", "project": "p1", "stream": "", "ticket": "2", "title": "Two", "ended": "1"}]
+    done = [{"task": "a", "project": "p1", "stream": "s1", "ticket": "1", "title": "One", "ended": "2", "conversation": "c1"},
+            {"task": "b", "project": "p1", "stream": "", "ticket": "2", "title": "Two", "ended": "1", "conversation": "c2"}]
     assert js("r.doneBy(a)", a=now([stream()], done=done)) == [
-        {"name": "Harbour", "titles": ["One"]}, {"name": "tides, small fixes", "titles": ["Two"]}]
+        {"name": "Harbour", "done": done[:1]}, {"name": "tides, small fixes", "done": done[1:]}]
 
 
 @needs_node

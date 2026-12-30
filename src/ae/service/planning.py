@@ -214,7 +214,5 @@ def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: 
         store.had_when_agreed(stream["id"], made)
     store.change_stream(stream["id"], state=state, phases=phases, phase=streams.BUILD)
     store.plan_made(plan, stream=stream["id"])
-    talk = next(each for each in store.state()["conversations"] if each["id"] == one["conversation"])
-    if not talk["stream"]:
-        store.tie(talk["id"], stream["id"])
+    store.take_as_its_chat(one["conversation"], stream["id"])
     return True

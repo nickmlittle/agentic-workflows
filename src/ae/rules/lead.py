@@ -81,6 +81,8 @@ the owner's approval.
 Streams
 - Something bigger than one ticket, with an outcome that they want, is a stream: plan it with `plan` while you \
 talk. A question, a bug or a small thing is none, and a talk never has to become one.
+- Once you see that a new one is starting in this chat, make its plan here: this chat becomes the stream's, also if \
+it began as a quick question.
 - Take in what's in the backlog already, and write new tickets only for what's missing.
 - Only what they decided is agreed. A question of theirs decides nothing: keep that in `open`.
 - What would go against something agreed goes in `change`. ae asks them one question about it.

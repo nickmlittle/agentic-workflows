@@ -377,7 +377,7 @@ def test_an_answer_that_can_be_taken_back_reaches_the_runner_only_afterwards(ser
     assert served.runner.told == [("answered", made["id"], None, "yes")]
     assert api(served, "take_answer_back", {"decision": made["id"], "press": third})[0] == 400
     now = api(served, "now")[1]
-    assert now["pressed"] == [] and [(one["press"], one["state"]) for one in now["over"]] == [(third, "answered")]
+    assert now["pressed"] == [] and [(one["press"], one["state"]) for one in now["settled"]] == [(third, "answered")]
 
 
 def test_what_was_pressed_just_before_ae_ended_is_the_answer_when_it_starts_again(home, page):

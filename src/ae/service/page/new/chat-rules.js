@@ -1,6 +1,7 @@
 // What the chat screens show where, and what they refuse to send. No DOM here, so that it can be tried by itself.
 
 import { likeAnAnswer } from '../rules.js';
+import * as work from '../work-rules.js';
 export { talk } from './now-rules.js';
 
 export function route(hash) {
@@ -12,26 +13,51 @@ export function route(hash) {
 }
 
 const byMade = (a, b) => (a.made < b.made ? -1 : a.made > b.made ? 1 : 0);
-const first = (conversations) => [...conversations].sort(byMade)[0];
-/** The project's first conversation is its lead's own chat. */
-const leadOf = (conv, conversations) => first(conversations.filter((one) => one.project === conv.project && !one.attempt));
 const ofStream = (stream, conversations) => conversations.filter((one) => one.stream === stream && !one.attempt).sort(byMade);
 
-/** The chats beside this one in the header: a stream's, without those put away. */
-export function tabs(conv, conversations) {
+/** The chat that a stream's links go to: the one it was planned in. Without a plan that's on record in one of its chats,
+ *  its first. */
+export function mainChat(stream, conversations, plans = []) {
+  const own = ofStream(stream, conversations);
+  const made = plans.filter((one) => one.stream === stream).sort(byMade).reverse();
+  return made.map((plan) => own.find((one) => one.id === plan.conversation)).find(Boolean) || own[0];
+}
+
+/** The chats beside this one in the header: a stream's, without those put away. Its main one comes first. */
+export function tabs(conv, conversations, plans = []) {
   if (!conv.stream || conv.attempt) return [conv];
-  return ofStream(conv.stream, conversations).filter((one) => !one.away || one.id === conv.id);
+  const main = mainChat(conv.stream, conversations, plans);
+  return [main, ...ofStream(conv.stream, conversations).filter((one) => one !== main)].filter((one) => !one.away || one.id === conv.id);
 }
 
-export function canPutAway(conv, conversations) {
-  if (conv.attempt || leadOf(conv, conversations)?.id === conv.id) return false;
-  return !conv.stream || ofStream(conv.stream, conversations)[0]?.id !== conv.id;
+export function canPutAway(conv, conversations, plans = []) {
+  if (conv.attempt) return false;
+  return !conv.stream || mainChat(conv.stream, conversations, plans)?.id !== conv.id;
 }
 
-/** The questions that belong under this chat. A stream's first chat also has those from its builders. */
-export function waitsHere(waits, conv, conversations) {
+/** The chats that aren't under a stream in the list: the quick ones, those in which a new stream is being planned, and
+ *  those put away. No project has a chat that stands for it. A dropped stream isn't listed, so its chats are quick ones
+ *  again, and one with a question that's waiting isn't hidden. */
+export function loose(conversations, streams, plans, waits) {
+  const shown = new Set(streams.filter((one) => one.state !== 'dropped').map((one) => one.id));
+  const waiting = new Set(waits.map((w) => w.conversation));
+  const all = conversations.filter((one) => !one.attempt).sort(byMade);
+  const away = all.filter((one) => one.away && (shown.has(one.stream) || !waiting.has(one.id)));
+  const quick = [], planning = [];
+  for (const chat of all) {
+    if (shown.has(chat.stream) || away.includes(chat)) continue;
+    // A new stream has no record until the plan is agreed to, so till then its chat is all there is of it.
+    const plan = plans.find((one) => one.conversation === chat.id && !one.stream);
+    if (plan) planning.push({ chat, name: plan.content.outcome || chat.title || 'New chat' });
+    else quick.push(chat);
+  }
+  return { quick, planning, away };
+}
+
+/** The questions that belong under this chat. A stream's main chat also has those from its builders. */
+export function waitsHere(waits, conv, conversations, plans = []) {
   const own = new Set(conv.stream && !conv.attempt ? ofStream(conv.stream, conversations).map((one) => one.id) : []);
-  const main = own.size > 0 && ofStream(conv.stream, conversations)[0].id === conv.id;
+  const main = own.size > 0 && mainChat(conv.stream, conversations, plans).id === conv.id;
   return waits.filter((w) => w.conversation === conv.id || (main && w.stream === conv.stream && !own.has(w.conversation)));
 }
 
@@ -41,7 +67,20 @@ export const refusesYes = (typed, waits) => likeAnAnswer(typed) && waits.some((w
 /** Whether there's a plan, or a building, to show beside the chat. */
 export const hasPane = (it) => Boolean(!it.task && (it.planAsks.length > 0 || it.planSaid?.length > 0 || it.shown || it.plan));
 
-/** The plan beside a chat: the one that was `wanted` by its id, or else the chat's own. */
+/** A chat and the plans as the list has them: one of a dropped stream is a quick chat again, and that stream's plan isn't
+ *  its own any more, unless the address names it. */
+export function asListed(conv, streams, plans, wanted = '') {
+  const dropped = new Set(streams.filter((one) => one.state === 'dropped').map((one) => one.id));
+  return {
+    conv: !conv.attempt && dropped.has(conv.stream) ? { ...conv, stream: null } : conv,
+    plans: plans.filter((one) => !dropped.has(one.stream) || one.id === wanted),
+  };
+}
+
+/** The stream that a chat is read for: that of the plan the address names, as two streams can open one chat. */
+export const selected = (conv, plan, wanted = '') => (wanted && plan?.id === wanted && plan.stream) || conv.stream;
+
+/** The plan beside a chat:the one that was `wanted` by its id, or else the chat's own. */
 export function planFor(conv, plans, wanted = '') {
   if (conv.attempt) return null;
   return plans.find((one) => one.id === wanted && one.project === conv.project)
@@ -61,11 +100,30 @@ export const asked = (planAsks, picked, wanted = '') => planAsks.find((one) => o
 
 /** The button and the words of a builder's header. A Continue here ends only the piece of work's own pause. */
 export function pauses(task, stream, stopped) {
+  if (['done', 'dropped'].includes(task.state)) return { press: '', note: '' };
   const note = stopped ? 'Paused with all work' : stream?.state === 'paused' ? 'Paused with its stream' : '';
   return { press: task.paused ? 'Continue' : note ? '' : 'Pause', note };
 }
 
+/** How a stream's items are getting on, by /api/now: its row, or what there is of it once it's done. */
+export const progress = (now, stream) => [...now.projects.flatMap((p) => p.streams), ...now.over].find((s) => s.id === stream);
+
 export const finished = (attempt) => attempt?.state === 'finished';
+
+/** The steps above a builder's chat: the same ones, with the same words, as the piece of work has in today's page.
+ *  `one` is its /api/work, and `more` is what `work-rules.js` needs besides. ae's runs of the tests aren't segments of
+ *  their own: each that goes on, then each that failed, is told by itself. Null for work that only makes designs. */
+export function steps(one, more = {}) {
+  if (work.isDesign(one)) return null;
+  const all = work.stepsOf(one, more).flat(), at = work.over(one) ? null : work.current(one);
+  const said = (step) => { const [words = '', cls = ''] = work.under(one, step, more); return { words, cls }; };
+  const runs = all.filter((step) => step.kind === 'tests');
+  const told = [['going', 'cut', 'turn'], ['failed']].flatMap((hows) => runs.filter((step) => hows.includes(step.how)));
+  return {
+    list: all.filter((step) => step.kind !== 'tests').map((step) => ({ id: step.id, name: step.name, how: step.how, current: step.stage === at, ...said(step) })),
+    tests: told.map((step) => ({ name: work.called(step), ...said(step) })),
+  };
+}
 
 /** Where what's already loaded begins: what was said before it is asked for by this. */
 export const firstPlace = (entries) => Math.min(...entries.map((one) => one.place));

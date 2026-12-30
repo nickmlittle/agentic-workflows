@@ -114,9 +114,21 @@ TAKEN_BACK = "taken back"
 SAID_OVER = 10  # seconds that Now still has what became of a pressed answer, for the pages to say it
 LONGEST_YES = 2_000  # letters of the message that's kept with what it started. The message has the rest
 
+# When projects stopped getting a lead chat as they're made. Every one from before this has one.
+NO_MORE_LEADS = "2026-12-30T09:54:15.000Z"
+# A project's old lead chat: the first of its chats, made at the very time the project was. A quick chat can look the
+# same, so there has to be more to go by: the project is from when all got one, or was made by a press, which made one
+# too, or both were saved in one go and neither has changed since. Where none of that holds, the chat isn't taken for one.
+OLD_LEAD = """attempt IS NULL AND once IS NULL AND title = ''
+    AND rowid = (SELECT MIN(rowid) FROM conversation AS first WHERE first.project = conversation.project)
+    AND EXISTS (SELECT 1 FROM project WHERE project.id = conversation.project AND project.made = conversation.made
+        AND (project.made < ? OR project.once IS NOT NULL OR project.rev = conversation.rev))"""
+
 
 class Store:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, settle: bool = True) -> None:
+        """Without `settle`, what was going on when ae was killed stays as it was left. That's for whoever has to see
+        or copy it first, and runs nothing."""
         self._changed = threading.Condition(threading.RLock())
         self._closed = False
         self._touched = False
@@ -124,7 +136,8 @@ class Store:
         self.path, self._db = path, schema.connect(path)
         try:
             self._rev = self._db.execute("SELECT rev FROM clock").fetchone()[0]
-            self._settle_what_was_going_on()
+            if settle:
+                self._settle_what_was_going_on()
         except BaseException:
             self._db.close()
             raise
@@ -144,7 +157,9 @@ class Store:
     ) -> Row:
         """A project with a conversation. With the `once` of an earlier one, that one.
 
-        `settings` is what the terminal ae calls it, if that can have it too.
+        `settings` is what the terminal ae calls it, if that can have it too. Only today's page asks for
+        this, and it opens that conversation. A project that's found by `know` has none till the owner
+        starts one.
         """
         name = name.strip()
         if not name or len(name) > LONGEST_NAME or not name.isprintable():
@@ -157,7 +172,9 @@ class Store:
                     _must_be_a_folder(folder)
                 if settings and self._all("project", "settings = ?", settings):
                     raise AeError(f"{settings} is one of your projects already.")
-                return self._add_project(name, folders, once=once or None, settings=settings or None)
+                project = self._add_project(name, folders, once=once or None, settings=settings or None)
+                conversation = self._add("conversation", project=project["id"], title="", made=project["made"])
+                return {"project": project, "conversation": conversation}
             if (before["name"], before["folders"]) != (name, folders):
                 raise AeError("Another project was made with that id.", "Try again.")
             conversation = self._all("conversation", "project = ?", before["id"])[0]
@@ -408,6 +425,8 @@ class Store:
                 self._put("session", session, state="working")
             elif kind in ("saying", "said"):
                 text, state = _text(event["text"]), "going" if kind == "saying" else "done"
+                if agent == "lead":  # it can be put away while its lead is at work, and this is unread
+                    self._put_if_new("conversation", self._one("conversation", conversation), away=None)
                 if going is None:
                     self._add_entry(
                         conversation, "message", agent, text,
@@ -606,7 +625,7 @@ class Store:
         with self._reading():
             return self._all("decision", "state = 'open' AND pressed IS NOT NULL", order="pressed, rowid")
 
-    def _over(self) -> list[Row]:
+    def _settled(self) -> list[Row]:
         """Pressed answers that were settled, or whose question was withdrawn, just now."""
         since = _ago(SAID_OVER)
         return self._all("decision", "state != 'open' AND pressed IS NOT NULL AND coalesce(answered, withdrawn, pressed) >= ?",
@@ -1450,12 +1469,14 @@ class Store:
     def know_streams(self, project: str, epics: Iterable[Mapping[str, Any]], wanted: str = "") -> None:
         """What the tickets say now: these epics, each with its `tickets`, or None if those weren't looked at. One that isn't
         among them stays as it is. A new stream is made only of an epic that has a plan or work, or that's `wanted` for one
-        that's about to be made. Nothing begins here: it's planned, whatever its epic's status."""
+        that's about to be made. One whose stream was cleared away needs a plan or `wanted`: the work it had doesn't
+        bring it back. Nothing begins here: it's planned, whatever its epic's status."""
         with self._change():
             self._one("project", project)
             known = {one["epic"]: one for one in self._streams(project)}
             planned = {wanted, *(one["content"]["epic"] for one in self._all("plan", "project = ?", project))}
             worked = {one["ticket"] for one in self._all("task", "project = ?", project)}
+            cleared = {one["epic"] for one in self._db.execute("SELECT epic FROM cleared_epic WHERE project = ?", (project,))}
             place = max((one["place"] for one in known.values()), default=0)
             now, looked = {}, set()
             for epic in epics:
@@ -1464,9 +1485,9 @@ class Store:
                 if its is None:
                     if epic["status"] in streams.OVER:
                         continue  # it was over before anyone here heard of it
-                    if epic["id"] not in planned and not any(
-                            one["id"] in worked and one["type"] != streams.EPIC for one in epic["tickets"] or ()):
-                        continue  # only a ticket in the backlog
+                    if epic["id"] not in planned and (epic["id"] in cleared or not any(
+                            one["id"] in worked and one["type"] != streams.EPIC for one in epic["tickets"] or ())):
+                        continue  # only a ticket in the backlog, or it was cleared away
                     place += 1
                     its = self._add("stream", project=project, epic=epic["id"], state=streams.PLANNED, phases=[streams.PLAN],
                                     phase=streams.PLAN, place=place, comes_after=[], made=_now(), **says)
@@ -1581,6 +1602,12 @@ class Store:
             made = self._add("conversation", project=project, title=title.strip(), made=_now(), once=once or None)
             return self.tie(made["id"], stream) if stream else made
 
+    def take_as_its_chat(self, conversation: str, stream: str) -> None:
+        """A quick chat that a new stream was planned in becomes its chat. One of another stream stays as it is."""
+        with self._change():
+            if not self._live_stream(self._one("conversation", conversation)):
+                self.tie(conversation, stream)
+
     def tie(self, conversation: str, stream: str | None) -> Row:
         """Make a talk a chat of this stream, or of none. What was said stays, and its work goes by the tickets."""
         with self._change():
@@ -1591,8 +1618,122 @@ class Store:
                 raise AeError("That stream is another project's.")
             return self._put_if_new("conversation", talk, stream=stream or None)
 
+    # What's left from before a project had only streams with their chats, and quick chats.
+
+    def clear_old(self) -> Row:
+        """Delete the projects' old lead chats, and the streams that never got a plan. Tickets, decisions, work and its
+        records all stay, as does a chat with anything of those. A copy of all of it is made first, and without one
+        nothing is deleted.
+
+        It gives the `chats` and `streams` that it deleted, the old lead chats that it `kept` and `why`, and where the
+        `copy` is, if there was anything to delete."""
+        with self._changed:
+            with self._reading():
+                projects = {one["id"]: one["name"] for one in self._all("project")}
+                plans, every = self._all("plan"), self._all("stream", order="place, rowid")
+                gone = [one for one in every if not streams.plans_of(one, plans)]
+                planned = {one["id"] for one in every} - {one["id"] for one in gone}
+                chats, kept = [], []
+                for chat in self._all("conversation", OLD_LEAD, NO_MORE_LEADS):
+                    why = self._why_keep(chat, planned)
+                    if why:
+                        kept.append({"project": projects[chat["project"]], "why": why})
+                    else:
+                        chats.append(chat)
+            copy = schema.keep_a_copy(self._db, self.path) if chats or gone else None
+            with self._change():
+                for chat in chats:
+                    self._delete_chat(chat["id"])
+                for stream in gone:
+                    self._delete_stream(stream)
+            return {
+                "chats": [{"project": projects[one["project"]]} for one in chats],
+                "streams": [{"project": projects[one["project"]], "title": one["title"]} for one in gone],
+                "kept": kept, "copy": copy,
+            }
+
+    def _why_keep(self, chat: Row, planned: set[str]) -> str:
+        """Why an old lead chat stays. Empty if nothing needs it."""
+        for table, why in (
+            ("decision", "it has questions or decisions"), ("task", "it has work"), ("plan", "it has a plan"),
+            ("design_set", "it has designs"), ("news", "it has news of work"), ("aside", "it has work"),
+            ("decided", "something was decided there without you"),
+        ):
+            if self._all(table, "conversation = ?", chat["id"]):
+                return why
+        if chat["stream"] in planned:
+            return "it's a chat of a stream with a plan"
+        if self.waiting(chat["id"]):
+            return "a message in it still waits for its lead"
+        if self.cut_off_until(chat["id"]) is not None:
+            return "a usage limit cut its lead off, which goes on later"
+        if self._was_cut_off(chat["id"]):
+            return "its lead was at work when ae stopped"
+        return ""
+
+    def _was_cut_off(self, conversation: str) -> bool:
+        """Whether ae stopping, or being killed, cut off what its lead was at, and nothing was finished there since.
+        Also for a session that nobody has settled yet: see `_settle_what_was_going_on`."""
+        sessions = self._all("session", "conversation = ?", conversation, order="began, rowid")
+        if not sessions:
+            return False
+        if any(one["state"] == "working" for one in sessions):
+            return True
+        turn = self._db.execute(
+            "SELECT how FROM span WHERE kind = 'turn' AND session IN (SELECT id FROM session WHERE conversation = ?) "
+            "ORDER BY began DESC, rowid DESC LIMIT 1", (conversation,)).fetchone()
+        if turn and turn["how"] in ("going", workflow.LOST, "ae stopped"):
+            return True
+        last = self._all("entry", "conversation = ?", conversation, order="place DESC LIMIT 1")
+        if last and last[0]["kind"] == "note" and last[0]["data"].get("how") == "ae stopped":
+            return True  # also if how long it took couldn't be saved
+        # A helper can go on after its lead's turn is over.
+        return any(one["data"].get("what") == "helper" for one in self._all(
+            "entry", "session = ? AND kind = 'activity' AND state IN ('going', 'cut off')", sessions[-1]["id"]))
+
+    def _delete_chat(self, id: str) -> None:
+        """With what was said in it. How long its lead took, and on what kind of thing, stays on record: see
+        `ae.service.times`, which this is for."""
+        from ae.service import times  # it imports this module
+
+        self._db.execute("INSERT INTO gone_chat (id, project) SELECT id, project FROM conversation WHERE id = ?", (id,))
+        # One that ae was killed in, and nobody settled, is recorded as `_settle_what_was_going_on` would.
+        self._db.execute(
+            "INSERT INTO gone_session (id, conversation, tool, state, why, began, ended) SELECT id, conversation, tool, "
+            "'ended', CASE state WHEN 'ended' THEN why ELSE 'ae stopped.' END, began, ended "
+            "FROM session WHERE conversation = ?", (id,))
+        for step in self._db.execute(
+            "SELECT id, session, text, data, state, made, ended FROM entry WHERE conversation = ? AND kind = 'activity'",
+            (id,),
+        ).fetchall():
+            data = json.loads(step["data"])
+            what = data.get("what") or "other"
+            if what == "run" and commands.runs_tests(step["text"], ""):
+                what = "tests"
+            self._db.execute(
+                "INSERT INTO gone_step (id, conversation, session, what, went_on, state, made, ended) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (step["id"], id, step["session"], what, times._went_on(str(data.get("output") or "")),
+                 step["state"], step["made"], step["ended"]))
+        theirs = "SELECT id FROM session WHERE conversation = ?"
+        self._db.execute(f"UPDATE span SET was = session, session = NULL WHERE session IN ({theirs})", (id,))
+        for table, column in (("entry", "conversation"), ("session", "conversation"), ("conversation", "id")):
+            self._db.execute(f"DELETE FROM {table} WHERE {column} = ?", (id,))
+
+    def _delete_stream(self, stream: Row) -> None:
+        """Only the stream itself. What was of it stays, as of no stream."""
+        self._db.execute(
+            "INSERT OR IGNORE INTO cleared_epic (project, epic) VALUES (?, ?)", (stream["project"], stream["epic"]))
+        for table in ("conversation", "task", "stream_ticket", "decided"):
+            for one in self._all(table, "stream = ?", stream["id"]):
+                self._put(table, one["id"], stream=None)
+        for other in self._streams(stream["project"]):
+            self._put_if_new("stream", other, comes_after=[one for one in other["comes_after"] if one != stream["id"]])
+        self._db.execute("DELETE FROM stream WHERE id = ?", (stream["id"],))
+
     def put_away(self, conversation: str, away: bool) -> Row:
-        """Out of the way, with all that was said kept. Saying something there brings it back."""
+        """Out of the way, with all that was said kept. Saying something there brings it back, whether it's the owner or
+        its lead, and so does news for its lead."""
         with self._change():
             talk = self._one("conversation", conversation)
             if talk["attempt"]:
@@ -1601,10 +1742,16 @@ class Store:
                 return talk
             return self._put("conversation", conversation, away=_now() if away else None)
 
+    def _live_stream(self, talk: Row) -> str | None:
+        """The stream that a talk is a chat of. One of a stream that was dropped is a quick chat again, so it has none,
+        and it becomes the chat of the next stream that's planned in it."""
+        its = talk["stream"]
+        return its if its and self._one("stream", its)["state"] != streams.DROPPED else None
+
     def _stream_for(self, talk: Row, ticket: str, epic: str | None) -> str | None:
         """The stream of new work: its ticket's. Without a ticket, such as designs for a thought, the talk's."""
         if not ticket:
-            return talk["stream"]
+            return self._live_stream(talk)
         if epic is not None:
             found = self._all("stream", "project = ? AND epic = ? AND state != ?", talk["project"], epic, streams.DROPPED)
             its = found[0]["id"] if found else None
@@ -1660,6 +1807,9 @@ class Store:
             else:
                 its = self._add("plan", project=talk["project"], conversation=conversation, content=content,
                                 stream=stream["id"] if stream else None, made=_now())
+            # The chat that a new stream is planned in becomes its chat. One of a stream that was begun stays as it is.
+            if its["stream"] and not self._live_stream(talk) and self._one("stream", its["stream"])["state"] == streams.PLANNED:
+                self.tie(conversation, its["stream"])
             if against:
                 self._ask_to_change(its, against, advice)
             self._ask_to_agree(its)
@@ -1668,7 +1818,7 @@ class Store:
     def stream_talked_about(self, conversation: str) -> Row | None:
         """The stream that this is a chat of, if it's one's."""
         with self._reading():
-            stream = self._one("conversation", conversation)["stream"]
+            stream = self._live_stream(self._one("conversation", conversation))
             return self._one("stream", stream) if stream else None
 
     def plan_in(self, conversation: str, plan: str = "", epic: str = "") -> Row | None:
@@ -1683,8 +1833,11 @@ class Store:
                 return found[0]
             if epic:
                 return next((one for one in all if one["content"]["epic"] == epic), None)
-            return (next((one for one in all if one["conversation"] == talk["id"]), None)
-                    or next((one for one in all if talk["stream"] and one["stream"] == talk["stream"]), None))
+            # A dropped stream's plan is only changed by name, or a new one planned here would go into it.
+            over = {one["id"] for one in self._streams(talk["project"]) if one["state"] == streams.DROPPED}
+            mine = self._live_stream(talk)
+            return (next((one for one in all if one["conversation"] == talk["id"] and one["stream"] not in over), None)
+                    or next((one for one in all if mine and one["stream"] == mine), None))
 
     def _owners(self, conversation: str, given: Mapping[str, Any], since: str = "") -> Row:
         """What's given as agreed, once it's sure that the owner decided it. What settles an open point they wrote `since`
@@ -1817,7 +1970,7 @@ class Store:
         that was added by it, if one was."""
         with self._change():
             talk = self._one("conversation", conversation)
-            return self._add("decided", project=talk["project"], stream=stream or talk["stream"], what=what, why=why,
+            return self._add("decided", project=talk["project"], stream=stream or self._live_stream(talk), what=what, why=why,
                              back=back, made=_now(), conversation=conversation, ticket=ticket or None, changed=changed)
 
     def decided(self, id: str) -> Row:
@@ -2568,7 +2721,11 @@ class Store:
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
-                "pressed": self.pressed_answers(), "over": self._over(), "agreed": self._first_yes(),
+                "pressed": self.pressed_answers(), "settled": self._settled(), "agreed": self._first_yes(),
+                # The builder's latest chat of each piece of work, also of work that's over.
+                "built": {one["task"]: one["id"] for one in self._db.execute(
+                    "SELECT attempt.task, conversation.id FROM conversation JOIN attempt ON conversation.attempt = attempt.id "
+                    "WHERE attempt.role = 'builder' ORDER BY attempt.rowid, conversation.rowid")},
                 # Also of approved work that can't begin, which is held or paused and still counts as proposed.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},
@@ -2605,16 +2762,22 @@ class Store:
         """Its last entries, or the last ones before a place, and the decisions among them.
 
         There's no `rev` to go on from, as other things may have changed too: that's `state`'s.
+        A worker's also comes with whose it is, as `state` leaves that out once the work is over.
         """
         most = max(1, min(most, MOST))
         with self._reading():
-            self._one("conversation", id)
+            talk = self._one("conversation", id)
+            whose = {}
+            if talk["attempt"]:
+                attempt = self._one("attempt", talk["attempt"])
+                whose = {"of": {"conversations": [talk], "attempts": [attempt], "tasks": [self._one("task", attempt["task"])]}}
             found = self._all(
                 "entry", "conversation = ? AND place < ?", id,
                 2**62 if before is None else before, order=f"place DESC LIMIT {most + 1}",
             )
             entries = found[:most][::-1]
             return {
+                **whose,
                 "entries": entries,
                 "decisions": [
                     self._one("decision", one["decision"]) for one in entries if one["decision"]
@@ -2657,8 +2820,10 @@ class Store:
     # Inside a change.
 
     def _is_news(self, task: Row, what: str, decision: str | None = None) -> None:
-        """For the lead, in the same go as what happened. So it's never told twice, or not at all."""
+        """For the lead, in the same go as what happened. So it's never told twice, or not at all. A chat that was put
+        away is brought back, or what the lead then says would be out of sight."""
         self._add("news", conversation=task["conversation"], task=task["id"], what=what, decision=decision, made=_now())
+        self._put_if_new("conversation", self._one("conversation", task["conversation"]), away=None)
 
     @contextmanager
     def _reading(self) -> Iterator[None]:
@@ -2840,10 +3005,7 @@ class Store:
             self.ended(id, workflow.FAILED, workflow.NOT_NEW, why)
 
     def _add_project(self, name: str, folders: list[str], **more: Any) -> Row:
-        now = _now()
-        project = self._add("project", name=name, folders=folders, made=now, **more)
-        conversation = self._add("conversation", project=project["id"], title="", made=now)
-        return {"project": project, "conversation": conversation}
+        return self._add("project", name=name, folders=folders, made=_now(), **more)
 
     def _add_entry(
         self, conversation: str, kind: str, by: str, text: str, *,

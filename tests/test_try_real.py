@@ -280,7 +280,7 @@ def test_what_it_proposes_goes_to_github_with_the_right_commands(script, checkou
     try:
         store.know([script.NAME])
         state = store.state()
-        lead = desk.Desk(store, state["projects"][0], state["conversations"][0]["id"])
+        lead = desk.Desk(store, state["projects"][0], store.new_chat(state["projects"][0]["id"])["id"])
         assert not store.switched(state["projects"][0]["id"])  # that's asked here too
         lead._offer_work({"leaves_out": "Those marked unheld."})
         store.answer(next(one["id"] for one in store.state()["decisions"] if one["kind"] == "switch"), ["yes"])

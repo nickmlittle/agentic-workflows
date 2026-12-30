@@ -90,6 +90,15 @@ def test_only_streams_under_way_or_paused_have_a_row(bench):
     assert row(bench)["state"] == "paused" and row(bench)["left"] is None
 
 
+def test_a_done_stream_still_says_how_its_items_went(bench):
+    its, (gate,) = stream(bench, "Over", "The gate", state="done")
+    bench.tickets.set_status(gate, "done")
+    look(bench)
+    (over,) = on_now(bench)["over"]
+    assert (over["id"], over["state"], over["done"], over["total"]) == (its["id"], "done", 1, 1)
+    assert [one["title"] for one in over["finished"]] == ["The gate"]
+
+
 def test_streams_are_in_their_order(bench):
     one, _ = stream(bench, "One")
     two, _ = stream(bench, "Two")
@@ -181,8 +190,8 @@ def test_every_planned_stream_is_listed_and_says_which_chat_it_opens(bench):
     plan = bench.store.plan_in(bench.chat)["id"]
     assert found["opens"] == {garden["id"]: {"chat": bench.chat, "plan": plan}}  # where the plan is made
 
-    own = bench.store.new_chat(project_of(bench)["id"], garden["id"])["id"]
-    assert on_now(bench)["opens"] == {garden["id"]: {"chat": own, "plan": plan}}
+    bench.store.new_chat(project_of(bench)["id"], garden["id"])
+    assert on_now(bench)["opens"] == {garden["id"]: {"chat": bench.chat, "plan": plan}}  # still where it was planned
 
     shed, _ = stream(bench, "The shed", state="planned")
     bench.store.change_plan(bench.store.new_chat(project_of(bench)["id"])["id"], {"outcome": "Dry tools."}, epic=shed["epic"])
@@ -248,8 +257,25 @@ def test_what_was_done_since_they_were_last_here(bench):
     bench.goes_all_the_way()
     assert bench.store.work(second).task["state"] == "done"
     (done,) = on_now(bench)["done"]
-    assert (done["task"], done["ticket"], done["title"]) == (second, fence, "The fence")
+    assert (done["task"], done["ticket"], done["title"], done["conversation"]) == (second, fence, "The fence", bench.chat)
     assert row(bench)["done_since"] == 1 and on_now(bench)["decided"] == []
+
+
+@pytest.mark.git
+def test_finished_work_still_opens_its_builders_chat(bench):
+    _, (gate, fence) = stream(bench, "The garden", "The gate", "The fence")
+    task = bench.propose("The gate", ticket=gate)
+    bench.goes_all_the_way()
+    bench.tickets.set_status(fence, "done")  # by hand: ae did no work on it
+    look(bench)
+    first, second = sorted(row(bench)["finished"], key=lambda one: one["ticket"] != gate)
+    assert (first["title"], first["task"]) == ("The gate", task) and first["chat"]
+    assert (second["ticket"], second["task"], second["chat"]) == (fence, None, None)
+    # Its chat says whose it is, as the page isn't told about work that's over.
+    said = bench.store.conversation(first["chat"])
+    assert [one["id"] for one in said["of"]["tasks"]] == [task]
+    assert said["of"]["attempts"][0]["role"] == "builder" and said["of"]["conversations"][0]["id"] == first["chat"]
+    assert "of" not in bench.store.conversation(bench.chat)
 
 
 def test_what_was_decided_without_them_stays_until_they_keep_it_or_undo_it(bench):
@@ -322,7 +348,7 @@ def test_an_answer_that_can_be_taken_back_does_nothing_until_it_is_settled(bench
     settled = bench.store.settle_answer(asked["id"], again["pressed"])
     assert (settled["state"], settled["choices"], settled["pressed"]) == ("answered", ["a"], again["pressed"])
     found = on_now(bench)
-    assert found["pressed"] == [] and [(one["press"], one["state"]) for one in found["over"]] == [(again["pressed"], "answered")]
+    assert found["pressed"] == [] and [(one["press"], one["state"]) for one in found["settled"]] == [(again["pressed"], "answered")]
     with pytest.raises(AeError, match="can't be taken back"):
         bench.store.take_answer_back(asked["id"], again["pressed"])
 
@@ -335,7 +361,7 @@ def test_an_answer_that_was_only_pressed_is_not_taken_when_the_question_is_withd
     assert bench.store.settle_answer(asked["id"], pressed["pressed"]) is None
     found = on_now(bench)
     assert found["pressed"] == []
-    assert [(one["press"], one["state"], one["why"]) for one in found["over"]] == [(pressed["pressed"], "withdrawn", "The plan changed since.")]
+    assert [(one["press"], one["state"], one["why"]) for one in found["settled"]] == [(pressed["pressed"], "withdrawn","The plan changed since.")]
     with pytest.raises(AeError, match="closed"):
         bench.store.take_answer_back(asked["id"], pressed["pressed"])
 
@@ -494,6 +520,17 @@ def test_the_chats_that_a_row_opens_come_with_it(bench):
     assert found["chats"] == [plan]
     (talk,) = bench.store.state()["worker_conversations"]
     assert found["flight"][0]["chat"] == talk["id"]
+
+
+@pytest.mark.git
+def test_a_streams_row_opens_the_chat_that_planned_it_first(bench):
+    its, _ = stream(bench, "The garden", "The gate", state="planned")
+    project = project_of(bench)["id"]
+    earlier = bench.store.new_chat(project, its["id"])["id"]
+    planner = bench.store.new_chat(project)["id"]
+    bench.store.change_plan(planner, {}, epic=its["epic"])
+    bench.store.change_stream(its["id"], state="under way")
+    assert row(bench)["chats"] == [planner, earlier]
 
 
 def test_ending_ae_does_not_wait_for_a_look_that_now_began(bench, monkeypatch):

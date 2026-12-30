@@ -155,7 +155,7 @@ export function card(w, ctx) {
 export function cards(waits, here, ctx) {
   // Pressed here or in another page: ae lists them all.
   return [
-    [...ctx.now?.pressed || [], ...ctx.now?.over || []].filter(here).map((w) => line(w, ctx)).filter(Boolean),
+    [...ctx.now?.pressed || [], ...ctx.now?.settled || []].filter(here).map((w) => line(w, ctx)).filter(Boolean),
     waits.map((w) => card(w, ctx)),
   ];
 }

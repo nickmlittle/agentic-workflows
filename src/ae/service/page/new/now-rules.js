@@ -35,10 +35,10 @@ export function preview({ projects }, { ticket, project, stream }) {
   return { title: its.title, tickets: its.next.map((t) => ({ title: t.title, added: t.ticket === ticket })) };
 }
 
-/** The parts of a stream's line:its phase, how far it is, and how long still. */
+/** The parts of a stream's line: its phase, how far it is, and how long still. */
 export function line(s) {
   const paused = s.state === 'paused';
-  return [paused ? 'Paused' : s.phase, `${s.done} of ${s.total}`, s.added > 0 && `${s.added} added`, paused ? '' : left(s.left)].filter(Boolean);
+  return [paused ? 'Paused' : s.state === 'done' ? 'Finished' : s.phase, `${s.done} of ${s.total}`, s.added > 0 && `${s.added} added`, paused ? '' : left(s.left)].filter(Boolean);
 }
 
 /** One for each ticket of a stream: done before, done since the owner was here, or still open. */
@@ -52,7 +52,9 @@ export const finishing = (s) => s.state === 'paused' && Boolean(s.flight?.some((
 
 export function flight(f) {
   const kind = f.state === 'stuck' || f.state === 'stopped' ? f.state : '';
-  const says = f.state === 'waits' ? 'Waits for you' : f.why || f.name;
+  const why = f.state === 'waits' ? 'Waits for you' : f.why;
+  // What goes on names its step itself, also while it's finishing one before a pause. Anything else is told after it.
+  const says = f.state === 'working' ? why || f.name : `${f.name} · ${why}`;
   const at = f.step - 1 + (f.state === 'working' ? 0.5 : 0);
   return { says, kind, along: Math.round((at / f.of) * 100) };
 }
@@ -116,9 +118,9 @@ export function doneBy({ projects, done }) {
   for (const one of done) {
     const name = names.get(one.stream) || `${projects.find((p) => p.project === one.project)?.name || ''}, ${one.stream ? 'another stream' : 'small fixes'}`;
     if (!found.has(name)) found.set(name, []);
-    found.get(name).push(one.title);
+    found.get(name).push(one);
   }
-  return [...found].map(([name, titles]) => ({ name, titles }));
+  return [...found].map(([name, its]) => ({ name, done: its }));
 }
 
 /** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own. */
