@@ -56,7 +56,7 @@ header h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight
 .bar-of { display: grid; grid-template-columns: 208px minmax(0, 1fr) 104px; gap: var(--space-md); align-items: start; }
 .stem { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding-top: 6px; }
 .stream { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); overflow-wrap: anywhere; }
-a.stream { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+a.stream, button.stream { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
 .far { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-md); font-size: var(--fs-small); }
 .far > .underlined { color: var(--quiet); }
 .strips { display: flex; gap: 2px; width: 100%; }
@@ -109,7 +109,6 @@ pre { max-height: 240px; overflow: auto; padding: var(--space-sm); background: v
 .planned-line { padding-top: 7px; color: var(--quiet); overflow-wrap: anywhere; }
 .planned-line a, .planned-line button { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .planned-line a:hover, .planned-line button:hover { color: var(--ink-strong); }
-button.stream { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
 
 /* a chat, and the plan beside it */
 .chat, .plan, .back { display: none; }

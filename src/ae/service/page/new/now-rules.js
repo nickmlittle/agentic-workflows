@@ -93,16 +93,16 @@ export function allWork({ stopped, projects }) {
   return projects.some((p) => p.streams.length || p.fixes) ? 'stop' : '';
 }
 
-/** What was done since they were last here, by stream. */
+/** What was done since they were last here, by stream. Each goes to the chat that asked for it. */
 export function doneBy({ projects, done }) {
   const names = new Map(projects.flatMap((p) => p.streams.map((s) => [s.id, s.title])));
   const found = new Map();
   for (const one of done) {
     const name = names.get(one.stream) || `${projects.find((p) => p.project === one.project)?.name || ''}, ${one.stream ? 'another stream' : 'small fixes'}`;
     if (!found.has(name)) found.set(name, []);
-    found.get(name).push(one.title);
+    found.get(name).push({ task: one.task, title: one.title, chat: one.conversation });
   }
-  return [...found].map(([name, titles]) => ({ name, titles }));
+  return [...found].map(([name, work]) => ({ name, work }));
 }
 
 /** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own. */

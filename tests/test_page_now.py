@@ -181,10 +181,11 @@ def test_all_work_is_stopped_or_continued_by_one_control():
 
 @needs_node
 def test_done_since_by_stream():
-    done = [{"task": "a", "project": "p1", "stream": "s1", "ticket": "1", "title": "One", "ended": "2"},
-            {"task": "b", "project": "p1", "stream": "", "ticket": "2", "title": "Two", "ended": "1"}]
+    done = [{"task": "a", "project": "p1", "stream": "s1", "ticket": "1", "title": "One", "ended": "2", "conversation": "c1"},
+            {"task": "b", "project": "p1", "stream": "", "ticket": "2", "title": "Two", "ended": "1", "conversation": "c2"}]
     assert js("r.doneBy(a)", a=now([stream()], done=done)) == [
-        {"name": "Harbour", "titles": ["One"]}, {"name": "tides, small fixes", "titles": ["Two"]}]
+        {"name": "Harbour", "work": [{"task": "a", "title": "One", "chat": "c1"}]},
+        {"name": "tides, small fixes", "work": [{"task": "b", "title": "Two", "chat": "c2"}]}]
 
 
 @needs_node
