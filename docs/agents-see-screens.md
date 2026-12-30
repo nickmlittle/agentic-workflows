@@ -18,6 +18,7 @@ Also tried, on this laptop and without Docker:
 
 - **A made-up Node project**, as `scripts/try_screens.py` makes it: its files pack with the data file that git doesn't track and without the `.env` beside it, `npm install` adds its package, and its server serves the page.
 - **`scripts/try_page.py --door`**, with its `none` state: the address it's given leads to the page, signed in, also a second time. Its other states weren't tried this way.
+- **The set-up of `ae`'s own page**, in a fresh clone without `uv.lock`, with a new Python 3.12 environment and an empty home folder in place of the image. It was given what `ae` would send: the set-up command got the packages and built `claude-agent-sdk` from source. Then the page command, run on only the files listed below, served the page, and its sign-in worked. No browser opened it. `/tmp` and the certificates were pointed elsewhere for this, as the agent's sandbox needs.
 - **What Codex is sent.** The shape of a tool's answer with a picture matches what `codex app-server generate-json-schema --experimental` says for Codex 0.180.0.
 - **A Codex conversation from before the tool**, resumed with the real Codex 0.180.0 and a stand-in for the model on this laptop: it goes on in a new thread that has the tool and what was said before.
 - **The script that runs in the container**, outside one, with a stand-in for the browser: a step that took effect is kept when what comes after it fails.
