@@ -113,7 +113,7 @@ export const today = (conversation = '') => `../index.html${conversation ? `#${e
 export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
 /** A project's settings, in today's page. */
 export const settingsOf = (project) => `../index.html#settings/projects/${encodeURIComponent(project)}`;
-/** A project's backlog is today's page too, at its lead: the project's first chat. */
+/** Today's page has no list of a project's backlog. This goes to its lead there, the project's first chat, who can be asked. */
 export const backlogOf = (project, conversations) => today(conversations.filter((c) => c.project === project && !c.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0]?.id);
 /** Why a new project can't be called this, or nothing. */
 export function refusedName(name, projects) {

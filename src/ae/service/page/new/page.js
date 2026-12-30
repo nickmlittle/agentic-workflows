@@ -80,13 +80,17 @@ const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? ap
 async function start(project, stream, { title, words } = {}) {
   ui.more = ui.pick = false;
   ui.menu = '';
+  draw(); // before the wait, so that what was pressed is gone and can't be pressed again
   let made;
   if (!await tell(async () => { made = await api.post('new_chat', { project, once: crypto.randomUUID(), ...(stream && { stream }), ...(title && { title }) }); merge({ conversations: [made] }); })) return;
   if (words) { draft(made.id, words); ui.toBox = true; }
   location.hash = says.talk(made.id);
 }
 
-const newStream = (project) => start(project, undefined, { title: 'New stream', words: 'I\'d like to plan a new stream: ' });
+function newStream(project) {
+  start(project, undefined, { title: 'New stream', words: 'I\'d like to plan a new stream: ' });
+  toDots(project); // the menu is gone, and the keyboard stays where it was opened
+}
 
 /* ---- a new project ---- */
 
