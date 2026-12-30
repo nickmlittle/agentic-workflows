@@ -79,7 +79,15 @@ const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? ap
 async function start(project, stream) {
   ui.more = ui.pick = false;
   let made;
-  if (await tell(async () => { made = await api.post('new_chat', { project, once: crypto.randomUUID(), ...(stream && { stream }) }); merge({ conversations: [made] }); })) location.hash = says.talk(made.id);
+  if (await tell(async () => { made = await api.post('new_chat', { project, once: crypto.randomUUID(), ...(stream && { stream }) }); merge({ conversations: [made] }); })) location.hash = says.talk(made.id, now?.opens[stream]?.plan);
+}
+
+const firsts = new Map(); // stream -> the first chat that's being made for it
+
+/** The chat of a stream that has none. Pressed again before it's there, that's the same one. */
+function firstChat(project, stream) {
+  if (!firsts.has(stream)) firsts.set(stream, start(project, stream).finally(() => firsts.delete(stream)));
+  return firsts.get(stream);
 }
 
 function fresh() {
@@ -102,7 +110,7 @@ const context = {
 /** The chat in the address, if it names one. */
 function open() {
   const at = route(location.hash);
-  if (at.view === 'chat') chat.show(at.id, context); else chat.leave();
+  if (at.view === 'chat') chat.show(at.id, context, at.plan); else chat.leave();
 }
 
 /* ---- small parts ---- */
@@ -143,12 +151,14 @@ function side() {
   const rows = new Map((now?.projects || []).flatMap((p) => p.streams.map((s) => [s.id, s])));
   const waiting = new Set((now?.waits || []).map((w) => w.conversation)), waits = new Set((now?.waits || []).map((w) => w.stream).filter(Boolean));
   const talks = [...kept.conversations.values()].filter((c) => !c.attempt);
-  const row = (id, f, name, tail, needs, current = id === at.id, make) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id) : null, onclick: id ? null : make, title: name },
+  const row = (id, f, name, tail, needs, current = id === at.id, make, plan) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id, plan) : null, onclick: id ? null : make, title: name },
     needs && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && h('span', { class: 'tail' }, tail)));
   const chatRow = (c, name = chatName(c)) => row(c.id, `c:${c.id}`, name, '', waiting.has(c.id));
   const streamRow = (s, f, tail, needs) => {
-    const chat = now.opens[s.id], own = talks.filter((c) => c.stream === s.id);
-    return row(chat, f, s.title, tail, needs, at.id === chat || own.some((c) => c.id === at.id), () => start(s.project, s.id));
+    const { chat, plan } = now.opens[s.id], own = talks.filter((c) => c.stream === s.id);
+    // Two streams can open one quick chat, each with its own plan.
+    const current = own.some((c) => c.id === at.id) || (at.id === chat && (!at.plan || at.plan === plan));
+    return row(chat, f, s.title, tail, needs, current, () => firstChat(s.project, s.id), plan);
   };
   const listedStreams = [...kept.streams.values()].filter((s) => now && s.id in now.opens);
   const sets = projects.map((p) => ({ p, ...loose(p.id) }));
@@ -191,9 +201,9 @@ function stopControl(where) {
 
 /** A stream's name, which opens its chat and plan. One with no chat yet gets one when it's pressed. */
 function opens(project, id, cls, f, words) {
-  const chat = now.opens[id];
-  if (chat) return h('a', { class: cls, href: says.talk(chat), 'data-f': f }, words);
-  return press(f, () => start(project, id), cls, words);
+  const { chat, plan } = now.opens[id];
+  if (chat) return h('a', { class: cls, href: says.talk(chat, plan), 'data-f': f }, words);
+  return press(f, () => firstChat(project, id), cls, words);
 }
 
 function header() {

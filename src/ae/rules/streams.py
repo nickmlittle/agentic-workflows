@@ -32,10 +32,13 @@ def shows(stream: Mapping[str, Any], plans: Iterable[Mapping[str, Any]], tasks: 
           conversations: Iterable[Mapping[str, Any]]) -> bool:
     """Whether it's listed. ae once made a stream of every open epic, and those are kept. One is shown only if it has begun,
     or has a plan or work, or a chat, which couldn't be reached otherwise."""
-    return (bool(stream["began"])
-            or any(one["stream"] == stream["id"] or (one["project"], one["content"]["epic"]) == (stream["project"], stream["epic"])
-                   for one in plans)
+    return (bool(stream["began"]) or bool(plans_of(stream, plans))
             or any(one["stream"] == stream["id"] for one in (*tasks, *conversations)))
+
+
+def plans_of(stream: Mapping[str, Any], plans: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return [one for one in plans
+            if one["stream"] == stream["id"] or (one["project"], one["content"]["epic"]) == (stream["project"], stream["epic"])]
 
 
 def outcome(text: str) -> str:

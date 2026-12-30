@@ -1556,18 +1556,22 @@ class Store:
 
     def change_plan(
         self, conversation: str, given: Mapping[str, Any], *, plan: str = "", epic: str = "", another: bool = False,
-        advice: Row | None = None,
+        advice: Row | None = None, epics: Iterable[Mapping[str, Any]] | None = None,
     ) -> Row:
         """What the lead adds to a plan in this talk, or changes. The owner is asked once that takes their yes: what's
         agreed only by their own words, and a change to it only by their answer.
 
         Which plan it is: the one that's named, the one of the `epic` that's there already, or else the one that was changed
-        in this talk last. With `another`, or if there's none, a new one."""
+        in this talk last. With `another`, or if there's none, a new one.
+
+        `epics` is what the tickets say, if the `epic` is no stream yet: it becomes one only if the plan is saved."""
         with self._change():
             talk = self._one("conversation", conversation)
             if talk["attempt"]:
                 raise AeError("A plan is made in the conversation with the lead.")
             its = None if another else self.plan_in(conversation, plan, epic)
+            if epics is not None:
+                self.know_streams(talk["project"], epics, wanted=epic)
             stream = self.stream_of(talk["project"], epic) if epic else None
             if epic and not stream:
                 raise AeError(f"There's no stream with the epic {epic}.", "It's an epic that's open. Look with `tickets`.")

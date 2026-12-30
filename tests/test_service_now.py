@@ -178,19 +178,28 @@ def test_every_planned_stream_is_listed_and_says_which_chat_it_opens(bench):
     assert found["projects"] == []
     assert found["planned"] == [{"project": project_of(bench)["id"], "name": "Shop",
                                  "streams": [{"id": garden["id"], "title": "The garden"}]}]
-    assert found["opens"] == {garden["id"]: bench.chat}  # where the plan is made
+    plan = bench.store.plan_in(bench.chat)["id"]
+    assert found["opens"] == {garden["id"]: {"chat": bench.chat, "plan": plan}}  # where the plan is made
 
     own = bench.store.new_chat(project_of(bench)["id"], garden["id"])["id"]
-    assert on_now(bench)["opens"] == {garden["id"]: own}
+    assert on_now(bench)["opens"] == {garden["id"]: {"chat": own, "plan": plan}}
 
     shed, _ = stream(bench, "The shed", state="planned")
     bench.store.change_plan(bench.store.new_chat(project_of(bench)["id"])["id"], {"outcome": "Dry tools."}, epic=shed["epic"])
+    # A second stream's plan from one quick chat: both open that chat, each on its own plan.
+    quick = bench.store.new_chat(project_of(bench)["id"])["id"]
+    path, _ = stream(bench, "The path", state="planned")
+    wall, _ = stream(bench, "The wall", state="planned")
+    first = bench.store.change_plan(quick, {"outcome": "A dry walk."}, epic=path["epic"])["id"]
+    second = bench.store.change_plan(quick, {"outcome": "Out of the wind."}, epic=wall["epic"], another=True)["id"]
+    opens = on_now(bench)["opens"]
+    assert (opens[path["id"]], opens[wall["id"]]) == ({"chat": quick, "plan": first}, {"chat": quick, "plan": second})
     pond, _ = stream(bench, "The pond")
     found = on_now(bench)
-    assert [one["title"] for one in found["planned"][0]["streams"]] == ["The garden", "The shed"]
+    assert [one["title"] for one in found["planned"][0]["streams"]] == ["The garden", "The shed", "The path", "The wall"]
     assert [one["id"] for one in found["projects"][0]["streams"]] == [pond["id"]]
-    assert set(found["opens"]) == {garden["id"], shed["id"], pond["id"]}
-    assert found["opens"][pond["id"]] is None  # no chat yet: pressing it starts one
+    assert set(found["opens"]) == {one["id"] for one in (garden, shed, path, wall, pond)}
+    assert found["opens"][pond["id"]] == {"chat": None, "plan": None}  # no chat yet: pressing it starts one
 
 
 def test_a_stream_that_was_made_of_an_epic_alone_is_kept_and_not_shown(bench):

@@ -56,7 +56,7 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "since": since,
         "projects": projects,
         "planned": planned,  # apart from `projects`, as nothing of these has started
-        "opens": {one["id"]: _chat(one, records) for one in listed},
+        "opens": {one["id"]: _opens(one, records) for one in listed},
         "waits": _waits(records),
         "done": _done(tasks, since),
         "decided": _decided(records["decided"], since),
@@ -64,19 +64,18 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _chat(stream: Row, records: Mapping[str, Any]) -> str | None:
-    """Where the stream and its plan are read: its first chat. A plan from a quick chat is on record there, though the chat
-    isn't the stream's, so that one does if it shows this plan (`planFor` in the page). None if a chat has to be made."""
+def _opens(stream: Row, records: Mapping[str, Any]) -> dict[str, str | None]:
+    """The chat where the stream is read, and the plan to show beside it: a chat can have plans of several streams. It's
+    the stream's first chat, or else the quick chat that its latest plan came from. `chat` is None if one has to be made."""
+    plans = sorted(streams.plans_of(stream, records["plans"]), key=lambda one: one["made"], reverse=True)
     own = sorted((one for one in records["conversations"] if one["stream"] == stream["id"]), key=lambda one: one["made"])
     if own:
-        return own[0]["id"]
+        return {"chat": own[0]["id"], "plan": plans[0]["id"] if plans else None}
     untied = {one["id"] for one in records["conversations"] if one["project"] == stream["project"] and not one["stream"]}
-    plans = [one for one in records["plans"] if one["stream"] == stream["id"]]
-    for plan in sorted(plans, key=lambda one: one["made"], reverse=True):
-        talk = plan["conversation"]
-        if talk in untied and next(one for one in records["plans"] if one["conversation"] == talk)["id"] == plan["id"]:
-            return talk
-    return None
+    plan = next((one for one in plans if one["conversation"] in untied), None)
+    if plan:
+        return {"chat": plan["conversation"], "plan": plan["id"]}
+    return {"chat": None, "plan": plans[0]["id"] if plans else None}
 
 
 def _in_flight(task: Row, records: Mapping[str, Any]) -> bool:

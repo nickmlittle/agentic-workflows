@@ -173,6 +173,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .points { display: grid; gap: var(--space-sm); }
 .points .text { display: block; color: var(--quiet); font-size: var(--fs-small); white-space: pre-wrap; }
 .plan .blocks { grid-template-columns: minmax(0, 1fr); }
+.pinned:empty { display: none; }
 .pinned { flex: none; max-height: 55%; overflow-y: auto; display: grid; gap: var(--space-sm); padding: var(--space-md); border-top: 1px solid var(--line); }
 
 .tabs, .sheet, .scrim, .fab { display: none; }
