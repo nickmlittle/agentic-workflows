@@ -18,11 +18,11 @@ def ticket(id, status="ready", title=None, **more):
 
 
 def facts(waits=(), flights=(), lined=(), since=()):
-    return {"waits": dict(waits), "flights": dict(flights), "lined": dict(lined), "since": list(since)}
+    return {"waits": dict(waits), "flights": dict(flights), "starts": {}, "worked": [], "lined": dict(lined), "since": list(since)}
 
 
 def facts_js(found):
-    return "{waits: new Map(Object.entries(f.waits)), flights: new Map(Object.entries(f.flights)), lined: new Map(Object.entries(f.lined)), since: new Set(f.since)}"
+    return "{waits: new Map(Object.entries(f.waits)), flights: new Map(Object.entries(f.flights)), lined: new Map(Object.entries(f.lined)), starts: new Map(Object.entries(f.starts)), worked: new Set(f.worked), since: new Set(f.since)}"
 
 
 def grouped(tickets, found=None, **more):
@@ -135,7 +135,8 @@ El.prototype.focus = function () { document.activeElement = this; };
 const posted = [];
 answers.state = () => ({ ...none(), rev, problem: '', projects: ['p', 'q'].map((id) => ({ id, rev: 1, name: id, folders: [], settings: '' })),
   conversations: [{ id: 'talk', rev: 1, project: 'p', made: '1', seen: 0 }] });
-answers.now = () => ({ at: 'then', waits, planned: [], pressed: [], settled: [], projects: [], done: [], decided: [], opens: {}, running: 0, stopped: false });
+answers.now = () => ({ at: 'then', waits, planned: [], pressed, settled: [], projects: [], done: [], decided: [], opens: {}, running: 0, stopped: false, starts, worked });
+answers.tools = () => ({ tools: [{ name: 'claude', label: 'Claude Code', there: true, not_held: false }] });
 answers.backlog = () => ({ project: 'p', at: '2030-01-31T14:05:00Z', problem: trouble, tickets });
 globalThis.fetch = async (path, given = {}) => {
   const name = path.match(/^\/api\/(\w+)/)?.[1];
@@ -156,9 +157,9 @@ const heads = () => main().querySelectorAll('h2').map((one) => one.textContent);
 GIFT = ticket(70, "ready", "Gift notes", priority="high", text="A note on the slip.", comments=["Asked twice."])
 
 
-def page(scenario, tickets=(GIFT,), at="#backlog/p", phone=False, waits=(), trouble=""):
+def page(scenario, tickets=(GIFT,), at="#backlog/p", phone=False, waits=(), trouble="", starts=(), pressed=(), worked=()):
     given = "".join(f"let {name} = {json.dumps(value)};\n" for name, value in
-                    {"tickets": None if tickets is None else list(tickets), "at": at, "phone": phone, "waits": list(waits), "trouble": trouble}.items())
+                    {"tickets": None if tickets is None else list(tickets), "at": at, "phone": phone, "waits": list(waits), "trouble": trouble, "starts": list(starts), "pressed": list(pressed), "worked": list(worked)}.items())
     code = f"{BROWSER}{given}{SETUP}const out = [];\nawait import({(NEW / 'page.js').as_uri()!r}); await settle();\n" \
            f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
@@ -186,7 +187,7 @@ def test_the_phones_tab_goes_to_the_current_projects_backlog():
 def test_a_ticket_opens_beside_the_list_with_its_text_and_comments():
     got, = page("out.push(beside().textContent);", at="#backlog/p/70")
     assert "Gift notes" in got and "A note on the slip." in got and "Asked twice." in got and "1 comment" in got
-    assert "Start it" not in got
+    assert "Start it" in got
 
 
 def test_talk_about_it_opens_the_leads_chat_with_the_ticket_attached_and_sends_nothing():
@@ -246,3 +247,84 @@ def test_a_ticket_with_a_question_of_its_own_can_be_answered_there():
     # What's read scrolls above, and the answers stay pinned at the foot, as beside Now.
     assert "Which service?" in read and "A note on the slip." in read
     assert "Use ours" in foot and "Talk about it" in foot and "Which service?" not in foot
+
+
+WORK = {"decision": "d", "project": "p", "ticket": "70", "kind": "work", "question": "Start this work: Gift notes?", "conversation": "talk",
+        "about": {"agreed": {"level": "everyday", "what": "x", "right": [], "checks": "", "lands": "laptop", "into": "main"}, "workflow": []},
+        "options": [{"id": "yes", "label": "Yes, start it", "detail": "It starts once it's its turn."}, {"id": "change", "label": "Change something first", "detail": ""},
+                    {"id": "no", "label": "No", "detail": ""}], "pick": [], "pick_why": "", "many": False, "title": "Gift notes",
+        "stream": None, "task": "t", "asked": "1"}
+
+
+def started(state, why=""):
+    return {"project": "p", "ticket": "70", "entry": "e1", "conversation": "talk", "state": state, "why": why}
+
+
+def test_start_it_asks_the_lead_once_and_approves_nothing():
+    """3. "Start it" never starts on one press: the usual yes appears, and Undo takes it back."""
+    foot, sent = page("""
+        out.push(beside().querySelector('div.foot').textContent);
+        const begin = byF(beside(), 'start'); begin.onclick(); begin.onclick(); await settle();
+        out.push(posted.filter(([name]) => name !== 'here' && name !== 'seen'));
+    """, at="#backlog/p/70")
+    assert "Start it" in foot and "Approve" not in foot
+    assert [name for name, _ in sent] == ["start_ticket"] and sent[0][1]["project"] == "p" and sent[0][1]["ticket"] == "70"
+
+
+def test_while_the_lead_is_asked_nothing_has_started_and_it_can_be_cancelled():
+    foot, row, off, sent = page("""
+        out.push(beside().querySelector('div.foot').textContent, main().querySelector('a.why')?.textContent || '', 'disabled' in byF(beside(), 'start').attrs);
+        await tap(beside(), 'cancel'); out.push(posted.find(([name]) => name === 'cancel_start')?.[1]);
+    """, at="#backlog/p/70", starts=[started("asking")])
+    assert "Asking the lead to get it ready. Nothing has started." in foot and "Asking the lead" in row and off
+    assert sent == {"entry": "e1"}
+
+
+def test_a_lead_that_could_not_be_asked_is_said_with_a_way_to_try_again():
+    foot, = page("out.push(beside().querySelector('div.foot').textContent);", at="#backlog/p/70",
+                 starts=[started("failed", "Claude didn't answer.")])
+    assert "The lead couldn't be asked: Claude didn't answer. Nothing was started." in foot and "Try again" in foot
+
+
+def test_the_usual_yes_appears_with_not_now_where_start_it_was():
+    row, buttons, approve = page("""
+        out.push(rows()[0]);
+        const does = beside().querySelector('div.foot').querySelector('div.do');
+        out.push(does.children.map((one) => one.textContent));
+        out.push(Boolean(byF(beside(), 'start')));
+    """, at="#backlog/p/70", waits=[WORK])
+    assert "Start it? Needs your yes" in row
+    assert buttons[:3] == ["Not now", "Talk about it", "Approve and start building"] and approve is False
+    said, = page("out.push(beside().querySelector('div.foot').textContent);", at="#backlog/p/70", waits=[WORK])
+    assert "Yes, start it:" not in said
+
+
+def test_undo_takes_the_yes_back():
+    """3. ... and Undo takes it back."""
+    answered = {"press": "2030-01-01T00:00:00Z", "decision": "d", "project": "p", "ticket": "70", "title": "Gift notes",
+                "question": "Start this work: Gift notes?", "state": "", "left": 5}
+    said, sent = page("""
+        out.push(beside().querySelector('p.answered, p.receipt')?.textContent);
+        await tap(beside(), 'undo:d'); out.push(posted.find(([name]) => name === 'take_answer_back')?.[1]);
+    """, at="#backlog/p/70", pressed=[answered])
+    assert "Gift notes" in said and "Undo" in said and sent["decision"] == "d"
+
+
+def test_a_ticket_that_waits_for_another_cannot_be_started_and_says_which():
+    """4. "A ticket that waits for another cannot be started, and says which"."""
+    foot, off = page("""
+        out.push(beside().querySelector('div.foot').textContent, 'disabled' in byF(beside(), 'start').attrs);
+    """, tickets=[{**GIFT, "blocked_by": ["63"]}, ticket(63, "ready", "Returns")], at="#backlog/p/70")
+    assert "It waits for 63 “Returns”, which isn't done." in foot and off
+
+
+@pytest.mark.parametrize("more", [{"status": "in progress"}, {"status": "done"}, {"status": "needs decision"}])
+def test_what_nobody_can_start_has_no_start_it(more):
+    got, = page("out.push(Boolean(byF(beside(), 'start')));", tickets=[{**GIFT, **more}], at="#backlog/p/70")
+    assert got is False
+
+
+def test_once_its_approved_start_it_does_not_come_back_while_it_waits_its_turn():
+    start, foot = page("out.push(Boolean(byF(beside(), 'start')), beside().querySelector('div.foot').textContent);",
+                       at="#backlog/p/70", worked=[{"project": "p", "ticket": "70"}])
+    assert start is False and "lined up already" in foot

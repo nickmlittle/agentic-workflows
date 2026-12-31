@@ -137,6 +137,9 @@ OLD_LEAD = """attempt IS NULL AND once IS NULL AND title = ''
         AND (project.made < ? OR project.once IS NOT NULL OR project.rev = conversation.rev))"""
 
 
+ASKING, ANSWERED, FAILED_TO_ASK = "asking", "answered", "failed"  # see `Store.starts`
+
+
 def _name_from(said: str) -> str:
     """A short name for a chat, from the first line of what's said in it, so that chats can be told apart. Nothing if
     there's nothing to name it by."""
@@ -352,7 +355,83 @@ class Store:
                 raise AeError("The lead has that message already.")
             if found["data"].get("developer"):
                 raise AeError("The developer has that message already.")
-            return self._put("entry", entry, state="cut off", data={"how": TAKEN_BACK})
+            return self._put("entry", entry, state="cut off", data={**found["data"], "how": TAKEN_BACK})
+
+    # "Start it" on the Backlog. It's a message of the owner's to the lead, marked with the ticket. That one is never a
+    # yes: only their press on the question that comes of it starts anything.
+
+    def ask_start(self, project: str, ticket: str, title: str, once: str) -> Row:
+        """Asks the lead to get a ticket ready. Asked again while that's going on, it's the same message."""
+        with self._change():
+            if self._covering(project, ticket) and not self._all("task", "project = ? AND ticket = ?", project, ticket):
+                raise AeError("That one starts by itself, as you agreed with its plan.")
+            self._no_work_yet(project, ticket)
+            for one in self.starts():
+                if (one["project"], one["ticket"], one["state"]) == (project, ticket, ASKING):
+                    return self._one("entry", one["entry"])
+            leads = self._all("conversation", "project = ? AND attempt IS NULL AND stream IS NULL AND away IS NULL",
+                              project, order="made, rowid")
+            chat = leads[0] if leads else self.new_chat(project, once=f"first-{project}")
+            made = self.say(chat["id"], f"I pressed Start it on ticket {ticket}, “{title}”. Get it ready and ask me: "
+                                        "propose its work without `yes`.", once)
+            return self._put("entry", made["id"], data={**made["data"], "start": ticket})
+
+    def cancel_start(self, entry: str, had: bool = False) -> None:
+        """The owner doesn't want it asked any more. `had` says that the lead is being given it already. If it has it, ae
+        refuses what it proposes for that ticket, until the owner writes something: see `_why_cancelled`."""
+        with self._change():
+            found = self._one("entry", entry)
+            if "start" not in found["data"]:
+                raise AeError("That isn't a ticket that you asked to start.")
+            if found["state"] == "waiting" and not had:
+                self.take_back(entry)
+            elif found["data"].get("how") != TAKEN_BACK:
+                self._put("entry", entry, data={**found["data"], "cancelled": _now()})
+
+    def _latest_starts(self) -> dict[tuple[str, str], Row]:
+        """The last press for each ticket, by project and ticket."""
+        projects = {one["id"]: one["project"] for one in self._all("conversation", "attempt IS NULL")}
+        return {(projects[one["conversation"]], one["data"]["start"]): one for one in self._all(
+            "entry", "kind = 'message' AND by = 'owner' AND json_extract(data, '$.start') IS NOT NULL", order="made, rowid")}
+
+    def starts(self) -> list[Row]:
+        """What the owner asked to start and isn't asked about yet: `asking`, `answered` (the lead replied without
+        asking) or `failed`, with why."""
+        with self._reading():
+            found = []
+            for (project, ticket), one in self._latest_starts().items():
+                chat = one["conversation"]
+                if one["data"].get("cancelled") or one["data"].get("how") == TAKEN_BACK or self._all(
+                        "task", "project = ? AND ticket = ? AND made >= ?", project, ticket, one["made"]):
+                    continue
+                state, why = ASKING, ""
+                trouble = self._trouble_now(chat)
+                if trouble and (trouble["data"].get("again") or trouble["made"]) >= one["made"]:
+                    state, why = FAILED_TO_ASK, trouble["text"]
+                elif one["state"] == "done" and self._all(
+                        "entry", "conversation = ? AND place > ? AND kind = 'message' AND by = 'lead'", chat, one["place"]) \
+                        and self._one("session", one["session"])["state"] != "working":
+                    if self._all("entry", "conversation = ? AND kind = 'message' AND by = 'owner' AND made > ?", chat, one["made"]):
+                        continue  # they've gone on talking
+                    state = ANSWERED
+                found.append({"project": project, "ticket": ticket, "entry": one["id"], "conversation": chat,
+                              "state": state, "why": why})
+            return found
+
+    def worked_on(self) -> list[Row]:
+        """The tickets that have work, proposed or going: there's nothing to start there."""
+        with self._reading():
+            return [{"project": one["project"], "ticket": one["ticket"]} for one in self._all(
+                "task", "state IN (?, ?)", workflow.PROPOSED, workflow.GOING) if not workflow.is_design(one)]
+
+    def _why_cancelled(self, project: str, ticket: str) -> str:
+        one = self._latest_starts().get((project, ticket))
+        cancelled = one and one["data"].get("cancelled")
+        if not cancelled or self._all("entry", "conversation = ? AND kind = 'message' AND by = 'owner' AND made > ?",
+                                      one["conversation"], cancelled):
+            return ""
+        return (f"They pressed Cancel on starting ticket {ticket}, so don't propose it. Do it only if they write that they "
+                "want it after all.")
 
     def see(self, conversation: str, place: int) -> None:
         """The owner had this on the screen. It never goes back, and answers nothing."""
@@ -773,7 +852,9 @@ class Store:
         with self._change():
             made = []
             for piece in pieces:
-                self._no_work_yet(self._one("conversation", conversation)["project"], piece["ticket"])
+                project = self._one("conversation", conversation)["project"]
+                _refuse(self._why_cancelled(project, piece["ticket"]))
+                self._no_work_yet(project, piece["ticket"])
                 made.append(self.propose(conversation, **piece))
             together = uuid.uuid4().hex
             for one in made:
@@ -794,6 +875,9 @@ class Store:
         """One message starts a ticket once, also after a restart in the middle or by way of other work on it. And what the
         owner decided about it later goes before what they had written. None starts what's for designs."""
         _refuse(self._being_undone(project, ticket))
+        pressed = self._latest_starts().get((project, ticket))
+        if pressed and pressed["made"] >= said["said"]:
+            raise AeError("They pressed Start it on that ticket, which asks you to ask them. Leave `yes` out.")
         _refuse(self._why_no_words(project, ticket, agreed, said))
         for task in self._all("task", "project = ? AND ticket = ?", project, ticket):
             about = self._all("decision", "task = ?", task["id"])
