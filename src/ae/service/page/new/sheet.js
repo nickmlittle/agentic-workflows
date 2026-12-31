@@ -13,6 +13,7 @@ import {
   cameOf, diffOf, firstLines, flat, halves, heldAsks, keyOf, mergeAsks, onlyOf, pictureOf, sum, toldBy, unheardIn, weightOf,
 } from '../work-rules.js';
 import { covered } from './covered.js';
+import * as setup from './setup.js';
 import { setNamed, tryIt, wrongWith } from './design.js';
 import * as says from './now-rules.js';
 
@@ -424,9 +425,29 @@ function unpassed(w) {
   };
 }
 
+/** The one question of a project's set-up, with how its app is started. */
+function settingUp(w) {
+  const { about } = w, changes = Boolean(about.was);
+  return {
+    title: w.question,
+    body: [
+      h('p', {}, changes ? ['The app no longer starts with ', code(about.was.page_command), '. Agents can\'t see it until this is settled.'] : 'So agents can check their screens, they run the app in a shut container with no internet.'),
+      changes && setup.changed(about),
+      setup.found(about),
+      h('p', {}, h('b', {}, 'Recommended: yes'), about.found_in ? `: found in ${about.found_in}. ` : ': ', 'ae tries it at once and shows you a picture. ', h('span', { class: 'muted' }, 'You\'re asked once.')),
+    ],
+    presses: offered(w).map((one) => optionPress(w, one)),
+    boxes: [{ id: 'change', toggle: 'Change something first', label: 'What should be different?', go: 'Send to the lead', draftKey: `setup-${w.decision}`,
+      open: turned.get(`${w.decision}:change`) ?? Boolean(drafts[`setup-${w.decision}`]), turn: (open) => turned.set(`${w.decision}:change`, open),
+      press: (words) => ({ id: 'change', said: 'You wrote to the lead', run: () => api.post('say', { conversation: w.conversation, text: words, once: crypto.randomUUID() }) }) }],
+    whole: true,
+  };
+}
+
 function switching(w, ctx) {
   if (w.failed) return unpassed(w);
   const { about } = w, on = w.options.some((one) => one.label === 'Yes, from now on');
+  if (about.page_command && !on) return settingUp(w);
   const building = told(`building/${w.project}`, JSON.stringify([w.decision, about]), () => api.get('building', { project: w.project }), ctx.draw);
   const begun = [...ctx.kept.tasks.values()].filter((one) => one.project === w.project && one.base && !['done', 'dropped'].includes(one.state)).map((one) => one.agreed?.lands);
   const waits = about.lands === 'laptop' && begun.includes('github');

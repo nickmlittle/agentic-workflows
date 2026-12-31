@@ -29,7 +29,7 @@ from ae import process, worktrees
 from ae.errors import AeError
 from ae.rules import designs as designs_rules
 from ae.rules import going, workflow
-from ae.service import checks, copies, designs, drawn, looking, shut, workers
+from ae.service import app_of, checks, copies, designs, drawn, looking, shut, workers
 from ae.service.known import with_folders
 from ae.service.sharing import Locks, Tests
 from ae.service.store import Store
@@ -565,9 +565,9 @@ class Merging:
         taken = every[-SHOWN:]
         screens: dict[str, Any] = {"screens": taken} if taken else {}
         if taken:
-            named = self.store.project_of(work.task["conversation"])["settings"]
-            here = load_project(named) if named else None
-            files = looking.declared(here.page_files) if here else []
+            project = self.store.project_of(work.task["conversation"])
+            here, _ = app_of.app(self.store, project, work.task["agreed"].get("repo", ""))
+            files = looking.declared(here.page_files)
             if not (why or gone):
                 screens["tree"] = looking.mark_of_commit(self._tree(work).folder, sha, files)
         seen = self.store.saw(task, workflow.LOOK, sha, not (why or gone), {

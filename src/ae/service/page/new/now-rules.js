@@ -221,6 +221,8 @@ export function need(wait, { builder = false, tools = [] } = {}) {
   if (kind === 'folder') return 'Merged. Keep its folder?';
   if (kind === 'held') return about.why ? `Stuck: ${about.why}` : 'Stuck';
   if (kind === 'switch' && wait.failed) return 'The checks failed. Try again?';
+  if (kind === 'switch' && options.some((one) => one.label === 'Yes, set it up')) return 'Set up the project?';
+  if (kind === 'switch' && options.some((one) => one.label === 'Yes, use it from now')) return 'Start the app the new way?';
   if (kind === 'switch') return options.some((one) => one.label === 'Yes, from now on') ? 'Check work this way from now on?' : 'Switch building on?';
   if (kind === 'plan') return Array.isArray(about.tickets) ? `A plan to agree, ${about.tickets.length} ${about.tickets.length === 1 ? 'ticket' : 'tickets'}` : 'A plan to agree';
   if (kind === 'tickets') return `${options.length} ticket ${options.length === 1 ? 'change' : 'changes'} to approve`;

@@ -14,7 +14,7 @@ from ae import settings, tickets, worktrees
 from ae.errors import AeError
 from ae.rules import advice as advice_rules, backlog, decisions, designs, flows, going, lead, planning, rip, streams as stream_rules, switch, workflow
 from ae.sessions import Tool
-from ae.service import advice, designs as drawings
+from ae.service import advice, designs as drawings, looking
 from ae.service import planning as service_planning, shut, streams
 from ae.service.known import with_folders
 from ae.service.merging import branch_to_take, how_far_behind
@@ -294,6 +294,15 @@ class Desk:
                      "into": {"type": "string", "description": "The branch that work goes into, if it isn't the main one"},
                      "lands": {"type": "string", "enum": list(workflow.LANDS), "description":
                                "Whether work stays on this laptop, or goes to GitHub as a pull request"},
+                     "run": {"type": "string", "description": "The one command that starts the project's app, so that agents "
+                             "can see it in a shut container with no internet. Leave it out where there's no screen yet"},
+                     "port": {"type": "integer", "description": "The port that the app answers on, with `run`"},
+                     "files": {"type": "string", "description": "The files and folders that the app needs to start, with a "
+                               "comma between them, data too. Nothing else of the project goes to the browser. With `run`"},
+                     "app_setup": {"type": "string", "description": "What fetches the app's packages in that container, which "
+                                   "has Node and Python, if it isn't what `setup` does. It may use the network"},
+                     "found_in": {"type": "string", "description": "Where you found how the app starts, as a few words, "
+                                  "such as `README.md and package.json`. The owner sees it. With `run`"},
                  }), self._offer_work, "offers", "checks"),
             Tool("propose_work", "Propose to have one ticket built. The owner approves exactly this. Then ae has it "
                  "built, reviewed by agents that are new to it, checked, and merged once the owner says so. "
@@ -621,7 +630,7 @@ class Desk:
         main = self._repo(str(given.get("repo") or ""))
         repo, chosen = self._called(main), settings.load_project(main.name)
         before = self._store.switched(self._project["id"]).get(repo)
-        about = {name: before["about"][name] for name in switch.SAME} if before else {}
+        about = {name: before["about"].get(name, "") for name in switch.SAME} if before else {}
         about.update({name: given[name] for name in switch.SAME if name in given}, repo=repo)
         about["into"], about["lands"] = _where_it_lands(
             main, chosen, str(about.get("into") or ""), str(about.get("lands") or ""))
@@ -629,21 +638,50 @@ class Desk:
             if not chosen or not chosen.check_command:
                 raise AeError("Say which command checks this project.", "Look in its files. If it has none, give an empty one.")
             about["checks"] = chosen.check_command
-        about.setdefault("setup", _setup_of(main) if not chosen or chosen.install_dependencies else "")
+        about.setdefault("setup", _setup_of(main))
         about.setdefault("leaves_out", "")
-        for name in switch.COMMANDS:
-            if isinstance(about[name], str):
+        self._app_of(given, about)
+        for name in (*switch.COMMANDS, *switch.APP):
+            if isinstance(about.get(name), str):
                 about[name] = about[name].strip()
         if about["checks"] == "":  # nothing's left that could leave something out
             about["leaves_out"] = ""
-        if before and all(before["about"][name] == about[name] for name in switch.SAME):
+        if before and all(before["about"].get(name, "") == about.get(name, "") for name in switch.SAME):
             return f"That's how it is already, so the owner isn't asked. {switch.told(before)}"
+        if about.get("page_command"):
+            about["own"] = looking.own(main, looking.declared(about["page_files"]))
         made = self._store.offer(self._conversation, about)
         ready = f"got ready with `{about['setup']}`" if about["setup"] else "with nothing to get it ready"
         checks = f"checked with `{about['checks']}`" if about["checks"] else "checked by nothing"
         where = "stays on this laptop" if about["lands"] == "laptop" else "goes to GitHub as a pull request"
         return (f"The owner is asked as {lead.short(made['id'])}: {ready} and {checks}. It goes into {about['into']} and "
                 f"{where}. The answer comes as a message, once ae has tried that. End your turn now.")
+
+    def _app_of(self, given: Given, about: dict) -> None:
+        """How the app is started, as the lead gave it, into what the owner is asked. What isn't given stays."""
+        if "run" in given:
+            about["page_command"] = str(given["run"])
+            if "app_setup" not in given:
+                about.setdefault("page_setup", "")
+        if "port" in given:
+            about["page_address"] = f"http://127.0.0.1:{given['port']}/"
+        if "files" in given:
+            about["page_files"] = str(given["files"])
+        if "app_setup" in given:
+            about["page_setup"] = str(given["app_setup"])
+        if "found_in" in given:
+            about["found_in"] = " ".join(str(given["found_in"]).split())[:200]
+        if not about.get("page_command", "").strip():
+            for name in switch.APP:  # no screen, so nothing about one is asked
+                about.pop(name, None)
+            return
+        about.setdefault("found_in", "")
+        about.setdefault("page_setup", "")
+        if not about["page_setup"].strip():  # the one command serves both, where it fetches what the app needs
+            about["page_setup"] = about.get("setup", "")
+        address = about.get("page_address", "")
+        if address and (problem := looking.address_problem(address)) or (problem := looking.files_problem(about.get("page_files", ""))):
+            raise AeError(problem)
 
     def _propose_work(self, given: Given) -> str:
         given = {name: value for name, value in given.items() if value is not None}

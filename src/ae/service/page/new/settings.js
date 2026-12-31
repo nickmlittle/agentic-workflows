@@ -3,20 +3,21 @@
 // on another screen. What's saved is only what was changed, so what isn't on this screen stays as it was.
 
 import * as api from '../api.js';
-import { $, button, fresher, h, redraw, say } from '../kit.js';
-import { lastPart, switched } from '../rules.js';
+import { $, button, fresher, h, redraw, say, when } from '../kit.js';
+import { lastPart, seeing, switched, tried } from '../rules.js';
 import { route } from './chat-rules.js';
+import * as says from './now-rules.js';
+import * as setup from './setup.js';
 
 const LAPTOP = 'laptop'; // the others are projects, by their id
 const TABS = [['general', 'General'], ['tools', 'AI tools'], ['projects', 'Projects']];
-const GENERAL = /^(projects_folder|agents_at_once|look_at_screens)$/;
-const TYPED = ['projects_folder', 'agents_at_once', 'check_command', 'tickets_repo', 'page_command', 'page_address', 'page_files', 'page_setup']; // the form isn't drawn again at each letter
+const GENERAL = /^(projects_folder|agents_at_once)$/;
+const TYPED = ['projects_folder', 'agents_at_once']; // the form isn't drawn again at each letter
 const WORK = [['everyday', 'Everyday work', 'Leads, and whoever builds. Most tickets are this.'], ['risky', 'Risky work', 'A mistake there could expose secrets, lose work or data, or merge or delete the wrong thing.'], ['reviews', 'Reviews', 'Whoever checks finished work. Left on auto, it goes by the level of the work.']];
-const SCREENS = [['steer', 'they steer a browser'], ['screenshots', 'they only take screenshots'], ['none', 'none']];
-const ADDRESS = `${'http'}://127.0.0.1:8000/`; // an example in an empty box: no file of this page names a place outside it
 /** What `auto` gets you, as `ae.settings.USUAL` has it. Other tools choose for themselves. */
 const USUAL = { claude: { everyday: { model: 'sonnet', effort: 'medium' }, risky: { model: 'opus', effort: 'high' } } };
 
+let chooses = false; // the owner asked to choose models themselves
 const told = new Map(); // what ae has, as this page last read it
 const edits = new Map(); // what the owner changed and hasn't saved, by field. Empty for answers that are fine as they are
 const moved = new Map(); // how often each was changed or saved, so that a read that began before doesn't count
@@ -34,7 +35,10 @@ const toolOf = (name) => told.get(LAPTOP).tools.find((one) => one.name === name)
 const codexGone = () => !toolOf('codex')?.there;
 const labelOf = (name) => toolOf(name)?.label || name;
 /** The owner's yes under which work is on in that project, if it is. */
-const onIn = (id) => switched(page.kept.decisions.values(), id).find((one) => lastPart(one.about.repo) === page.kept.projects.get(id)?.settings);
+const onIn = (id) => {
+  const all = switched(page.kept.decisions.values(), id), named = page.kept.projects.get(id)?.settings;
+  return named ? all.find((one) => lastPart(one.about.repo) === named) : all.find((one) => one.about.page_command) || all[0];
+};
 
 const touch = (scope) => moved.set(scope, (moved.get(scope) || 0) + 1);
 const reading = new Set();
@@ -85,7 +89,7 @@ function putBack() {
 }
 
 /* ---- in words, for what's to be saved and what was ---- */
-const NAMES = { tool: 'The leads\' AI tool', reviewers: 'Reviews by', review_out: 'When the reviewer is out of usage', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', look_at_screens: 'How agents look at a screen', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', page_command: 'Command that starts its page', page_address: 'Where its page answers', page_files: 'Files its page needs', page_setup: 'Command that fetches what its page needs', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes' }; // the last two aren't on the screen, but a save can move them
+const NAMES = { tool: 'The leads\' AI tool', reviewers: 'Reviews by', review_out: 'When the reviewer is out of usage', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes' }; // the last two aren't on the screen, but a save can move them
 function called(field) {
   if (NAMES[field]) return NAMES[field];
   const [tool, work, part] = field.split('.');
@@ -97,7 +101,6 @@ function inWords(scope, field, value) {
   if (field === 'review_out') return value === 'next' ? 'use the next one' : 'wait for it';
   if (field === 'stays') return value === 'yes' ? 'stays on this laptop' : told.get(scope).on_github ? 'goes to GitHub' : 'may be pushed';
   if (field === 'tickets') return value === 'github' ? 'GitHub Issues' : 'files on this laptop';
-  if (field === 'look_at_screens') return SCREENS.find(([one]) => one === value)?.[1] || value;
   return value || 'none';
 }
 const line = (scope, field, was, now) => ({ scope, field, what: `${scope === LAPTOP ? '' : `${nameOf(scope)}: `}${called(field)}`, was: inWords(scope, field, was), now: inWords(scope, field, now) });
@@ -107,8 +110,8 @@ const pending = () => [...edits].flatMap(([scope, all]) => {
 });
 const drawLines = (list) => h('ul', { class: 'changes' }, list.map((one) => h('li', {}, one.what, one.now && [': ', h('span', { class: 'muted' }, one.was), ' → ', h('b', {}, one.now)])));
 
-const AT_ONCE = ['projects_folder', 'agents_at_once', 'tickets', 'tickets_repo', 'look_at_screens', 'page_command', 'page_address', 'page_files', 'page_setup']; // ae reads these anew each time
-const FIXED = ['stays', 'main', 'check_command', 'install_dependencies']; // where work is on, these go by the yes
+const AT_ONCE = ['projects_folder', 'agents_at_once', 'tickets', 'tickets_repo']; // ae reads these anew each time
+const FIXED = ['stays', 'main']; // where work is on, these go by the yes
 function whenItCounts(list) {
   const fields = list.filter((one) => one.field);
   if (fields.length && fields.every((one) => one.field === 'reviewers' || one.field === 'review_out')) return 'It counts from the next review.';
@@ -224,8 +227,8 @@ function general() {
   const { most, folder_note: note, screens_note: screens } = told.get(LAPTOP);
   return [looks(), group('This laptop',
     text(LAPTOP, 'agents_at_once', `Over all projects. ${most} at most.`, { inputmode: 'numeric', class: 'short' }),
-    choose(LAPTOP, 'look_at_screens', SCREENS, ['Only works on a Mac with Docker.', screens]),
-    text(LAPTOP, 'projects_folder', ['Where your repos are. A whole path, or one starting with ~.', note && ` ${note}`]))];
+    text(LAPTOP, 'projects_folder', ['Where your repos are. A whole path, or one starting with ~.', note && ` ${note}`]),
+    screens && setup.warning())];
 }
 
 function reviews() {
@@ -254,9 +257,29 @@ function models() {
       !chooses && hint(`ae can't list ${tool.label}'s models, so it picks its own.`));
   });
 }
+/** Whether the owner chose any model or effort themselves, or has asked to. */
+const chosenThemselves = () => chooses || told.get(LAPTOP).tools.some((tool) => WORK.some(([work]) => ['model', 'effort'].some((part) => {
+  const field = `${tool.name}.${work}.${part}`, value = valueOf(LAPTOP, field);
+  return value !== undefined && value !== 'auto' && !(work === 'reviews' && value === 'high') && !(work === 'risky' && part === 'effort' && value === 'high');
+})));
+function byLevel() {
+  for (const tool of told.get(LAPTOP).tools) for (const [work] of WORK) for (const part of ['model', 'effort']) {
+    const field = `${tool.name}.${work}.${part}`, usual = work === 'risky' && part === 'effort' ? 'high' : 'auto';
+    if (told.get(LAPTOP).values[field] !== undefined) change(LAPTOP, field, usual);
+  }
+  chooses = false;
+  page.draw();
+}
+function modelsAndEffort() {
+  if (!chosenThemselves()) {
+    return group('Models and effort', h('p', {}, 'ae picks them by the level of each ticket. Risky work gets the stronger model and more effort.'),
+      button('Choose them myself', () => { chooses = true; page.draw(); }, 'btn', { 'data-f': 'choosemodels' }));
+  }
+  return group('Models and effort', models(), button('Go back to by level', byLevel, 'btn', { 'data-f': 'bylevel' }));
+}
 function aiTools() {
   const chosen = valueOf(LAPTOP, 'tool');
-  return [reviews(), group('Models and effort', models()),
+  return [reviews(), modelsAndEffort(),
     group('Leads', choose(LAPTOP, 'tool', told.get(LAPTOP).tools.map((one) => [one.name, `${one.label}${one.there ? '' : ' (not on this laptop)'}`, !one.there && one.name !== chosen]),
       ['Leads and builders run on it.', !toolOf(chosen)?.there && toolOf(chosen)?.install]))];
 }
@@ -273,27 +296,53 @@ const projectList = (project) => h('nav', { class: 'plist', 'aria-label': 'Proje
   h('button', { type: 'button', 'data-f': `set${one.id}`, class: `row${one.id === project && !narrow() ? ' on' : ''}`, 'aria-current': one.id === project && 'true', onclick: () => go('projects', one.id) },
     h('span', { class: 'name' }, one.name, h('small', {}, standing(one.id))), edits.has(one.id) && h('span', { class: 'tail' }, mine()), narrow() && h('span', { class: 'fwd', 'aria-hidden': 'true' }, '›'))))));
 
+/** The question about its set-up that waits for an answer. */
+const askedOf = (id) => [...page.kept.decisions.values()].find((one) => one.kind === 'switch' && one.project === id && one.state === 'open');
+/** The chat with the project's lead: the one that the last yes was given in, or its first. */
+const leadOf = (id, yes) => yes?.conversation || [...page.kept.conversations.values()].filter((one) => one.project === id && !one.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0]?.id;
+
+/** How it's set up, as the yes that counts has it: what was found, how it went and the way to have it looked at again. */
+function howSetUp(id, at) {
+  const yes = onIn(id), asked = askedOf(id), lead = leadOf(id, yes), ctx = { tell: page.tell, down: page.down, draw: () => page.draw() };
+  const look = () => setup.tell(ctx, lead, 'Please look at how the project is set up again.');
+  const line = (...words) => h('p', {}, words);
+  const go = (f, run, cls, words) => h('button', { type: 'button', class: cls, 'data-f': f, disabled: page.down || !lead, onclick: run }, words);
+  const open = (words, cls = 'btn') => go('openchat', () => { location.hash = says.talk((asked || yes).conversation); }, cls, words);
+  if (asked) return [line('The lead has found how. ', h('b', {}, 'It waits for your yes.')), open('Read and answer', 'btn yes')];
+  if (!yes) return [line('Not set up yet. The lead does it when you next plan here: it finds how the project is run and checked, and asks you once.'), go('setup', () => setup.tell(ctx, lead, 'I\'d like to set this project up. Look up how it\'s run and checked, and ask me.'), 'btn', 'Set it up now')];
+  const { about, outcome } = yes, app = seeing(yes), checks = tried(yes), see = outcome.see || {};
+  if (app === 'going' || checks === 'going') return [line('ae is trying it now.'), open('See how it goes')];
+  if (app === 'failed') return [h('p', {}, h('b', {}, '! Agents can\'t see this app. '), see.why), h('div', { class: 'acts' }, open('See what to do', 'btn go'), go('tryagain', () => page.tell(() => api.post('retry', { decision: yes.id, part: 'try' })), 'btn', 'Try again'))];
+  const ran = { passed: 'Passed', failed: 'Didn\'t pass when ae tried it', anyway: 'Didn\'t pass, and you said to go on' }[checks];
+  return [
+    h('dl', { class: 'found' },
+      h('dt', {}, 'Main branch'), h('dd', {}, code(about.into)),
+      about.setup && [h('dt', {}, 'Gets a copy ready'), h('dd', {}, code(about.setup))],
+      h('dt', {}, 'Checked with'), h('dd', {}, about.checks ? [code(about.checks), h('small', {}, ran)] : 'Nothing'),
+      about.page_command ? [h('dt', {}, 'Starts the app'), h('dd', {}, code(about.page_command), ' on port ', about.page_address.match(/:(\d+)/)?.[1]),
+        h('dt', {}, 'The browser gets'), h('dd', {}, code(about.page_files), about.own?.length > 0 && h('small', {}, `${about.own.join(', ')} is your own data.`))]
+        : [h('dt', {}, 'The app'), h('dd', {}, 'No screen yet. ae asks when the first one appears.')]),
+    app === 'cant' ? line(h('b', {}, 'No agent can look at it on this laptop. '), 'Planning goes on.')
+      : app === 'passed' && [setup.picture(see, ctx.draw, true), h('p', { class: 'hint' }, `Seen ${when(see.at)}.`)],
+    h('div', {}, go('lookagain', look, 'btn', 'Have the lead look again'), hint('To change anything here, tell the lead. It asks, and your yes counts from then.')),
+  ];
+}
+
 function projectForm(id) {
   const at = told.get(id), title = !narrow() && h('h2', { class: 'pn' }, nameOf(id));
   if (!at) return h('div', {}, title, h('p', { class: 'muted' }, trouble || 'Looking at it.'));
-  if (at.why_not) return h('div', {}, title, h('p', { class: 'muted' }, at.why_not));
+  if (at.why_not) return h('div', {}, title, h('p', { class: 'muted' }, at.why_not), group('How it\'s set up', howSetUp(id, at)));
   const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = onIn(id)?.about;
   return h('div', {}, title,
     at.answered === false && h('div', { class: 'banner' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'),
       !edits.has(id) && button('Use them as they are', () => { touch(id); edits.set(id, {}); saved = null; page.draw(); }, 'btn', { 'data-f': 'asis' })),
-    on && h('div', { class: 'banner' }, h('p', {}, h('b', {}, 'Work is on here, and goes by your yes from then: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}, `, on.checks ? ['checked with ', code(on.checks)] : 'without checks', on.setup ? [', got ready with ', code(on.setup)] : ', with nothing to get it ready', '. What you change here about its work, its main branch, its checks or its dependencies counts once you switch work off and on again, at the top of the project. Only one thing counts at once: if it stays on this laptop, ae pushes nothing.')),
-    group('', text(id, 'check_command', 'Such as its tests. Saving it runs nothing.'),
-      choose(id, 'stays', [['yes', 'stays on this laptop'], ['no', at.on_github ? 'goes to GitHub' : 'may be pushed', !at.may_leave]], !at.may_leave && 'It has no copy anywhere else.'),
-      stays && h('div', { class: 'set' }, h('label', {}, h('span', { class: 'name' }, NAMES.main, changed(id, 'main')), select(id, 'main', (at.branches.length ? at.branches : [at.values.main]).map((one) => [one, one]))),
-        why(id, 'main'), hint('Finished work goes there.', at.gone && ` It was ${at.gone}, which isn't there any more.`)),
-      choose(id, 'tickets', [['files', 'files on this laptop', !at.has_gh && github], ['github', 'GitHub Issues', !at.has_gh]], !at.has_gh && 'GitHub Issues need gh, which isn\'t on this laptop or doesn\'t run.'),
-      github && text(id, 'tickets_repo', 'As owner/name.', { placeholder: at.origin || 'someone/shop' }),
-      tick(id, 'install_dependencies', 'Install dependencies in each new worktree')),
-    group('Its page, so agents can see it',
-      text(id, 'page_command', 'Starts the page in a shut container. Saving it runs nothing.', { placeholder: 'python3 demo.py' }),
-      text(id, 'page_address', 'On this laptop, with its port.', { placeholder: ADDRESS }),
-      text(id, 'page_files', 'With commas, untracked data too. Files that usually hold secrets stay out.', { placeholder: 'demo.py, web, fixtures' }),
-      text(id, 'page_setup', ['For packages. Runs with the internet when you type ', code('ae screens set-up'), '.'], { placeholder: 'npm ci' })));
+    on && h('div', { class: 'banner' }, h('p', {}, h('b', {}, 'Work is on here, and goes by your yes from then: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}. What you change here about its work or its main branch counts once you switch work off and on again. Only one thing counts at once: if it stays on this laptop, ae pushes nothing.`)),
+    group('', choose(id, 'stays', [['yes', 'stays on this laptop'], ['no', at.on_github ? 'goes to GitHub' : 'may be pushed', !at.may_leave]], !at.may_leave && 'It has no copy anywhere else.'),
+      at.gone && stays && h('div', { class: 'set' }, h('label', {}, h('span', { class: 'name' }, NAMES.main, changed(id, 'main')), select(id, 'main', (at.branches.length ? at.branches : [at.values.main]).map((one) => [one, one]))),
+        why(id, 'main'), hint(h('b', {}, `It was ${at.gone}, which isn't there any more. Choose where finished work goes.`))),
+      choose(id, 'tickets', [['files', 'files on this laptop', !at.has_gh && github], ['github', 'GitHub Issues', !at.has_gh]], [!at.has_gh && 'GitHub Issues need gh, which isn\'t on this laptop or doesn\'t run.', github && `In ${at.values.tickets_repo || at.origin}, where the repo came from.`]),
+      why(id, 'tickets_repo')),
+    group('How it\'s set up', howSetUp(id, at)));
 }
 function projects(project) {
   if (!page.kept.projects.size) return h('p', { class: 'muted' }, 'There are no projects yet.');
@@ -364,7 +413,8 @@ export function draw(given) {
   const typed = (all) => Object.entries(all || {}).map(([field, value]) => (TYPED.includes(field) ? field : [field, value]));
   const sig = [tab, project, narrow(), page.down, told.get(project || LAPTOP), told.has(LAPTOP), typed(edits.get(project || LAPTOP)), wrong, trouble, saving && 'saving',
     tab === 'general' && [globalThis.mode.chosen, globalThis.mode.now()],
-    tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id), standing(one.id)]), project && switched(page.kept.decisions.values(), project).map((one) => one.id)]];
+    tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id), standing(one.id)]), project && [switched(page.kept.decisions.values(), project).map((one) => [one.id, one.rev]), askedOf(project)?.id, setup.fetched()]],
+    tab === 'tools' && chooses];
   if (!fresher('settings:form', sig)) return;
   const none = page.down && !told.has(tab === 'projects' ? project : LAPTOP) && (page.kept.projects.size || tab !== 'projects');
   const body = none ? h('p', { class: 'muted' }, 'ae isn\'t running.') : tab === 'projects' ? projects(project) : !told.get(LAPTOP) ? h('p', { class: 'muted' }, trouble || 'Looking at what\'s on this laptop.') : tab === 'tools' ? aiTools() : general();

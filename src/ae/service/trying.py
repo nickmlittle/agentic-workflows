@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterable
 from ae import worktrees
 from ae.errors import AeError
 from ae.rules import decisions
-from ae.service import checks, workers
+from ae.service import checks, seeing, workers
 from ae.service.known import with_folders
 from ae.service.merging import Merging, _read, _tip, why_not_passed
 from ae.service.store import Store
@@ -35,12 +35,18 @@ STOPS_WITHIN = 10  # seconds. A fetch can take longer, and once that's over noth
 KEPT = 4_000  # letters of what they said, from the end
 
 
+def _wanted(yes: Row) -> bool:
+    """Whether something of this yes is still to be tried: its checks, or a picture of its app."""
+    return decisions.TRYING in (decisions.tried(yes), decisions.seeing(yes))
+
+
 class Trials:
     """One goes on at a time, over all projects. `over` hears of each that ended by itself. Without `runs`, none
     begins."""
 
     def __init__(self, store: Store, merging: Merging, over: Callable[[Row], None], runs: bool = True) -> None:
         self.store, self._merging, self._over, self._runs = store, merging, over, runs
+        self.see = seeing.see  # tests put a stand-in here
         self._one, self._lock = threading.Lock(), threading.Lock()
         self._going: dict[str, tuple[threading.Thread, threading.Event]] = {}  # by the yes
         self._closed = False
@@ -58,7 +64,7 @@ class Trials:
     def begin(self, decision: str) -> None:
         """If it wasn't tried yet. It comes back at once. While all work is held none begins."""
         yes = self.store.decision(decision)
-        if decisions.tried(yes) != decisions.TRYING or not self._runs:
+        if not _wanted(yes) or not self._runs:
             return
         # Another yes for the same repo has taken the place of this one's.
         for other in list(self._going):
@@ -73,11 +79,16 @@ class Trials:
             thread.start()
 
     def again(self, decision: str) -> None:
-        """The owner wants it tried once more, such as after they put something right."""
+        """The owner wants it tried once more, such as after they put something right. Only what didn't pass is."""
         yes = self.store.decision(decision)
-        if not self._counts(decision) or decisions.tried(yes) not in (decisions.FAILED, decisions.ANYWAY):
+        checks_failed = decisions.tried(yes) in (decisions.FAILED, decisions.ANYWAY)
+        app_failed = decisions.seeing(yes) in (decisions.FAILED, decisions.CANT)
+        if not self._counts(decision) or not (checks_failed or app_failed):
             raise AeError("There are no checks there that failed when ae tried them.")
-        self.store.outcome(decision, "try", {"state": decisions.TRYING})
+        if checks_failed:
+            self.store.outcome(decision, "try", {"state": decisions.TRYING})
+        if app_failed:
+            self.store.outcome(decision, "see", {"state": decisions.TRYING})
         self.begin(decision)
 
     def tell_to_stop(self, project: str) -> None:
@@ -141,6 +152,7 @@ class Trials:
 
     def _run(self, decision: str, stop: threading.Event) -> None:
         how: Row | None = None
+        done = False
         try:
             while not self._one.acquire(timeout=0.2):  # so that whoever stops this one doesn't wait for the other
                 if stop.is_set():
@@ -148,7 +160,12 @@ class Trials:
             try:
                 if self._deferred(decision):
                     return
-                how = self._try(self.store.decision(decision), stop)
+                yes = self.store.decision(decision)
+                if decisions.seeing(yes) == decisions.TRYING:
+                    self._see(yes, stop)
+                    done = True
+                if decisions.tried(yes) == decisions.TRYING:
+                    how = self._try(yes, stop)
             finally:
                 self._one.release()
         except checks.Stopped:
@@ -164,12 +181,36 @@ class Trials:
                 if how and not stop.is_set():
                     self.store.outcome(decision, "try", how)
             except AeError:  # ae is stopping
-                how = None
+                how, done = None, False
             finally:
                 self._going.pop(decision, None)
-        if how and not stop.is_set():
+        if (how or done) and not stop.is_set():
             with suppress(AeError):  # the same
                 self._over(self.store.decision(decision))
+
+    def _see(self, yes: Row, stop: threading.Event) -> None:
+        """A picture of the app, as the owner said yes to starting it, from the project's main folder."""
+        if stop.is_set() or not self._counts(yes["id"]):
+            raise checks.Stopped
+        about, merging = yes["about"], self._merging.for_one(lambda line: None, stop)
+
+        def step(at: str) -> None:
+            if stop.is_set():
+                raise checks.Stopped
+            self.store.outcome(yes["id"], "see", {"state": decisions.TRYING, "step": at})
+
+        try:
+            main = merging._main({"id": None, "conversation": yes["conversation"], "agreed": about})
+            with timed(self.store, "see", "tried", project=yes["project"]):
+                came = self.see(yes["id"], about, main, step, stop)
+        except checks.Stopped:
+            raise
+        except Exception as error:
+            traceback.print_exc()
+            came = {"state": decisions.FAILED, "kind": "other", "why": f"Something went wrong in ae: {error}"}
+        if stop.is_set():
+            raise checks.Stopped
+        self.store.outcome(yes["id"], "see", came)
 
     def _deferred(self, decision: str) -> bool:
         """Whether all work was held while it waited for its turn. Then it's left, still to be tried."""

@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 from ae import sessions, settings, tickets, tools
 from ae.errors import AeError, NotBuilt
 from ae.rules import commands, decisions, fixing, going, reviewers, rip, streams, switch, worker, workflow
-from ae.service import Runner, building, changed, checks, copies, designs, looking, pythons, workers
+from ae.service import Runner, app_of, building, changed, checks, copies, designs, looking, pythons, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
@@ -1118,26 +1118,22 @@ class Works:
     def _screens(
         self, work: workflow.Work, role: str, project: Row, copy: copies.Copy | None, makes: Sequence[Path],
     ) -> dict[str, Any]:
-        """What an agent has of the screens: its `look`, and for a reviewer the pictures taken before. Nothing while the
-        owner has chosen none, and `look` only where there's something to look at: a drawing, or a page that the project
-        says how to start."""
-        chosen = settings.load_settings()
-        mode = chosen.look_at_screens
-        if mode == looking.NONE:
-            return {}
+        """What an agent has of the screens: its `look`, and for a reviewer the pictures taken before. `look` only where
+        there's something to look at: a drawing, or a page that the project says how to start."""
         folder = copy.folder if copy else Path(work.task["worktree"])
-        here = (settings.load_project(project["settings"]) if project["settings"] else None) or settings.ProjectSettings()
+        here, main = app_of.app(self.store, project, work.task["agreed"].get("repo", ""))
         drawings = [one.relative_to(Path(work.task["worktree"])).as_posix() for one in makes]
         given: dict[str, Any] = {}
         files = looking.declared(here.page_files)
         if drawings or (here.page_command and here.page_address and files):
             # What git doesn't track isn't in a copy, so it's looked for where the work and the project are.
             also = [Path(work.task["worktree"])] if copy else []
-            if project["settings"]:
-                also.append(chosen.projects_path / project["settings"])
+            if main:
+                also.append(main)
             given["looks"] = looking.Looks(
-                mode, folder, settings.data_dir(), work.task["id"], role, here.page_command, here.page_address, drawings,
-                files, also, looking.project_image(project["settings"], here.page_setup))
+                looking.STEER, folder, settings.data_dir(), work.task["id"], role, here.page_command, here.page_address,
+                drawings, files, also, looking.project_image(main.name if main else "", here.page_setup),
+                now=app_of.held(self.store, project, work.task["agreed"].get("repo", "")))
         if role == workflow.REVIEWER:
             given["shown"] = looking.for_a_reviewer(settings.data_dir(), work.task["id"])
         return given

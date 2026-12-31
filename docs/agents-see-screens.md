@@ -63,7 +63,7 @@ This has a lead and a Codex agent look at a made-up shop, and has `ae` merge a c
    | Command that checks it | `git grep -q "Made-up shop" -- server.js` |
 
    The check only looks for a word, so that `ae` has one to pass before it merges by itself.
-4. Run `ae screens set-up`. Then, in the page's settings, set "How agents look at a screen" to "they steer a browser".
+4. Run `ae screens set-up`.
 5. **The lead looks.** Write to the shop's lead:
 
    > Open the shop's page with your look tool. Click "Add a box", then, on the same screen, "Add tape". Then take 5 frames of the moving square. Tell me what you see in each picture. Don't change anything.
@@ -112,7 +112,7 @@ The code that makes a page is an agent's, so the question isn't only what the br
 - It's removed when the agent ends, after 15 minutes with nothing done on it, or when `ae` ends.
 - It runs on this Mac. `ae` only uses Docker Desktop's own socket, whatever Docker context or `DOCKER_HOST` the owner has chosen, as those can name another machine. Where it can't find Docker Desktop there, it says so and takes no picture.
 
-**Making a project ready isn't shut.** Its set-up command runs with the network, so that it can fetch packages. It sees only what's committed in the project's main folder, without files that usually hold secrets, and only you can start it. It does run the code of the packages that it fetches, and whatever of the project's own code it calls. Of the project's folder, the image the page runs in only keeps `node_modules` and `.venv`, so the rest of what's committed isn't there for the page to read.
+**Making a project ready isn't shut.** Its set-up command runs with the network, so that it can fetch packages. It sees only what's committed in the project's main folder, without files that usually hold secrets, and it starts only at your yes or your command. It does run the code of the packages that it fetches, and whatever of the project's own code it calls. Of the project's folder, the image the page runs in only keeps `node_modules` and `.venv`, so the rest of what's committed isn't there for the page to read.
 
 This is only as strong as Docker's own walls, and Docker has no label on what it lets through beyond those flags. Whoever can change what's at that socket on the Mac can also change where it leads.
 
@@ -122,10 +122,10 @@ This is only as strong as Docker's own walls, and Docker has no label on what it
 
 ## What was built
 
-- **A setting per laptop, "How agents look at a screen":** none, only take screenshots, or steer the browser. It's none until you choose. With none, no agent has anything to look with, and `ae` doesn't even ask whether Docker is there. It's asked again at each look, so a change also holds for an agent that's already at work.
-- **Per project, how its page is started:** a command, the address on the container's own loopback where it then answers, and the files it needs, data included. Without all three, there's nothing to look at. A designer can still look at the drawing it's making, which is a single file.
+- **No setting per laptop.** Agents can look and steer wherever a project's app is set up. The yes that sets it up is the lead's one question about the project.
+- **Per project, how its page is started**, as the lead found it and you said yes to: a command, the address on the container's own loopback where it then answers, and the files it needs, data included. Without all three, there's nothing to look at. A designer can still look at the drawing it's making, which is a single file.
 - **Per project, a set-up command**, if the page needs more than Node, git and Python's standard library: packages, say.
-- **`ae screens set-up`** makes the image, and one more for each project with a set-up command. It's the only step that fetches from the internet, and only you can run it. Run it again when a project's packages change. From what the set-up leaves in the project's folder, only `node_modules` and `.venv` are kept, besides what it installs on the system. So have it install what the project depends on and not the project itself (with `uv`, `uv sync --no-install-project`): anything that it builds elsewhere in the folder is gone. Once you've chosen a way to look, `ae doctor` says whether pictures can be taken.
+- **The yes makes the images**, and so does `ae screens set-up`: one with a browser, and one more for each project with a set-up command. These are the only steps that fetch from the internet. Run the command again when a project's packages change. From what the set-up leaves in the project's folder, only `node_modules` and `.venv` are kept, besides what it installs on the system. So have it install what the project depends on and not the project itself (with `uv`, `uv sync --no-install-project`): anything that it builds elsewhere in the folder is gone. On a Mac, `ae doctor` says whether pictures can be taken.
 - **A `look` tool** for the lead, designers, builders and reviewers, both with Claude and Codex. It takes a width, a height and a path. With "steer", also up to 20 steps: click, fill in, press a key. The screen stays open, and `go_on` does more on it as it is. `frames` gives up to 8 pictures of a movement. The pictures come with the answer, and `ae` keeps them in its own data folder.
 - **A reviewer** also gets the last six pictures that others took for the work.
 - **The record of a merge**, on the question and in the pull request, says what was clicked, what was seen and what wasn't checked. The pull request, and the commit that it's squashed into, only have counts and sizes, as they can be public and the words could hold your data. The full words are kept where `ae` runs. A step that took effect is in it also where no picture came after.
