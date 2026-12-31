@@ -434,7 +434,7 @@ function settingUp(w) {
     body: [
       h('p', {}, changes ? ['The app no longer starts with ', code(about.was.page_command), '. Agents can\'t see it until this is settled.'] : 'So agents can check their screens, they run the app in a shut container with no internet.'),
       changes ? setup.changed(about) : setup.found(about, whole),
-      h('p', {}, h('b', {}, 'Recommended: yes'), ': ae tries it at once and shows you a picture. ', h('span', { class: 'muted' }, 'You\'re asked once.')),
+      h('p', {}, h('b', {}, 'Recommended: yes'), about.found_in ? `: found in ${about.found_in}. ` : ': ', 'ae tries it at once and shows you a picture. ', h('span', { class: 'muted' }, 'You\'re asked once.')),
     ],
     presses: offered(w).map((one) => optionPress(w, one)),
     boxes: [{ id: 'change', toggle: 'Change something first', label: 'What should be different?', go: 'Send to the lead', draftKey: `setup-${w.decision}`,

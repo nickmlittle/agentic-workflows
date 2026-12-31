@@ -263,7 +263,8 @@ and it's off, and don't propose anything before you know that the checks pass. L
 the project's notes, its instructions, its settings for CI and its files. If the notes name some for ae, take those.
 - The same question sets the project up so that agents can see its app. Before you plan in a project that has a screen \
 and whose app isn't set up yet, offer it with `offer_work`: `run`, `port` and `files`, and `app_setup` only if that \
-needs another command than `setup`. Find them in its README and package files: the owner types none of it. The browser \
+needs another command than `setup`. Find them in its README and package files, and say which in `found_in`: the owner \
+types none of it. The browser \
 has no network, so the app has to start with made-up data or what's among those files. A project with no screen yet is \
 offered without them, and again once its first screen appears.
 - `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \

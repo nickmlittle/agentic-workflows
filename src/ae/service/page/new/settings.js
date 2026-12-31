@@ -316,6 +316,7 @@ function howSetUp(id, at) {
   const ran = { passed: 'Passed', failed: 'Didn\'t pass when ae tried it', anyway: 'Didn\'t pass, and you said to go on' }[checks];
   return [
     h('dl', { class: 'found' },
+      h('dt', {}, 'Main branch'), h('dd', {}, code(about.into)),
       about.setup && [h('dt', {}, 'Gets a copy ready'), h('dd', {}, code(about.setup))],
       h('dt', {}, 'Checked with'), h('dd', {}, about.checks ? [code(about.checks), h('small', {}, ran)] : 'Nothing'),
       about.page_command ? [h('dt', {}, 'Starts the app'), h('dd', {}, code(about.page_command), ' on port ', about.page_address.match(/:(\d+)/)?.[1]),
