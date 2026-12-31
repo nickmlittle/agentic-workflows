@@ -170,7 +170,7 @@ export function card(w, ctx) {
   const buttons = h('div', { class: 'do' },
     its.presses.map(press),
     its.boxes.filter((one) => one.toggle).map(toggle),
-    w.conversation !== here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it'),
+    !here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it'),
     more && h('button', { type: 'button', class: 'underlined why', 'data-f': `why:${w.decision}`, 'aria-expanded': String(!shut), onclick: why }, shut ? 'Why' : 'Less'));
   const boxes = its.boxes.filter((one) => one.open).map(written);
   const named = { 'data-ask': w.decision, role: 'group', 'aria-label': w.question };

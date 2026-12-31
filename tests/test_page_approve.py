@@ -422,6 +422,7 @@ def test_a_builders_chat_has_the_merge_of_its_work():
         out.push(chat().textContent);
     """, [merge], {"t": merged}, at="#chat/built")
     assert "Merge a41c0de" in got and "Nobody checked" in got
+    assert "Talk about it" not in got  # as drawn: it's a chat already
 
 
 def test_on_a_laptop_a_long_question_in_a_chat_is_beside_it_with_a_line_that_says_so():
