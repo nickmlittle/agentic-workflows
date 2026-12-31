@@ -202,7 +202,7 @@ def test_what_wasnt_found_shows_what_was_tried_and_asks_with_the_likeliest_first
     pane = js("r.pane(f, 0)", f=looked())
     assert (pane["title"], pane["tag"], pane["text"]) == ("What's known", "Not found yet", "It didn't happen here.")
     assert pane["tried"] == ["Opened the map ten times"] and pane["ask"] == "When is it grey?"
-    assert [(one["does"], one["words"], one.get("yes", False)) for one in pane["acts"]] == [
+    assert [(one["does"], one["words"], one.get("go", False)) for one in pane["acts"]] == [
         ("say", "In the day", False), ("say", "At night", True), ("skip", "Fix from what you said", False)]
 
 
@@ -235,3 +235,13 @@ def test_its_choices_try_again_and_fix_from_what_you_said_are_the_owners_presses
         await pressed('Try again'); out.push(posted.filter(([name]) => name === 'flow_read_again').map(([, body]) => body));
     """, looked(found=None, why="It crashed.", question=None, items=None))
     assert sent == [{"flow": "f", "block": "investigate"}]
+
+
+@needs_node
+def test_while_the_developer_looks_the_talk_says_so_as_drawn_and_the_pick_is_the_main_button():
+    going = looked(state="now")
+    going["steps"][0]["reading"].update(state="going", found=None)
+    busy, = page("out.push(text());", going)
+    assert "The developer is making it happen" in busy
+    quiet, main = page("out.push(text()); out.push(button('At night').className);", looked())
+    assert "making it happen" not in quiet and main == "btn go"

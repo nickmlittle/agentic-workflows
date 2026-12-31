@@ -62,8 +62,16 @@ function reading(step, empty) {
   }
   if (read.found !== false) return doc('What\'s known', 'Stuck', read.why, { acts: [{ does: 'retry', block: step.block, words: 'Try again' }, fromSaid] });
   const { ask, choices, pick } = read.question;
-  const said = choices.map((words) => ({ does: 'say', words, yes: words === pick }));
-  return doc('What\'s known', 'Not found yet', 'It didn\'t happen here.', { summary: read.summary, tried: read.items, ask, acts: [...said, fromSaid] });
+  const said = choices.map((words) => ({ does: 'say', words, go: words === pick }));
+  return doc('What\'s known', 'Not found yet', 'It didn\'t happen here.', { lead: true, summary: read.summary, tried: read.items, ask, acts: [...said, fromSaid] });
+}
+
+const BUSY = { bug: { investigate: 'The developer is making it happen' } };
+
+/** What the talk says while a developer reads for the step it's at. Empty for none. */
+export function atWork(flow) {
+  const step = flow?.steps.find((one) => one.block === flow.at);
+  return step?.reading?.state === 'going' ? BUSY[flow.kind]?.[step.block] || '' : '';
 }
 
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */

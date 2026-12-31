@@ -64,15 +64,15 @@ export function top(flow, ctx, draw, narrow) {
 }
 
 export function writeup(flow, ctx) {
-  const { title, tag, text, written, cause, summary, tried, ask, acts } = says.pane(flow, of(flow).see);
+  const { title, tag, text, written, lead, cause, summary, tried, ask, acts } = says.pane(flow, of(flow).see);
   const body = [
     cause && [h('h3', {}, 'What was wrong'), prose(cause), h('h3', {}, title)],
-    written ? prose(text) : h('p', { class: 'muted' }, text),
+    written ? prose(text) : h('p', { class: lead ? 'lead-line' : 'muted' }, text),
     summary && prose(summary),
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
     ask && h('p', {}, ask),
     acts.length > 0 && !ctx.down && h('div', { class: 'acts' }, acts.map((act) =>
-      h('button', { type: 'button', class: act.yes ? 'btn yes' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words))),
+      h('button', { type: 'button', class: act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words))),
   ].flat().filter(Boolean);
   return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body)];
 }

@@ -372,6 +372,7 @@ function item(it, one) {
 
 function talkOf(it) {
   const waiting = rules.waiting(it.entries);
+  const reads = !ctx.down && flowSays.atWork(it.flow);
   return h('div', { class: 'column' },
     // A phone's header has no room for it, so it stands over the talk.
     narrow.matches && h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
@@ -382,6 +383,7 @@ function talkOf(it) {
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       h('span', { class: 'quietline' }, 'Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')))),
+    reads && h('p', { class: 'quietline' }, working(), reads),
     it.working && !ctx.down && h('p', { class: 'quietline' }, working(), 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
 }
 
