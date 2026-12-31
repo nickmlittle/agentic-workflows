@@ -13,18 +13,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from ae import sessions, settings, tickets, worktrees
+from ae import sessions, tickets, worktrees
 from ae.errors import AeError, MadeInPart
 from ae.rules import backlog, designs, fixing, flows, workflow
 from ae.service import planning, reading, reviewed
 from ae.service.desk import Desk, tickets_of
+from ae.service.known import published
 from ae.service.store import Store
-
-
-def published(project: dict[str, Any]) -> bool:
-    """Whether a ticket that's made for this project leaves the laptop."""
-    name = project["settings"]
-    return bool(name) and settings.load_project(name).tickets == "github"
 
 
 class Fixes:
@@ -43,7 +38,8 @@ class Fixes:
                 if self._store.leaves_build(flow) and reviewed.look(self._store, flow):
                     return True
                 moved = self._store.follow_flow(flow)
-                return self._go_on(flow) or self._make(flow) or self._draw_feature(flow) or self._build(flow) or moved
+                return (self._go_on(flow) or self._make(flow) or self._draw_feature(flow) or self._build(flow)
+                        or self._walk(flow) or moved)
             except AeError as error:  # a feature's tickets can't be read. It tries again when something happens
                 return self._store.wait_step(flow, "build", f"ae can't read the tickets: {error} {error.next_step or ''}".strip())
             except Exception:  # such as a full disk. It tries again when something happens
@@ -115,6 +111,51 @@ class Fixes:
             why = f"ae can't start the design yet: {error} {error.next_step or ''}".strip()
         self._store.wait_design(flow, why)
         return not why or why != step["write_up"]
+
+    def _walk(self, flow: str) -> bool:
+        """A walkthrough at Tickets: designs for each front end pick that's to have them, and the work of each pick that
+        the owner has signed off, in the order of its tickets. Whether anything changed."""
+        made_of = self._store.walk_of(flow)
+        if not made_of:
+            return False
+        made, why, project = False, "", made_of["project"]
+        for pick in made_of["picks"]:
+            try:
+                its = [one for one in made_of["tasks"] if one["ticket"] == pick["ticket"]]
+                if pick["face"] == "front" and pick["design"] and not any(workflow.is_design(one) for one in its):
+                    pin = made_of["pins"][pick["pin"]]
+                    self._desk(made_of).fix_design(pick["design"], fixing.feature_design_brief(
+                        pick["text"], [f"It's on the screen “{pin['screen']}”, at `{pin['path']}`."], [], pin["notes"]
+                        or [pick["text"]]), self._designs_in(project), ticket=pick["ticket"])
+                    made = True
+                built = [one for one in its if not workflow.is_design(one)]
+                current = next((one for one in built if one["state"] in (workflow.PROPOSED, workflow.GOING)), None)
+                if pick["signed"] and not any(one["state"] == workflow.DONE for one in built) and not (
+                        current and current["agreed"].get(fixing.STARTED_BY, {}).get("of") == fixing.pick_key(pick, pick["signed"])
+                ) and (current or not built):  # work that they stopped stays stopped
+                    agreed, agents = self._brief_pick(made_of, pick)
+                    self._store.start_pick(flow, pick["id"], agreed, agents)
+                    made = True
+            except AeError as error:  # such as three designers at work already. It tries again when something happens
+                why = f"ae can't start it yet: {error} {error.next_step or ''}".strip()
+        return self._store.wait_step(flow, "tickets", why) or made
+
+    def _brief_pick(self, made_of: dict[str, Any], pick: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        flow, project, pin = made_of["flow"], made_of["project"], made_of["pins"][pick["pin"]]
+        signed = pick["signed"]
+        design = signed if pick["face"] == "front" else None
+        ticket = tickets_of(project).show(pick["ticket"])
+        repo = self._repo(project)
+        if design:  # it's built where it was drawn
+            there = Path(self._store.repo_of_designs(design["design"]))
+            repo = next((each for each in self._store.switched(project["id"]) if each in (there.name, str(there))), repo)
+        what = fixing.pick_brief({"text": f"{ticket.title}\n\n{ticket.text}"}, pin["screen"], pin["path"], pin["notes"],
+                                 made_of["said"].get(pick["id"], []), None if design else signed["example"])
+        agreed, agents = self._desk(made_of).fix_piece(
+            what=what, right=fixing.pick_right(ticket.title, bool(design)), repo=repo, level=ticket.level, design=design)
+        agreed[fixing.STARTED_BY] = {"flow": flow["id"], "what": agreed["what"], "public": f"{ticket.title}\n\n{ticket.text}",
+                                     "of": fixing.pick_key(pick, signed)}
+        return agreed, agents
 
     def _go_on(self, flow: str) -> bool:
         """Building goes on by a plan that was made again, if nothing that the owner approved changed, and its tickets

@@ -13,6 +13,7 @@ from planning_tools import WINTER, Talk
 from simulated_work import a_moment_later, switched_on
 
 from ae import sessions
+from ae import settings
 from ae import tickets
 from ae.errors import AeError, MadeInPart
 from ae.rules import flows, going, lead, worker
@@ -20,11 +21,13 @@ from ae.rules import now
 from ae.rules import workflow as rules
 from ae.service import schema
 from ae.service import fixing
+from ae.service import looking
 from ae.service import streams
 from ae.service import work as engine
 from ae.service import merging
 from ae.service import planning
 from ae.service import reviewed
+from ae.service import walk
 from ae.service.desk import Desk, tickets_of
 from ae.service.store import Store
 
@@ -3679,3 +3682,162 @@ def test_a_ticket_thats_only_called_the_same_isnt_taken_for_what_wasnt_right(wor
     revises(world, None)
     reviewed.wrong(world.store, flow, reading, "make it")
     assert any(item in one.text for one in made_for(world, chat))
+
+
+# A walkthrough: the owner taps a picture, picks among what a designer and a developer answer, and each pick is built only
+# once they've signed off its design or example.
+
+SCREEN = {"name": "A step", "path": "/cook", "clicks": []}
+TAKEN = [{**SCREEN, "picture": "step.png", "why": ""}]
+NOTHING_ASKED = {"ask": "", "choices": [], "pick": ""}
+
+
+def option(text, files, back_end=True, **more):
+    return {"text": text, "files": files, "back_end": back_end, "risky": False,
+            "goes_in": "Three minutes are left.", "comes_out": "It still rings.", "failure": "The app is shut.", **more}
+
+
+def ends_reading(store, reading, **report):
+    store.end_reading(reading["id"], rules.DONE, report={"found": True, "items": [], "question": NOTHING_ASKED,
+                                                          "sensitive": "unsaid", "changes_screen": "unsaid", **report})
+
+
+def answered(store, pin, options):
+    """The designer and then the developer answer about a pin."""
+    ends_reading(store, store.begin_pin_reading(pin, "claude"), summary="The timer is lost.", suggestions=[one["text"] for one in options])
+    ends_reading(store, store.begin_pin_reading(pin, "claude"), summary="Both are small.", options=options)
+
+
+def walked(world, *options):
+    """A walkthrough with a pin on its only screen, answered with these: its chat, its flow and the picks."""
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat = world.store.start_flow(project, "walk", "Cooking", "prove", "walk")["id"]
+    flow = world.store.flow_of(chat)["id"]
+    switched_on(world.store, chat, simulated_work.AGREED)
+    ends_reading(world.store, world.store.begin_reading(flow, "claude"), summary="A screen of cooking.", screens=[SCREEN])
+    (shoot,) = world.store.wanted_shoots()
+    world.store.begin_shoot(shoot["id"])
+    world.store.end_shoot(shoot["id"], "done", "", TAKEN)
+    pin = world.store.flow_pin(flow, shoot["id"], 0, 700, 660, "tap")
+    answered(world.store, pin["id"], list(options))
+    return chat, flow, world.store.picks_of(flow)
+
+
+def tickets_made(world, chat, flow, picks):
+    for one in picks:
+        world.store.flow_pick(flow, one["id"], True)
+    world.store.flow_walked(flow, "choose")
+    walk.make_tickets(world.store, flow, "make them")
+    return world.store.picks_of(flow)
+
+
+def signs_example(world, flow, pick):
+    world.store.flow_pick_sign_example(flow, pick["id"], pick["example"], f"sign {pick['id']}")
+    world.works.wake()
+    world.goes_on()
+
+
+def built_for(world, pick):
+    return [one for one in world.store.tasks() if one["ticket"] == pick["ticket"] and not rules.is_design(one)]
+
+
+def test_a_designer_and_then_a_developer_answer_about_a_spot_with_its_picture(world, git):
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat = world.store.start_flow(project, "walk", "Cooking", "prove", "walk")["id"]
+    flow = world.store.flow_of(chat)["id"]
+    ends_reading(world.store, world.store.begin_reading(flow, "claude"), summary="A screen of cooking.", screens=[SCREEN])
+    (shoot,) = world.store.wanted_shoots()
+    world.store.begin_shoot(shoot["id"])
+    looking.record(settings.data_dir(), f"walk-{flow}", {"width": 390, "height": 844, "path": "/cook", "by": "ae", "why": ""}, b"a picture")
+    (kept,) = looking.records(settings.data_dir(), f"walk-{flow}")
+    world.store.end_shoot(shoot["id"], "done", "", [{**SCREEN, "picture": kept["picture"], "why": ""}])
+    answers = [{"summary": "The timer is lost.", "suggestions": ["Keep it running"]},
+               {"summary": "That's small.", "options": [{**option("Keep it running", ["timer.py"]), "risky": False}]}]
+
+    def does(session, text):
+        world.asked.append((session, text))
+        worked, told = session.uses("report", **answers.pop(0))
+        assert worked, told
+        session.says("Done.")
+
+    world.tools.does = does
+    pin = world.store.flow_pin(flow, shoot["id"], 0, 700, 660, "tap")
+    world.works.wake()
+    world.goes_on()
+    (designer, developer) = [text for _, text in world.asked[-2:]]
+    assert "70% across and 66% down" in designer and "pictures of the screens" in designer
+    assert "The timer is lost." in developer
+    assert [(one["text"], one["pin"], one["face"]) for one in world.store.picks_of(flow)] == [("Keep it running", pin["id"], "back")]
+    said = [one["data"].get("who") for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"]
+    assert [one for one in said if one] == ["Designer", "Developer"]
+
+
+def test_a_pick_cant_be_built_before_it_is_signed_off_and_then_goes_in_its_order(world, git):
+    """Right when, in the ticket's words, and F12a's order by the files that they share."""
+    builds_each(world)
+    chat, flow, picks = walked(world, option("Keep the timer running", ["timer.py"]), option("Show it larger", ["timer.py"]))
+    project = world.store.project_of(chat)
+    first, second = tickets_made(world, chat, flow, picks)
+    assert at_of(world.store, chat) == "tickets"
+    assert tickets_of(project).show(second["ticket"]).blocked_by == (first["ticket"],)
+    elsewhere = propose(world.store, world.store.new_chat(project["id"])["id"], ticket=first["ticket"],
+                        agreed={**AGREED, "repo": "repo"})
+    world.store.answer(world.store.ask_about(elsewhere["id"], "work")["id"], ["yes"])
+    world.works.wake()
+    world.goes_on()
+    assert not built_for(world, second) and not world.store.work(elsewhere["id"]).attempts
+    assert "walkthrough" in world.store.work(elsewhere["id"]).task["flow_waits"]
+    world.works.drop(elsewhere["id"])
+
+    signs_example(world, flow, second)  # signed, and still held for the one before it
+    (later,) = built_for(world, second)
+    assert not world.store.work(later["id"]).attempts
+    signs_example(world, flow, first)
+    (sooner,) = [one for one in built_for(world, first) if one["state"] != rules.DROPPED]
+    assert world.store.work(sooner["id"]).attempts and not world.store.work(later["id"]).attempts
+    assert "The app is shut." in sooner["agreed"]["what"]
+    merges(world)
+    merges(world)
+    assert [built_for(world, one)[-1]["state"] for one in (first, second)] == ["done", "done"]
+    assert at_of(world.store, chat) == ""
+
+
+def test_a_front_end_pick_is_built_from_the_design_signed_off_and_not_once_that_changes(world, git):
+    chat, flow, picks = walked(world, option("Bigger button", ["cook.py"], back_end=False))
+    (pick,) = tickets_made(world, chat, flow, picks)
+    with pytest.raises(AeError, match="example"):
+        world.store.flow_pick_sign_example(flow, pick["id"], pick["example"], "not one")
+    world.store.flow_draw(flow, "draw")
+    world.works.wake()
+    world.goes_on()
+    assert not built_for(world, pick)  # drawn, and not signed off
+    (drawn,) = world.store.state()["design_sets"]
+    world.store.flow_pick_sign(flow, pick["id"], drawn["id"], "A", "sign the design")
+    world.works.wake()
+    world.goes_on()
+    (task,) = built_for(world, pick)
+    assert task["agreed"]["design"]["name"] == drawn["name"] and world.open_questions()
+    a_moment_later()
+    world.store.drop_idea(chat, drawn["name"])
+    assert not world.store.picks_of(flow)[0]["signed"]
+    assert "sign off" in world.store.work(task["id"]).task["flow_waits"]
+
+
+def test_a_back_end_pick_that_is_found_to_need_a_screen_is_to_be_designed(world, git):
+    world.needs = [True]
+    chat, flow, picks = walked(world, option("Keep the timer running", ["timer.py"]))
+    (pick,) = tickets_made(world, chat, flow, picks)
+    signs_example(world, flow, pick)
+    (now_,) = world.store.picks_of(flow)
+    assert (now_["face"], now_["signed"]) == ("front", None)
+    (task,) = built_for(world, pick)
+    assert "design" in world.store.work(task["id"]).task["flow_waits"]
+
+
+def test_undo_drops_the_tickets_and_goes_back_to_your_pick(world, git):
+    chat, flow, picks = walked(world, option("Keep the timer running", ["timer.py"]))
+    project = world.store.project_of(chat)
+    (pick,) = tickets_made(world, chat, flow, picks)
+    walk.undo_tickets(world.store, flow, "undo", drop=world.works.drop)
+    assert at_of(world.store, chat) == "pick" and not world.store.picks_of(flow)[0]["ticket"]
+    assert tickets_of(project).show(pick["ticket"]).status == "dropped"

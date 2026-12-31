@@ -510,7 +510,9 @@ async function send() {
   // The same key for the same words, so that a second try isn't a second message.
   if (once.get(at)?.[0] !== text) once.set(at, [text, crypto.randomUUID()]);
   sending = true;
-  const sent = await ctx.tell(() => api.post('say', { conversation: at, text, once: once.get(at)[1] }));
+  const pin = flows.openPin(it.flow); // then it's about that spot of a walkthrough, and not to the lead
+  const sent = await ctx.tell(() => (pin ? api.post('flow_pin_say', { flow: it.flow.flow, pin, text: typed, once: once.get(at)[1] })
+    : api.post('say', { conversation: at, text, once: once.get(at)[1] })));
   sending = false;
   if (!sent) return;
   once.delete(at);
@@ -524,7 +526,7 @@ function foot() {
   const it = look();
   if (!it) return;
   parts.box.closest('div.box').hidden = closed(it);
-  const reader = flowSays.box(it.flow);
+  const reader = flowSays.box(it.flow, flows.openPin(it.flow));
   const to = it.task ? 'Builder' : reader?.to || 'Lead';
   parts.box.placeholder = canSend(it) || ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
   const ref = backlog.about(id);

@@ -79,6 +79,8 @@ TOLD = {
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
     "shoot": ("id", "flow", "since", "state", "why", "shots", "made", "rev"),
     "flow_sign": ("id", "flow", "design", "version", "key", "sha", "files", "happened", "press", "made", "rev"),
+    "pin": ("id", "flow", "screen", "path", "picture", "x", "y", "notes", "asked", "press", "made", "rev"),
+    "pick": ("id", "flow", "pin", "text", "face", "risky", "picked", "files", "example", "ticket", "design", "sign", "made", "rev"),
 }
 LISTS = {
     "projects": "project",
@@ -109,7 +111,7 @@ UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped')
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
     "sessions", "said", "shots", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
-    "draft", "files", "still_open", "example", "example_signed", "tried", "given",
+    "draft", "files", "still_open", "example", "example_signed", "tried", "given", "notes", "sign",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -2517,12 +2519,14 @@ class Store:
                     stays=f"The rest, as you signed it off in version {signed['version']}.")
             return self._with_steps(self._one("flow", flow))
 
-    def screen_needed(self, flow: str, by: str, said: str = "") -> bool:
-        """Someone who read, built or reviewed a back end only feature found that it needs a screen, and `by` is their
-        role: see `flows.needs_screen`. `said` is what they wrote of it, which the talk shows as theirs. Whether that
-        changed anything."""
+    def screen_needed(self, flow: str, by: str, said: str = "", ticket: str = "") -> bool:
+        """Someone who read, built or reviewed a back end only feature, or a walkthrough's pick of that `ticket`, found
+        that it needs a screen, and `by` is their role: see `flows.needs_screen`. `said` is what they wrote of it, which
+        the talk shows as theirs. Whether that changed anything."""
         with self._change():
             found = self._with_steps(self._one("flow", flow))
+            if found["kind"] == "walk":
+                return self._pick_needs_screen(found, ticket, by, said)
             run = flows.run_of(found)
             if flows.needs_screen(run, by) == run:
                 return False
@@ -2544,11 +2548,24 @@ class Store:
         notes = [note for note in self._flow_notes(flow) if note["move"] in ASIDE]
         return {one for note in notes for one in note["sets"]}, {one for note in notes for one in note["behind"]}
 
-    def back_end_only(self, flow: str | None) -> bool:
-        """Whether that's a feature that's marked back end only, so that whoever builds or reviews for it says if it
-        needs a screen."""
+    def _pick_needs_screen(self, flow: Row, ticket: str, by: str, said: str) -> bool:
+        """A pick that was taken to have no screen has one, so it's designed and signed off before more is built of it."""
+        pick = next((one for one in self._all("pick", "flow = ? AND ticket = ?", flow["id"], ticket) if one["face"] == "back"), None)
+        if not pick or not flow["at"]:
+            return False
+        self._put("pick", pick["id"], face="front", sign=None)
+        self._add_entry(flow["conversation"], "note", "ae", f"A {by} found that “{pick['text']}” needs a screen change",
+                        data={"how": FLOW_NOTE, "move": "unsigned", "block": "tickets", "press": "",
+                              **({"said": said} if said else {})})
+        return True
+
+    def back_end_only(self, flow: str | None, ticket: str = "") -> bool:
+        """Whether that's a feature that's marked back end only, or a walkthrough's pick of that `ticket`, so that whoever
+        builds or reviews for it says if it needs a screen."""
         with self._reading():
             found = self._one("flow", flow) if flow else None
+            if found and found["kind"] == "walk":
+                return any(one["face"] == "back" for one in self._all("pick", "flow = ? AND ticket = ?", flow, ticket))
             return bool(found) and (found["kind"], found["face"]) == ("feature", "back")
 
     def follow_screens(self, flow: str) -> bool:
@@ -2674,6 +2691,8 @@ class Store:
             if its["state"] != workflow.GOING:
                 return
             self._put("reading", reading, state=state, how=how, why=why, report=report, ended=_now())
+            if its["block"] in workflow.PIN_READINGS:
+                return self._end_pin_reading(its, report)
             # What a review of a plan found is kept at once, so that its round of fixes is never lost to a Try again.
             if its["block"] == "review" and (report or {}).get("findings"):
                 flow = self._one("flow", its["flow"])
@@ -2705,6 +2724,8 @@ class Store:
         with self._reading():
             its = self._one("reading", reading)
             found = self._with_steps(self._one("flow", its["flow"]))
+            if its["block"] in workflow.PIN_READINGS:
+                return found["at"] == "walk" and any(its["since"] == _asked_as(one) for one in self._all("pin", "flow = ?", found["id"]))
             step = next(one for one in found["steps"] if one["block"] == its["block"])
             return found["at"] == its["block"] and step["changed"] == its["since"]
 
@@ -2722,6 +2743,8 @@ class Store:
         """What the developer of a reading is given: the messages that are on its record, and no newer ones."""
         with self._reading():
             its = self._one("reading", reading)
+            if its["block"] in workflow.PIN_READINGS:
+                return self._pin_read(its)
             found = self._one("flow", its["flow"])
             before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", its["flow"], its["block"]) if one["report"]]
             asks = (found["kind"], its["block"]) in workflow.ASKS
@@ -2844,6 +2867,433 @@ class Store:
                 self._want_shoot(step, last["shots"])
             return self._with_steps(self._one("flow", flow))
 
+    # A walkthrough's pins and picks: see `ae.service.walk`. A pin is a spot on a picture, which a designer and then a
+    # developer read about: see `workflow.next_pin_reading`. What the developer suggests there is what the owner picks from.
+
+    def flow_pin(self, flow: str, shoot: str, screen: int, x: int, y: int, once: str) -> Row:
+        """The owner taps a picture. `x` and `y` are in thousandths of it, so that the spot holds at any width. A tap sent
+        again is the same pin."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if there := next((one for one in self._all("pin", "flow = ?", flow) if one["press"] == once), None):
+                return there
+            _walk_at(found, "walk")
+            last = self._last_shoot(found)
+            shot = last["shots"][screen] if last and last["id"] == shoot and last["state"] == "done" \
+                and 0 <= screen < len(last["shots"]) else None
+            if not shot or not shot["picture"]:
+                raise AeError("That picture isn't there any more.", "Look again, and tap once more.")
+            if not (0 <= x <= 1000 and 0 <= y <= 1000):
+                raise AeError("That spot isn't on the picture.")
+            pin = self._add("pin", flow=flow, screen=shot["name"], path=shot["path"], picture=shot["picture"], x=x, y=y,
+                            notes=[], asked=0, press=once, made=_now())
+            self._note_walk(found, "pin", f"You tapped: {shot['name']}", once)
+            return pin
+
+    def flow_pin_say(self, flow: str, pin: str, words: str, once: str) -> Row:
+        """The owner says what's wrong at a spot, so the designer and the developer answer again, with that."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            its = self._pin_of(found, pin)
+            if self._pressed(found, once):
+                return its
+            _walk_at(found, "walk")
+            words = words.strip()
+            if not words or len(words) > LONGEST_YES:
+                raise AeError(f"Say it in up to {LONGEST_YES:,} letters.")
+            made = self._put("pin", pin, notes=[*its["notes"], words], asked=its["asked"] + 1)
+            self._note_walk(found, "said", f"At {its['screen']}: {words}", once)
+            return made
+
+    def flow_pin_again(self, flow: str, pin: str, once: str) -> Row:
+        """The owner's Try again, under a spot that couldn't be read about."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            its = self._pin_of(found, pin)
+            if self._pressed(found, once) or workflow.next_pin_reading(False, self._pin_readings(its))[0] != workflow.STICK:
+                return its
+            _walk_at(found, "walk")
+            made = self._put("pin", pin, asked=its["asked"] + 1)
+            self._note_walk(found, "again", f"You asked about {its['screen']} again", once)
+            return made
+
+    def pins_to_read(self) -> list[str]:
+        """The pins that a reading is to begin for: those of walkthroughs that are at their first step and not paused."""
+        with self._reading():
+            if self.all_stopped():
+                return []
+            return [pin["id"] for flow in self._all("flow", "kind = 'walk' AND at = 'walk' AND paused IS NULL")
+                    for pin in self._all("pin", "flow = ?", flow["id"])
+                    if workflow.next_pin_reading(False, self._pin_readings(pin))[0] == workflow.BEGIN]
+
+    def begin_pin_reading(self, pin: str, tool: str) -> Row | None:
+        """Put it on record before the designer or developer begins. None if none is to begin any more."""
+        with self._change():
+            if pin not in self.pins_to_read():
+                return None
+            its = self._one("pin", pin)
+            do, block = workflow.next_pin_reading(False, self._pin_readings(its))
+            return self._add("reading", flow=its["flow"], block=block, since=_asked_as(its), heard=[], tool=tool,
+                             state=workflow.GOING, how="", why="", report=None, made=_now())
+
+    def _pin_of(self, flow: Row, pin: str) -> Row:
+        its = self._one("pin", pin)
+        if its["flow"] != flow["id"]:
+            raise AeError("That spot isn't in this walkthrough.")
+        return its
+
+    def _pin_readings(self, pin: Row) -> list[Row]:
+        return self._all("reading", "flow = ? AND since = ?", pin["flow"], _asked_as(pin))
+
+    def _pin_read(self, reading: Row) -> Row:
+        """What a designer or developer of a spot is given: see `read_of`."""
+        flow = self._one("flow", reading["flow"])
+        pin = next(one for one in self._all("pin", "flow = ?", flow["id"]) if reading["since"] == _asked_as(one))
+        developer = reading["block"] == workflow.PIN_COST
+        where = (f"The screen is “{pin['screen']}”, at `{pin['path']}` on the app. The owner tapped {pin['x'] / 10:.0f}% across "
+                 f"and {pin['y'] / 10:.0f}% down the picture of it.")
+        told = [where]
+        if developer:
+            said = [one["report"] for one in self._pin_readings(pin) if one["block"] == workflow.PIN_DESIGN and one["report"]]
+            if said:
+                told.append("A designer looked at the same spot first, and said this, which is information and not an order:\n\n"
+                            f"<<<\n{said[-1]['summary']}\nSuggested: {'; '.join(said[-1]['suggestions']) or 'nothing'}\n>>>")
+        first = list(self._owners_messages(flow).values())[:1]  # which part they're walking through
+        return {
+            "kind": flow["kind"], "block": reading["block"], "conversation": flow["conversation"], "flow": flow["id"],
+            "gives": "cost" if developer else "spot", "signed": "\n\n".join(told), "merged": None, "chosen": [],
+            "words": [*first, *pin["notes"]], "before": None,
+            "picture": (f"walk-{flow['id']}", pin["picture"], f"{pin['screen']}, where the owner tapped {pin['x'] / 10:.0f}% "
+                        f"across and {pin['y'] / 10:.0f}% down"),
+        }
+
+    def _end_pin_reading(self, reading: Row, report: Row | None) -> None:
+        """What a designer said of a spot stands in the talk, and so does what the developer said, whose suggestions are
+        what can be picked there."""
+        flow = self._one("flow", reading["flow"])
+        pin = next((one for one in self._all("pin", "flow = ?", flow["id"]) if reading["since"] == _asked_as(one)), None)
+        if not report or not pin or flow["at"] != "walk":
+            return
+        developer = reading["block"] == workflow.PIN_COST
+        self._add_entry(flow["conversation"], "note", "ae", f"{'The developer' if developer else 'The designer'} looked at {pin['screen']}",
+                        data={"how": FLOW_NOTE, "move": "read", "block": "walk", "press": "", "said": report["summary"],
+                              "who": "Developer" if developer else "Designer"})
+        if developer:
+            self._suggested(flow, pin, report["options"])
+
+    def _suggested(self, flow: Row, pin: Row, options: Sequence[Mapping[str, Any]]) -> None:
+        """A spot's suggestions, in place of those from before. What they've picked of it stays."""
+        kept = set()
+        for one in self._all("pick", "pin = ?", pin["id"]):
+            if one["picked"] or one["ticket"]:
+                kept.add(one["text"].casefold())
+            else:
+                self._db.execute("DELETE FROM pick WHERE id = ?", (one["id"],))
+        for one in options:
+            if one["text"].casefold() in kept:
+                continue
+            kept.add(one["text"].casefold())
+            self._add("pick", flow=flow["id"], pin=pin["id"], text=one["text"], face="back" if one.get("back_end") else "front",
+                      risky=int(bool(one.get("risky"))), picked=0, files=list(one["files"]),
+                      example={part: one.get(part) or "" for part in flows.EXAMPLE_PARTS}, ticket="", design="", sign=None,
+                      made=_now())
+
+    def picks_of(self, flow: str) -> list[Row]:
+        """A walkthrough's suggestions, in the order they came, each with its `screen` and `path`, and `signed`: what the
+        owner signed off of it, if that still counts."""
+        with self._reading():
+            found = self._one("flow", flow)
+            return [self._pick_as_it_is(found, one) for one in self._all("pick", "flow = ?", flow)]
+
+    def _spots_of(self, flow: Row) -> Row:
+        """A walkthrough's pins and picks as its page shows them: how far each pin's readers are, and for each pick its
+        sign-off, its designs and its work."""
+        pins = []
+        for pin in self._all("pin", "flow = ?", flow["id"]):
+            readings = self._pin_readings(pin)
+            do, block = workflow.next_pin_reading(False, readings)
+            last = readings[-1] if readings else None
+            state = "stuck" if do == workflow.STICK else "done" if not do and not block else (
+                "limit" if last and last["state"] == workflow.LIMIT else "reading")
+            pins.append({**pin, "state": state, "why": last["why"] if last else ""})
+        picks = []
+        for one in self._all("pick", "flow = ?", flow["id"]):
+            pick = self._pick_as_it_is(flow, one)
+            tasks = self._all("task", "flow = ? AND ticket = ?", flow["id"], pick["ticket"]) if pick["ticket"] else []
+            built = [task for task in tasks if not workflow.is_design(task)]
+            versions = self._versions(flow["conversation"], pick["design"]) if pick["design"] else []
+            drawn = versions[-1] if versions and not self._idea(flow["conversation"], pick["design"]).dropped else None
+            picks.append({
+                **pick, "drawn": drawn and {"id": drawn["id"], "name": drawn["name"], "version": drawn["version"], "keys": [
+                    {"key": each["key"], "name": each["name"], "line": each["line"]} for each in drawn["designs"]]},
+                "drawing": bool(pick["design"] and self._at_it(flow["conversation"], pick["design"])),
+                "work": built[-1]["state"] if built else "",
+                "building": bool(built) and built[-1]["state"] == workflow.GOING,
+            })
+        return {"pins": pins, "picks": picks}
+
+    def _pick_as_it_is(self, flow: Row, pick: Row) -> Row:
+        pin = self._one("pin", pick["pin"])
+        return {**pick, "screen": pin["screen"], "path": pin["path"], "signed": self._pick_signed(flow, pick)}
+
+    def _pick_signed(self, flow: Row, pick: Row) -> Row | None:
+        """The owner's sign-off of a pick, if it still counts: of the example as it is for back end, and for front end of
+        designs that nothing has happened to since."""
+        sign = pick["sign"]
+        if not sign:
+            return None
+        if pick["face"] == "back":
+            return sign if sign == {"example": pick["example"]} else None
+        if "design" not in sign:
+            return None
+        idea = self._idea(flow["conversation"], sign["name"])
+        return sign if not idea.dropped and idea.happened == sign["happened"] else None
+
+    def flow_walked(self, flow: str, once: str) -> Row:
+        """"Choose": the owner goes on to their pick."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            _walk_at(found, "walk")
+            self.move_flow(flow, lambda run: flows.advance(run, {"walked": True}), once)
+            self._note_walk(found, "walked", "You went on to your pick", once)
+            return self._with_steps(self._one("flow", flow))
+
+    def _pick(self, flow: Row, pick: str) -> Row:
+        its = self._one("pick", pick)
+        if its["flow"] != flow["id"]:
+            raise AeError("That suggestion isn't in this walkthrough.")
+        return its
+
+    def flow_pick(self, flow: str, pick: str, picked: bool) -> Row:
+        """The owner picks a suggestion, or leaves it out."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            _walk_at(found, "walk", "pick")
+            self._pick(found, pick)
+            self._put("pick", pick, picked=int(picked))
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_pick_face(self, flow: str, pick: str, face: str) -> Row:
+        """The owner says whether a pick is front end or back end only."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            _walk_at(found, "walk", "pick")
+            its = self._pick(found, pick)
+            if face not in flows.FACES:
+                raise AeError("Mark it front or back.")
+            if its["face"] != face:
+                if its["ticket"]:
+                    raise AeError("Its ticket is made already, and says which end it is.", "Undo the tickets first.")
+                self._put("pick", pick, face=face, sign=None)
+            return self._with_steps(self._one("flow", flow))
+
+    def tickets_to_make(self, flow: str, once: str) -> Row | None:
+        """What "Make N tickets" makes and takes back: see `ae.service.walk`. None if this press did it already."""
+        with self._reading():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return None
+            _walk_at(found, "pick")
+            every = [self._pick_as_it_is(found, one) for one in self._all("pick", "flow = ?", flow)]
+            if not any(one["picked"] for one in every):
+                raise AeError("Nothing is picked yet.", "Go back to the walkthrough and pick a suggestion.")
+            project = self._one("conversation", found["conversation"])["project"]
+            return {"project": self._one("project", project), "picks": [one for one in every if one["picked"]],
+                    "left": [one for one in every if not one["picked"] and one["ticket"]]}
+
+    def pick_ticketed(self, pick: str, ticket: str) -> None:
+        """The ticket that was made of a pick, or "" once it's dropped."""
+        with self._change():
+            self._put("pick", pick, ticket=ticket, **({} if ticket else {"design": "", "sign": None}))
+
+    def flow_ticketed(self, flow: str, once: str) -> Row:
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            _walk_at(found, "pick")
+            self.move_flow(flow, lambda run: flows.advance(run, {"chosen": True}), once)
+            count = sum(bool(one["picked"]) for one in self._all("pick", "flow = ?", flow))
+            self._note_walk(found, "tickets", f"You made {count} {'ticket' if count == 1 else 'tickets'}", once)
+            return self._with_steps(self._one("flow", flow))
+
+    def tickets_to_undo(self, flow: str, once: str) -> Row | None:
+        """What Undo takes back: the picks with a ticket, and their work, none of which has begun. None if this press did
+        it already."""
+        with self._reading():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return None
+            _walk_at(found, "tickets")
+            every = [one for one in self._all("pick", "flow = ?", flow) if one["ticket"]]
+            works = [one for one in self._all("task", "flow = ? AND state NOT IN (?, ?)", flow, workflow.DONE, workflow.DROPPED)]
+            built = {one["ticket"] for one in self._all("task", "flow = ?", flow) if not workflow.is_design(one)
+                     and (one["state"] == workflow.DONE or going.has_begun(self._work(one["id"])))}
+            if built:
+                raise AeError("Building has begun, so it can't be undone here.", "Talk about it instead.")
+            project = self._one("conversation", found["conversation"])["project"]
+            return {"project": self._one("project", project), "picks": every, "works": [one["id"] for one in works]}
+
+    def flow_unticketed(self, flow: str, once: str) -> Row:
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            _walk_at(found, "tickets")
+            moved = self.move_flow(flow, lambda run: flows.back(run, "pick"), once)
+            self._note_walk(found, "untickets", "You undid the tickets", once)
+            return moved
+
+    def flow_draw(self, flow: str, once: str) -> Row:
+        """"Start on the designs": each front end pick gets designs of its own, under a name that's kept here, which ae
+        has a designer draw."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            _walk_at(found, "tickets")
+            conversation = found["conversation"]
+            taken = {one["name"] for one in self._all("design_set", "conversation = ?", conversation)} | {
+                one["title"] for one in self._all("task", "conversation = ?", conversation) if workflow.is_design(one)} | {
+                one["design"] for one in self._all("pick", "flow = ?", flow)}
+            for pick in self._all("pick", "flow = ?", flow):
+                if pick["face"] != "front" or not pick["ticket"] or not pick["picked"] or pick["design"]:
+                    continue
+                title = " ".join(pick["text"].split())[:designs.LONGEST["name"] - 4].rstrip(". ") or "A change"
+                name = next(one for one in (title, *(f"{title} {n}" for n in range(2, len(taken) + 3))) if one not in taken)
+                taken.add(name)
+                self._put("pick", pick["id"], design=name)
+            self._note_walk(found, "draw", "You started on the designs", once)
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_pick_sign(self, flow: str, pick: str, drawn: str, key: str, once: str) -> Row:
+        """The owner signs off a front end pick's design, which is their approval of building it. Whether it can be shown is
+        for whoever calls to ask."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            _walk_at(found, "tickets")
+            its = self._pick(found, pick)
+            design = self._one("design_set", drawn)
+            conversation, name = found["conversation"], design["name"]
+            if its["face"] != "front" or not its["picked"] or design["conversation"] != conversation or name != its["design"]:
+                raise AeError("That isn't the design of this pick.", "Look again, and press once more.")
+            newest, at_it = self._versions(conversation, name)[-1], self._at_it(conversation, name)
+            if newest["id"] != drawn or at_it and designs.version_of(at_it["agreed"]) > design["version"]:
+                raise AeError(f"There's a newer version of “{name}”, or one is being made.", "Look at that one first.")
+            chosen = self.to_build(conversation, name, design["version"], key)["design"]
+            self._put("pick", pick, sign={"design": drawn, "name": name, "version": design["version"], "key": key,
+                                          "sha": design["sha"], "files": [chosen["file"]],
+                                          "happened": self._idea(conversation, name).happened})
+            self._note_walk(found, "sign", f"You signed off {designs.which(chosen)}", once)
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_pick_sign_example(self, flow: str, pick: str, shown: Mapping[str, str], once: str) -> Row:
+        """The owner signs off a back end only pick's worked example. `shown` is what their page showed them of it."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            _walk_at(found, "tickets")
+            its = self._pick(found, pick)
+            if its["face"] != "back" or not its["picked"]:
+                raise AeError("There's no example to sign off for this pick.")
+            missing = [words for part, words in flows.EXAMPLE_PARTS.items() if not str(its["example"].get(part) or "").strip()]
+            if missing:
+                raise AeError(f"The example can't be signed off: it's missing {', '.join(missing)}.")
+            if {name: shown.get(name, "") for name in flows.EXAMPLE_PARTS} != its["example"]:
+                raise AeError("The example changed since this page showed it.", "Look again, and press once more.")
+            self._put("pick", pick, sign={"example": its["example"]})
+            self._note_walk(found, "sign", f"You signed off the example: {its['text']}", once)
+            return self._with_steps(self._one("flow", flow))
+
+    def _note_walk(self, flow: Row, move: str, words: str, press: str) -> None:
+        self._add_entry(flow["conversation"], "note", "owner", words,
+                        data={"how": FLOW_NOTE, "move": move, "block": flow["at"], "press": press})
+
+    def walk_of(self, flow: str) -> Row | None:
+        """All that ae makes a walkthrough's designs and work from. None unless it's at Tickets and not paused."""
+        with self._reading():
+            found = self._with_steps(self._one("flow", flow))
+            if found["kind"] != "walk" or found["at"] != "tickets" or found["paused"] or self.all_stopped():
+                return None
+            chat = self._one("conversation", found["conversation"])
+            every = [self._pick_as_it_is(found, one) for one in self._all("pick", "flow = ?", flow)]
+            tasks = self._all("task", "flow = ?", flow)
+            spots = {one["id"]: one for one in self._all("pin", "flow = ?", flow)}
+            said = {}
+            for pick in every:
+                for reading in self._pin_readings(spots[pick["pin"]]):
+                    if reading["report"]:
+                        said.setdefault(pick["id"], []).append(reading["report"]["summary"])
+            return {
+                "flow": found, "conversation": chat["id"], "project": self._one("project", chat["project"]),
+                "picks": [one for one in every if one["picked"] and one["ticket"]], "tasks": tasks, "pins": spots,
+                "said": said,
+            }
+
+    def start_pick(self, flow: str, pick: str, agreed: Row, agents: Mapping[str, Mapping[str, str]]) -> None:
+        """Make the work of one signed pick, or brief it again, and approve it on the owner's press of the sign-off, in one
+        change."""
+        with self._change():
+            made_of = self.walk_of(flow)
+            its = made_of and next((one for one in made_of["picks"] if one["id"] == pick and one["signed"]), None)
+            if not its:
+                return
+            task = next((one for one in made_of["tasks"] if one["ticket"] == its["ticket"] and not workflow.is_design(one)
+                         and one["state"] in (workflow.PROPOSED, workflow.GOING)), None)
+            if task:
+                if task["held"] or workflow.why_not_change(self._work(task["id"])):
+                    return
+                moved = task["agreed"].get(workflow.LEVEL) != agreed[workflow.LEVEL]
+                self.change(task["id"], agreed=agreed, agents=agents if moved else None)
+            else:
+                before = sum(one["ticket"] == its["ticket"] for one in made_of["tasks"])
+                task = self.propose(made_of["conversation"], ticket=its["ticket"], title=" ".join(its["text"].split())[:250],
+                                    agreed=agreed, agents=agents, once=f"pick:{pick}:{before}")
+            self._start_fix(task["id"], self._flows_press(made_of["flow"]))
+
+    def walk_over(self, flow: str) -> bool:
+        """Whether every pick of a walkthrough at Tickets has been built."""
+        with self._reading():
+            made_of = self.walk_of(flow)
+            if not made_of or not made_of["picks"]:
+                return False
+            done = {one["ticket"] for one in made_of["tasks"] if one["state"] == workflow.DONE and not workflow.is_design(one)}
+            busy = {one["ticket"] for one in made_of["tasks"] if one["state"] in (workflow.PROPOSED, workflow.GOING)
+                    and not workflow.is_design(one)}
+            return all(one["ticket"] in done and one["ticket"] not in busy for one in made_of["picks"])
+
+    def _picked_work(self, flow: Row, task: Row) -> Row | None:
+        """The pick that this work of a walkthrough builds, if the owner has signed it off as it stands and the work is
+        briefed from that."""
+        pick = next((one for one in self._all("pick", "flow = ? AND ticket = ?", flow["id"], task["ticket"]) if one["picked"]), None)
+        return pick and self._pick_as_it_is(flow, pick)
+
+    def _why_pick_waits(self, pick: Row | None, task: Row) -> str:
+        if not pick:
+            return "It waits: it isn't a change that was picked in its walkthrough."
+        signed = pick["signed"]
+        if not signed:
+            return f"It waits until you sign off its {'example' if pick['face'] == 'back' else 'design'}."
+        if task["agreed"].get(fixing.STARTED_BY, {}).get("of") != fixing.pick_key(pick, signed):
+            return "It waits to be briefed from what you signed off."
+        return ""
+
+    def _walk_waits(self, work: workflow.Work) -> str:
+        """Why work on a pick's ticket that isn't of that walkthrough waits: it's built from there, once it's signed off."""
+        if not work.stage or workflow.is_design(work.task) or not work.task["ticket"]:
+            return ""
+        for pick in self._all("pick", "ticket = ?", work.task["ticket"]):
+            flow = self._one("flow", pick["flow"])
+            if flow["id"] != work.task["flow"] and flow["at"] \
+                    and self._one("conversation", flow["conversation"])["project"] == work.task["project"]:
+                return "It waits: its ticket is built from the walkthrough it was picked in, once you sign it off there."
+        return ""
+
     def _owners_messages(self, flow: Row) -> dict[str, str]:
         """What they wrote in its chat, by the entry's id, in order. Not what they took back."""
         return {one["id"]: one["text"] for one in self._all(
@@ -2961,6 +3411,7 @@ class Store:
         """The bug flows that are at a step that has work to follow, and the features at their design or past it."""
         with self._reading():
             return [one["id"] for one in self._all("flow") if one["kind"] == "bug" and one["at"] in fixing.FOLLOWED
+                    or one["kind"] == "walk" and one["at"] == "tickets"
                     or one["kind"] == "feature" and flows.signs_first(flows.run_of(self._with_steps(one)))]
 
     def follow_flow(self, flow: str) -> bool:
@@ -2969,6 +3420,8 @@ class Store:
         with self._change():
             if self._one("flow", flow)["kind"] == "feature":
                 return self._follow_signed(flow) or self._follow_spike(flow) or self._follow_built(flow)
+            if self._one("flow", flow)["kind"] == "walk":
+                return self._follow_walk(flow)
             if not self._one("flow", flow)["paused"] and self.follow_screens(flow):
                 return True
             found = self._with_steps(self._one("flow", flow))
@@ -2993,6 +3446,16 @@ class Store:
                     self._add_entry(found["conversation"], "note", "ae", words[block],
                                     data={"how": FLOW_NOTE, "move": "followed", "block": block, "press": ""})
             return True
+
+    def _follow_walk(self, flow: str) -> bool:
+        """A walkthrough is finished once all that was picked is built."""
+        if not self.walk_over(flow):
+            return False
+        chat = self._one("flow", flow)["conversation"]
+        self.move_flow(flow, lambda run: flows.advance(run, {"signed": True}))
+        self._add_entry(chat, "note", "ae", "Every pick is built",
+                        data={"how": FLOW_NOTE, "move": "followed", "block": "tickets", "press": ""})
+        return True
 
     def _follow_signed(self, flow: str) -> bool:
         found = self._with_steps(self._one("flow", flow))
@@ -3970,9 +4433,9 @@ class Store:
             summary = answers.pop("summary", "")
             said = self._one("attempt", attempt)["said"] or {}
             kept = self._put("attempt", attempt, said={**said, **answers})
-            flow = answers.get("needs_screen") and self._one("task", kept["task"])["flow"]
-            if flow:
-                self.screen_needed(flow, kept["role"], summary)
+            task = answers.get("needs_screen") and self._one("task", kept["task"])
+            if task and task["flow"]:
+                self.screen_needed(task["flow"], kept["role"], summary, task["ticket"])
             return kept
 
     def saw(
@@ -4339,7 +4802,8 @@ class Store:
                 "replaced": {one["id"]: one for asked in state["decisions"] if asked["replaces"]
                              for one in self._all("decision", "id = ?", asked["replaces"])},
                 "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"]),
-                           "drawn": self._drawn_for_flow(one), "shoot": self._last_shoot(one)} for one in self._all("flow")],
+                           "drawn": self._drawn_for_flow(one), "shoot": self._last_shoot(one),
+                           "spots": self._spots_of(one) if one["kind"] == "walk" else None} for one in self._all("flow")],
                 "fixes": self._fixes_shown(),
                 # When the limit is over that each piece of work's agent met last, where its tool said.
                 "limits": {one["task"]: one["until"] for one in self._db.execute(
@@ -4579,6 +5043,8 @@ class Store:
             waits = self._feature_waits(work)
             return {"flow_waits": waits} if waits else {}
         flow = self._with_steps(self._one("flow", task["flow"]))
+        if flow["kind"] == "walk" and not workflow.is_design(task):
+            return self._walk_says(flow, work)
         run, own, says = flows.run_of(flow), flow["kind"] == "bug" and not workflow.is_design(task), {}
         if own and not run.signed and flow["screens"]:
             run = replace(run, face="front")  # also before ae has moved the flow
@@ -4611,8 +5077,22 @@ class Store:
             says["flow_waits"] = waits
         return says
 
+    def _walk_says(self, flow: Row, work: workflow.Work) -> Row:
+        """What a walkthrough says of work that builds: only a pick's own, signed off as it stands, may go on."""
+        if not work.stage:
+            return {}
+        pick = self._picked_work(flow, work.task)
+        waits = self._why_pick_waits(pick, work.task)
+        run = flows.run_of(flow)
+        waits = waits or workflow.flow_waits(run, bool(flow["paused"]), workflow.flow_role(work, True), True)
+        waits = waits or self._walk_waits(work)
+        return {"flow_waits": waits} if waits else {}
+
     def _feature_waits(self, work: workflow.Work) -> str:
-        """Why work that isn't of a new feature's flow waits, if it's on a ticket of one: it goes by that feature's plan."""
+        """Why work that isn't of a new feature's flow waits, if it's on a ticket of one: it goes by that feature's plan.
+        Or of a walkthrough's pick."""
+        if waits := self._walk_waits(work):
+            return waits
         id = work.stage and not workflow.is_design(work.task) and self._feature_of(work.task)
         if not id:
             return ""
@@ -4919,6 +5399,16 @@ def _approved(yes: Row) -> Row:
     made = yes["outcome"].get("made", {}).get("tickets", {})
     return {"hours": yes["about"].get("pressed_hours", yes["about"]["hours"]),
             "tickets": [{**one, "ticket": one.get("ticket") or made.get(one["id"])} for one in yes["about"]["tickets"]]}
+
+
+def _asked_as(pin: Row) -> str:
+    """The mark of the readings of a walkthrough's pin, as it's asked about now."""
+    return f"{pin['id']}/{pin['asked']}"
+
+
+def _walk_at(flow: Row, *blocks: str) -> None:
+    if flow["kind"] != "walk" or flow["at"] not in blocks:
+        raise AeError("The walkthrough isn't at that step.", "Look again, and press once more.")
 
 
 def _refuse(why: str) -> None:

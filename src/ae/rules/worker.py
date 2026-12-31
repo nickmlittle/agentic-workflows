@@ -236,6 +236,18 @@ _TICKET = {"type": "object", "required": ["title", "text", "files"], "properties
     "costs_money": {"type": "boolean", "description": "True if doing it costs money"},
     "cant_be_undone": {"type": "boolean", "description": "True if it can't be undone"}}}
 _SHARED = {name: REPORTS[READER][name] for name in ("sensitive", "changes_screen")}
+# A designer and then a developer who read about a spot that the owner pinned on a picture of their app. What the
+# developer suggests is what the owner picks from, so it may become a ticket.
+_MADE_UP = "Never quote a name, a figure or anything else from the app's data: it can end up in public"
+_OPTION = {"type": "object", "required": ["text", "files", "back_end", "goes_in", "comes_out", "failure"], "properties": {
+    "text": {"type": "string", "description": f"The change in one line, in the owner's words. No two the same. {_MADE_UP}"},
+    "files": {"type": "array", "items": TEXT, "description": "Each file that it changes or adds, one path each"},
+    "back_end": {"type": "boolean", "description": "True only if nothing on any screen looks or works differently"},
+    "risky": {"type": "boolean", "description":
+              "True only if a mistake could expose secrets, lose work or data, or merge or delete the wrong thing"},
+    "goes_in": {"type": "string", "description": "A worked example of it, with invented names and figures: what happens"},
+    "comes_out": {"type": "string", "description": "What comes out of that once it's changed"},
+    "failure": {"type": "string", "description": "What happens in that example when something fails"}}}
 _PLAN = {"summary": {"type": "string", "description": "The plan in a few plain sentences"},
          "hours": {"type": "number", "description": "A rough time for all of it, in hours"},
          "tickets": {"type": "array", "items": _TICKET, "description": "In the order they're built"},
@@ -252,6 +264,13 @@ GIVES = {
                            "What to click from there to get to it, each a CSS selector that you read in the code, in order. "
                            "Empty if the path is enough"}}}},
     },
+    "spot": {"summary": {"type": "string", "description":
+                         f"What you make of the spot, to the owner, in a few plain sentences. {_MADE_UP}"},
+             "suggestions": {"type": "array", "items": TEXT, "description": "At most 3 changes that would help, one line each"}},
+    "cost": {"summary": {"type": "string", "description":
+                         f"What you'd do about it and what that costs, to the owner, in a few plain sentences. {_MADE_UP}"},
+             "options": {"type": "array", "items": _OPTION, "description":
+                         "At most 3 changes that the owner can pick from, the one you'd take first. Empty if nothing should change"}},
     "review": {"summary": {"type": "string", "description": "What you make of the plan, in a few plain sentences"},
                "findings": {"type": "array", "items": TEXT, "description":
                             "What would make the build go wrong or leave something out, one each, with what to do about "
@@ -259,7 +278,7 @@ GIVES = {
                "outcome_changed": _OUTCOME, **_SHARED},
 }
 NEEDS = {"plan": ("summary", "hours", "tickets"), "revise": ("summary", "hours", "tickets"), "fix": ("summary", "hours", "tickets"), "review": ("summary", "findings"),
-         "screens": ("summary", "screens")}
+         "screens": ("summary", "screens"), "spot": ("summary", "suggestions"), "cost": ("summary", "options")}
 NEEDED = {BUILDER: ("summary", "finished", "unchecked"), REVIEWER: ("summary", "findings", "unchecked"),
           DESIGNER: ("summary", "finished", "designs", "why", "unchecked"), READER: ("found", "summary")}
 
@@ -707,6 +726,9 @@ def read(
         if gives == "screens":
             found["found"], found["items"] = bool(found["screens"]), []
             wrong += [one for one in [_why_not_screens(found["screens"])] if one]
+        elif gives in ("spot", "cost"):
+            found["found"], found["items"] = False, []
+            wrong += [one for one in [_why_not_options(found.get("options") or [], found.get("suggestions") or [])] if one]
         elif gives:
             found["found"], found["items"] = False, []
             if gives != "review":
@@ -749,6 +771,23 @@ def _why_not_planned(report: Mapping[str, Any], again: bool = False) -> str:
             return f"files of tickets {number} should be 1 to 40 paths, one each"
         if any(each not in [str(earlier) for earlier in range(1, number)] for each in one["after"]):
             return f"after of tickets {number} should be numbers of tickets before it"
+    return ""
+
+
+def _why_not_options(options: list[Mapping[str, Any]], suggestions: list[str]) -> str:
+    """What's wrong with what a designer or a developer suggests about a spot."""
+    if len(suggestions) > 3 or any(not each or len(each) > 300 for each in suggestions):
+        return "suggestions should be at most 3 lines, each up to 300 letters"
+    if len(options) > 3:
+        return "options should be at most 3"
+    for number, one in enumerate(options, 1):
+        if not one["text"] or len(one["text"]) > 200 or "\n" in one["text"]:
+            return f"text of options {number} should be one line, up to 200 letters"
+        files = one["files"]
+        if not files or len(files) > 40 or any(not each or len(each) > 200 or re.search(r"[,;\n\r]", each) for each in files):
+            return f"files of options {number} should be 1 to 40 paths, one each"
+        if any(len(one.get(part) or "") > 500 for part in ("goes_in", "comes_out", "failure")):
+            return f"each part of the example of options {number} should be up to 500 letters"
     return ""
 
 

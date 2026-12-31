@@ -629,6 +629,44 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         )""",
         """CREATE INDEX shoot_flow ON shoot (flow)""",
     ),
+    # A walkthrough's pins and picks. A pin is a spot on a picture, as a share of it: `x` and `y` are in thousandths. What
+    # the owner said of it is in `notes`, and `asked` counts how often it was asked about again. A pick is one change that a
+    # developer suggests there: `picked` once the owner wants it, `ticket` once one is made, `design` the name of its
+    # designs once they're asked for, and `sign` what the owner signed off of it.
+    (
+        """CREATE TABLE pin (
+            id TEXT PRIMARY KEY,
+            flow TEXT NOT NULL REFERENCES flow (id),
+            screen TEXT NOT NULL,
+            path TEXT NOT NULL,
+            picture TEXT NOT NULL,
+            x INTEGER NOT NULL,
+            y INTEGER NOT NULL,
+            notes TEXT NOT NULL,
+            asked INTEGER NOT NULL,
+            press TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE INDEX pin_flow ON pin (flow)""",
+        """CREATE TABLE pick (
+            id TEXT PRIMARY KEY,
+            flow TEXT NOT NULL REFERENCES flow (id),
+            pin TEXT NOT NULL REFERENCES pin (id),
+            text TEXT NOT NULL,
+            face TEXT NOT NULL CHECK (face IN ('front', 'back')),
+            risky INTEGER NOT NULL,
+            picked INTEGER NOT NULL,
+            files TEXT NOT NULL,
+            example TEXT NOT NULL,
+            ticket TEXT NOT NULL,
+            design TEXT NOT NULL,
+            sign TEXT,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE INDEX pick_flow ON pick (flow)""",
+    ),
 )
 
 

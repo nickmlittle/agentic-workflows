@@ -572,6 +572,18 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .about-step b { color: var(--ink-strong); font-weight: var(--fw-find); }
 .about-step .end { display: flex; gap: 16px; margin-inline-start: auto; color: var(--ink); }
 .about-step.looking { background: var(--mine); color: var(--ink); }
+/* A walkthrough: a picture to tap, its pins, and what was suggested under it. */
+.writeup .spots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-md) 20px; }
+.writeup .spots > .picture { flex: 0 1 260px; }
+.writeup .spots > div { flex: 1 1 220px; min-width: 0; }
+.writeup .spots h3:not(:first-child) { margin-top: 16px; }
+.writeup .spots .acts { margin-bottom: var(--space-md); }
+.writeup .shot.picture { position: relative; overflow: visible; }
+.picture .tapper { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; cursor: crosshair; }
+.picture .pin { position: absolute; display: grid; place-items: center; width: 24px; height: 24px; margin: -12px 0 0 -12px; padding: 0; border: 0; border-radius: 50%; background: var(--ink-strong); color: var(--page); font-size: var(--fs-small); box-shadow: 0 0 0 2px var(--page); }
+.picture .pin[aria-pressed="true"] { background: var(--needs); color: var(--on-needs); }
+.screens small { margin-inline-start: 6px; font-weight: 400; color: var(--quiet); }
+.writeup .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin: var(--space-sm) 0 0; }
 .writeup > header { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; padding: 6px 24px; border-bottom: 1px solid var(--line); }
 .writeup > header h2 { font-size: var(--fs-title); color: var(--ink-strong); font-weight: var(--fw-find); }
 .writeup > header span { margin-inline-start: auto; font-size: var(--fs-small); color: var(--quiet); }

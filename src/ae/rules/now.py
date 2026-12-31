@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, flows, planning, streams, switch, workflow
+from ae.rules import backlog, fixing, flows, planning, streams, switch, workflow
 from ae.rules.decisions import CANT, FAILED, HELD, MERGE, PLAN, QUESTION, SWITCH, TICKETS, seeing, tried
 from ae.rules.going import PAUSE, STOPPED_BY_OWNER, TESTS
 
@@ -93,6 +93,7 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "design": _design(flow, run),
             "started": flow["started"] and {"same": flow["started"]["same"]},
             "build": _build(flow, run, records), "check": _marked_to_try(flow, run), "walk": _walk(flow),
+            "spots": _spots(flow),
             "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
                        "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"], "reading": _read(flow, step)}
                       for one, step in zip(flows.blocks(run), _in_order(flow, run))],
@@ -181,6 +182,18 @@ def _walk(flow: Row) -> dict[str, Any] | None:
     taken = flow.get("shoot")
     return taken and {"id": taken["id"], "state": taken["state"], "why": taken["why"], "task": f"walk-{flow['id']}",
                       "screens": [{name: one[name] for name in ("name", "picture", "why")} for one in taken["shots"]]}
+
+
+def _spots(flow: Row) -> dict[str, Any] | None:
+    """A walkthrough's pins and picks, and what the tickets of what's picked would say."""
+    kept = flow.get("spots")
+    if not kept:
+        return None
+    pins = [{name: one[name] for name in ("id", "screen", "x", "y", "state", "why")} for one in kept["pins"]]
+    picks = [{name: one[name] for name in (
+        "id", "pin", "text", "face", "screen", "ticket", "example", "drawn", "drawing", "design", "work", "building")}
+        | {"picked": bool(one["picked"]), "signed": bool(one["signed"])} for one in kept["picks"]]
+    return {"pins": pins, "picks": picks, "tickets": fixing.pick_tickets_text([one for one in picks if one["picked"]])}
 
 
 def _read(flow: Row, step: Row) -> dict[str, Any] | None:

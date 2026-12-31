@@ -1155,7 +1155,7 @@ class Works:
             folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
             effort=plan["effort"], network=plan["role"] != worker.DESIGNER,
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
-            design=design, fix=fixing.BRIEFED in work.task["agreed"], back_end=self.store.back_end_only(work.task["flow"]),
+            design=design, fix=fixing.BRIEFED in work.task["agreed"], back_end=self.store.back_end_only(work.task["flow"], work.task["ticket"]),
             standing=[] if makes else [*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"], makes=makes,
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
             ticks=ticks, agreed="" if makes else agreed["checks"], **self._screens(work, plan["role"], project, copy, makes),

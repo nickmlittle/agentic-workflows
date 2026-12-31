@@ -275,8 +275,8 @@ def merged_unchecked(run: Run) -> Run:
 
 
 def why_not_do(run: Run, action: str, own: bool = False) -> str:
-    """Empty when this kind of work may happen where the run is now. `own` says that it's a bug flow's fix, the work
-    that ae made of the finding."""
+    """Empty when this kind of work may happen where the run is now. `own` says that it's work that ae made of what was
+    found or approved in the flow itself: a bug flow's fix, or a walkthrough's pick that's signed off as it stands."""
     if action not in _DOING:
         raise AeError(f"There's no kind of work called {action}.", f"Use one of: {', '.join(_DOING)}.")
     if designs_first(run):
@@ -294,6 +294,8 @@ def why_not_do(run: Run, action: str, own: bool = False) -> str:
         allowed += ("merge",)  # there's no check to wait for
     if own and run.kind == "bug" and run.at in ("review", "check"):
         allowed += ("build",)  # what a review found, or a moved main, goes back to a builder
+    if own and run.kind == "walk" and run.at == "tickets":
+        allowed += ("build", "review", "merge")  # that pick is signed off, and a walkthrough has no step to go on to
     if action in allowed:
         return ""
     if not run.at:
