@@ -188,3 +188,32 @@ def test_a_plan_is_answered_by_a_press_and_a_later_yes_takes_its_place():
     no = {**two, "id": "3", "choices": ["no"]}
     assert decisions.standing([one, no])["1"] == decisions.COUNTS
     assert decisions.contradictions([one, no]) == []
+
+
+def numbered(*tickets):
+    return plan(tickets=[{"title": f"Part {number}", "text": "It does.", **one} for number, one in enumerate(tickets, 1)])
+
+
+def test_a_ticket_follows_those_it_names_and_each_earlier_one_that_shares_a_file():
+    content = numbered({"files": ["src/shop.py", "docs"]}, {"files": ["basket.py"]}, {"files": ["shop.py"]},
+                       {"files": ["docs/sale.md"], "after": ["t2"]}, {"after": ["Part 3"]}, {})
+    assert [planning.follows(content["tickets"], one) for one in content["tickets"]] == [
+        [], [], ["t1"], ["t2", "t1"], ["t3"], []]
+    assert planning.touches(content["tickets"][0]) == "src/shop.py, docs" and planning.touches(content["tickets"][5]) == ""
+
+
+def test_what_a_ticket_follows_is_earlier_in_the_plan_so_that_no_two_wait_for_each_other():
+    content = numbered({"files": ["shop.py"]}, {})
+    for after in (["t2"], ["t1"], ["Part 2"], ["nothing"]):
+        with pytest.raises(AeError):
+            changed(content, tickets=[{"title": "Part 1", "after": after}])
+    content, _ = changed(content, tickets=[{"title": "Part 2", "after": ["t1", "t1"]}])
+    assert content["tickets"][1]["after"] == ["t1"]
+    content, _ = changed(content, drop=["t1"])
+    assert content["tickets"][0]["after"] == []
+
+
+@pytest.mark.parametrize("files", [["a.py, b.py"], ["a\nb"], [" "], "a.py"])
+def test_each_file_is_one_name_of_its_own(files):
+    with pytest.raises(AeError):
+        numbered({"files": files})

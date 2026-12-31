@@ -433,3 +433,43 @@ def test_in_a_paused_stream_a_yes_does_not_say_that_anything_starts(talk):
     assert no["detail"] == "What you agreed stays paused. This isn't added."
     talk.store.change_stream(talk.its["stream"], state=streams.UNDER_WAY)
     assert talk.asked()["options"] == before
+
+
+# Tickets in order, by files.
+
+
+def ordered(talk, number):
+    ticket = talk.tracker.show(number)
+    return ticket.touches, ticket.blocked_by
+
+
+def test_on_start_the_files_and_what_each_follows_are_written_to_the_tickets(talk):
+    old = talk.in_the_backlog("Old price crossed out")
+    talk.plan(outcome="Winter sale prices show in the shop.", hours=4, tickets=[
+        {"title": "Start and end by date", "text": "With two dates.", "files": ["shop.py"]},
+        {"ticket": old, "files": ["basket.py", "shop.py"]},
+        {"title": "Sale price in the basket", "text": "As in the list.", "after": ["t2"]},
+        {"title": "Untouched", "text": "No order."}])
+    talk.agrees()
+    first, third, untouched = (talk.titled(one) for one in ("Start and end by date", "Sale price in the basket", "Untouched"))
+    assert ordered(talk, first.id) == ("shop.py", ())
+    assert ordered(talk, old) == ("basket.py, shop.py", (first.id,))
+    assert ordered(talk, third.id) == ("", (old,))
+    assert ordered(talk, untouched.id) == ("", ())
+
+
+def test_a_ticket_that_is_added_after_the_yes_is_put_in_order_too(talk):
+    talk.plan(outcome="Winter sale prices show in the shop.", hours=4,
+              tickets=[{"title": "Start and end by date", "text": "With two dates.", "files": ["shop.py"]}])
+    talk.agrees()
+    talk.plan(hours=4, tickets=[{"title": "The end too", "text": "As well.", "files": ["shop.py"]}])
+    assert ordered(talk, talk.titled("The end too").id) == ("shop.py", (talk.titled("Start and end by date").id,))
+
+
+def test_an_older_link_the_other_way_is_not_answered_with_a_second_that_would_stop_both(talk):
+    first, second = talk.in_the_backlog("Old price crossed out"), talk.in_the_backlog("New price in red")
+    talk.tracker.link(first, blocked_by=(second,))
+    talk.plan(outcome="Winter sale prices show in the shop.", hours=4,
+              tickets=[{"ticket": first, "files": ["shop.py"]}, {"ticket": second, "files": ["shop.py"]}])
+    talk.agrees()
+    assert ordered(talk, first)[1] == (second,) and ordered(talk, second)[1] == ()
