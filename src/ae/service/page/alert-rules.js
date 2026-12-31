@@ -12,7 +12,7 @@ export const KINDS = [
   { id: 'stuck', name: 'Something failed or got stuck', about: 'Work that can\'t go on by itself, or a lead that can\'t answer.', on: true },
   { id: 'main', name: 'The tests on main broke', about: 'Once ae finds out, which is when it\'s about to merge something by itself.', on: true },
   { id: 'said', name: 'The lead has answered', about: 'While you were elsewhere.', on: true },
-  { id: 'stages', name: 'Each stage that begins or ends', about: '', on: false },
+  { id: 'stages', name: 'Each step that begins or ends', about: '', on: false },
 ];
 export const isOn = (chosen, id) => chosen[id] ?? KINDS.find((one) => one.id === id).on;
 

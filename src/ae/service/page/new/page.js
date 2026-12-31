@@ -2,6 +2,7 @@
 // What it says is in `now-rules.js`. Text from agents and tickets only ever goes in as text.
 
 import * as api from '../api.js';
+import * as alerts from './alerts.js';
 import { $, draft, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as backlog from './backlog.js';
@@ -70,11 +71,11 @@ async function listen() {
   let ready = false;
   while (mine === round) {
     try {
-      if (!ready) { await load(); ready = true; ui.down = ''; chat.forget(); settings.forget(); draw(); open(); }
+      if (!ready) { await load(); ready = true; ui.down = ''; chat.forget(); settings.forget(); draw(); open(); alerts.follow(null, true); }
       const changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== rev) {
-        rev = changes.rev; merge(changes); chat.merge(changes); health.follow(changes); now = await askNow() || now; draw();
+        rev = changes.rev; merge(changes); chat.merge(changes); health.follow(changes); alerts.follow(changes); now = await askNow() || now; draw();
         // A tool may have come or gone since the page was opened.
         if (changes.decisions.some((one) => ['work', 'switch', 'held'].includes(one.kind) && one.state === 'open')) fetchTools();
       }
@@ -256,6 +257,7 @@ const context = {
   wentBack,
 };
 health.begin(context);
+alerts.begin({ kept, draw, rev: () => rev, down: () => Boolean(ui.down) });
 
 /** Where the arrow of a screen goes: where it was opened from, or `usual` when it was opened by its address. */
 function backFrom(view, usual) {
@@ -389,7 +391,7 @@ function side() {
         away.map((c) => chatRow(c)))],
       // The Projects menu has no heading of its own: its "…" stands at the foot, beside Stop all work.
       held('side'),
-      h('ul', {}, h('li', {}, link('#settings', 'settings', `row${view === 'settings' ? ' on' : ''}`, h('span', { class: 'name' }, 'Settings'), settings.unsaved() && h('span', { class: 'tail' }, notSaved())))),
+      h('ul', {}, h('li', {}, link('#settings', 'settings', `row${view === 'settings' ? ' on' : ''}`, h('span', { class: 'name' }, 'Settings'), settings.unsaved() ? h('span', { class: 'tail' }, notSaved()) : alerts.trouble() && h('span', { class: 'tail' }, alerts.trouble())))),
       headed('projects', h('div', { class: 'allwork' }, stopControls('side')), 'Projects menu',
         [press('addproject', openAdd, 'row', 'New project'), link(says.today(), 'today', 'row todays', 'Backlog and the rest')])),
   ];
@@ -704,6 +706,7 @@ function draw() {
   starter.draw(context);
   settings.draw(context);
   redraw($('tabs'), tabs());
+  alerts.saw();
   redraw($('more'), more());
   after();
   asking.drawn();

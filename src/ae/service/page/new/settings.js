@@ -3,6 +3,7 @@
 // on another screen. What's saved is only what was changed, so what isn't on this screen stays as it was.
 
 import * as api from '../api.js';
+import * as alerts from './alerts.js';
 import { $, button, fresher, h, redraw, say, when } from '../kit.js';
 import { lastPart, seeing, switched, tried } from '../rules.js';
 import { route } from './chat-rules.js';
@@ -229,7 +230,7 @@ function looks() {
 }
 function general() {
   const { most, folder_note: note, screens_note: screens } = told.get(LAPTOP);
-  return [looks(), group('This laptop',
+  return [looks(), alerts.section(group, hint), group('This laptop',
     text(LAPTOP, 'agents_at_once', `Over all projects. ${most} at most.`, { inputmode: 'numeric', class: 'short' }),
     text(LAPTOP, 'projects_folder', ['Where your repos are. A whole path, or one starting with ~.', note && ` ${note}`]),
     screens && setup.warning())];
@@ -434,7 +435,7 @@ export function draw(given) {
 
   const typed = (all) => Object.entries(all || {}).map(([field, value]) => (TYPED.includes(field) ? field : [field, value]));
   const sig = [tab, project, narrow(), page.down, told.get(project || LAPTOP), told.has(LAPTOP), typed(edits.get(project || LAPTOP)), wrong, trouble, saving && 'saving',
-    tab === 'general' && [globalThis.mode.chosen, globalThis.mode.now()],
+    tab === 'general' && [globalThis.mode.chosen, globalThis.mode.now(), alerts.sig()],
     tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id), standing(one.id)]), project && [switched(page.kept.decisions.values(), project).map((one) => [one.id, one.rev]), askedOf(project)?.id, setup.fetched(), allowed.sigOf(project)]],
     tab === 'tools' && chooses];
   if (!fresher('settings:form', sig)) { allowed.settle(); return; }

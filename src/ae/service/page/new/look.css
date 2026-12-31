@@ -1079,3 +1079,30 @@ body[data-view="chat"] .chat.counted { display: grid; grid-template: "head head"
   .counted > .writeup { display: block; flex: 1; border: 0; }
   .panel .shut2, .panel .fold > button { min-height: 44px; }
 }
+
+/* The lead's commands. */
+.commands { margin: 0 0 var(--space-sm); list-style: none; }
+.commands li { display: flex; gap: var(--space-md); align-items: center; min-height: 32px; padding: 0 var(--space-sm); border-radius: var(--r-chip); cursor: pointer; }
+.commands li b { min-width: 64px; color: var(--ink-strong); font-weight: var(--fw-press); }
+.commands li span { color: var(--quiet); }
+.commands li:hover, .commands li[aria-selected="true"] { background: var(--selected); }
+.to .who { display: inline-flex; align-items: center; gap: var(--space-sm); }
+.slash { width: 32px; height: 32px; margin-left: -4px; border: 1px solid var(--line-strong); border-radius: var(--r); text-align: center; color: var(--ink); }
+.slash:hover, .slash[aria-expanded="true"] { background: var(--selected); }
+@media (max-width: 899px) {
+  .slash { width: 44px; min-height: 44px; }
+  .commands li { min-height: 44px; }
+}
+
+.act > button > .chev { margin-left: 6px; }
+
+/* Alerts, in Settings. */
+.settings .tick { display: flex; align-items: flex-start; gap: var(--space-sm); min-height: 28px; padding-block: var(--space-xs); }
+.settings .tick input { margin-top: 3px; }
+.settings .tick small { display: block; color: var(--quiet); font-size: var(--fs-small); line-height: 18px; overflow-wrap: anywhere; }
+.settings fieldset { display: grid; gap: var(--space-xs); }
+.example { display: grid; gap: 2px; padding: var(--space-md) var(--space-lg); border-radius: var(--r-panel); background: var(--overlay); box-shadow: var(--shadow-2); max-width: 320px; }
+.example small { color: var(--quiet); font-size: var(--fs-mini); }
+@media (max-width: 899px) {
+  .settings .tick { min-height: 44px; }
+}
