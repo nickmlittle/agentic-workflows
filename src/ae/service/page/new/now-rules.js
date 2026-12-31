@@ -151,12 +151,6 @@ export const today = (conversation = '') => `../index.html${conversation ? `#${e
 export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
 /** A project's settings. */
 export const settingsOf = (project) => `#settings/projects/${encodeURIComponent(project)}`;
-/** Today's page has no list of a project's backlog. This goes to the project's first chat there, whose lead can be asked.
- *  Nothing for a project that has no chat yet. */
-export function backlogOf(project, conversations) {
-  const first = conversations.filter((c) => c.project === project && !c.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0];
-  return first ? today(first.id) : '';
-}
 /** The current project once a `view` shows, where `of` is the project of its chat. Now is of no one project, so going there
  *  ends it. Chats and what else lies over a chat keep it. */
 export const projectAt = (view, of, had) => (view === 'now' ? '' : of || had);
