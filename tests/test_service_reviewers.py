@@ -11,7 +11,7 @@ from engine_tools import approved, bench, says, works_on  # noqa: F401
 from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions, settings
-from ae.rules import workflow
+from ae.rules import reviewers, workflow
 from ae.service import now
 
 pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
@@ -201,3 +201,16 @@ def test_a_reviewer_that_took_over_and_errs_offers_to_wait_for_the_first(bench):
     assert question["options"][1]["detail"].startswith("Wait for Codex: it reviews at ")
     assert "The review stopped on an error." in question["question"]
     assert "It stopped on an error before it gave a review." in str(bench.ticket)
+
+
+def test_when_the_first_is_back_the_one_that_began_finishes_and_says_so():
+    assert reviewers.who(["codex", "claude"], {}, risky=False, wait=False, begun="claude").tool == "claude"
+    said = reviewers.look({"why": "limit", "of": "codex", "back": True}, "claude", "first review")
+    assert said["line"] == ("Codex has usage again. This review was begun by Claude Code, which finishes it. "
+                            "The next one goes to Codex.")
+
+
+def test_with_no_reset_time_the_wait_says_that_ae_tries_again():
+    said = reviewers.look({"why": "risky", "of": "codex", "waits": True}, "codex", "first review")
+    assert said["line"] == ("This is risky work, so only Codex reviews it. Its usage limit is reached. No time was "
+                            "given, so ae tries again now and then, and goes on by itself.")
