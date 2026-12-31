@@ -72,6 +72,23 @@ def test_each_step_has_its_write_up_beside_the_talk():
     assert js("r.pane(f, 0)", f=flow(states=("skipped", "now", "todo", "todo")))["tag"] == "Skipped"
 
 
+@needs_node
+def test_a_step_thats_written_up_shows_that_in_place_of_what_stands_there_until_then():
+    written = flow()
+    written["steps"][0]["write_up"] = "The hinge is dry."
+    pane = js("r.pane(f, 0)", f=written)
+    assert (pane["title"], pane["text"], pane["written"]) == ("What was wrong", "The hinge is dry.", True)
+    assert not js("r.pane(f, 1)", f=written)["written"]
+
+
+@needs_node
+def test_the_write_up_stands_beside_the_talk():
+    written = flow()
+    written["steps"][1]["write_up"] = "The tile address is **missing**."
+    seen, = page("out.push(text());", written)
+    assert "The tile address is missing." in seen
+
+
 def page(scenario, shown, phone=False):
     given = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
                     {"stored": {}, "at": "#chat/c", "phone": phone, "the_flow": shown}.items())

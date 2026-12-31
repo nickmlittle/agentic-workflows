@@ -86,7 +86,7 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face,
             "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
             "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
-                       "signs": one.signs, "changed": step["changed"]}
+                       "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"]}
                       for one, step in zip(flows.blocks(run), _in_order(flow, run))],
         })
     return found

@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import decisions, designs, looked, reviewers
+from ae.rules import decisions, designs, flows, looked, reviewers
 from ae.rules.decisions import DELETE, FIRST, FOLDER, HELD, KEEP, MERGE, NO, SKIP, WORK, YES
 
 Row = Mapping[str, Any]
@@ -84,6 +84,19 @@ TRIES = 3
 # Not every end counts as a try, such as a limit. But no stage begins more often than this without the owner.
 STARTS = 10
 COUNTS = (1, 3)  # designs to try at once. Two would be neither one that's good enough nor a real choice
+
+
+# Work of a flow begins only where the flow is at a step for it: see `ae.rules.flows`. The store says why not in
+# the task's `flow_waits`.
+_DOES = {BUILDER: "build", REVIEWER: "review", AE: "merge", DESIGNER: "design"}
+
+
+def flow_waits(run: flows.Run, paused: bool, role: str) -> str:
+    """Why no stage of this role begins in the work of a flow, as the owner reads it. Empty if one may."""
+    if paused:
+        return "It waits until you continue its flow."
+    why = flows.why_not_do(run, _DOES[role])
+    return why and f"It waits, as {why[0].lower()}{why[1:]}"
 
 
 # The stages, as data.
@@ -977,8 +990,8 @@ def why_not_about(work: Work, kind: str) -> str:
 # What's refused.
 
 
-def _why_not_now(work: Work) -> str:
-    """Why nothing at all can begin."""
+def _why_not_now(work: Work, begins: bool = True) -> str:
+    """Why nothing at all can begin. Where nothing is to `begin`, as for a skip, the flow has no say."""
     if work.task["state"] in (DONE, DROPPED) or not work.stage:
         return "That work is over."
     if work.going:
@@ -991,6 +1004,8 @@ def _why_not_now(work: Work) -> str:
         return UNREAD
     if why_not_here(work):
         return why_not_here(work)
+    if begins and work.task.get("flow_waits"):
+        return work.task["flow_waits"]
     if not work.task["base"]:
         return "It has no worktree yet."
     return ""
@@ -1027,6 +1042,8 @@ def why_not_place(work: Work) -> str:
         return why_not_here(work)
     if work.task["held"]:
         return work.task["held"]
+    if work.task.get("flow_waits"):
+        return work.task["flow_waits"]
     if is_design(work.task):  # nothing is got ready or checked for it
         return ""
     waits = why_not_yet(work.switch)
@@ -1401,7 +1418,7 @@ def why_not_skip(work: Work, name: str) -> str:
     stage = work.stage
     if not stage or stage["name"] != name:
         return "That stage isn't the one that's next."
-    why = _why_not_now(work)
+    why = _why_not_now(work, begins=False)
     if why:
         return why
     why = _why_not_looked_at(work)
@@ -1567,8 +1584,9 @@ def given(work: Work) -> dict[str, Any]:
 
 # What's next.
 
-ASK, OWNER, TRYING, PLACE, START, SKIP_IT, RUNNING, LOOK_AT_IT, CHECK, READ, FINISH, ADD_ROUND, OVER = (
-    "ask", "owner", "trying", "place", "start", "skip", "running", "look", "check", "read", "finish", "round", "over"
+ASK, OWNER, TRYING, FLOW, PLACE, START, SKIP_IT, RUNNING, LOOK_AT_IT, CHECK, READ, FINISH, ADD_ROUND, OVER = (
+    "ask", "owner", "trying", "flow", "place", "start", "skip", "running", "look", "check", "read", "finish", "round",
+    "over"
 )
 
 
@@ -1604,7 +1622,9 @@ def next_step(work: Work) -> Step:
         if why_not_here(work):
             return Step(OWNER, None, why_not_here(work))
         waits = "" if is_design(work.task) else why_not_yet(work.switch)
-        return Step(TRYING, None, waits) if waits else Step(PLACE)
+        if waits:
+            return Step(TRYING, None, waits)
+        return Step(FLOW, None, task["flow_waits"]) if task.get("flow_waits") else Step(PLACE)
     unknown = _unknown(work)
     if unknown == CHECK and task["held"]:
         return Step(OWNER, name, task["held"])
@@ -1620,6 +1640,8 @@ def next_step(work: Work) -> Step:
         return Step(ADD_ROUND, name)
     if task["held"]:
         return Step(OWNER, name, task["held"])
+    if task.get("flow_waits"):  # it's nothing to ask about: it goes on once the flow gets there
+        return Step(FLOW, name, task["flow_waits"])
     why = why_not_start(work, work.sha)
     if not why:
         return Step(START, name)

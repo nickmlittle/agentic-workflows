@@ -1396,3 +1396,22 @@ def test_after_a_restart_no_lead_goes_on_in_a_workers_conversation(bench, chat, 
     bench.store.say(talk, "Paint it green.", "")
     bench.restart()
     assert list(bench.leads._leads) == [chat]  # which has yet to hear that the work was approved
+
+
+def test_a_flows_lead_is_told_the_step_as_it_begins_and_again_once_the_flow_has_moved(bench):
+    project = bench.store.project_of(bench.project())["id"]
+    chat = bench.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
+    bench.chats["Fix"] = chat
+    bench.leads.said(chat)
+    lead = bench.until(lambda: [one for one in bench.tool.opened if one.got], "the lead")[0]
+    assert "now at the step Investigate" in lead.start.instructions and "now at the step Investigate" in lead.got[0]
+    assert "step" in [one.name for one in lead.start.tools]
+    bench.idle()
+    bench.say(chat, "Any news?")
+    bench.until(lambda: len(lead.got) == 2, "the second message")
+    assert "now at the step" not in lead.got[1]  # it hasn't moved
+    bench.idle()
+    bench.store.flow_skip(bench.store.flow_of(chat)["id"], "investigate", "press")
+    bench.say(chat, "Go on")
+    bench.until(lambda: len(lead.got) == 3, "the third message")
+    assert "now at the step Fix" in lead.got[2] and "Go on" in lead.got[2]

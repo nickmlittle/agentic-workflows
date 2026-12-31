@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from shlex import quote
 from typing import Any, Iterable, Mapping, Sequence
 
-from ae.rules import commands, decisions, designs, switch
+from ae.rules import commands, decisions, designs, flows, switch
 from ae.rules.decisions import COUNTS, OPEN, PASSING, REPLACED, SAID, TICKETS
 
 Row = Mapping[str, Any]
@@ -129,6 +129,69 @@ and end your turn. To change a decision that counts now, give the decision it wo
 Messages that begin with [from ae] come from the program: answers, what was made and how work goes. If the owner \
 wrote something too, it comes last, after a line with only [from the owner]. All other messages are the owner's.\
 """
+
+# A flow holds the lead to its step: see `ae.rules.flows`. These of its tools make something, each a kind of work that
+# only some steps allow.
+FLOW_TOOLS = {
+    "propose_work": "build", "offer_work": "build", "plan": "plan", "propose_tickets": "plan",
+    "start_designs": "design", "change_designs": "design", "show_designs": "design",
+}
+KINDS = {"bug": "Quick bug fix", "feature": "New feature", "walk": "App walkthrough"}
+
+
+def why_not_tool(run: flows.Run, tool: str) -> str:
+    """Why the lead of a flow's chat can't use this tool where the flow is. Empty if it can."""
+    action = FLOW_TOOLS.get(tool)
+    if not action:
+        return ""
+    why = flows.why_not_do(run, action)
+    # The rules allow planning at a feature's Plan review, for its one round of fixes. That's ae's to have made.
+    if not why and tool == "plan" and run.kind == "feature" and run.at == "review":
+        why = "The flow is at Plan review, where the plan isn't yours to change."
+    return why
+
+
+# The checks that a step's write-up stands for. The others ae sees by its own records, or only the owner's press gives.
+WRITTEN = ("found", "looked", "planned")
+
+
+def why_not_at(run: flows.Run, at: str) -> str:
+    """Why nothing is done to the step that the lead means by `at`, its name."""
+    if not run.at:
+        return "The flow is finished."
+    block = next(one for one in flows.blocks(run) if one.name == run.at)
+    if at.strip().casefold() in (block.title.casefold(), block.name):
+        return ""
+    return f"The flow is at {block.title}. Give that as `at`, if you mean that step."
+
+
+def why_not_done(run: flows.Run, write_up: str, paused: bool) -> str:
+    """Why the lead's word that a step is finished doesn't move the flow on. It never skips, and never signs."""
+    block = next(one for one in flows.blocks(run) if one.name == run.at)
+    if block.stops or block.signs:
+        return f"{block.title} waits for the owner. Only their own press moves it on."
+    if not set(block.needs) <= set(WRITTEN):
+        return f"ae moves {block.title} on by what it sees itself, not by what you say."
+    if paused:
+        return "The owner paused the flow, so it stays at this step until they continue."
+    # Each time anew, as what's there may be from before the owner went back to this step.
+    return "" if write_up else "Give the step's `write_up` along with `done`."
+
+
+def flow_told(run: flows.Run, paused: bool) -> str:
+    """What the lead of a flow's chat is told of where it is."""
+    kind = KINDS[run.kind]
+    if not run.at:
+        return f"This chat is a {kind} flow, which is finished."
+    block = next(one for one in flows.blocks(run) if one.name == run.at)
+    return " ".join(filter(None, [
+        f"This chat is a {kind} flow, now at the step {block.title}. The page says of it: “{block.note}”",
+        f"Use the skill {block.skill} for it." if block.skill else "",
+        "The owner paused the flow, so nothing new starts until they continue." if paused else "",
+        "ae holds you to the step, and refuses what it isn't for. `step` writes its write-up. Only the owner's own "
+        "press skips a step or signs anything off.",
+    ]))
+
 
 # What a yes in the conversation is, for a lead that can't propose work, and for one that can: see `rip.YES`.
 PRESS = {

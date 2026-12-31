@@ -721,3 +721,15 @@ def test_work_with_a_level_has_one_review_and_says_why():
     assert stands(work("first review", agreed=risky), "second review")[1].startswith("Only if the first review finds a way to lose work")
     together = r("w.reviewsOfAll(all)", all=[{"title": "Gate 1", "agreed": everyday}, {"title": "Gate 2", "agreed": risky}])
     assert together.startswith('Each has one review. "Gate 2" is risky: a second only if')
+
+
+def test_work_that_waits_for_its_flow_says_why_and_never_that_it_goes_on_or_lands():
+    why = "It waits, as the flow is at Design, and nothing is built at that step."
+    words = "Waits, as the flow is at Design, and nothing is built at that step"
+    approved = {"id": "d", "kind": "work", "state": "answered", "choices": ["yes"], "about": {}}
+    new = {**work("build", do="flow", state="proposed", base="", turn=None), "decisions": [approved]}
+    new["next"]["why"] = why
+    assert stands(new, "build") == ("turn", words) and r("w.line(one)", one=new)["words"] == words
+    merge = work("done", [attempt("done", state="stopped")], do="flow")
+    merge["next"]["why"] = why
+    assert stands(merge, "done") == ("turn", words) and r("w.landingNow(one)", one=merge) is False

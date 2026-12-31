@@ -42,7 +42,7 @@ export function notes(flow, see) {
   return out;
 }
 
-// What each step writes up, and what stands there until it has. Nothing writes any of it yet: ticket F5 on.
+// What each step's write-up is called, and what stands there until it's written.
 const PANES = {
   bug: {
     investigate: ['What was wrong', 'Nothing yet. This fills in when the cause is found.'],
@@ -55,7 +55,7 @@ const PANES = {
 /** The step's write-up, beside the talk. */
 export function pane(flow, see) {
   const step = flow.steps[see];
-  if (step.state === 'skipped') return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.' };
-  const [title, text] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
-  return { title, tag: '', text };
+  if (step.state === 'skipped') return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false };
+  const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
+  return { title, tag: '', text: step.write_up || empty, written: Boolean(step.write_up) };
 }

@@ -76,7 +76,7 @@ export function stageOf(one, more) {
   const how = howIs(one, more), name = nameOf(one, more), { turn } = one.task;
   if (how === 'done') return ['yes', 'kept'].includes(one.task.tidied) ? 'Merged' : 'Merged, not tidied up';
   if (how === 'asks') return 'Needs you';
-  if (how === 'turn') { const [, first] = /until (".+") is /.exec(turn?.words || '') || []; return first ? `Waits for ${first}` : one.next.do === 'trying' ? 'Waits for the checks' : work.waitsIn(one, true) ? 'Tests, wait their turn' : 'Waits its turn'; }
+  if (how === 'turn') { const [, first] = /until (".+") is /.exec(turn?.words || '') || []; return first ? `Waits for ${first}` : one.next.do === 'trying' ? 'Waits for the checks' : one.next.do === 'flow' ? 'Waits for its flow' : work.waitsIn(one, true) ? 'Tests, wait their turn' : 'Waits its turn'; }
   if (how === 'quiet') return `Nothing heard for ${work.about(secs(more.heard, more.at))}`;
   if (how === 'refused') return 'You said no';
   if (one.review && ['going', 'limit'].includes(how)) return one.review.row;

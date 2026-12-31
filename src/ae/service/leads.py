@@ -21,7 +21,7 @@ from typing import Any, Callable, NamedTuple, Sequence
 
 from ae import agents, sessions, settings
 from ae.errors import AeError
-from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets
+from ae.rules import commands, decisions, flows, going, lead, plainly, reading, rip, secrets
 from ae.service import Runner, held, looking, making, opened, planning, pythons, shown, streams
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
@@ -226,6 +226,7 @@ class Lead:
         self._spoke = self._used = self._goes_on = False
         self._open_for: frozenset[str] = frozenset()  # the folders its session was started with, besides its own
         self._tell_open = False  # it hasn't been told yet which folders are open to it now
+        self._flow_told = ""  # where its chat's flow was, as this session was last told in a message
         self._doing: dict[str, tuple[str, str]] = {}  # what it reads, runs or looks for now
         self._kept: dict[str, str] = {}  # and the name of what ae kept shut then
         self._held: held.Held | None = None  # where its commands run
@@ -504,7 +505,7 @@ class Lead:
             if self._tell_open:  # its instructions say so too, but what it did before weighs more
                 told += lead.opened(folders) or [lead.NONE_OPEN]
             asides = self._asides()
-            told += self._in_aside(asides)
+            told += [*self._in_aside(asides), *self._flow_news()]
             text = lead.together([one["text"] for one in words], names=self._names(words), news=[lead.GO_ON] * self._cut_off + told + self._in_words(work) + self._on_screen(words))
             self._told, self._spoke, self._busy = _ids(words, news, work, asides), False, True
             self._goes_on = self._cut_off
@@ -538,7 +539,8 @@ class Lead:
             if not (words or news or work):
                 return
             asides = self._asides()
-            told = [*(lead.answer_told(one) for one in news), *self._in_words(work), *self._in_aside(asides), *self._on_screen(words)]
+            told = [*(lead.answer_told(one) for one in news), *self._in_words(work), *self._in_aside(asides), *self._on_screen(words),
+                    *self._flow_news()]
             id = sessions.new_id()
             self._passed[id] = _ids(words, news, work, asides)
             try:
@@ -680,6 +682,7 @@ class Lead:
         with self._lock:
             self._session, self._row, self._busy = session, row["id"], False
             self._open_for, self._doing, self._going = frozenset(may_read), {}, set()
+            self._flow_told = ""  # a session that's resumed still has the briefing from when it began
             self._since, self._wanted, self._used = self._leads.clock(), False, False
         self._store.trouble_over(self._conversation)
         self._run(self._listen, session, row["id"])
@@ -715,6 +718,19 @@ class Lead:
             tool = chosen if chosen in sessions.NAMES else USUAL
         return self._store.begin_session(self._conversation, tool, self._briefing())
 
+    def _flow(self) -> str:
+        """Where the flow of its chat is, if the chat has one."""
+        found = self._store.flow_of(self._conversation)
+        return lead.flow_told(flows.run_of(found), bool(found["paused"])) if found else ""
+
+    def _flow_news(self) -> list[str]:
+        """That, if it isn't what it was last told."""
+        now = self._flow()
+        if now == self._flow_told:
+            return []
+        self._flow_told = now
+        return [now]
+
     def _briefing(self) -> str:
         project, problem, open_tickets = self._project(), "", []
         try:
@@ -722,12 +738,12 @@ class Lead:
         except AeError as error:
             problem = str(error)
         notes = str(settings.project_notes_path(project["settings"])) if project["settings"] else ""
-        return lead.briefing(
+        return "\n\n".join(filter(None, [lead.briefing(
             project["name"], self._store.decisions(project["id"]), open_tickets,
             self._store.messages(self._conversation, lead.LAST_MESSAGES), problem, notes,
             in_lines(self._store, project["id"]) if self._leads.works else None,
             self._plans(project),
-        )
+        ), self._flow()]))
 
     def _plans(self, project: Row) -> list[str]:
         """Each stream's plan in a line, the one changed last first."""

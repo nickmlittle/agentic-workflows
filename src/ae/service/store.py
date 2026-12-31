@@ -16,12 +16,13 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, commands, decisions, designs, flows, going, planning, prototypes, rip, streams, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, flows, going, lead, planning, prototypes, rip, streams, switch, workflow
 from ae.rules import now as now_rules
 from ae.service import schema
 
@@ -49,7 +50,8 @@ TOLD = {
     ),
     "task": (
         "id", "project", "conversation", "ticket", "title", "agreed", "workflow", "version", "state",
-        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "stream", "paused", "rev",
+        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "stream", "paused", "flow",
+        "rev",
     ),
     "stream": (
         "id", "project", "epic", "title", "outcome", "status", "state", "phases", "phase", "place", "comes_after",
@@ -73,7 +75,7 @@ TOLD = {
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
     "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "rev"),
-    "flow_step": ("id", "flow", "block", "state", "changed", "press", "rev"),
+    "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
 }
 LISTS = {
     "projects": "project",
@@ -1693,6 +1695,23 @@ class Store:
             self._put_if_new("flow", found, at=after.at, face=after.face, face_why=after.face_why)
             return self._with_steps(self._one("flow", flow))
 
+    def flow_step_by_lead(self, conversation: str, at: str, write_up: str, done: bool) -> Row:
+        """Write up the step that the flow is at, and with `done` move on. `at` is the step that's meant, so that an old
+        picture of the flow writes nothing. This never skips and signs nothing: see `lead.why_not_done`."""
+        with self._change():
+            found = self.flow_of(conversation)
+            if not found:
+                raise AeError("This chat has no flow.")
+            run = flows.run_of(found)
+            _refuse(lead.why_not_at(run, at))
+            if write_up:
+                step = next(one for one in found["steps"] if one["block"] == run.at)
+                self._put_if_new("flow_step", step, write_up=write_up)
+            if done:
+                _refuse(lead.why_not_done(run, write_up, bool(found["paused"])))
+                self.move_flow(found["id"], lambda run: flows.advance(run, dict.fromkeys(lead.WRITTEN, True)))
+            return self.flow_of(conversation)
+
     # The owner's presses on a flow. Each move of a step is also a line in the talk, which is what keeps its history:
     # a step's own row only says where it stands now. A press that's in one of those lines moves nothing again.
 
@@ -2358,10 +2377,12 @@ class Store:
                 if not same:
                     raise AeError("Another piece of work was proposed with that id.", "Try again.")
                 return before
+            flow = self._all("flow", "conversation = ?", conversation)  # made in a flow's chat, it's of that flow
             task = self._add(
                 "task", project=found["project"], conversation=conversation, ticket=ticket, title=title,
                 agreed=agreed, workflow=stages, version=1, state=workflow.PROPOSED, held="", why="",
                 made=_now(), once=once or None, stream=self._stream_for(found, ticket, epic),
+                flow=flow[0]["id"] if flow else None,
             )
             self._lay_out(task)
             return task
@@ -2922,7 +2943,8 @@ class Store:
                     "WHERE attempt.role = 'builder' ORDER BY attempt.rowid, conversation.rowid")},
                 # Also of approved work that can't begin, which is held or paused and still counts as proposed.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
-                          if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},
+                          if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (
+                              one["held"] or one["paused"] or one["flow"]))},
             }
 
     @property
@@ -3105,7 +3127,7 @@ class Store:
         new = found["state"] == workflow.PROPOSED and not workflow.is_design(found)
         attempts = self._all("attempt", "task = ?", task)
         its = self._one("design_set", chosen["set"]) if chosen else None
-        return workflow.Work(
+        work = workflow.Work(
             task=found,
             stages=self._all("stage", "task = ? AND version = ?", task, found["version"], order="place"),
             **{
@@ -3121,6 +3143,15 @@ class Store:
             unread=bool(new and its) and self._is_unread(task, its["conversation"], chosen["name"]),
             broken=bool(new and its and chosen["key"] in its["failed"]),
         )
+        waits = self._flow_waits(found["flow"], work.stage)
+        return replace(work, task={**found, "flow_waits": waits}) if waits else work  # only when there's something to say
+
+    def _flow_waits(self, flow: str | None, stage: Row | None) -> str:
+        """Why the work of this flow doesn't begin its next stage. Empty if it may, or it's of no flow."""
+        if not flow or not stage:
+            return ""
+        found = {**self._one("flow", flow), "steps": self._all("flow_step", "flow = ?", flow)}
+        return workflow.flow_waits(flows.run_of(found), bool(found["paused"]), stage["plan"]["role"])
 
     def _is_unread(self, task: str, conversation: str, name: str) -> bool:
         """Whether the owner wrote something beside this design that its lead isn't done with: it doesn't have it yet, or got it

@@ -36,6 +36,7 @@ MOST = 6  # pieces of work at once over all projects, whatever the owner's setti
 MOST_TESTS = 2  # runs of a project's checks at once, over all projects. One in each
 PLACE, TOUCHES, LANDING, TESTS = "place", "touches", "merge", "tests"  # what one waits for, besides the owner
 PAUSE = "paused"  # or for their Continue
+FLOW_WAIT = "flow"  # or for its flow to get to a step that allows it
 REVIEW_WAIT = "review"  # or for somebody else's review on GitHub
 WRITE = (worker.BUILDER, worker.DESIGNER)  # those that change something in their folder
 COUNTED = ("no", "one", "two", "three", "four", "five", "six")
@@ -121,7 +122,7 @@ def _needs_a_place(work: Work) -> bool:
     if not has_begun(work) and not workflow.approved(work):
         return False
     now = workflow.next_step(work).do
-    return now not in (workflow.OWNER, workflow.TRYING, workflow.OVER) and (now != workflow.ASK or workflow.approved(work))
+    return now not in (workflow.OWNER, workflow.TRYING, workflow.FLOW, workflow.OVER) and (now != workflow.ASK or workflow.approved(work))
 
 
 def _lands(work: Work) -> bool:
@@ -587,6 +588,7 @@ STATES = {
 }
 NEXT = {
     workflow.ASK: "ae is about to ask the owner", workflow.TRYING: "waits until the project's checks have passed once",
+    workflow.FLOW: "waits for its flow",
     workflow.PLACE: "ae makes its worktree",
     workflow.START: "ae is about to start it", workflow.SKIP_IT: "ae skips it, as there's nothing to do",
     workflow.RUNNING: "it's at work", workflow.LOOK_AT_IT: "ae looks at what's there",
