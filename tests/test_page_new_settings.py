@@ -16,6 +16,9 @@ from test_page_settings import LAPTOP, NASTY, SHOP
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
 PAGE = r"""
+// The stand-in makes whatever is asked for by id. A browser doesn't, so what this screen makes itself must be made.
+const byId = document.getElementById.bind(document);
+document.getElementById = (id) => (['sethead', 'setscroll', 'setbar'].includes(id) ? document.querySelector(`#${id}`) : byId(id));
 let laptop = given.laptop, shops = given.shops; const reads = [];
 const asked = (path) => new URL(path, 'http://ae').searchParams.get('project');
 answers.state = () => ({ ...none(), rev, problem: '', ...given.state,

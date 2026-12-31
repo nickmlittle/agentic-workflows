@@ -322,9 +322,8 @@ function saveBar() {
 /** Its three parts stay as they are, so that drawing one again doesn't lose how far the others were read. */
 function parts() {
   const box = $('settings');
-  if (!$('sethead').parent && !box.contains($('sethead'))) {
-    for (const [id, cls] of [['sethead', 'sethead'], ['setscroll', 'scroll'], ['setbar', 'setfoot']]) { const part = $(id); part.setAttribute('class', cls); box.append(part); }
-  }
+  if (box.firstChild) return;
+  box.append(h('header', { id: 'sethead', class: 'sethead' }), h('div', { id: 'setscroll', class: 'scroll' }), h('div', { id: 'setbar', class: 'setfoot' }));
 }
 
 export function draw(given) {
