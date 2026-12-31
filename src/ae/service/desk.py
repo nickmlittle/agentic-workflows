@@ -633,6 +633,10 @@ class Desk:
     def _propose_work(self, given: Given) -> str:
         given = {name: value for name, value in given.items() if value is not None}
         yes = _yes(given)
+        flow = self._store.flow_of(self._conversation)
+        if flow and flow["kind"] == "bug" and not given.get("work"):
+            raise AeError("ae makes a quick bug fix's work itself, from what was found.",
+                          "To change what it was asked, give its id as `work`.")
         if given.get("work"):
             return self._change_work(self._its_work(given["work"]), given, yes)
         several = [one for one in given.get("pieces") or () if isinstance(one, Mapping)]
@@ -680,6 +684,15 @@ class Desk:
             workflow.BUILDER: builder, first_review: reviewer,
             second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"], ticket.level) if second else reviewer,
         }}
+
+    def fix_piece(self, what: str, right: list[str], repo: str, level: str) -> tuple[Row, dict[str, Row]]:
+        """What's agreed for a quick bug fix that ae makes itself, and who does it: as `propose_work` has it, with the
+        tools that the owner chose."""
+        agreed = {**self._agreed({"what": what, "right": right, "repo": repo}, {}), workflow.LEVEL: level}
+        builder = self._agent(None, workflow.BUILDER, _usual_tool(), level)
+        reviewer = self._agent(None, workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]), level)
+        first_review, second_review = workflow.REVIEWS
+        return agreed, {workflow.BUILDER: builder, first_review: reviewer, second_review: reviewer}
 
     def _start_designs(self, given: Given) -> str:
         given = {name: value for name, value in given.items() if value is not None}

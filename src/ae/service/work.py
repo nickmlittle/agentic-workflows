@@ -22,11 +22,12 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import sessions, settings, tickets, tools
 from ae.errors import AeError, NotBuilt
-from ae.rules import commands, decisions, going, reviewers, rip, streams, switch, worker, workflow
+from ae.rules import commands, decisions, fixing, going, reviewers, rip, streams, switch, worker, workflow
 from ae.service import Runner, building, changed, checks, copies, designs, looking, pythons, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
+from ae.service.fixing import Fixes
 from ae.service.reading import Readings
 from ae.service.store import Store, _now
 from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
@@ -114,6 +115,7 @@ class Works:
         self._tried, self._happened = tried, happened
         self.trials = Trials(store, self.merging, self._have_been_tried, tries)
         self.readings = Readings(store, tool, clock, self.merging._git_of, self.wake)
+        self.fixes = Fixes(store, tool)
         if runs:
             self._thread.start()
 
@@ -136,6 +138,11 @@ class Works:
         return self.merging.for_one(tell, lane.halt)
 
     # What others ask of it.
+
+    def file_fix(self, flow: str, text: str) -> None:
+        """The owner's press: make the fix's ticket, with exactly this text."""
+        self.fixes.file(flow, text)
+        self.wake()
 
     def wake(self, task: str = ALL) -> None:
         """Something happened to this work, or maybe to any."""
@@ -406,6 +413,8 @@ class Works:
                 continue
             try:
                 self.readings.look()
+                if self.fixes.look():
+                    woken = {ALL}
                 for task in self._to_see_to() if ALL in woken else woken:
                     self._send(self._lane(task))
             except Exception:  # such as a full disk. It tries again when something happens
@@ -466,6 +475,7 @@ class Works:
         """Do all that can be done now, one thing of each at a time."""
         self._due()
         self.readings.look()
+        self.fixes.look()
         while any([self._one_thing(self._lane(task)) for task in self._to_see_to()]):
             pass
 
@@ -751,6 +761,8 @@ class Works:
         """Do one thing for this work. Whether there may be more."""
         self._sweep()
         work = self.store.work(lane.task)
+        if work.task["flow"] and self.fixes.one(work.task["flow"]):  # its flow goes by what it just did
+            work = self.store.work(lane.task)
         self._note(lane, work)
         if work.task["state"] in (workflow.DONE, workflow.DROPPED):
             lane.ready_at, lane.doing = 0, ""
@@ -1093,7 +1105,7 @@ class Works:
             folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
             effort=plan["effort"], network=plan["role"] != worker.DESIGNER,
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
-            design=design,
+            design=design, fix=fixing.BRIEFED in work.task["agreed"],
             standing=[] if makes else [*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"], makes=makes,
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
             ticks=ticks, agreed="" if makes else agreed["checks"], **self._screens(work, plan["role"], project, copy, makes),
@@ -1570,6 +1582,9 @@ class Team(Runner):
 
     def switch_off(self, project: str) -> None:
         self.works.switch_off(project)
+
+    def file_fix(self, flow: str, text: str) -> None:
+        self.works.file_fix(flow, text)
 
     def flow_moved(self) -> None:
         self.works.wake()

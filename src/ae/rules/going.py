@@ -224,6 +224,16 @@ def cause(flow: Row) -> str:
                  if (flow["kind"], one["block"]) in workflow.READS and one["state"] == "done"), "")
 
 
+def pull_request(work: Work) -> str:
+    """The text of the pull request and of its commit: what the owner agreed to, and where ae looked at it on a screen,
+    what was clicked, seen and not checked."""
+    agreed = work.task["agreed"]
+    said = [agreed["what"].strip(), "", "It's right when:", *(f"- {one}" for one in agreed["right"])]
+    if screens := workflow.on_screen(work, public=True):
+        said += ["", "Looked at on a screen:", *screens]
+    return "\n".join(said)
+
+
 def write_up(report: Row) -> str:
     """What a reader found, as it stands beside the talk."""
     return "\n".join([report["summary"], *([""] if report["items"] else []), *(f"- {one}" for one in report["items"])])

@@ -1,0 +1,105 @@
+"""ae makes a quick bug fix's work once its flow is at Fix, and briefs it again after the owner went back.
+
+`ae.rules.fixing` says what goes into it and what its stages mean for the flow. Where a project's tickets are on GitHub,
+nothing is sent there before the owner has read the ticket and pressed for exactly that text.
+"""
+
+from __future__ import annotations
+
+import threading
+import traceback
+from types import SimpleNamespace
+from typing import Any, Callable
+
+from ae import sessions, settings, tickets, worktrees
+from ae.errors import AeError
+from ae.rules import fixing, workflow
+from ae.service import reading
+from ae.service.desk import Desk, tickets_of
+from ae.service.store import Store
+
+
+def published(project: dict[str, Any]) -> bool:
+    """Whether a ticket that's made for this project leaves the laptop."""
+    name = project["settings"]
+    return bool(name) and settings.load_project(name).tickets == "github"
+
+
+class Fixes:
+    def __init__(self, store: Store, tool: Callable[[str], sessions.SessionTool]) -> None:
+        self._store, self._tool = store, tool
+        self._lock = threading.RLock()  # so that two can't make the same
+
+    def look(self) -> bool:
+        """Follow and make what's to be. Whether anything moved, or was made."""
+        return any([self.one(flow) for flow in self._store.flows_with_fixes()])
+
+    def one(self, flow: str) -> bool:
+        with self._lock:
+            try:
+                moved = self._store.follow_flow(flow)
+                return self._make(flow) or moved
+            except Exception:  # such as a full disk. It tries again when something happens
+                traceback.print_exc()
+                return False
+
+    def file(self, flow: str, text: str) -> None:
+        """The owner's press: make the ticket whose text this is."""
+        with self._lock:
+            kept = self._store.flow_row(flow)
+            if kept["ticket"]:
+                return  # pressed twice
+            made_of, draft = self._store.fix_of(flow), kept["draft"]
+            if not made_of or not draft:
+                raise AeError("No ticket waits to be made there any more.")
+            if draft["text"] != text:
+                raise AeError("The ticket has changed since this page showed it.", "Read it again.")
+            self._store.filed_fix(flow, tickets_of(made_of["project"]).new(tickets.Draft(**draft)).id)
+
+    def _make(self, flow: str) -> bool:
+        made_of = self._store.fix_of(flow)
+        if not made_of:
+            return False
+        task, back = made_of["task"], made_of["back"]
+        briefed = task["agreed"].get(fixing.BRIEFED, 0) if task else None
+        if task and task["state"] in (workflow.PROPOSED, workflow.GOING):
+            if made_of["flow"]["at"] != "fix" or briefed == back or workflow.why_not_change(self._store.work(task["id"])):
+                return False  # as it should be, or an agent is still at it
+        elif task and (briefed == back or task["state"] == workflow.DONE and made_of["flow"]["at"] != "fix"):
+            return False  # they stopped it, or it's merged
+        before = self._store.flow_row(flow), made_of["flow"]["steps"][1]["write_up"]
+        try:
+            self._brief(made_of)
+        except AeError as error:
+            self._store.wait_fix(flow, f"ae can't start the fix yet: {error} {error.next_step or ''}".strip())
+        after = self._store.flow_row(flow), self._store.fix_of(flow)
+        return after[0] != before[0] or bool(after[1]) and after[1]["flow"]["steps"][1]["write_up"] != before[1]
+
+    def _brief(self, made_of: dict[str, Any]) -> None:
+        flow, project, task, back = made_of["flow"], made_of["project"], made_of["task"], made_of["back"]
+        words, found = made_of["words"], made_of["found"]
+        draft = fixing.ticket(made_of["title"], words, found, made_of["sensitive"])
+        desk = Desk(self._store, project, made_of["conversation"], works=SimpleNamespace(tool=self._tool))
+        # Work that's off or set up wrong says so here, before any ticket is made.
+        agreed, agents = desk.fix_piece(
+            what=fixing.brief(words, found, bool(back)), right=list(fixing.RIGHT), repo=self._repo(project),
+            level=task["agreed"][workflow.LEVEL] if task else draft["level"])
+        agreed[fixing.BRIEFED] = back
+        ticket = task["ticket"] if task else flow["ticket"]
+        if not ticket:
+            if published(project):
+                self._store.draft_fix(flow["id"], draft)
+                return
+            ticket = tickets_of(project).new(tickets.Draft(**draft)).id
+            self._store.filed_fix(flow["id"], ticket)
+        self._store.brief_fix(flow["id"], back, agreed, made_of["title"], ticket, agents)
+
+    def _repo(self, project: dict[str, Any]) -> str:
+        """The repo that the fix is in: the one that work is on in, or of several, the one that was read."""
+        on = list(self._store.switched(project["id"]))
+        if len(on) == 1:
+            return on[0]
+        if not on:
+            raise AeError(workflow.OFF_HERE, "Ask the lead to switch it on.")
+        read = reading._main(project)
+        return next((one for one in on if one in (read.name, str(read))), "")

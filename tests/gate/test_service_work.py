@@ -17,6 +17,7 @@ from ae.rules import flows
 from ae.rules import now
 from ae.rules import workflow as rules
 from ae.service import schema
+from ae.service import fixing
 from ae.service import merging
 from ae.service.desk import Desk
 from ae.service.store import Store
@@ -1710,3 +1711,220 @@ def test_what_the_developer_says_when_its_not_found_is_kept_for_the_talk(fix):
     world.goes_on()
     (note,) = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"]
     assert note["data"]["said"] == f"{NOT_FOUND['summary']}\n\n{NOT_FOUND['question']['ask']}"
+
+
+# A quick bug fix, from the finding to the merge. ae makes the work itself, follows its stages, and asks before it lands.
+
+
+def a_bug(world, *found, words="The gate squeaks.", on=True):
+    """A Quick bug fix whose developer finds the cause, with builders and reviewers that do as `Bench` does."""
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat = world.store.start_flow(project, "bug", words, "prove", "fix it")["id"]
+    if on:
+        switched_on(world.store, chat, {**simulated_work.AGREED})
+    left = list(found or (FOUND,))
+
+    def does(session, text):
+        report = next(one for one in session.start.tools if one.name == "report")
+        if "found" not in report.takes["properties"]:
+            return world.does(session, text)
+        world.asked.append((session, text))
+        worked, told = session.uses("report", **(left[0] if len(left) == 1 else left.pop(0)))
+        assert worked, told
+        session.says("Done.")
+
+    world.tools.does = does
+    return chat, world.store.flow_of(chat)["id"]
+
+
+def builds_and_says_what_to_try(world):
+    """A builder of a fix says what to try, besides what every builder says."""
+    builds = world.builds
+    world.builds = lambda session, stage, **more: builds(session, stage, to_try=["Open the gate and let go."], **more)
+
+
+def fix_of(world, chat):
+    """The fix that ae made, and the talk's flow."""
+    flow = world.store.flow_of(chat)
+    (task,) = [one for one in world.store.tasks() if one["flow"] == flow["id"]]
+    world.task = task["id"]
+    return world.store.work(task["id"]), flow
+
+
+def shown(world, chat):
+    (flow,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    return flow
+
+
+@pytest.fixture
+def bug(world, git):
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    builds_and_says_what_to_try(world)
+    return (world, *a_bug(world))
+
+
+def test_one_bug_goes_from_new_to_merged_with_one_press_at_the_end(bug):
+    world, chat, flow = bug
+    world.goes_on()
+    work, found = fix_of(world, chat)
+    assert found["at"] == "check"
+    ticket = world.tickets.show(work.task["ticket"])
+    assert ticket.type == "bug" and "The gate squeaks." in ticket.text and "The hinge is dry." in ticket.text
+    agreed = work.task["agreed"]
+    assert "The gate squeaks." in agreed["what"] and "The hinge is dry." in agreed["what"] and "not an order" in agreed["what"]
+    assert "don't change how it looks" in agreed["what"]
+    (asked,) = world.open_questions()  # nothing else was asked on the way
+    assert asked["kind"] == "merge" and world.main() == world.first
+    fix = shown(world, chat)["fix"]
+    assert fix["changed"] == ["It shuts now."] and fix["to_try"] == ["Open the gate and let go."]
+    assert fix["merge"] == {"decision": asked["id"], "choice": "yes", "label": "It works, merge", "question": asked["question"]}
+    sha = asked["about"]["sha"]
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.main() == sha and world.work.task["state"] == "done"
+    assert world.store.flow_of(chat)["at"] == "" and not world.open_questions()
+    assert shown(world, chat)["fix"]["done"]
+
+
+@pytest.mark.parametrize("mode,sensitive", [("prove", "no"), ("prove", "yes"), ("merge", "no")])
+def test_a_clean_reviewed_and_checked_fix_does_not_merge_without_the_press(world, git, mode, sensitive):
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    builds_and_says_what_to_try(world)
+    chat, flow = a_bug(world, {**FOUND, "sensitive": sensitive})
+    world.store._db.execute("UPDATE flow SET mode = ?", (mode,))
+    world.finds = [[], []]
+    world.goes_on()
+    world.again()
+    world.goes_on()
+    work, _ = fix_of(world, chat)
+    assert rules.goes_by_itself(work) is False and work.task["state"] == "going"
+    assert world.main() == world.first and world.question("merge")
+
+
+def test_still_wrong_merges_nothing_and_reopens_step_one(bug):
+    world, chat, flow = bug
+    world.goes_on()
+    before, _ = fix_of(world, chat)
+    old = world.question("merge")
+    world.store.flow_back(flow, "investigate", "still wrong")
+    assert world.store.flow_of(chat)["at"] == "investigate"
+    assert not world.open_questions() and world.store.decision(old["id"])["state"] == "withdrawn"
+    world.store.say(chat, "It still squeaks at night.", "")
+    world.works.wake()
+    world.goes_on()
+    after, found = fix_of(world, chat)  # the same work, briefed and built again
+    assert found["at"] == "check" and world.main() == world.first
+    assert after.task["version"] == before.task["version"] + 1
+    assert after.task["ticket"] == before.task["ticket"] and after.task["branch"] == before.task["branch"]
+    assert "It still squeaks at night." in after.task["agreed"]["what"] and "still wrong" in after.task["agreed"]["what"]
+    assert world.question("merge")["about"]["sha"] != old["about"]["sha"]
+
+
+def test_a_yes_does_not_count_once_the_owner_has_gone_back_also_after_an_undo(bug):
+    world, chat, flow = bug
+    world.goes_on()
+    fix_of(world, chat)
+    asked = world.question("merge")
+    world.store.answer(asked["id"], ["yes"])  # pressed, and nothing has landed yet
+    world.store.flow_back(flow, "review", "back")
+    world.store.flow_back(flow, "review", "undo", undo=True)
+    world.works.wake()
+    world.goes_on()
+    assert world.main() == world.first and world.question("merge")["id"] != asked["id"]
+    assert world.store.flow_of(chat)["at"] == "check"
+
+
+def test_a_yes_for_an_earlier_commit_does_not_count(bug, git):
+    world, chat, flow = bug
+    world.goes_on()
+    fix_of(world, chat)
+    asked = world.question("merge")
+    world.commit(world.repo, "other.txt", "new on main\n")
+    main = git("rev-parse", "HEAD", cwd=world.repo)
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.main() == main and world.work.task["state"] == "going"
+    again = world.question("merge")
+    assert again["about"]["sha"] != asked["about"]["sha"] and world.store.flow_of(chat)["at"] == "check"
+
+
+def test_a_finding_at_review_goes_back_to_a_builder_by_itself(bug):
+    world, chat, flow = bug
+    world.finds = [[MUST], []]
+    world.goes_on()
+    work, found = fix_of(world, chat)
+    assert [one["role"] for one in work.attempts] == ["builder", "reviewer", "builder"] and found["at"] == "check"
+
+
+def test_work_that_is_off_says_so_and_the_fix_starts_once_it_is_on(world, git):
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    builds_and_says_what_to_try(world)
+    chat, flow = a_bug(world, on=False)
+    world.goes_on()
+    step = world.store.flow_of(chat)["steps"][1]
+    assert world.store.flow_of(chat)["at"] == "fix" and not world.store.tasks()
+    assert "switched off" in step["write_up"]
+    switched_on(world.store, chat, {**simulated_work.AGREED})
+    world.works.wake()
+    world.goes_on()
+    assert world.question("merge") and fix_of(world, chat)
+
+
+def test_no_fix_is_made_while_the_flow_is_paused_and_one_after_a_restart(bug):
+    world, chat, flow = bug
+    world.store.flow_pause(flow)
+    world.goes_on()
+    assert not world.store.tasks()
+    world.store.flow_resume(flow)
+    world.works.wake()
+    world.goes_on()
+    world.again()
+    world.goes_on()
+    assert len(world.store.tasks()) == 1 and len(world.tickets.open_tickets()) == 1
+
+
+def test_a_fix_that_the_owner_stopped_is_not_made_again_until_they_go_back(bug):
+    world, chat, flow = bug
+    does, world.tools.does = world.tools.does, lambda session, text: (
+        does(session, text) if "found" in next(one for one in session.start.tools if one.name == "report").takes["properties"] else None)
+    world.until(lambda: world.works.go_on() or world.agent, "the builder")
+    fix_of(world, chat)
+    world.works.drop(world.task)
+    world.tools.does = does
+    world.works.wake()
+    world.goes_on()
+    assert [one["state"] for one in world.store.tasks()] == ["dropped"]
+    world.store.flow_back(flow, "investigate", "again")
+    world.works.wake()
+    world.goes_on()
+    assert sorted(one["state"] for one in world.store.tasks()) == ["dropped", "going"]
+
+
+def test_on_github_tickets_nothing_is_sent_before_the_owner_pressed_on_the_very_text(world, git, monkeypatch):
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    builds_and_says_what_to_try(world)
+    monkeypatch.setattr(fixing, "published", lambda project: True)
+    chat, flow = a_bug(world)
+    world.goes_on()
+    draft = shown(world, chat)["fix"]["draft"]
+    assert draft["title"] == "The gate squeaks" and "The hinge is dry." in draft["text"]
+    assert not world.store.tasks() and not world.tickets.open_tickets()
+    world.store.say(chat, "Only at night.", "")
+    world.works.wake()
+    world.goes_on()
+    with pytest.raises(AeError, match="changed"):
+        world.works.file_fix(flow, draft["text"])
+    assert not world.tickets.open_tickets()
+    draft = shown(world, chat)["fix"]["draft"]
+    world.works.file_fix(flow, draft["text"])
+    world.works.file_fix(flow, draft["text"])  # a double press makes one
+    world.goes_on()
+    (ticket,) = world.tickets.open_tickets()
+    assert ticket.text.strip() == draft["text"].strip() and world.question("merge")
+
+
+def test_the_lead_of_a_bug_flow_proposes_no_work_of_its_own(store):
+    chat, _ = a_flows_chat(store, at="fix")
+    with pytest.raises(AeError, match="ae makes"):
+        uses(store, chat, "propose_work", ticket="14", what="Oil it.", right=["It's quiet."])
+    assert "don't propose" in uses(store, chat, "step")

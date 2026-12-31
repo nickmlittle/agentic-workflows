@@ -97,6 +97,10 @@ class Runner:
         """Nothing is built there any more, and what goes on is stopped. All that's there stays."""
         raise AeError("No agent works here.")
 
+    def file_fix(self, flow: str, text: str) -> None:
+        """The owner's press: make the ticket of a flow's fix, with exactly this text."""
+        raise AeError("No agent works here.")
+
     def flow_moved(self) -> None:
         """The owner moved, paused or continued a flow, so that its work may go on now, or not any more."""
 

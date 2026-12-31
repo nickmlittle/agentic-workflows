@@ -569,6 +569,11 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         )""",
         """CREATE INDEX reading_flow ON reading (flow)""",
     ),
+    # A quick bug fix: the ticket that ae made for it, or the one that it asks the owner to have made on GitHub.
+    (
+        "ALTER TABLE flow ADD COLUMN ticket TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE flow ADD COLUMN draft TEXT",
+    ),
 )
 
 

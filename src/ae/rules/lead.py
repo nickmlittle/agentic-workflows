@@ -189,6 +189,8 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "") -> str:
         f"Use the skill {block.skill} for it." if block.skill else "",
         "A developer of ae's reads the project for this step, and what it finds shows beside the talk. What the owner writes "
         "goes to it too. Don't look into it or fix it yourself." if (run.kind, run.at) in workflow.READS else "",
+        "ae makes the fix's work itself from what was found, so don't propose any. If work is off in this project, offer "
+        "to switch it on." if run.kind == "bug" and run.at in ("fix", "review", "check") else "",
         "The owner paused the flow, so nothing new starts until they continue." if paused else "",
         "ae holds you to the step, and refuses what it isn't for. `step` writes its write-up. Only the owner's own "
         "press skips a step or signs anything off.",
