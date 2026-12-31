@@ -21,7 +21,7 @@ let chosen = read(), failed = false, sent = false, still = false;
 const can = () => 'Notification' in globalThis;
 const allowed = () => (can() ? Notification.permission : 'none');
 const isOn = () => chosen.on && allowed() === 'granted';
-const blocked = () => chosen.on && !isOn();
+const blocked = () => chosen.on && (!isOn() || failed); // or the browser has them, and not for a page
 
 function choose(more) {
   chosen = { ...chosen, ...more };
@@ -53,9 +53,10 @@ async function fetchTalk({ id }) {
 async function fetchWork(task) {
   try { works.set(task, flat(await api.get('work', { id: task }))); } catch { /* asked again with its next change */ }
 }
+/** All that isn't over, and what was merged since this page began to listen, as that may have been while ae was away. */
 const fetchAll = () => Promise.all([
   ...leads().map(fetchTalk),
-  ...[...page.kept.tasks.values()].filter((one) => !['done', 'dropped'].includes(one.state)).map((one) => fetchWork(one.id)),
+  ...[...page.kept.tasks.values()].filter((one) => !['done', 'dropped'].includes(one.state) || one.state === 'done' && Date.parse(one.ended) >= since).map((one) => fetchWork(one.id)),
 ]);
 function fetchChanged(changes) {
   const tasks = new Set((changes.tasks || []).map((one) => one.id));
@@ -100,8 +101,11 @@ function now() {
 function looking(one) {
   const { view, id } = route(location.hash), chat = view === 'chat' && page.kept.conversations.get(id);
   const asked = view === 'now' && id && page.kept.decisions.get(id);
+  const focused = !document.hidden && document.hasFocus(), question = one.open && one.id.slice('asks '.length);
+  // A chat also shows questions of work that it isn't the builder's chat of, such as a merge.
+  if (focused && view === 'chat' && question && document.querySelector(`[data-ask="${CSS.escape(question)}"]`)) return true;
   return rules.looking(one, {
-    focused: !document.hidden && document.hasFocus(),
+    focused,
     view: view === 'chat' ? id : '',
     beside: view === 'work' ? id : page.kept.attempts.get(chat?.attempt)?.task || '',
     desk: asked ? { what: 'inbox', item: keyOf(asked) } : null,
@@ -151,6 +155,7 @@ function show({ title, body, to }, tag) {
     one.onclick = () => { window.focus(); one.close(); goTo(to); };
     failed = false;
   } catch { failed = true; page.draw(); } // some browsers have them, and not for a page
+  return !failed;
 }
 /** A piece of work has its own screen, which goes on to its builder's chat if it has one. */
 function goTo({ task, talk, inbox }) {
@@ -167,9 +172,8 @@ async function turnOn() {
   if (allowed() === 'default') { page.draw(); return; } // they shut the browser's question without an answer
   choose({ on: true });
   if (!isOn()) return;
-  sent = true;
-  say('Alerts are on.');
-  show({ title: 'Alerts are on', body: 'This is how one looks.', to: {} }, 'ae-on');
+  sent = show({ title: 'Alerts are on', body: 'This is how one looks.', to: {} }, 'ae-on');
+  if (sent) say('Alerts are on.');
   page.draw(); // with how one looks
 }
 function check() {
@@ -190,7 +194,7 @@ const WHY_NOT = {
 
 /** The group on the General tab. */
 export function section(group, hint) {
-  const how = failed ? 'none' : allowed(), on = isOn() && !failed, shut = chosen.on && !on;
+  const how = failed ? 'none' : allowed(), on = isOn() && !failed, shut = blocked();
   const press = (f, words, run, cls = 'btn') => h('button', { type: 'button', class: cls, 'data-f': f, onclick: run }, words);
   return group('Alerts',
     h('div', { class: 'set' },

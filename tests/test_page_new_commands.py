@@ -108,3 +108,18 @@ def test_a_new_lead_can_be_asked_what_it_was_told():
     """, "entries_ = [{ id: 'e1', conversation: 'c1', place: 1, kind: 'note', by: 'ae', text: '', state: 'done', made: '2026-01-01', data: { how: 'fresh', told: 'Your decisions: refunds go back to the card.' } }];")
     assert "A new lead starts here. Everything said so far stays on this page." in shut
     assert "refunds go back" not in shut and "refunds go back" in opened
+
+
+def test_pressing_the_button_leaves_a_message_that_only_begins_like_a_command():
+    opened, got, left = page("""
+        await type('/tmp/notes'); await opens(); out.push(box().value);
+        await pick('/where'); out.push(sent(), box().value);
+    """)
+    assert (opened, got, left) == ("/tmp/notes", ["Where do things stand?"], "/tmp/notes")
+
+
+def test_a_half_typed_command_stays_until_one_is_taken():
+    opened, shown, got, left = page("""
+        await type('/re'); await opens(); out.push(box().value, names()); await opens(); await pick('/refine'); out.push(sent(), box().value);
+    """)
+    assert (opened, got, left) == ("/re", ["Let's refine the backlog."], "") and shown is None

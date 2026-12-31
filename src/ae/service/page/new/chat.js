@@ -525,7 +525,8 @@ const marked = (some) => Math.min(list.mark, some - 1);
 
 /** Asks the lead what one of them stands for. What was typed to get it goes, and a half-typed message stays. */
 async function run([name, , words]) {
-  const it = look(), at = id, typed = parts.box.value.startsWith('/') ? parts.box.value : '';
+  // Only what was typed to get it: a path, or another message that begins with "/", is the owner's.
+  const it = look(), at = id, typed = rules.commandsFor(parts.box.value, says.COMMANDS.map(([one]) => one))?.length ? parts.box.value : '';
   const used = () => {
     Object.assign(list, { slash: false, shut: false, mark: 0 });
     if (typed && drafts[keyOf(at)] === typed) draft(keyOf(at), '');
@@ -546,8 +547,8 @@ async function run([name, , words]) {
 }
 
 function openList() {
-  if (parts.box.value.startsWith('/')) { parts.box.value = ''; draft(keyOf(id), ''); grow(); }
-  Object.assign(list, { slash: !offered().length, shut: false, mark: 0 });
+  const listed = offered().length > 0;
+  Object.assign(list, { slash: !listed, shut: listed, mark: 0 });
   ctx.hint('');
   parts.box.focus();
   draw();

@@ -116,3 +116,33 @@ def test_nothing_is_told_while_they_are_off_or_looking_at_it():
         window.focus(); await goes('#work/t1'); await has({json.dumps(MERGED)}); await passes(3000); out.push(told().length);
     """, at="#now", how="granted")
     assert (off, looking) == (0, 0)
+
+
+# What the review found
+
+
+def test_work_that_merged_while_ae_was_away_is_told_once_it_is_back():
+    got, = alerts(f"""
+        await has({json.dumps(BUILDS)}); away(); await passes(3000); told();
+        const merged = {json.dumps(MERGED)}, state = answers.state;
+        answers.state = () => {{ throw new Error('gone'); }}; await stops();
+        works_ = [{{ ...merged, task: {{ ...merged.task, ended: later() }} }}]; answers.state = state; await passes(10000); await passes(3000); out.push(told());
+    """, at="#now", on=True, how="granted")
+    assert got == [["shop", "“A till” is merged."]]
+
+
+def test_a_question_that_is_on_the_screen_in_the_chat_gives_no_alert():
+    got, = alerts("""
+        const ask = { id: 'q', rev: rev + 1, project: 'p', conversation: 'lead', kind: 'question', state: 'open', question: 'SECRET?', about: {}, options: [], pick: [], choices: null, asked: later(), outcome: {} };
+        const card = document.createElement('div'); card.setAttribute('data-ask', 'q'); document.getElementById('chat').append(card);
+        decisions_ = [ask]; await change({ decisions: [ask] }); await passes(3000); out.push(told());
+    """, at="#chat/elsewhere", on=True, how="granted")
+    assert got == []
+
+
+def test_a_browser_that_cannot_make_one_is_not_said_to_have_them_on():
+    words, told_ = alerts("""
+        globalThis.Notification = class { static permission = 'default'; static async requestPermission() { this.permission = 'granted'; } constructor() { throw new TypeError('not for a page'); } };
+        await press_(); out.push(text(), document.getElementById('tell').textContent);
+    """.replace("press_()", "hits('Turn them on')"))
+    assert "Alerts are blocked" in words and "alerts blocked" in words and told_ != "Alerts are on."
