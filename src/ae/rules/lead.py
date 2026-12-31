@@ -208,9 +208,9 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "") -> str:
         "write it again. Only their press on “Sign off the example” signs it off."
         if (run.kind, run.at, run.face) == ("feature", "design", "back") else "",
         f"It's marked {'back end only' if run.face == 'back' else 'front end'}: {run.face_why}" if run.kind == "feature" and run.face else "",
-        "It was marked back end only and was found to need a screen change, so it can't be marked back end again. Work "
-        "that was agreed before then waits: once the screen is signed off, `propose_work` with its `work` and `design` "
-        "has it built and reviewed from that." if run.turned else "",
+        "It was marked back end only and was found to need a screen change, so it can't be marked back end again. Its "
+        "work waits unless it's agreed with the signed screen: once that's signed off, give `design` to `propose_work`, "
+        "with `work` too for what was agreed before." if run.turned else "",
         "The owner paused the flow, so nothing new starts until they continue." if paused else "",
         "ae holds you to the step, and refuses what it isn't for. `step` writes its write-up. Only the owner's own "
         "press skips a step or signs anything off.",

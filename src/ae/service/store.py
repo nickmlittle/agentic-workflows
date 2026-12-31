@@ -3818,12 +3818,12 @@ class Store:
         return says
 
     def _why_agreed_anew(self, flow: Row, task: Row) -> str:
-        """Why a feature's work waits to be agreed again: it was agreed before a screen was found that it needs, or from
-        an older version of the design that's signed off now."""
+        """Why a feature's work waits to be agreed again: a screen was found that the feature needs, and this isn't agreed
+        with the one that's signed off, or it's agreed from an older version of the design. New work goes for it too, or
+        what waits could be proposed once more without it."""
         signed, named = flow["signed"] if flow["face"] == "front" else None, task["agreed"].get("design")
-        behind = task["id"] in self._behind_the_screen(flow)[1]
         older = bool(signed and named) and named["name"] == signed["name"]
-        if not (behind or older) or signed and fixing.is_signed(signed, task["agreed"]):
+        if not (flow["turned"] or older) or signed and fixing.is_signed(signed, task["agreed"]):
             return ""
         return "It waits to be agreed again with the design you signed off. Ask the lead to do that."
 

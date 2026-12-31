@@ -2580,6 +2580,25 @@ def test_work_from_an_older_version_of_the_design_waits_to_be_agreed_again(store
     assert "flow_waits" not in store.work(task).task
 
 
+def test_once_a_screen_was_found_no_work_goes_on_without_it(store):
+    """Also work that's proposed anew, in place of what was held."""
+    chat, flow = a_feature(store)
+    uses(store, chat, "step", at="Example", **EXAMPLE)
+    store.flow_sign_example(flow, EXAMPLE, "sign the example")
+    come_to(store, flow, "build")
+    assert store.screen_needed(flow, "builder", "A button to send it again.")
+    store.flow_sign(flow, draws_for(store, chat), "A", "sign")
+    come_to(store, flow, "build")
+    switched_on(store, chat, simulated_work.AGREED)
+    without = store.propose(chat, ticket="14", title="The orders", agents=AGENTS,
+                            agreed={**simulated_work.AGREED, "designs": "none"})["id"]
+    assert "agreed again" in store.work(without).task["flow_waits"]
+    design = store.to_build(chat, "The page 1", 1, "A")["design"]
+    with_it = store.propose(chat, ticket="15", title="The button", agents=AGENTS,
+                            agreed={**simulated_work.AGREED, "design": design})["id"]
+    assert "flow_waits" not in store.work(with_it).task
+
+
 def test_ae_has_a_designer_begin_again_when_only_older_designs_are_there(world):
     project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
     chat, flow = a_feature(world.store, "front", "People can buy a gift card.", project=project)
