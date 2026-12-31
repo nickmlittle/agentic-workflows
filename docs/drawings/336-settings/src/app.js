@@ -1,4 +1,4 @@
-const KEEP = 'ae-336-v1';
+const KEEP = 'ae-336-v2';
 const $ = (id) => document.getElementById(id), narrow = matchMedia('(max-width: 899px)');
 function h(tag, props = {}, ...inside) {
   const el = document.createElement(tag);
@@ -18,7 +18,7 @@ function icon(name) {
 const button = (words, onclick, cls = '', more = {}) => h('button', { type: 'button', class: cls, onclick, 'data-f': words, ...more }, words);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
-const fresh = () => ({ place: 'settings', tab: 'tools', project: '', laptop: clone(LAPTOP), projects: clone(Object.fromEntries(Object.entries(PROJECTS).map(([k, v]) => [k, v.values]))), answered: {}, edits: {}, wrong: {}, asking: null, saved: null, saving: false, trouble: '', failed: '', elsewhere: false, special: '', open: {} });
+const fresh = () => ({ place: 'settings', tab: 'general', project: '', laptop: clone(LAPTOP), projects: clone(Object.fromEntries(Object.entries(PROJECTS).map(([k, v]) => [k, v.values]))), answered: {}, edits: {}, wrong: {}, asking: null, saved: null, saving: false, trouble: '', failed: '', elsewhere: false, special: '', open: {} });
 let S = fresh();
 try { const kept = JSON.parse(localStorage.getItem(KEEP) || 'null'); if (kept) S = { ...S, ...kept, saving: false }; } catch { /* a private window: it forgets */ }
 const keep = () => { try { localStorage.setItem(KEEP, JSON.stringify(S)); } catch { /* it forgets */ } };
@@ -137,12 +137,6 @@ function tick(scope, field, label, about, off = false) {
   return h('div', { class: 'set' }, h('label', { class: `tick${off ? ' off' : ''}` }, h('input', { type: 'checkbox', checked: on, disabled: off, 'data-f': `${scope}${field}`, onchange: () => change(scope, field, on ? 'no' : 'yes') }), h('span', {}, label, changed(scope, field))), why(scope, field), about && hint(about));
 }
 const group = (title, ...inside) => h('section', { class: 'group2' }, title && h('h2', {}, title), inside);
-const fold = (key, title, about, ...inside) => h('details', { class: 'group2 fold', open: S.open[key], ontoggle: (e) => { S.open[key] = e.target.open; keep(); } }, h('summary', {}, h('span', {}, title), chev()), about && hint(about), inside);
-function chev() {
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
-  svg.setAttribute('viewBox', '0 0 10 10'); svg.setAttribute('class', 'chev'); svg.setAttribute('aria-hidden', 'true'); path.setAttribute('d', 'M2 3.5 5 6.5 8 3.5'); svg.append(path);
-  return svg;
-}
 const code = (t) => h('code', {}, t);
 function looks(value) { S.laptop.mode = value; showMode(); draw(); }
 const computer = matchMedia('(prefers-color-scheme: light)');
@@ -190,17 +184,14 @@ function aiTools() {
     group('Models and effort', models(), h('dl', { class: 'about' }, WORK.map(([, label, about]) => [h('dt', {}, label), h('dd', {}, about)]))),
     group('Leads', choose(L, 'tool', [['claude', 'Claude Code'], ['codex', gone ? 'Codex (not on this laptop)' : 'Codex', gone]], ['Leads run on it, and whoever builds, unless the lead proposes another. Who reviews is set above.',
       valueOf(L, 'tool') === 'codex' && ['With this, ', code('ae'), ' in a terminal can\'t open agents: it has no Codex yet. And saving in ', code('ae setup'), ' puts Claude Code back here.'],
-      ['It all counts for what starts from now on. These leads are open and keep what they began with: ', h('b', {}, 'harbor-shop, tide-tables'), '. For a new one, go there and type ', code('/fresh'), '. Work you approved keeps what you approved.']])),
-    fold('termtools', 'Only for agents in a terminal', 'No agent of this app goes by these.', choose(L, 'claude.permissions', [['ask', 'ask me'], ['auto', 'auto']], valueOf(L, 'claude.permissions') === 'auto' ? 'It decides what is safe, and asks about the rest.' : 'It asks before it changes files or runs commands.', 'Claude Code: permissions'))];
+      ['It all counts for what starts from now on. These leads are open and keep what they began with: ', h('b', {}, 'harbor-shop, tide-tables'), '. For a new one, go there and type ', code('/fresh'), '. Work you approved keeps what you approved.']]))];
 }
 function general() {
   return [group('How ae looks', choose(L, 'mode', [['dark', 'dark'], ['light', 'light'], ['system', 'like this computer']], `${S.laptop.mode === 'system' ? `It's ${computer.matches ? 'light' : 'dark'} now, as this computer is, and changes when that does.` : 'It counts at once, without saving.'} Each browser keeps its own.`, 'Light or dark')),
     group('This laptop',
       text(L, 'agents_at_once', 'How many pieces of work go on at once, over all projects. More than 6 counts as 6 here. It counts at once, and nothing that goes on is stopped. In a terminal it\'s for each project.', { inputmode: 'numeric', class: 'short' }),
       choose(L, 'look_at_screens', SCREENS, 'For the leads, and the agents that design, build and review screens. ae takes the pictures in a shut Docker container, which only a Mac can have here. Where it can\'t, it says so and work goes on. It never tries another way.'),
-      text(L, 'projects_folder', 'Where your repos are. The whole path, or one that starts with ~. It counts at once, also for work that\'s going, and ae doesn\'t move your repos there.')),
-    group('What\'s elsewhere', h('dl', { class: 'about' }, h('dt', {}, 'Alerts on your desktop'), h('dd', {}, 'At the top right of today\'s page. Each browser keeps its own.'), h('dt', {}, 'Whether work is on'), h('dd', {}, 'The lead asks in the chat. To switch it off, at the top of the project on today\'s page.'))),
-    fold('termgen', 'Only for agents in a terminal', '', h('dl', { class: 'about' }, h('dt', {}, 'cmux, VS Code and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It changes the same settings as these pages, but doesn\'t know Codex.')))];
+      text(L, 'projects_folder', 'Where your repos are. The whole path, or one that starts with ~. It counts at once, also for work that\'s going, and ae doesn\'t move your repos there.'))];
 }
 const projectNames = () => (S.special === 'noprojects' ? [] : Object.keys(PROJECTS));
 function projectList() {
@@ -211,7 +202,6 @@ function projectForm(id) {
   if (S.special === 'loading') return h('div', { class: 'form' }, h('h2', { class: 'pn' }, id), h('p', { class: 'muted' }, 'Looking at it.'));
   if (at.why_not) return h('div', { class: 'form' }, h('h2', { class: 'pn' }, id), h('p', { class: 'muted' }, at.why_not));
   const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = at.on;
-  const only = stays ? 'While its work stays here, you approve every merge.' : 'In this app it changes nothing: here ae merges what is reviewed and checked.';
   return h('div', { class: 'form' }, !narrow.matches && h('h2', { class: 'pn' }, id),
     at.first && !S.answered[id] && h('div', { class: 'banner' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'), button('Use them as they are', () => { S.edits[id] = S.edits[id] || {}; S.answered[id] = 'asis'; draw(); }, 'btn')),
     on && h('div', { class: 'banner' }, h('p', {}, h('b', {}, 'Work is on here, and goes by your yes from then: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}, checked with `, code(on.checks), ', got ready with ', code(on.setup), '. What you change here about its work, its main branch, its checks or its dependencies counts once you switch work off and on again, at the top of the project. Only one thing counts at once: if it stays on this laptop, ae pushes nothing.')),
@@ -225,8 +215,7 @@ function projectForm(id) {
       text(id, 'page_command', 'It starts the page, so agents can see and click it. It runs in a shut container that has Python, Node and git, with a copy of the files that you name below. Saving it runs nothing.', { placeholder: 'python3 demo.py' }),
       text(id, 'page_address', 'On the laptop itself, with its port.', { placeholder: 'http://127.0.0.1:8000/' }),
       text(id, 'page_files', 'Files and folders in the project, with a comma between them, data too. What you name goes in also where git doesn\'t track it, and nothing else of the project does. Files that usually hold secrets stay out.', { placeholder: 'demo.py, web, fixtures' }),
-      text(id, 'page_setup', ['Only if its page needs packages. It runs when you type ', code('ae screens set-up'), ', with the internet, over what\'s committed in its main folder. What it puts in node_modules, .venv or the system is there for the page later.'], { placeholder: 'npm ci' })),
-    fold(`term${id}`, 'Only for agents in a terminal', 'No agent of this app goes by these.', tick(id, 'copy_env_files', 'Copy .env files into each new worktree', 'This app never does: they stay out of an agent\'s folder.'), tick(id, 'lead_may_merge_small_fixes', 'The lead may merge small fixes without asking you', only, stays)));
+      text(id, 'page_setup', ['Only if its page needs packages. It runs when you type ', code('ae screens set-up'), ', with the internet, over what\'s committed in its main folder. What it puts in node_modules, .venv or the system is there for the page later.'], { placeholder: 'npm ci' })));
 }
 function projects() {
   if (!projectNames().length) return h('p', { class: 'muted' }, 'There are no projects yet.');
@@ -236,7 +225,7 @@ function projects() {
 }
 
 /* ---- the page ---- */
-const TABS = [['tools', 'AI tools'], ['projects', 'Projects'], ['general', 'General']];
+const TABS = [['general', 'General'], ['tools', 'AI tools'], ['projects', 'Projects']];
 function touched(tab) {
   return Object.entries(S.edits).some(([scope, all]) => (scope !== L ? tab === 'projects' : Object.keys(all).some((f) => (/projects_folder|agents_at_once|look_at/.test(f) ? 'general' : 'tools') === tab)));
 }
@@ -311,7 +300,7 @@ function start(id) {
   S = fresh(); ui.menu = ''; ui.more = ui.side = false; drawn = '';
   const sh = 'harbor-shop';
   if (['projects', 'nofolder', 'first', 'noprojects'].includes(id)) { S.tab = 'projects'; S.project = { nofolder: 'house-move', first: 'bread-times', noprojects: '' }[id] ?? (narrow.matches ? '' : sh); }
-  else if (id === 'general') S.tab = 'general';
+  else if (['tools', 'changed', 'saving', 'down', 'saved', 'unread', 'nocodex'].includes(id)) S.tab = 'tools';
   else if (id === 'now') S.place = 'now';
   if (['changed', 'saving', 'down', 'wrong'].includes(id)) { S.edits = { laptop: { 'claude.everyday.effort': 'high', reviewers: 'claude,codex' }, 'tide-tables': { check_command: 'python3 check.py --all' } }; }
   if (id === 'saving') S.saving = true;
@@ -328,7 +317,7 @@ function start(id) {
   draw();
 }
 addEventListener('message', (e) => {
-  if (e.data?.look) start(e.data.look === 'again' ? 'tools' : e.data.look);
+  if (e.data?.look) start(e.data.look === 'again' ? 'general' : e.data.look);
   if (e.data?.mode) { forced = e.data.mode; showMode(); }
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (ui.menu || ui.more) { ui.menu = ''; ui.more = false; draw(); } else if (S.place === 'settings') leave(); } });

@@ -19,7 +19,7 @@ const PROJECTS = {
 };
 // name, what it shows, what to try
 const CASES = [
-  ['tools', 'AI tools', 'Change who reviews, or a model. Then Save.'], ['projects', 'Projects', 'Open a project. Change "Its work" or its tickets, then Save.'], ['general', 'General', 'Light and dark counts at once.'],
+  ['general', 'General', 'Light and dark counts at once.'], ['tools', 'AI tools', 'Change who reviews, or a model. Then Save.'], ['projects', 'Projects', 'Open a project. Change "Its work" or its tickets, then Save.'],
   ['now', 'Getting there, from Now', 'Press "Settings" at the foot of the list, or More on a phone. Each project\'s "..." has it too.'],
   ['changed', 'State: not saved', 'The dots, the list at the foot, "Put it back".'],
   ['saving', 'State: saving', ''], ['saved', 'State: saved', ''], ['partly', 'State: saved in part', 'The laptop was saved. A project was not.'],

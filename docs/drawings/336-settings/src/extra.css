@@ -47,11 +47,6 @@ code { font-family: var(--mono); font-size: .92em; }
 .about { display: grid; gap: 2px; margin: 0; }
 .about dt { color: var(--ink-strong); font-size: var(--fs-small); font-weight: var(--fw-press); margin-top: var(--space-sm); }
 .about dd { margin: 0; color: var(--quiet); font-size: var(--fs-small); line-height: 18px; }
-.fold { display: block; }
-.fold > summary { display: flex; align-items: center; gap: var(--space-sm); min-height: 32px; cursor: pointer; color: var(--quiet); list-style: none; }
-.fold > summary::-webkit-details-marker { display: none; }
-.fold > summary:hover { color: var(--ink-strong); }
-.fold > :not(summary) { margin-top: var(--space-lg); }
 .tick input { accent-color: var(--ink-strong); }
 .tick.off { color: var(--faint); cursor: default; }
 .tick + .hint { padding-left: 24px; }
@@ -84,7 +79,7 @@ code { font-family: var(--mono); font-size: .92em; }
   .sethead .chattabs button { min-height: 44px; }
   .settings .scroll { padding: 0 var(--space-lg) var(--space-2xl); }
   .settings input[type="text"], .settings select { min-height: 44px; font-size: 16px; }
-  .few span, .order li, .grip, .fold > summary, .banner .btn { min-height: 44px; }
+  .few span, .order li, .grip, .banner .btn { min-height: 44px; }
   .grip { width: 44px; }
   .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .grid > span:first-child, .grid > .col { display: none; }

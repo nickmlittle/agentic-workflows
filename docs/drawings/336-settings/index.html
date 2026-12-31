@@ -27,10 +27,11 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; heigh
 'use strict';
 // Newest first. Once handed over, a version is never changed.
 const VERSIONS = [
+  { file: 'v2.html', name: '2, less on the page', what: 'Changed since version 1: the tabs are General, AI tools, Projects, and General opens first. "What\'s elsewhere" is gone. "Only for agents in a terminal" is gone from all tabs: those settings stay changeable with ae setup.' },
   { file: 'v1.html', name: '1, a light tidy', what: 'Settings on the new screens: the same settings, the ones changed most first, the terminal-only ones folded away. "Settings" is at the foot of the list, and under More on a phone.' },
 ];
 const CASES = [
-  ['tools', 'AI tools', 'Change who reviews, or a model. Then Save.'], ['projects', 'Projects', 'Open a project. Change "Its work" or its tickets, then Save.'], ['general', 'General', 'Light and dark counts at once.'],
+  ['general', 'General', 'Light and dark counts at once.'], ['tools', 'AI tools', 'Change who reviews, or a model. Then Save.'], ['projects', 'Projects', 'Open a project. Change "Its work" or its tickets, then Save.'],
   ['now', 'Getting there, from Now', 'Press "Settings" at the foot of the list, or More on a phone. Each project\'s "..." has it too.'],
   ['changed', 'State: not saved', 'The dots, the list at the foot, "Put it back".'],
   ['saving', 'State: saving', ''], ['saved', 'State: saved', ''], ['partly', 'State: saved in part', 'The laptop was saved. A project was not.'],
@@ -42,8 +43,8 @@ const CASES = [
 ];
 
 const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
-const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-336-index-1';
-let at = { which: 0, look: 'tools', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-336-index-2';
+let at = { which: 0, look: 'general', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
 try { at = { ...at, ...JSON.parse(localStorage.getItem(INDEX) || '{}') }; } catch { /* it begins with the first */ }
 const save = () => { try { localStorage.setItem(INDEX, JSON.stringify(at)); } catch { /* it forgets */ } };
 const tell = (words) => frame.contentWindow?.postMessage(words, '*');
@@ -67,7 +68,7 @@ SIZES.forEach(([name], i) => $('size').append(new Option(name, i)));
 $('case').onchange = (e) => { at.look = e.target.value; show(); tell({ look: at.look }); };
 $('size').onchange = (e) => { at.size = Number(e.target.value); show(); };
 $('mode').onclick = () => { at.mode = at.mode === 'light' ? 'dark' : 'light'; show(); tell({ mode: at.mode }); };
-$('again').onclick = () => { at.look = 'tools'; show(); tell({ look: 'again' }); };
+$('again').onclick = () => { at.look = 'general'; show(); tell({ look: 'again' }); };
 frame.onload = () => { fit(); tell({ mode: at.mode }); if (wanted) tell({ look: wanted }); wanted = null; };
 addEventListener('resize', fit);
 show(true);
