@@ -1044,13 +1044,15 @@ body[data-view="chat"] .chat.counted { display: grid; grid-template: "head head"
 .panel code { font-family: var(--mono); font-size: .92em; }
 .found2, .checks { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); list-style: none; }
 .checks li { display: flex; align-items: center; gap: var(--space-sm); }
-.panel .left { padding-left: var(--space-lg); list-style: disc; }
+.panel .undone { padding-left: var(--space-lg); list-style: disc; }
 .found2 > li { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: var(--space-sm); align-items: baseline; padding: var(--space-sm) 0; border-top: 1px solid var(--line); }
 .found2 .tickmark { align-self: start; margin-top: 4px; }
 .found2 .weight { grid-column: 1 / -1; color: var(--quiet); font-size: var(--fs-small); }
 .found2 .weight.must { color: var(--ink-strong); font-weight: var(--fw-find); }
 .came2 { color: var(--ink); }
 .fold pre.diff span.jump { display: block; }
+.fold .open { display: inline-flex; align-items: center; gap: 4px; }
+.fold .open > .chev { margin-left: 0; }
 .fold .inside { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); padding-bottom: var(--space-sm); }
 @media (min-width: 900px) and (max-width: 1199px) {
   body[data-view="chat"] .chat.counted { grid-template-columns: minmax(0, 1fr) 300px; }

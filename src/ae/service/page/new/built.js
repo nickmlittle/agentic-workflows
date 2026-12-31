@@ -8,8 +8,8 @@ import * as says from './built-rules.js';
 import { chevron, working } from './moves.js';
 
 const NAMES = { found: 'Findings', files: 'Changed files', tests: 'Tests', report: 'The builder\'s report' };
-const MARKS = { done: 'M2 6.5l2.6 2.6L10 3.5', left: 'M2.5 6h7', todo: 'M6 2.2a3.8 3.8 0 1 0 .01 0z', bad: 'M6 2v5M6 9.6v.01', none: 'M6 6h.01' };
-const SAID = { done: 'Done: ', left: 'Left: ', todo: 'Not done: ', none: '' };
+const MARKS = { done: 'M2 6.5l2.6 2.6L10 3.5', kept: 'M2.5 6h7', todo: 'M6 2.2a3.8 3.8 0 1 0 .01 0z', bad: 'M6 2v5M6 9.6v.01', none: 'M6 6h.01' };
+const SAID = { done: 'Done: ', kept: 'Left: ', todo: 'Not done: ', none: '' };
 const open = new Set(); // what's unfolded
 
 const had = new Map(); // task -> what's different in its files, and after how much work that was asked
@@ -62,7 +62,7 @@ export function row(one, files, { narrow, down, shown, pick }) {
 export function fold(key, head, words, draw, ...inside) {
   return h('div', { class: 'fold' },
     h('button', { type: 'button', 'data-f': key, 'aria-expanded': String(open.has(key)), onclick: () => { if (!open.delete(key)) open.add(key); draw(); } },
-      h('span', { class: 'fname' }, head), h('span', { class: 'open' }, words)),
+      h('span', { class: 'fname' }, head), h('span', { class: 'open' }, words, chevron(open.has(key)))),
     open.has(key) && h('div', { class: 'inside' }, inside));
 }
 
@@ -79,7 +79,7 @@ export function fileList(key, told, draw) {
 }
 
 function findings(one, down, draw) {
-  const its = says.found(one, { down }), list = its.todo ? its.own : its.list;
+  const its = says.found(one, { down }), list = its.todo ? its.own : its.list, notes = its.list.length - its.own.length;
   return [
     h('h2', {}, its.todo ? `What it has to fix: the builder says that ${its.done} of ${its.own.length} ${its.done === 1 ? 'is' : 'are'} done` : 'What came of each finding'),
     h('ul', { class: 'found2' }, list.map((f) => {
@@ -89,7 +89,8 @@ function findings(one, down, draw) {
         rest || f.fix ? fold(`why:${f.id}`, h('code', {}, f.place), 'Why it matters', draw, rest && h('p', {}, rest), f.fix && h('p', {}, `What the reviewer would do: ${f.fix}`))
           : h('p', {}, h('code', {}, f.place))));
     })),
-    its.todo && its.list.length > its.own.length && h('p', { class: 'muted' }, 'The observations aren\'t for fixing. They\'re at the review.'),
+    its.todo && notes === 1 && h('p', { class: 'muted' }, 'The observation isn\'t for fixing. It\'s at the review.'),
+    its.todo && notes > 1 && h('p', { class: 'muted' }, `The ${notes} observations aren't for fixing. They're at the review.`),
     says.foundBy(one, its.list).map((words) => h('p', { class: 'muted' }, words)),
   ];
 }
@@ -124,7 +125,7 @@ function testing(one, down, entries, draw) {
 function report(one) {
   const said = says.report(one);
   return said && [h('h2', {}, 'What the builder says'), prose(said.summary),
-    said.left?.length > 0 && h('ul', { class: 'left' }, said.left.map((words) => h('li', {}, words))),
+    said.left?.length > 0 && h('ul', { class: 'undone' }, said.left.map((words) => h('li', {}, words))),
     h('p', { class: 'muted' }, 'Its own words. ae doesn\'t count them.')];
 }
 

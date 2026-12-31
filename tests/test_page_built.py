@@ -108,7 +108,7 @@ def test_a_project_with_no_checks_says_so_without_a_red_mark():
     this = building()
     this["task"]["agreed"] = {**this["task"]["agreed"], "checks": ""}  # the fixture's own is shared
     found = mark(this)
-    assert (found["mark"], found["words"]) == ("left", "No checks")
+    assert (found["mark"], found["words"]) == ("kept", "No checks")
 
 
 def test_the_report_is_there_once_a_builder_has_handed_it_in():

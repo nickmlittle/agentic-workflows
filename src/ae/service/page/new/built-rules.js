@@ -42,10 +42,10 @@ export function came(one, finding, todo) {
   if (todo) {
     const tick = work.tickOf(one, finding) || (finding.state !== 'open' && { state: finding.state, came: finding.came });
     if (!tick) return { how: 'todo', words: '' };
-    return { how: tick.state === 'fixed' ? 'done' : 'left', words: `The builder says ${tick.state === 'fixed' ? 'it\'s fixed' : 'it leaves this as it is'}. ${tick.came || ''}`.trim() };
+    return { how: tick.state === 'fixed' ? 'done' : 'kept', words: `The builder says ${tick.state === 'fixed' ? 'it\'s fixed' : 'it leaves this as it is'}. ${tick.came || ''}`.trim() };
   }
   const its = work.cameOf(one, finding);
-  const how = !its.over ? (finding.weight === 'note' ? 'none' : 'todo') : finding.state === 'fixed' ? 'done' : 'left';
+  const how = !its.over ? (finding.weight === 'note' ? 'none' : 'todo') : finding.state === 'fixed' ? 'done' : 'kept';
   return { how, words: [its.head && `${its.head}.`, its.text].filter(Boolean).join(' ') };
 }
 
@@ -68,7 +68,7 @@ export function checkedList(one, last) {
 
 function testsCount(one, { down, narrow, now }) {
   const its = tests(one, { down }), say = (words, mark = '', bar = null) => ({ id: 'tests', words, mark, bar });
-  if (its.kind === 'nochecks') return say('No checks', 'left');
+  if (its.kind === 'nochecks') return say('No checks', 'kept');
   if (its.kind === 'running') {
     const far = work.far(one, now);
     return say(narrow ? far.short : `ae's tests: ${far.short}`, 'working', far.part);
@@ -76,7 +76,7 @@ function testsCount(one, { down, narrow, now }) {
   if (its.kind === 'waits') return say(narrow ? 'Tests wait' : 'Tests wait their turn');
   if (its.kind === 'building') return say(narrow ? 'Own tests' : 'Builder\'s own tests');
   if (its.kind === 'none') return say(narrow ? 'Tests: none' : 'Tests: not run yet');
-  if (its.kind === 'cut') return say(narrow ? 'Cut off' : 'Tests stopped halfway', 'left');
+  if (its.kind === 'cut') return say(narrow ? 'Cut off' : 'Tests stopped halfway', 'kept');
   if (its.kind === 'passed') return say(narrow ? 'Passed' : 'Tests passed', 'done');
   const bad = work.counts(its.last)?.failed;
   return say(narrow ? (bad ? `${bad} failed` : 'Failed') : bad ? `${many(bad, 'test')} failed` : 'Tests failed', 'bad');
