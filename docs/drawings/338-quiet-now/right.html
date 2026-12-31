@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  title: "Now is one quiet list, and a line opens beside it",
+  version: "v4",
+  page: "../335-approvals/v4.html",
+  finished: "ee17abc",
+  examples: [
+    {"says": "With eight things waiting, you can answer all eight without going to Today's page.", "mark": "", "how": "", "note": "Belongs to the next ticket, 339. Not marked here. The kinds only Today's page can answer still show \"Look and answer\"."},
+    {"says": "Answering one removes its line at once, nothing else jumps, and Undo brings it back.", "mark": "", "how": "a test, and by hand in a browser at both sizes", "note": "The reviewer marked it different: with two questions in one stream, answering one moved the other up onto the stream\u2019s row. Fixed after the review, and not marked again."},
+    {"says": "A merge shows the commit and any \"Nobody checked\" right by the button.", "mark": "", "how": "", "note": "Belongs to the next ticket, 339. Not marked here."},
+    {"says": "\"Talk about it\" opens that chat at that question.", "mark": "", "how": "a test, and by hand in a browser: the chat opened with the keyboard on that question", "note": "The reviewer marked it different: a question asked in a stream\u2019s second chat opened the first one. Fixed after the review, and not marked again."},
+    {"says": "If an answer doesn't get through, the line stays and says so.", "mark": "same", "how": "a test, and by hand in a browser with the answer cut off", "note": "The drawing keeps the line but says it only in the panel and by the headline. The line says it too, as the sign-off's words ask."},
+  ],
+  others: [
+    "Undo stays for 6 seconds, which is what ae does now. The drawing shows 8.",
+    "A half-written reply doesn't put \"draft\" on its line yet. That moved to ticket 339.",
+    "What a panel says is what ae's own cards already say: for example the recommendation stands above the buttons, and a question has no \"Something else\" button (\"Talk about it\" is the way to say something else).",
+    "A row that opens has a down chevron where the drawing has one that points right.",
+    "The sidebar has \"New\" and the two buttons for all work, which the drawing leaves out.",
+  ],
+  pictures: [
+    { state: "Eight things wait", size: "1366 by 650", signedOff: "now-desk-signed-off.png", finished: "now-desk-finished.png" },
+    { state: "A line opened", size: "1366 by 650", signedOff: "open-desk-signed-off.png", finished: "open-desk-finished.png" },
+    { state: "Just answered, the next one open", size: "1366 by 650", signedOff: "answered-desk-signed-off.png", finished: "answered-desk-finished.png" },
+    { state: "An answer that did not get through", size: "1366 by 650", signedOff: "", finished: "lost-desk-finished.png" },
+    { state: "Eight things wait", size: "390 by 844", signedOff: "now-phone-signed-off.png", finished: "now-phone-finished.png" },
+    { state: "A line opened", size: "390 by 844", signedOff: "open-phone-signed-off.png", finished: "open-phone-finished.png" },
+    { state: "Just answered, the next one open", size: "390 by 844", signedOff: "answered-phone-signed-off.png", finished: "answered-phone-finished.png" },
+    { state: "An answer that did not get through", size: "390 by 844", signedOff: "", finished: "lost-phone-finished.png" },
+  ],
+  noPictures: "The answer that didn't get through has no signed-off picture: the drawing only shows ae down altogether, which is another state. There is none for \"Talk about it\": the made-up data behind these pictures has no chat to open. It was tried with the made-up busy page instead.",
+  unchecked: [
+    "The fixes made after the review. They have tests, but no second review.",
+    "A real phone. The phone size was a narrow window on this laptop.",
+    "A screen reader.",
+    "Answers against a running ae with real agents: only made-up ones.",
+  ],
+  open: [
+    "In the worktree of branch 338-quiet-now: uv run python scripts/try_page.py busy",
+    "It opens in the browser. Press \"Now\", then any line.",
+  ],
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>
