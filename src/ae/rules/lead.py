@@ -191,6 +191,9 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "") -> str:
         "goes to it too. Don't look into it or fix it yourself." if (run.kind, run.at) in workflow.READS else "",
         "ae makes the fix's work itself from what was found, so don't propose any. If work is off in this project, offer "
         "to switch it on." if run.kind == "bug" and run.at in ("fix", "review", "check") else "",
+        "The fix changes how a screen looks or works, so it's designed first: ae has had a designer begin, and nothing is "
+        "built until the owner signs a design off on the flow's page. When they say what to change, use `change_designs`. "
+        "Their words sign nothing off." if flows.designs_first(run) else "",
         "The owner paused the flow, so nothing new starts until they continue." if paused else "",
         "ae holds you to the step, and refuses what it isn't for. `step` writes its write-up. Only the owner's own "
         "press skips a step or signs anything off.",

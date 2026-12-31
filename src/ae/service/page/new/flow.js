@@ -3,6 +3,7 @@
 
 import * as api from '../api.js';
 import { bullets, h, prose } from '../kit.js';
+import { tryIt, wrongWith } from './design.js';
 import * as says from './flow-rules.js';
 
 const looks = new Map(); // flow -> { at, see, tab }: the step that's looked at, and what a phone shows
@@ -35,6 +36,9 @@ function answer(flow, act, ctx) {
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
   if (act.does === 'merge') return move(ctx, 'answer', { decision: act.decision, choices: [act.choice] });
   if (act.does === 'wrong') return move(ctx, 'flow_back', { flow: flow.flow, block: 'investigate', once: crypto.randomUUID() });
+  if (act.does === 'design') return move(ctx, 'flow_design', { flow: flow.flow, first: act.first, seen: act.seen, once: crypto.randomUUID() });
+  if (act.does === 'sign') return move(ctx, 'flow_sign', { flow: flow.flow, set: act.set, key: act.key, once: crypto.randomUUID() });
+  if (act.does === 'try') return tryIt(ctx.kept.design_sets.get(act.set), act.key);
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
   return move(ctx, 'flow_skip', { flow: flow.flow, block: act.block, once: crypto.randomUUID() });
 }
@@ -68,17 +72,21 @@ export function top(flow, ctx, draw, narrow) {
 
 export function writeup(flow, ctx) {
   const { title, tag, text, written, lead, cause, tried, parts = [], acts } = says.pane(flow, of(flow).see);
-  const part = ({ head, text: words, list, none, pre }) => {
+  const part = ({ head, text: words, list, none, pre, link }) => {
     const shown = pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null;
-    return shown && [h('h3', {}, head), shown];
+    return shown && [h('h3', {}, head), shown, link && !ctx.down &&
+      h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}`, onclick: () => answer(flow, link, ctx) }, link.words))];
   };
   const body = [
-    cause && [h('h3', {}, 'What was wrong'), prose(cause), !parts.length && h('h3', {}, title)],
+    cause && [h('h3', {}, 'What was wrong'), prose(cause), parts.every((one) => one.aside) && h('h3', {}, title)],
     written ? prose(text) : text && h('p', { class: lead ? 'lead-line' : 'muted' }, text),
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
     parts.map(part),
   ].flat(2).filter(Boolean);
-  const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) =>
-    h('button', { type: 'button', class: act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words)));
+  // A design that doesn't open can't be signed off: nobody has seen it.
+  const broken = (act) => act.does === 'sign' && ctx.kept.design_sets.has(act.set) && wrongWith(ctx.kept.design_sets.get(act.set), act.key);
+  const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) => (broken(act)
+    ? h('button', { type: 'button', class: 'btn', disabled: true }, 'It doesn\'t open, so it can\'t be signed off')
+    : h('button', { type: 'button', class: act.yes ? 'btn yes' : act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words))));
   return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body), buttons].filter(Boolean);
 }

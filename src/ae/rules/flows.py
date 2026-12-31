@@ -38,6 +38,7 @@ class Run:
     face: str  # "" until known, then "front" or "back"
     face_why: str
     states: Mapping[str, str]  # block: "done", "now", "skipped", "stuck" or "todo"
+    signed: bool = False  # whether the owner's sign-off of its design counts, as the design is now
 
 
 FLOWS: dict[str, tuple[Block, ...]] = {
@@ -125,9 +126,20 @@ def new(kind: str, *, mode: str = "prove") -> Run:
 
 
 def run_of(kept: Mapping[str, Any]) -> Run:
-    """A run from how it's kept: its own values, and where each of its steps stands."""
+    """A run from how it's kept: its own values, where each of its steps stands, and `signed`, the sign-off that counts.
+    Without that, nothing counts as signed."""
     states = {one["block"]: one["state"] for one in kept["steps"]}
-    return Run(kept["kind"], kept["at"], kept["mode"], kept["face"], kept["face_why"], states)
+    return Run(kept["kind"], kept["at"], kept["mode"], kept["face"], kept["face_why"], states, bool(kept.get("signed")))
+
+
+def designs_first(run: Run) -> bool:
+    """Whether it's a bug fix, at Fix or later, that changes how a screen looks or works. That takes a design which the
+    owner signs off before anything of it is built. A feature has a step of its own for that."""
+    return run.kind == "bug" and run.face == "front" and run.at in ("fix", "review", "check")
+
+
+def _unsigned(run: Run) -> bool:
+    return designs_first(run) and not run.signed
 
 
 def why_not_leave(run: Run, facts: Mapping[str, bool]) -> str:
@@ -135,6 +147,8 @@ def why_not_leave(run: Run, facts: Mapping[str, bool]) -> str:
     if not run.at:
         return "The flow is finished."
     block = _current(run)
+    if _unsigned(run):
+        return f"{block.title} isn't finished: the design isn't signed off yet."
     missing = [check.replace("_", " ") for check in block.needs if not facts.get(check)]
     return f"{block.title} isn't finished: still waiting for {', '.join(missing)}." if missing else ""
 
@@ -168,7 +182,7 @@ def skip(run: Run, facts: Mapping[str, bool]) -> Run:
     if not run.at:
         raise AeError("The flow is finished.")
     block = _current(run)
-    if block.signs:
+    if block.signs or _unsigned(run):
         raise AeError(f"{block.title} is where you sign it off, so it can't be skipped.")
     if block.name == "check" and facts.get("sensitive"):
         raise AeError("This touches money, data, security or sign-in, so your check can't be skipped.")
@@ -180,6 +194,11 @@ def why_not_do(run: Run, action: str, own: bool = False) -> str:
     that ae made of the finding."""
     if action not in _DOING:
         raise AeError(f"There's no kind of work called {action}.", f"Use one of: {', '.join(_DOING)}.")
+    if designs_first(run):
+        if action == "design":
+            return ""  # also after the sign-off, which a change then undoes
+        if not run.signed and action in ("build", "review", "merge"):
+            return "The design isn't signed off yet."
     allowed = _ALLOWS[run.kind].get(run.at, ())
     if run.kind == "bug" and run.mode == "merge" and run.at == "review":
         allowed += ("merge",)  # there's no check to wait for

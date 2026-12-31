@@ -685,14 +685,27 @@ class Desk:
             second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"], ticket.level) if second else reviewer,
         }}
 
-    def fix_piece(self, what: str, right: list[str], repo: str, level: str) -> tuple[Row, dict[str, Row]]:
+    def fix_piece(self, what: str, right: list[str], repo: str, level: str, design: Row | None = None,
+                  without: bool = False) -> tuple[Row, dict[str, Row]]:
         """What's agreed for a quick bug fix that ae makes itself, and who does it: as `propose_work` has it, with the
-        tools that the owner chose."""
-        agreed = {**self._agreed({"what": what, "right": right, "repo": repo}, {}), workflow.LEVEL: level}
+        tools that the owner chose. `design` is what the owner signed off, and `without` that it had one and has none."""
+        chosen = {"design": {name: design[name] for name in ("name", "version", "key")}} if design else (
+            {"designs": designs.NONE} if without else {})
+        agreed = {**self._agreed({"what": what, "right": right, "repo": repo, **chosen}, {}), workflow.LEVEL: level}
         builder = self._agent(None, workflow.BUILDER, _usual_tool(), level)
         reviewer = self._agent(None, workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]), level)
         first_review, second_review = workflow.REVIEWS
         return agreed, {workflow.BUILDER: builder, first_review: reviewer, second_review: reviewer}
+
+    def fix_design(self, name: str, what: str, repo: str) -> None:
+        """Has a designer draw the screen of a quick bug fix, on the owner's press. Like any designs, it takes no yes."""
+        main = self._repo(repo)
+        called = self._called(main)
+        self._store.ask_for_designs(
+            self._conversation, ticket="", title=name,
+            agent=self._agent(None, workflow.DESIGNER, _usual_tool(), tickets.EVERYDAY),
+            agreed={"what": what, "count": 1, "repo": called, **self._begins_from(main, called), "right": [], "setup": "",
+                    "checks": ""})
 
     def _start_designs(self, given: Given) -> str:
         given = {name: value for name, value in given.items() if value is not None}

@@ -300,6 +300,13 @@ def test_your_check_lists_what_was_wrong_what_changed_and_what_to_try():
 
 
 @needs_node
+def test_your_check_lists_what_differs_from_the_design_by_the_button_that_merges():
+    seen, = page("out.push(text());", fixed(differs=["The latch is grey."]))
+    assert "Different from the design" in seen and "The latch is grey." in seen and "It works, merge" in seen
+    assert "Different from the design" not in page("out.push(text());", fixed(differs=[]))[0]
+
+
+@needs_node
 def test_it_works_merge_answers_the_merge_question_and_still_wrong_goes_back_to_step_one():
     merged, wrong = page("""
         await pressed('It works, merge'); out.push(posted.filter(([name]) => name === 'answer').map(([, body]) => body));
@@ -337,3 +344,105 @@ def test_a_github_ticket_is_shown_word_for_word_and_made_on_the_press():
 def test_a_pull_request_is_shown_before_it_is_opened():
     seen, = page("out.push(text());", fixed(pull_request="The gate squeaks\n\nFix this bug."))
     assert "The pull request will say" in seen and "Fix this bug." in seen
+
+
+# A fix that's designed first. The words are the signed drawing's.
+
+
+def designed(at="fix", wanted=True, signed=None, making=False, keys="A", found=(), seen=(), **more):
+    """A bug flow with what `now` says of its design."""
+    shown = fixed(at=at, merge=None, **more)
+    shown["skippable"] = not (wanted and not signed)
+    drawn = {"id": "s1", "name": "The map", "version": 2,
+             "keys": [{"key": key, "name": f"Way {key}", "line": f"What {key} is."} for key in keys]} if keys else None
+    shown["design"] = {"wanted": wanted, "found": list(found), "seen": list(seen), "making": making, "set": drawn if wanted else None,
+                       "signed": signed}
+    return shown
+
+
+@needs_node
+def test_a_fix_that_puts_a_screen_back_offers_to_design_it_first_and_only_the_press_says_so():
+    seen, sent = page("""
+        out.push(text()); await pressed('It changes how it looks'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
+    """, designed(wanted=False))
+    assert "Front end, no design" in seen and "It puts the screen back how it was meant to be." in seen
+    assert [(one["flow"], one["first"], bool(one["once"])) for one in sent] == [("f", True, True)]
+
+
+@needs_node
+def test_at_fix_the_design_waits_to_be_signed_off_and_the_step_cant_be_skipped():
+    seen, signed, back = page("""
+        out.push(text());
+        await pressed('Sign off the design'); out.push(posted.filter(([name]) => name === 'flow_sign').map(([, body]) => body));
+        await pressed('It only puts it back'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
+    """, designed())
+    for words in ("The design", "Waits for you", "With the change, version 2", "Way A: What A is.", "Open it to try",
+                  "Front end, with a design", "You said it changes how the screen looks", "It can't be skipped."):
+        assert words in seen
+    assert "Skip this step" not in seen
+    assert [(one["flow"], one["set"], one["key"]) for one in signed] == [("f", "s1", "A")]
+    assert [one["first"] for one in back] == [False]
+
+
+@needs_node
+def test_what_a_review_found_is_said_beside_the_link_and_the_press_says_that_it_was_shown():
+    seen, sent = page("""
+        out.push(text()); await pressed('It only puts it back'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
+    """, designed(found=["r1"], seen=["r1", "s1"]))
+    assert "A review found that it changes how a screen looks or works." in seen and "You said it changes" not in seen
+    assert [one["seen"] for one in sent] == [["r1", "s1"]]
+
+
+@needs_node
+def test_a_chat_whose_design_waits_for_you_has_the_dot_in_the_list():
+    waiting = "out.push(document.getElementById('side').querySelectorAll('a').some((one) => one.className.split(' ').includes('needs')));"
+    assert page(waiting, designed()) == [True]
+    assert page(waiting, designed(signed={"name": "The map", "version": 2, "key": "A"})) == [False]
+
+
+def kept_set(**more):
+    """The designs themselves, as `state` hands them over: the viewer draws from these."""
+    one = {"id": "s1", "rev": 1, "conversation": "c", "name": "The map", "version": 2, "failed": {},
+           "designs": [{"key": "A", "name": "Way A", "line": "What A is.", "file": "a.html"}], **more}
+    return f"const was = answers.state; answers.state = () => ({{ ...was(), design_sets: [{json.dumps(one)}] }});\n"
+
+
+@needs_node
+def test_its_opened_to_try_on_the_new_screens():
+    over, = page("""
+        await pressed('Open it to try'); out.push(document.getElementById('tryview').textContent);
+    """, designed(), first=kept_set())
+    assert "The map, version 2" in over
+
+
+@needs_node
+def test_one_that_doesnt_open_is_offered_no_sign_off():
+    seen, = page("out.push(text());", designed(), first=kept_set(failed={"A": "Nothing came up."}))
+    assert "It doesn't open, so it can't be signed off" in seen and "Sign off the design" not in seen
+
+
+@needs_node
+def test_nothing_is_signed_off_while_a_version_is_being_made():
+    pane = js("r.pane(f, 1)", f=designed(making=True))
+    assert pane["tag"] == "Being made" and [one["does"] for one in pane["acts"]] == ["try"]
+    pane = js("r.pane(f, 1)", f=designed(making=True, keys=""))
+    assert pane["acts"] == [] and pane["parts"][0]["text"] == "The designer is drawing it."
+
+
+@needs_node
+def test_of_several_designs_each_is_signed_off_by_its_letter():
+    pane = js("r.pane(f, 1)", f=designed(keys="AB"))
+    assert [(one["words"], one["key"]) for one in pane["acts"] if one["does"] == "sign"] == [("Sign off design A", "A"), ("Sign off design B", "B")]
+
+
+@needs_node
+def test_once_signed_off_nothing_takes_it_back_and_theres_nothing_left_to_press():
+    shown = designed(signed={"name": "The map", "version": 2, "key": "A"})
+    seen, = page("out.push(text());", shown)
+    assert "Front end, with a design" in seen and "It only puts it back" not in seen and "Sign off the design" not in seen
+
+
+@needs_node
+def test_while_a_design_waits_the_box_says_designer_as_drawn():
+    assert js("r.box(f)", f=designed()) == {"to": "Designer", "hint": "Say what to change"}
+    assert js("r.box(f)", f=designed(wanted=False)) is None
