@@ -16,7 +16,7 @@ There are two frames. `ae`'s page shows a small page of `ae`'s own, and that one
 
 | What | What it's for | Where |
 | --- | --- | --- |
-| `sandbox="allow-scripts"` on the frame, and `sandbox allow-scripts` in what's sent with the design | Its origin is nobody's. So it can't read `ae`'s page, what's stored, or cookies, and it doesn't hear `ae`'s pages pass on their key. Windows, downloads, forms, dialogs and leading the whole page away need a word that isn't there. It's sent with the design too, so it also holds without the frame | `page/designs.js`, `around_a_design.js`, `shut_in.py` |
+| `sandbox="allow-scripts"` on the frame, and `sandbox allow-scripts` in what's sent with the design | Its origin is nobody's. So it can't read `ae`'s page, what's stored, or cookies, and it doesn't hear `ae`'s pages pass on their key. Windows, downloads, forms, dialogs and leading the whole page away need a word that isn't there. It's sent with the design too, so it also holds without the frame | `page/frame.js`, `around_a_design.js`, `shut_in.py` |
 | `default-src 'none'` and the rules after it | No request to anywhere, `ae` included. It has only its own scripts and styles, and pictures, sound and fonts that are in its file | `shut_in.py` |
 | `frame-src 'none'` in the rules of the page right around it | It holds for where a design leads its own frame: nowhere, also not to an address of `ae`'s. The browser stops it before it asks, and tells that page so. Then `ae` closes the design and says that it was stopped. The design itself is there as text (`srcdoc`), so it needs no address | `shut_in.py`, `around_a_design.js` |
 | `frame-src` in the rules of `ae`'s page, with only the place of designs | The page can show nothing else in a frame | `web.py` |
@@ -25,7 +25,7 @@ There are two frames. `ae`'s page shows a small page of `ae`'s own, and that one
 | An address with a long random word | Nobody can guess it. It isn't `ae`'s key and says nothing about it, and it's another one each time `ae` starts | `web.py` |
 | `Permissions-Policy` | No camera, microphone, place, clipboard and so on, and no question to you about them | `shut_in.py` |
 | A design in the talk that takes the keyboard is stopped there | Its script can do that, though the card can't be used, and would get what you type to the lead. The page takes that frame away at once and gives the keyboard back. The design doesn't run in the talk again until the page is loaded anew, and can still be tried by itself. A key pressed in that very moment can go to the design | `page/designs.js` |
-| The second time a frame loads, it's closed | It was led somewhere, or began again. This is a second lock behind `frame-src`. If the browser didn't say that it stopped it, `ae` says that too | `around_a_design.js`, `page/designs.js` |
+| The second time a frame loads, it's closed | It was led somewhere, or began again. This is a second lock behind `frame-src`. If the browser didn't say that it stopped it, `ae` says that too | `around_a_design.js`, `page/designs.js`, `page/new/design.js` |
 
 The page's own scripts are held as before: only `ae`'s files, no HTML from text, and requests to `ae` alone. One thing was added to its rules: that `frame-src`.
 

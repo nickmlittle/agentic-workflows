@@ -206,6 +206,54 @@ header.looked .back { display: inline-flex; }
 .tick input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--needs); }
 .bad { color: var(--bad); }
 
+/* What a card has besides: facts, who does it, files, their changed lines, and what opens. */
+.covered ul.facts, .covered ul.files, .covered ul.who, .covered ul.points { display: grid; gap: var(--space-xs); list-style: none; }
+.facts li { display: flex; align-items: baseline; }
+.facts li > .mark { flex: none; height: auto; }
+.facts li > div { min-width: 0; }
+.covered ul.who li { display: grid; gap: 2px; justify-items: start; padding-bottom: var(--space-xs); }
+.who select { max-width: 100%; min-height: 32px; padding: 0 var(--space-sm); border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--raised); color: var(--ink); font: inherit; }
+.covered figure { margin: 0; }
+.covered img { max-width: 100%; height: auto; border: 1px solid var(--line-strong); }
+.covered summary { display: flex; align-items: baseline; gap: var(--space-sm); cursor: pointer; list-style: none; }
+.covered summary::-webkit-details-marker { display: none; }
+/* The word that opens a part. `.more` is also a line's progress, which an open line hides. */
+.covered details > summary > span.more { display: inline; width: auto; padding: 0; margin-inline-start: auto; flex: none; color: var(--quiet); text-decoration: underline; text-underline-offset: 3px; }
+/* What to look at, to tick. */
+.covered ul.sets { display: grid; gap: var(--space-xs); list-style: none; }
+.sets label { display: flex; align-items: flex-start; gap: var(--space-sm); min-height: 32px; cursor: pointer; }
+.sets input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--needs); }
+.sets span.box { display: none; }
+details:not([open]) > summary .open, details[open] > summary .shut { display: none; }
+.covered details > :not(summary) { margin-top: var(--space-xs); }
+pre.diff { font-family: var(--mono); }
+pre.diff span.plus, pre.diff span.minus { display: inline; min-width: 0; height: auto; margin: 0; padding: 0; border-radius: 0; color: var(--ink-strong); text-align: start; white-space: pre-wrap; }
+pre.diff span.plus { background: color-mix(in srgb, var(--needs) 16%, transparent); }
+pre.diff span.minus { background: color-mix(in srgb, var(--bad) 16%, transparent); }
+pre.diff span.jump { color: var(--quiet); }
+/* What stands by the buttons, and a box for the owner's own words. */
+.covers { font-weight: var(--fw-press); color: var(--ink-strong); }
+.asked > .own { grid-column: 1 / -1; }
+.own { display: grid; gap: var(--space-xs); justify-items: start; width: 100%; margin-top: var(--space-sm); }
+.own label { display: grid; gap: var(--space-xs); width: 100%; color: var(--quiet); font-size: var(--fs-small); }
+.own textarea { width: 100%; min-height: 64px; resize: vertical; padding: var(--space-sm); border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--page); color: var(--ink); font: inherit; }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn[aria-pressed="true"] { background: var(--selected); }
+.draft { color: var(--quiet); }
+.troubled > .btn { justify-self: start; }
+
+/* A design, tried over the whole screen. */
+.tryview { position: fixed; z-index: 30; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--ground); }
+.tryview[hidden] { display: none; }
+.tryview > header { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-md); padding: var(--space-sm) var(--space-lg); border-bottom: 1px solid var(--line); background: var(--page); }
+.tryview > header h2 { flex: 1; min-width: 0; color: var(--ink-strong); font-size: var(--fs-title); }
+.tryview > header > div { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.tryview .place { position: relative; display: flex; justify-content: center; align-items: flex-start; min-height: 0; overflow: hidden; padding: var(--space-md); }
+.tryview .screen { position: relative; width: 390px; max-width: 100%; height: 100%; overflow: hidden; border: 1px solid var(--line-strong); background: #fff; }
+.tryview .screen iframe { display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; }
+.tryview .shutdown { position: absolute; inset: var(--space-md); display: grid; place-content: center; justify-items: center; gap: var(--space-sm); padding: var(--space-lg); background: var(--page); text-align: center; }
+.tryview .shutdown[hidden] { display: none; }
+
 /* a chat, and the plan beside it */
 .chat, .plan, .back { display: none; }
 body[data-view="chat"] { overflow: hidden; }
@@ -404,6 +452,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .tick { display: flex; min-height: 44px; align-items: center; }
   .tick input { margin-top: 0; }
   .covered .tick + p, .covered .tick + dl { margin-top: 0; }
+  .sets label { min-height: 44px; }
 
   .tabs { display: block; }
   .bar { position: fixed; z-index: 4; left: 14px; right: 80px; bottom: calc(14px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-float); }
@@ -532,6 +581,13 @@ body[data-view="chat"] .chat.flowed.written { display: grid; grid-template: "hea
 .written > .below { grid-area: below; }
 .written > .writeup { grid-area: pane; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; border-inline-start: 1px solid var(--line); }
 .flowtabs { display: flex; gap: 4px; padding: 4px 12px; border-bottom: 1px solid var(--line); }
+/* A long question, read and answered beside the talk. */
+body[data-view="chat"] .chat.written.answering { display: grid; grid-template: "head head" auto "top top" auto "talk pane" minmax(0, 1fr) "below pane" auto / minmax(0, 1fr) minmax(0, 1.35fr); }
+.answering > .steps { grid-area: top; }
+.answering > .pictured { display: none; }
+.writeup > .read > .asked { border: 0; padding: 0; }
+.writeup > .read > .asked > .what > h3 { color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); line-height: 25px; }
+.writeup > .foot { display: block; min-height: 0; max-height: 52vh; overflow-y: auto; margin: 0; padding: var(--space-sm) var(--space-2xl) var(--space-md); border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 
 @media (min-width: 900px) and (max-width: 1199px) {
   .flowsteps li > button > span { white-space: normal; }
@@ -557,4 +613,8 @@ body[data-view="chat"] .chat.flowed.written { display: grid; grid-template: "hea
   .written.on-pane > .writeup { display: grid; flex: 1; border: 0; grid-template-rows: minmax(0, 1fr) auto; }
   .written.on-pane > .writeup > header { display: none; }
   .written.on-pane > .talk, .written.on-pane > .below { display: none; }
+  body[data-view="chat"] .chat.written.answering { display: flex; }
+  .written.answering.on-pane > .writeup { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .written.answering.on-pane > .writeup > header { display: flex; }
+  .written.answering.on-pane > .steps { display: none; }
 }

@@ -50,6 +50,15 @@ def test_a_backlog_ticket_goes_by_its_own_title_and_what_is_new_shows_with_its_c
     assert [one["state"] for one in talk.store.decisions(talk.project) if one["id"] == first["id"]] == ["withdrawn"]
 
 
+def test_a_plan_keeps_what_a_backlog_ticket_says_so_that_the_card_can_show_it(talk):
+    """A yes must cover exactly what is on the card, and the card shows each ticket's text."""
+    old = talk.in_the_backlog("Old price crossed out", text="Show what it was.")
+    talk.plan(**WINTER)
+    talk.plan(tickets=[{"ticket": old, "as_written": "Words of the lead's own."}])
+    assert talk.content["tickets"][-1]["as_written"] == "Show what it was."
+    assert talk.asked()["about"]["tickets"][-1]["as_written"] == "Show what it was."
+
+
 def test_a_plan_changes_from_another_chat_too_and_says_from_which(talk):
     talk.plan(**WINTER)
     other = talk.store.new_chat(talk.project, title="Newsletter")["id"]

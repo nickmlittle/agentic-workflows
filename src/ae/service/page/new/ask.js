@@ -2,15 +2,16 @@
 // owner's own press on its button, and never by one that was meant for what was there before.
 
 import * as api from '../api.js';
-import { h } from '../kit.js';
+import { draft, drafts, h } from '../kit.js';
 import { many } from '../rules.js';
-import { covered } from './covered.js';
 import * as says from './now-rules.js';
+import { sheet } from './sheet.js';
 
 const LATE = 4000; // ms that it says what became of an answer that was pressed
-const born = new Map(), before = new Map(), placed = new Map(), sending = new Set(), ticked = new Map();
+const born = new Map(), before = new Map(), placed = new Map(), sending = new Set();
 const opened = new Set(); // the questions whose "Why" is open
-// By press: what was pressed here in this page's words, and until when by this page's clock something is shown.
+// By press: what was pressed here in this page's words, what was written if anything was, and until when by this page's
+// clock something is shown.
 const told = new Map(), ends = new Map();
 
 /** Call before a page is drawn: a card that wasn't drawn last time is a new one. */
@@ -51,49 +52,6 @@ function inSight(el) {
 /** A held key mustn't press again. */
 const held = (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
 
-/** `cost` stands where what a yes means is told. */
-function facts(w, cost) {
-  const { kind, about } = w;
-  const permits = kind === 'permission';
-  return [
-    permits && w.title && h('p', { class: 'muted' }, `For: ${w.title}`),
-    permits && about.helper && h('p', { class: 'muted' }, 'A helper started it for: ', h('code', {}, about.helper)),
-    permits && about.detail && h('p', {}, `Its reason: “${about.detail}”`),
-    permits && about.always && w.options.some((one) => one.id === 'always') && h('p', { class: 'muted' }, `Always here: any command that starts with ${about.always}, in this project only.`),
-    kind === 'trust' && h('p', {}, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'),
-    cost,
-    about.background && h('p', { class: 'muted' }, about.background),
-    permits && about.where && h('p', { class: 'muted' }, `In ${about.where}`),
-    permits && about.note && h('p', { class: 'muted' }, about.note),
-    kind === 'trust' && h('pre', {}, (about.folders || []).join('\n')),
-    kind === 'held' && about.why && h('p', {}, about.why),
-    kind === 'folder' && h('pre', {}, says.fileNames(about).join('\n')),
-  ];
-}
-
-/** The ticks of a set of ticket changes. All are ticked until the owner takes one off. */
-function ticksOf(w, draw) {
-  if (!ticked.has(w.decision)) ticked.set(w.decision, new Set(w.options.map((one) => one.id)));
-  const on = ticked.get(w.decision);
-  return { on, turn: (id) => { if (!on.delete(id)) on.add(id); draw(); } };
-}
-
-/** What can be pressed under a question, each with what it sends. A set of changes goes by its ticks, and waits while
- *  the lead is still at it. */
-function presses(w, ticks, busy) {
-  if (w.kind !== 'tickets') {
-    return [...w.options].sort((a, b) => w.pick.includes(b.id) - w.pick.includes(a.id))
-      .map((one) => ({ id: one.id, label: one.label, yes: w.pick.includes(one.id), choices: [one.id], said: `You chose “${one.label}”` }));
-  }
-  const chosen = w.options.map((one) => one.id).filter((id) => ticks.on.has(id));
-  const all = w.options.length, left = all - chosen.length;
-  const approve = !chosen.length ? 'Nothing is ticked' : !left ? (all === 1 ? 'Approve it' : `Approve all ${all}`) : `Approve ${chosen.length}, leave ${left} out`;
-  return [
-    { id: '+yes', label: approve, yes: true, off: !chosen.length || busy, choices: chosen, said: `You approved ${chosen.length} of ${all}` },
-    { id: '+none', label: 'None of them', choices: [], said: 'You chose “None of them”' },
-  ];
-}
-
 /** Whether less than `ms` have gone since this was first asked about `key`. The page is drawn again once they have. */
 function still(key, ms, draw) {
   if (!ends.has(key)) {
@@ -101,6 +59,14 @@ function still(key, ms, draw) {
     setTimeout(draw, ms);
   }
   return Date.now() < ends.get(key);
+}
+
+/** Takes back a press. What was written with it is back in its box. */
+async function takeBack(w, tell) {
+  const written = told.get(w.press)?.[2];
+  const taken = await tell(() => api.post('take_answer_back', { decision: w.decision, press: w.press }));
+  if (taken && written) draft(...written);
+  return taken;
 }
 
 /** The line that stands where the card was. All of it goes by what ae says of that press: it has Undo while ae lists the
@@ -113,7 +79,7 @@ function line(w, { down, tell, draw, named }) {
     return still(`over:${w.press}`, LATE, draw) && h('p', { class: 'answered' }, `Your answer wasn't taken, as the question is closed: ${w.title || w.question}. ${w.why}`);
   }
   if (w.state) return still(`over:${w.press}`, LATE, draw) && h('p', { class: 'answered' }, words, ' ae has it now, so it can\'t be taken back.');
-  const take = () => tell(() => api.post('take_answer_back', { decision: w.decision, press: w.press }));
+  const take = () => takeBack(w, tell);
   return h('p', { class: 'answered' }, words,
     still(`undo:${w.press}`, w.left * 1000, draw) && [' ', h('button', { type: 'button', class: 'underlined', 'data-f': `undo:${w.decision}`, disabled: down, onkeydown: held, onclick: take }, 'Undo')]);
 }
@@ -138,80 +104,92 @@ export function receipt(ctx) {
   if (lost) return h('p', { class: 'receipt bad', role: 'status' }, `Your answer wasn't taken, as the question is closed: ${words(lost)}. ${lost.why}`);
   if (!last) return h('p', { class: 'receipt', role: 'status' });
   const said = (told.get(last.press)?.[0] || 'You answered').replace(/^You chose “(.*)”$/, '$1');
-  const take = async () => { if (await tell(() => api.post('take_answer_back', { decision: last.decision, press: last.press }))) undone?.(last.decision); };
+  const take = async () => { if (await takeBack(last, tell)) undone?.(last.decision); };
   return h('p', { class: 'receipt', role: 'status' }, h('span', {}, h('b', {}, said), ` · ${words(last)}`),
     h('button', { type: 'button', class: 'underlined', 'data-f': `undo:${last.decision}`, disabled: down, onkeydown: held, onclick: take }, 'Undo'));
 }
 
 /** A question as a card. `tell` does what's asked of ae and draws again. `here` is the chat it's drawn in, if any, and
- *  `full` says that all of a plan is on the screen beside it. With `panel`, it's opened beside Now: what's to be read and
- *  what's pinned under it come apart. */
+ *  `full` says that all of a plan is on the screen beside it. With `panel`, what's read and what's pinned under it come
+ *  apart, as beside Now. */
 export function card(w, ctx) {
-  const { down, tell, draw, here = '', full = false, tools = [], panel = false } = ctx;
+  const { down, tell, draw, here = '', full = false, panel = false } = ctx;
   if (w.kind === 'plan' && !here && !full && !panel) return planToAgree(w);
-  const exact = w.kind === 'permission';
-  const answers = says.answersHere(w, tools) || (full && w.kind === 'plan' && !w.many && w.options.length > 0);
-  since(w, answers);
-  const ticks = answers && w.kind === 'tickets' && ticksOf(w, draw);
-  const all = answers && !full && covered(w, ctx, ticks);
-  const busy = Boolean(ticks) && [...ctx.kept.sessions.values()].filter((one) => one.conversation === w.conversation).at(-1)?.state === 'working';
-  const pick = !ticks && w.options.find((one) => w.pick.includes(one.id));
-  const answer = (press) => async (e) => {
-    const it = born.get(w.decision);
+  const its = sheet(w, ctx);
+  const beside = full && w.kind === 'plan';
+  since(w, [its.presses.map((one) => [one.id, one.label, Boolean(one.off)]), its.boxes.map((one) => one.id)]);
+  const answer = (make) => async (e) => {
+    const it = born.get(w.decision), press = make();
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
     sending.add(w.decision);
+    if (press.run) { await tell(press.run); sending.delete(w.decision); return; }
     const order = ctx.sending?.(w);
     const sent = await tell(async () => {
-      const { decision } = await api.post('answer', { decision: w.decision, choices: press.choices, undoable: true });
-      told.set(decision.pressed, [press.said, w.title || w.question]);
+      const { choices, words, said } = press;
+      const { decision } = await api.post('answer', { decision: w.decision, ...(choices && { choices }), ...(words && { words }), undoable: true });
+      const written = words && its.boxes.find((one) => one.id === press.id);
+      told.set(decision.pressed, [said, w.title || w.question, written && [written.draftKey, drafts[written.draftKey] || words]]);
+      if (written) draft(written.draftKey, '');
     });
     sending.delete(w.decision);
     if (sent) ctx.answered?.(w, order); else ctx.lost?.(w);
   };
-  // What it means for them, what happens otherwise and what's recommended are one paragraph. In a chat, where there's
-  // room, each choice's detail is told by itself.
-  // In a chat on a phone (`phone`) a question is as short as on Now, and the rest of it is under "Why".
-  const folded = Boolean(ctx.phone && here && answers) && w.kind === 'question';
-  const short = ((!here && !panel) || folded) && answers ? says.consequences(w) : { words: w.about.means, rest: w.options.filter((one) => one.detail) };
-  const rest = answers && !ticks ? short.rest.map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)) : [];
+  // What it means for them and what's recommended are one paragraph. In a chat, where there's room, each choice's detail
+  // is told by itself.
+  // In a chat on a phone (`phone`) a question is short, and the rest of it is under "Why".
+  const folded = Boolean(ctx.phone && here && !panel) && w.kind === 'question' && its.presses.length > 0;
+  const short = folded && says.consequences(w);
+  const means = w.kind !== 'permission' && w.kind !== 'held' && (short ? short.words : w.about.means);
+  const rest = its.presses.filter((one) => one.detail && (!short || short.rest.some((other) => other.id === one.id))).map((one) => h('p', { class: 'muted' }, `${one.label}: `, one.detail));
+  const pick = w.kind !== 'tickets' && !w.many && w.options.find((one) => w.pick.includes(one.id));
   const reason = folded && pick ? says.reasonUnderWhy(w, short.rest) : '';
-  const advised = pick && answers && [h('b', {}, `Recommended: ${pick.label}`), !reason && w.pick_why && `, ${w.pick_why}`];
-  const cost = (short.words || advised) && h('p', {}, short.words, short.words && advised && ' ', advised);
+  const advised = pick && its.presses.length > 0 && [h('b', {}, `Recommended: ${pick.label}`), !reason && w.pick_why && `, ${w.pick_why}`];
   const more = folded && Boolean(w.about.background || rest.length || reason), shut = more && !opened.has(w.decision);
   const why = () => { if (!opened.delete(w.decision)) opened.add(w.decision); draw(); };
-  const what = [
-    h('h3', {}, exact ? 'May it do this?' : w.question),
-    exact && h('pre', {}, w.question),
-    facts(shut ? { ...w, about: { ...w.about, background: '' } } : w, panel ? short.words && h('p', {}, short.words) : cost),
-    all,
-    !panel && !shut && rest,
-    !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`),
-    busy && h('p', { class: 'muted' }, 'They can be approved once the lead has finished.'),
+  const read = [
+    h('h3', {}, its.title),
+    panel ? means && h('p', {}, means) : (means || advised) && h('p', {}, means, means && advised && ' ', advised),
+    !shut && w.about.background && h('p', { class: 'muted' }, w.about.background),
+    !beside && its.body.length > 0 && h('div', { class: 'covered' }, its.body),
+    its.wait && h('p', { class: 'muted' }, its.wait),
   ];
+  const press = (one) => h('button', { type: 'button', class: `btn${one.yes ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down || one.off, onkeydown: held, onclick: answer(() => one) }, one.label);
+  const toggle = (one) => h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:${one.id}`, 'aria-expanded': String(one.open), onkeydown: held, onclick: () => { one.turn(!one.open); draw(); document.querySelector(`[data-f="${w.decision}:box:${one.id}"]`)?.focus(); } }, one.toggle);
+  const written = (one) => {
+    const area = h('textarea', { rows: '3', 'data-f': `${w.decision}:box:${one.id}`, oninput: () => {
+      const had = Boolean(drafts[one.draftKey]?.trim()), has = Boolean(area.value.trim());
+      draft(one.draftKey, area.value);
+      go.disabled = down || !has;
+      if (had !== has) draw(); // its line says that there's a draft
+    } });
+    area.value = drafts[one.draftKey] || '';
+    const go = h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:send:${one.id}`, disabled: down || !area.value.trim(), onkeydown: held, onclick: answer(() => one.press(area.value.trim())) }, one.go);
+    return h('div', { class: 'own' }, h('label', {}, one.label, area), go);
+  };
   const talkTo = ctx.talkHref ? ctx.talkHref(w) : says.talk(w.conversation, '', w.decision);
-  const link = w.kind === 'plan' && panel
-    ? h('a', { class: 'btn', href: talkTo, 'data-f': `look:${w.decision}` }, 'Read and agree')
-    : h('a', { class: 'btn', href: says.lookAt(w), 'data-f': `look:${w.decision}` }, 'Look and answer');
   const buttons = h('div', { class: 'do' },
-    answers
-      ? presses(w, ticks, busy).map((one) => h('button', { type: 'button', class: `btn${one.yes ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down || one.off, onkeydown: held, onclick: answer(one) }, one.label))
-      : link,
-    // In a chat, where they've come to talk it over, as words of their own are given in today's page.
-    answers && here && says.takesWords(w) && h('a', { class: 'btn quiet', href: says.lookAt(w), 'data-f': `own:${w.decision}` }, 'Something else'),
+    its.presses.map(press),
+    its.boxes.filter((one) => one.toggle).map(toggle),
     w.conversation !== here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it'),
     more && h('button', { type: 'button', class: 'underlined why', 'data-f': `why:${w.decision}`, 'aria-expanded': String(!shut), onclick: why }, shut ? 'Why' : 'Less'));
+  const boxes = its.boxes.filter((one) => one.open).map(written);
   const named = { 'data-ask': w.decision, role: 'group', 'aria-label': w.question };
   if (panel) {
     return [
-      h('div', { class: 'read', tabindex: '-1', 'data-f': `read:${w.decision}`, 'data-id': w.decision }, h('div', { class: 'asked whole', role: 'group', 'aria-label': w.question }, h('div', { class: 'what' }, what))),
+      h('div', { class: 'read', tabindex: '-1', 'data-f': `read:${w.decision}`, 'data-id': w.decision }, h('div', { class: 'asked whole', role: 'group', 'aria-label': w.question }, h('div', { class: 'what' }, read))),
       h('div', { class: 'foot asked whole', ...named },
         ctx.hinted && h('p', { class: 'trouble', role: 'alert' }, ctx.hinted),
+        its.covers && h('p', { class: 'covers' }, its.covers),
+        its.note && h('p', {}, its.note),
         advised && h('p', {}, advised),
         rest,
-        buttons),
+        buttons,
+        boxes),
     ];
   }
-  return h('div', { class: all ? 'asked whole' : 'asked', tabindex: '-1', 'data-f': `card:${w.decision}`, ...named }, h('div', { class: 'what' }, what), buttons);
+  return h('div', { class: its.whole && !beside ? 'asked whole' : 'asked', tabindex: '-1', 'data-f': `card:${w.decision}`, ...named },
+    h('div', { class: 'what' }, read, !shut && rest, !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`), its.covers && h('p', { class: 'covers' }, its.covers), its.note && h('p', {}, its.note)),
+    buttons, boxes);
 }
 
 /** These questions, and what was just answered of those that `here` picks. */

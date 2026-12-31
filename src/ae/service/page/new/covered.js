@@ -1,10 +1,10 @@
 // All that a yes covers, for a plan, a piece of work and a set of ticket changes. Nothing here is folded or cut off, as
-// the yes comes after it. `says.answersHere` says when this is all of it. Text from agents and tickets only ever goes in
-// as text.
+// the yes comes after it. Text from agents and tickets only ever goes in as text.
 
+import * as api from '../api.js';
 import { bullets, h, prose } from '../kit.js';
 import { many } from '../rules.js';
-import { labelOf, reviewsOf, takesUp, whoLine } from '../work-rules.js';
+import { labelOf, reviewsOf, takesUp, toolName, whoLine } from '../work-rules.js';
 import { arrivals, moving, there } from './moves.js';
 import * as says from './now-rules.js';
 
@@ -32,7 +32,7 @@ export function plan(it, ctx) {
   return [
     about.outcome && [h('h3', {}, 'Outcome'), h('p', { class: 'outcome' }, about.outcome)],
     part('Agreed', about.agreed, (one, said) => [one.what, said]),
-    part(many(about.tickets.length, 'ticket'), about.tickets, (one, said) => [one.title, said, one.why && h('span', { class: 'text' }, `Why it's added: ${one.why}`), one.text && h('span', { class: 'text' }, one.text)],
+    part(many(about.tickets.length, 'ticket'), about.tickets, (one, said) => [one.title, said, one.why && h('span', { class: 'text' }, `Why it's added: ${one.why}`), (one.text || one.as_written) && h('span', { class: 'text' }, one.text || one.as_written)],
       (one) => [!one.ticket ? `new ${one.type || 'ticket'}` : one.text ? `#${one.ticket}` : `#${one.ticket}, from the backlog`, one.costs_money && 'costs money', one.cant_be_undone && 'can\'t be undone', ...waits(one)].filter(Boolean), 'tickets'),
     part('Still open', about.open, (one, said) => [one.what, said]),
     about.hours > 0 && h('p', { class: 'muted' }, `About ${many(about.hours, 'hour')}.`, about.tickets.some((one) => waits(one).length) && ' What waits starts once you\'ve decided it.'),
@@ -44,7 +44,24 @@ export function plan(it, ctx) {
 const section = (title, ...inside) => [h('h3', {}, title), ...inside];
 const STAGES = { everyday: 'review, fix', risky: 'review, fix, and only if needed a second review and final fixes' };
 
-/** Work that's built without a design. `tools` is what /api/tools says. */
+/** Who does each part, each with a choice of AI tool and model. `tools` is what /api/tools says. */
+function who(w, rows, ctx) {
+  const tools = ctx.tools, gone = (name) => !tools.some((one) => one.name === name && one.there);
+  const value = (tool, model) => `${tool}|${model || 'auto'}`;
+  return h('ul', { class: 'who' }, rows.map((row) => {
+    const own = value(row.tool, row.model), all = new Map([[own, row]]);
+    for (const tool of tools) for (const model of tool.models?.length ? tool.models : ['auto']) if (!all.has(value(tool.name, model))) all.set(value(tool.name, model), { tool: tool.name, model });
+    const at = (key) => tools.findIndex((one) => one.name === key.split('|')[0]);
+    const use = (e) => { const [tool, model] = e.target.value.split('|'); return ctx.tell(() => api.post('use', { task: w.task, role: row.role, tool, model })); };
+    const missing = tools.length > 0 && gone(row.tool);
+    return h('li', {}, h('b', {}, row.label),
+      h('select', { 'data-f': `${w.decision}:who:${row.role}`, 'aria-label': row.label, disabled: ctx.down, onchange: use }, [...all].sort(([a], [b]) => at(a) - at(b))
+        .map(([key, one]) => h('option', { value: key, selected: key === own, disabled: tools.length > 0 && gone(one.tool) }, tools.length && gone(one.tool) ? `${toolName(one.tool)} (not on this laptop)` : labelOf(one)))),
+      h('span', { class: missing ? 'bad' : 'muted' }, missing ? `${toolName(row.tool)} isn't on this laptop. Choose another.` : row.words));
+  }));
+}
+
+/** Work that's built without a design. */
 function work(w, ctx) {
   const { agreed, workflow } = w.about;
   const there = takesUp(w.about);
@@ -61,7 +78,7 @@ function work(w, ctx) {
     !agreed.checks && h('p', { class: 'bad' }, 'This project has no checks, so ae can\'t check the work itself. Only the reviewers look at it.'),
     section('Who does it',
       h('p', {}, whoLine(workflow, agreed)),
-      h('ul', { class: 'points' }, rows.map((row) => h('li', {}, `${row.label}: ${labelOf(row)}`))),
+      who(w, rows, ctx),
       h('p', { class: 'muted' }, `The stages: ${there ? '' : 'build, '}${STAGES[agreed.level] || 'first review, fix, second review, final fixes'}, done.`),
       h('p', { class: 'muted' }, reviewsOf(agreed)),
       h('p', { class: 'muted' }, 'They may use the network.'),

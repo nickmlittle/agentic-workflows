@@ -3,7 +3,6 @@
 import { waitsHere } from './chat-rules.js';
 import { whoDoes } from '../work-rules.js';
 
-const NAMES = 8; // of files that a yes would delete, that fit in a question
 const SETTLES = 500; // ms in which a press was meant for what was there before
 
 const open = (stream) => stream.total - stream.done;
@@ -86,44 +85,6 @@ export const fileNames = (about) => (about.files || []).map((file) => file.name 
 /** Who has something to do in a piece of work. Everyday work has no second review. */
 export const doing = ({ workflow, agreed }) => whoDoes(workflow).filter((row) => agreed.level !== 'everyday' || row.role !== 'second review');
 
-// What `covered.js` shows of what's agreed for a piece of work. `drawn` is only ae's own note of earlier designs. With
-// anything else in there, such as a design, the card doesn't have all of it.
-const SHOWN = new Set(['what', 'right', 'not', 'know', 'changed', 'into', 'lands', 'repo', 'setup', 'checks', 'leaves_out', 'designs', 'level', 'sensitive', 'branch', 'drawn']);
-
-/** All of it, and every AI tool that would do something is on this laptop. Another one is chosen in today's page. */
-function allOfWork({ agreed, workflow }, tools) {
-  if (!agreed || !workflow?.length || !Object.keys(agreed).every((key) => SHOWN.has(key)) || (agreed.designs && agreed.designs !== 'none')) return false;
-  return doing({ agreed, workflow }).every((row) => tools.some((one) => one.name === row.tool && one.there));
-}
-
-/** Each change in full, and each with a choice of its own. */
-function allOfChanges({ about, options }) {
-  const rows = about.changes;
-  return Array.isArray(rows) && rows.length > 0 && rows.length === options.length
-    && rows.every((row) => options.some((one) => one.id === row.id) && ['what', 'title', 'now', 'then'].every((part) => typeof row[part] === 'string'));
-}
-
-/** All of it, and the text of each ticket. A plan has none for a ticket that was there already, so what it covers isn't here. */
-const allOfPlan = (about) => typeof about.outcome === 'string' && ['agreed', 'tickets', 'open'].every((part) => Array.isArray(about[part]))
-  && about.tickets.every((one) => typeof one.text === 'string' && one.text.length > 0);
-
-/** Whether all that a yes would cover is in what /api/now says, with `tools` from /api/tools. Otherwise it's answered in
- *  today's page, which shows it. */
-export function answersHere(wait, tools = []) {
-  if (!wait.options.length || wait.about.designs) return false;
-  if (wait.kind === 'tickets') return allOfChanges(wait);
-  if (wait.many || wait.options.some((one) => one.id === 'keep' && wait.kind === 'question')) return false;
-  if (wait.kind === 'work') return allOfWork(wait.about, tools);
-  if (wait.kind === 'plan') return allOfPlan(wait.about);
-  if (wait.kind === 'folder') return fileNames(wait.about).length <= NAMES;
-  const { what, opens, may_show: shows, plainly } = wait.about;
-  if (wait.kind === 'permission' && (what === 'edit' || opens || shows || plainly?.outside?.length)) return false;
-  return ['question', 'permission', 'trust', 'held', 'skip'].includes(wait.kind);
-}
-
-/** Whether the owner can answer in words of their own too, which is done in today's page. */
-export const takesWords = (wait) => wait.kind === 'question' && !wait.many && wait.options.length > 0;
-
 /** Whether a press at `at` can have been meant for a card that has been where it is since `since`. */
 export const settled = (since, at) => at - since >= SETTLES;
 
@@ -198,10 +159,6 @@ export function refusedName(name, projects) {
   if (!name.trim()) return 'It needs a name.';
   return projects.some((one) => one.name.toLowerCase() === name.trim().toLowerCase()) ? `There's already a ${name.trim()}.` : '';
 }
-/** Where a question with no shape here is answered: in today's page. */
-// Work that's only proposed has no screen of its own there yet: its question is in the lead's talk.
-export const lookAt = (wait) => (wait.task && wait.kind !== 'work' ? work(wait.task) : today(wait.conversation));
-
 /* ---- Now's list: each project once, a row for each of its streams, and each thing that waits in it once ---- */
 
 /** A flight's words, with the name of what's being built. */
@@ -256,9 +213,14 @@ export function need(wait, { builder = false, tools = [] } = {}) {
   const { kind, about, question, options } = wait, who = builder ? 'builder' : 'lead';
   if (kind === 'permission') return `May the ${who} ${DOES[about.what] || 'do this'}?`;
   if (kind === 'trust') return `May the ${who} read a folder?`;
-  if (kind === 'merge') return 'Merge it?';
+  if (kind === 'merge') {
+    if (!about.fits && 'fits' in about) return 'It can\'t be merged as it is';
+    if (about.design && about.differs?.length) return 'Merge it? It differs from the design';
+    return options.some((one) => one.id === 'yes') ? 'Merge it?' : 'Merge it? Not all was reviewed';
+  }
   if (kind === 'folder') return 'Merged. Keep its folder?';
   if (kind === 'held') return about.why ? `Stuck: ${about.why}` : 'Stuck';
+  if (kind === 'switch' && wait.failed) return 'The checks failed. Try again?';
   if (kind === 'switch') return options.some((one) => one.label === 'Yes, from now on') ? 'Check work this way from now on?' : 'Switch building on?';
   if (kind === 'plan') return Array.isArray(about.tickets) ? `A plan to agree, ${about.tickets.length} ${about.tickets.length === 1 ? 'ticket' : 'tickets'}` : 'A plan to agree';
   if (kind === 'tickets') return `${options.length} ticket ${options.length === 1 ? 'change' : 'changes'} to approve`;

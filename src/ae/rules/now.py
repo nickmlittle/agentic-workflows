@@ -11,7 +11,7 @@ from typing import Any, Mapping, Sequence
 
 from ae.errors import AeError
 from ae.rules import flows, streams, workflow
-from ae.rules.decisions import HELD, PLAN, QUESTION, TICKETS
+from ae.rules.decisions import FAILED, HELD, PLAN, QUESTION, TICKETS, tried
 from ae.rules.going import PAUSE, STOPPED_BY_OWNER
 
 Row = Mapping[str, Any]
@@ -61,7 +61,8 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         # Streams that are done have no row, but their chats still say how their items went.
         "over": [_stream(one, records["tasks"], records, flights, took) for one in listed if one["state"] == streams.DONE],
         "opens": {one["id"]: _opens(one, records) for one in listed},
-        "waits": _waits(records, [one for one in records["decisions"] if not one["pressed"]]),
+        "waits": sorted([*_waits(records, [one for one in records["decisions"] if not one["pressed"]]), *_unpassed(records)],
+                        key=lambda one: one["asked"]),
         # Answers just pressed, that can still be taken back: nothing has acted on these yet. `press` says which press.
         "pressed": [{**one, "press": row["pressed"], "choices": row["pending"]["choices"]}
                     for row in records["pressed"] for one in _waits(records, [row])],
@@ -270,7 +271,18 @@ def _waits(records: Mapping[str, Any], asked: Sequence[Row]) -> list[dict[str, A
             "decision": one["id"], "plan": plan, "stream": stream["id"] if stream else None,
             "task": task["id"] if task else None, "ticket": task["ticket"] if task else "", "title": title,
         })
+        was = records.get("replaced", {}).get(one.get("replaces"))
+        if was:
+            found[-1].update(replaces={name: was[name] for name in ("question", "options", "choices", "words")},
+                             replaces_why=one["replaces_why"])
     return found
+
+
+def _unpassed(records: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """A yes to building whose commands didn't pass when ae tried them waits for the owner again, to have them tried once
+    more or used as they are."""
+    failed = {one["id"]: one for one in records["switches"] if tried(one) == FAILED}
+    return [{**one, "failed": failed[one["decision"]]["outcome"]["try"]} for one in _waits(records, list(failed.values()))]
 
 
 def _done(tasks: Sequence[Row], since: str, built: Mapping[str, str]) -> list[dict[str, Any]]:

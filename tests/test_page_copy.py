@@ -122,7 +122,7 @@ class El {
   get id() { return this.attrs.id; }
   get hidden() { return 'hidden' in this.attrs; } set hidden(on) { if (on) this.attrs.hidden = ''; else delete this.attrs.hidden; }
   get dataset() { const { attrs } = this; return new Proxy({}, { get: (_, name) => attrs[`data-${name}`], set: (_, name, value) => { attrs[`data-${name}`] = value; return true; } }); }
-  get classList() { return { toggle() {}, add() {}, remove() {} }; }
+  get classList() { return { toggle() {}, add() {}, remove() {}, contains: () => false }; }
   get children() { return this.childNodes.filter((one) => one instanceof El); }
   get isConnected() { return root.contains(this); }
   get firstChild() { return this.childNodes[0] || null; }
