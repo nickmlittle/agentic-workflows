@@ -1676,13 +1676,19 @@ class Store:
 
     def move_flow(self, flow: str, move: Callable[[flows.Run], flows.Run], press: str = "") -> Row:
         """Move a flow by one of the rules, which is asked with what's on record at that moment, so that two moves can't
-        cross. `press` is the owner's press, or "" if ae moved it."""
+        cross. `press` is the owner's press, or "" if ae moved it. A step is skipped only with a press, and a press that
+        a step already has moves nothing, so a page that didn't hear back can send it again."""
         with self._change():
             found = self._with_steps(self._one("flow", flow))
+            if press and any(step["press"] == press for step in found["steps"]):
+                return found
             after = move(flows.run_of(found))
             for step in found["steps"]:
-                if after.states[step["block"]] != step["state"]:
-                    self._put("flow_step", step["id"], state=after.states[step["block"]], changed=_now(), press=press)
+                state = after.states[step["block"]]
+                if state != step["state"]:
+                    if state == "skipped" and not press:
+                        raise AeError("Only you can skip a step.")
+                    self._put("flow_step", step["id"], state=state, changed=_now(), press=press)
             self._put_if_new("flow", found, at=after.at, face=after.face, face_why=after.face_why)
             return self._with_steps(self._one("flow", flow))
 

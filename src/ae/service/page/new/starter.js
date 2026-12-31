@@ -37,7 +37,9 @@ async function start(name, asked, tried, sent) {
   });
   busy = false;
   if (started) {
-    draft(TRIES, '');
+    // Only its own: another that wasn't answered may have been saved, and is sent again as the same one.
+    const { [key]: answered, ...others } = drafts[TRIES] || {};
+    draft(TRIES, Object.keys(others).length ? others : '');
     sent();
   }
   context.draw();
@@ -136,8 +138,9 @@ export function draw(given) {
     where.replaceChildren(...options());
     where.value = (context.kept.projects.has(drafts[WHERE]) ? drafts[WHERE] : projects[0]?.id) || '';
     on.replaceChildren(h('option', { value: '' }, 'Choose a project'), ...options());
-    on.value = context.kept.projects.has(drafts[FOR]) ? drafts[FOR] : '';
   }
+  const of = context.kept.projects.has(drafts[FOR]) ? drafts[FOR] : '';
+  if (on.value !== of) on.value = of;
   picked.setAttribute('aria-expanded', String(open));
   setup.hidden = !open;
   box.readOnly = what.readOnly = busy;

@@ -780,6 +780,19 @@ def test_a_move_is_kept_with_the_owners_press_and_one_thats_refused_changes_noth
     again.close()
 
 
+def test_a_step_is_skipped_only_with_the_owners_press_and_one_press_moves_once(store):
+    _, made = flow_of_a_new_bug(store)
+    flow = store.flow_of(made["id"])["id"]
+    skip = lambda run: flows.skip(run, {})  # noqa: E731
+    before = store.flow_of(made["id"])
+    with pytest.raises(AeError):
+        store.move_flow(flow, skip)
+    assert store.flow_of(made["id"]) == before
+    once = store.move_flow(flow, skip, "skip")
+    assert store.move_flow(flow, skip, "skip") == once  # a page that didn't hear back asks again
+    assert (once["at"], store.flow_of(made["id"])["at"]) == ("fix", "fix")
+
+
 # From another version.
 
 

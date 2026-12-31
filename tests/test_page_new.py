@@ -148,3 +148,21 @@ def test_a_fix_that_wasnt_answered_is_sent_again_as_it_was_and_a_changed_one_ane
     """, stored)
     assert again == first
     assert other["mode"] == "merge" and other["once"] != first["once"]
+
+
+def test_a_fix_that_wasnt_answered_is_still_the_same_one_after_another_chat_is_started():
+    """ae may have made it, so a new id would make a second chat with the same flow."""
+    sent, = page("""
+        lost = 1; open(); choose('p'); describe('Fix the till'); await go();
+        write('Something else'); await submit();
+        location.hash = '#new'; await go(); out.push(tries('start_flow'));
+    """)
+    assert len(sent) == 2 and sent[1] == sent[0]
+
+
+def test_the_next_fix_has_its_project_picked_anew():
+    before, after = page("""
+        open(); choose('q'); describe('Fix the till'); out.push(setup().querySelector('select').value);
+        await go(); out.push(setup().querySelector('select').value);
+    """)
+    assert (before, after) == ("q", "")
