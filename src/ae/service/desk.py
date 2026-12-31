@@ -702,6 +702,9 @@ class Desk:
                           "To change what it was asked, give its id as `work`.")
         if given.get("work"):
             return self._change_work(self._its_work(given["work"]), given, yes)
+        if flow and flow["kind"] == "feature" and flow["at"] == "build":
+            raise AeError("ae makes a new feature's work itself, one piece for each ticket, once the owner presses Start building.",
+                          "To change what one was asked, give its id as `work`.")
         several = [one for one in given.get("pieces") or () if isinstance(one, Mapping)]
         if several and given.get("ticket"):
             raise AeError("Give either one piece of work, or all of them in `pieces`.")

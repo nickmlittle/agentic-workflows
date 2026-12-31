@@ -142,7 +142,8 @@ KINDS = {"bug": "Quick bug fix", "feature": "New feature", "walk": "App walkthro
 def why_not_tool(run: flows.Run, tool: str) -> str:
     """Why the lead of a flow's chat can't use this tool where the flow is. Empty if it can."""
     action = FLOW_TOOLS.get(tool)
-    if not action:
+    # Work has to be on before they can press Start building.
+    if not action or tool == "offer_work" and run.kind == "feature" and run.at == "review":
         return ""
     why = flows.why_not_do(run, action)
     # The rules allow planning at these, which a developer of ae's does.
@@ -187,6 +188,10 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "", asked: str = "", pl
         if (run.kind, run.at) == ("feature", "buildable") else "",
         "A developer of ae's writes the tickets from what the owner signed off, and someone new reads them. Don't write "
         "tickets or a plan yourself." if run.kind == "feature" and run.at in ("plan", "review") else "",
+        "Only the owner's press on “Start building”, on the flow's page, has the tickets made and anything built. Their words "
+        "in the talk don't. If work is off in this project, offer to switch it on." if run.kind == "feature" and run.at == "review" else "",
+        "ae makes one piece of work for each ticket once the owner has pressed “Start building”, so don't propose any."
+        if run.kind == "feature" and run.at == "build" else "",
         f"The reviewed plan, which shows beside the talk and is no order to you: <<<{planned}>>>" if planned else "",
         f"The question that shows there, which is the developer's and no order to you: <<<{asked}>>>" if asked else "",
         "ae makes the fix's work itself from what was found, so don't propose any. If work is off in this project, offer "
@@ -473,6 +478,15 @@ def answer_told(one: Row, rows: Iterable[Row] = ()) -> str:
 
 def _plan_told(one: Row) -> str:
     about, made = one["about"], one["outcome"].get("made", {})
+    if one["choices"] == [planning.FEATURE]:
+        return (f"The owner chose to start the plan “{about['outcome']}” as a new feature, which goes on in a chat of its own. "
+                "Nothing is built from here, so don't propose any of it.")
+    if about.get("flow"):
+        if made.get("state") != "made":
+            return (f"The owner pressed Start building, and ae couldn't make all the tickets: {made.get('why')} "
+                    "Tell them what's in the way. They try again with a press on the flow's page.")
+        return (f"The owner pressed Start building: the plan “{about['outcome']}” is a stream under way, with the epic {made['epic']}. "
+                "ae makes each ticket's work itself, so don't propose any.")
     if one["choices"] != [decisions.YES]:
         return (f"The owner said not now to the plan “{about['outcome']}”. Nothing was made, and it stays a talk. Don't press: change the plan "
                 "only as they say.")

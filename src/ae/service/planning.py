@@ -43,7 +43,10 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
     def note(state: str, why: str = "") -> None:
         store.outcome(decision, "made", {"state": state, "why": why, "epic": epic, "tickets": made, "trying": trying})
 
+    stream = epic and store.stream_of(one["project"], epic)
     try:
+        if why := planning.why_not_start_plain(about, bool(stream) and stream["state"] in (streams.UNDER_WAY, streams.PAUSED)):
+            raise AeError(why)
         if not epic:
             tried, trying = trying == "epic", "epic"
             note(backlog.GOING)
@@ -64,7 +67,8 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
                 tried, trying = trying == id, id
                 note(backlog.GOING)
                 kind = {name: now[id][name] for name in ("text", "type") if name in now[id]}  # as corrected, after a failure
-                number, fresh = _new(tracker, epic, {**item, **kind}, tried, touches, blockers)
+                level = item.get("level") if about.get("flow") else None  # a feature's plan says how careful to be
+                number, fresh = _new(tracker, epic, {**item, **kind, "level": level}, tried, touches, blockers)
             if trying == id:
                 trying = ""
             made[id] = number
@@ -182,8 +186,10 @@ def _new(tracker: tickets.Store, epic: str, item: Row, tried: bool, touches: str
         for one in tracker.open_tickets():
             if (one.title, one.text.strip()) == (item["title"], item["text"]) and one.parent in (epic, ""):
                 return one.id, False
+    level = item.get("level") or tickets.EVERYDAY
     return tracker.new(tickets.Draft(item["title"], item["text"], item["type"], status="ready", parent=epic,
-                                     touches=touches, blocked_by=blockers)).id, True
+                                     touches=touches, blocked_by=blockers, level=level,
+                                     why="The build plan marked it risky." if level == tickets.RISKY else "")).id, True
 
 
 def _into(tracker: tickets.Store, epic: str, number: str) -> None:

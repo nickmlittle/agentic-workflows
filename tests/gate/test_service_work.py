@@ -20,7 +20,8 @@ from ae.rules import workflow as rules
 from ae.service import schema
 from ae.service import fixing
 from ae.service import merging
-from ae.service.desk import Desk
+from ae.service import planning
+from ae.service.desk import Desk, tickets_of
 from ae.service.store import Store
 
 pytestmark = pytest.mark.usefixtures("asks_first")
@@ -2959,3 +2960,165 @@ def test_try_again_after_a_failed_round_of_fixes_still_fixes_what_was_found(worl
     assert (plan["reviewed"], plan["findings"]) == (True, ["Guessing of codes has no ticket."])
     assert [one["title"] for one in plan["tickets"]][-1] == "Stop guessing"
     assert world.asked[-1][1].startswith(going.BRIEFS["feature", "fix"])
+
+
+# Start building: the owner's press on the plan. See `Store.flow_start`, and `ae.service.fixing`, which makes the work.
+
+
+def ready_to_start(world, face="back", skip_review=False):
+    """A feature whose plan is written, and reviewed or with that skipped, where work is on: its chat and flow."""
+    chat, flow = to_be_read(world, face, NOTHING)
+    switched_on(world.store, chat, simulated_work.AGREED)
+    if skip_review:
+        world.store.flow_skip(flow, "review", "skip the review")
+    return chat, flow
+
+
+def presses_start(world, flow, once="start"):
+    """As the server does it: the press, then the tickets made of the plan, then what ae does by itself."""
+    decision = world.store.flow_start(flow, once)
+    planning.start(world.store, tickets_of(world.store.project_of(decision["conversation"])), decision["id"])
+    world.works.wake()
+    return decision
+
+
+def builds_each(world):
+    """Builders and reviewers for several pieces of work: each builder commits a file of its own. Readers stay as they are."""
+    reads = world.tools.does
+
+    def does(session, text):
+        if text.startswith(tuple(going.BRIEFS.values())):
+            return reads(session, text)
+        world.asked.append((session, text))
+        form = next(one for one in session.start.tools if one.name == "report").takes["properties"]
+        builds = "finished" in form
+        if builds:
+            world.commit(session.start.folder, f"{session.start.folder.name}.txt", f"{len(world.asked)}\n")
+        report = dict(simulated_work.BUILT if builds else simulated_work.FINE)
+        more = {"needs_screen": False, "differs": [], "changes_screen": "no", "sensitive": "no"}
+        worked, told = session.uses("report", **report, **{name: value for name, value in more.items() if name in form})
+        assert worked, told
+        session.says("Done.")
+
+    world.tools.does = does
+
+
+def of_the_flow(world):
+    return sorted(world.store.tasks(), key=lambda one: int(one["ticket"]))
+
+
+def merges(world):
+    world.answer("merge", "yes")
+    world.goes_on()
+
+
+@pytest.mark.parametrize("skipped", [False, True], ids=["reviewed", "review skipped"])
+def test_no_ticket_is_made_and_nothing_is_built_before_start_building(world, git, skipped):
+    chat, flow = ready_to_start(world, skip_review=skipped)
+    project = world.store.project_of(chat)
+    world.works.wake()
+    world.goes_on()
+    assert at_of(world.store, chat) == ("build" if skipped else "review")
+    assert not tickets_of(project).open_tickets() and not world.store.tasks() and not world.open_questions()
+    builds_each(world)
+    presses_start(world, flow)
+    world.goes_on()
+    assert at_of(world.store, chat) == "build" and len(world.store.tasks()) == 2
+
+
+def test_start_building_makes_one_piece_of_work_for_each_ticket_and_asks_no_second_yes(world, git):
+    chat, flow = ready_to_start(world)
+    builds_each(world)
+    presses_start(world, flow)
+    world.goes_on()
+    first, second = of_the_flow(world)
+    assert [(one["title"], one["flow"], one["agreed"]["level"]) for one in (first, second)] == [
+        ("Keep gift cards", flow, "risky"), ("Sell one", flow, "everyday")]
+    what = first["agreed"]["what"]
+    assert "A table for them." in what and "3 paid orders." in what and "The orders go out." in what
+    assert [one["kind"] for one in world.open_questions()] == ["merge"]  # the first is built, and the second waits for it
+    assert world.store.work(first["id"]).attempts and not world.store.work(second["id"]).attempts
+    presses_start(world, flow)  # sent again
+    assert len(world.store.tasks()) == 2
+
+
+def test_the_flow_leaves_build_only_when_every_ticket_is_over(world, git):
+    chat, flow = ready_to_start(world)
+    builds_each(world)
+    presses_start(world, flow)
+    world.goes_on()
+    with pytest.raises(AeError, match="Build"):
+        world.store.flow_skip(flow, "build", "skip the build")
+    merges(world)
+    assert at_of(world.store, chat) == "build"
+    merges(world)
+    assert [one["state"] for one in world.store.tasks()] == ["done", "done"]
+    assert at_of(world.store, chat) == "check"
+
+
+def test_a_start_broken_off_halfway_leaves_one_piece_of_work_for_each_ticket(world, git, monkeypatch):
+    chat, flow = ready_to_start(world)
+    builds_each(world)
+    really = Store.start_ticket
+
+    def breaks(store, *args, **kwargs):
+        if store.tasks():
+            raise RuntimeError("ae was ended here")
+        return really(store, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Store, "start_ticket", breaks)
+        presses_start(world, flow)
+        world.goes_on()
+    assert len(world.store.tasks()) == 1
+    world.again()
+    builds_each(world)
+    world.works.wake()
+    world.goes_on()
+    tickets_built = [one["ticket"] for one in world.store.tasks()]
+    assert len(tickets_built) == 2 == len(set(tickets_built))
+
+
+def test_work_from_the_signed_design_starts_on_start_building(world, git):
+    chat, flow = ready_to_start(world, face="front")
+    builds_each(world)
+    presses_start(world, flow)
+    world.goes_on()
+    first, _ = of_the_flow(world)
+    assert first["agreed"]["design"]["key"] == "A"
+    assert world.store.work(first["id"]).attempts and [one["kind"] for one in world.open_questions()] == ["merge"]
+
+
+def test_start_building_waits_until_work_is_switched_on(world, git):
+    chat, flow = to_be_read(world, "back", NOTHING)
+    with pytest.raises(AeError, match="switched off"):
+        world.store.flow_start(flow, "start")
+    assert at_of(world.store, chat) == "review" and world.store.plan_in(chat) is None
+
+
+def test_after_going_back_the_same_plan_goes_on_and_another_plan_is_refused(world, git):
+    chat, flow = ready_to_start(world)
+    builds_each(world)
+    presses_start(world, flow)
+    world.goes_on()
+    world.store.flow_back(flow, "review", "back once")
+    world.works.wake()
+    world.goes_on()
+    presses_start(world, flow, "start again")
+    world.goes_on()
+    assert at_of(world.store, chat) == "build" and len(world.store.tasks()) == 2
+    a_developer(world, {**PLAN, "tickets": [*PLAN["tickets"], THIRD]}, CLEAR)
+    world.store.flow_back(flow, "plan", "back twice")
+    world.works.wake()
+    world.goes_on()
+    with pytest.raises(AeError, match="earlier plan"):
+        world.store.flow_start(flow, "start a third time")
+    assert at_of(world.store, chat) == "review" and len(world.store.tasks()) == 2
+
+
+def test_at_build_the_lead_proposes_no_new_work(world, git):
+    chat, _ = ready_to_start(world, skip_review=True)
+    ticket = world.tickets.new(tickets.Draft("The gate")).id
+    with pytest.raises(AeError, match="Start building"):
+        uses(world.store, chat, "propose_work", ticket=ticket, what="It shuts.", right=["It shuts."])
+    assert not world.store.tasks()

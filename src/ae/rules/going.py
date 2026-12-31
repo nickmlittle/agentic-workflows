@@ -265,7 +265,12 @@ def pull_request(work: Work) -> str:
     """The text of the pull request and of its commit: what the owner agreed to, and where ae looked at it on a screen,
     what was clicked, seen and not checked. Not the brief of a quick bug fix, which the owner never agreed to send."""
     agreed = work.task["agreed"]
-    said = [fixing.IN_PUBLIC if fixing.BRIEFED in agreed else agreed["what"].strip(), "", "It's right when:", *(f"- {one}" for one in agreed["right"])]
+    what, start = agreed["what"].strip(), agreed.get(fixing.STARTED_BY)
+    if fixing.BRIEFED in agreed:
+        what = fixing.IN_PUBLIC
+    elif start and start["what"] == agreed["what"]:  # the brief holds what they signed off, so the ticket's text stands for it
+        what = start["public"]
+    said = [what, "", "It's right when:", *(f"- {one}" for one in agreed["right"])]
     if screens := workflow.on_screen(work, public=True):
         said += ["", "Looked at on a screen:", *screens]
     return "\n".join(said)

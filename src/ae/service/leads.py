@@ -314,6 +314,8 @@ class Lead:
             with self._making:  # one set after another
                 if not self._closing:
                     self._make(decision)
+                    if self._leads.works:  # what a plan makes can be waited for
+                        self._leads.works.wake()
             self.wake(again=True)
             self.look()
 

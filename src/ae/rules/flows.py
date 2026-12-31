@@ -210,6 +210,8 @@ def skip(run: Run, facts: Mapping[str, bool]) -> Run:
         raise AeError(f"{block.title} can't be skipped: the {_to_sign(run)} isn't signed off yet.")
     if run.kind == "feature" and block.name == "plan":
         raise AeError(f"{block.title} can't be skipped, as there would be no tickets to review or build.")
+    if run.kind == "feature" and block.name == "build":
+        raise AeError(f"{block.title} can't be skipped: it moves on when every ticket is over.")
     if _unmarked(run):
         raise AeError(f"{block.title} can't be skipped: {UNMARKED}.")
     if block.name == "check" and facts.get("sensitive"):
@@ -248,6 +250,18 @@ def why_not_sign_example(run: Run, example: Mapping[str, str]) -> str:
         return "There's no example to sign off where the flow is."
     missing = [words for part, words in EXAMPLE_PARTS.items() if not str(example.get(part) or "").strip()]
     return f"The example can't be signed off: it's missing {', '.join(missing)}." if missing else ""
+
+
+def why_not_start_building(run: Run, reviewed: bool) -> str:
+    """Empty when the owner may press "Start building" on a feature's plan: at Plan review once that's done for the plan
+    as it is, or at Build if they skipped it. Only that press has its tickets made."""
+    if run.kind != "feature" or run.at not in ("review", "build"):
+        return "Start building is pressed at Plan review, once the plan is reviewed."
+    if not run.signed:
+        return f"The {_to_sign(run)} isn't signed off yet."
+    if run.at == "review" and not reviewed:
+        return "The plan isn't reviewed yet."
+    return ""
 
 
 def merged_unchecked(run: Run) -> Run:
