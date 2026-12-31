@@ -756,13 +756,13 @@ class Desk:
         first_review, second_review = workflow.REVIEWS
         return agreed, {workflow.BUILDER: builder, first_review: reviewer, second_review: reviewer}
 
-    def fix_design(self, name: str, what: str, repo: str, ticket: str = "") -> None:
+    def fix_design(self, name: str, what: str, repo: str, ticket: str = "", pressed: bool = False) -> None:
         """Has a designer draw a screen, on the owner's press: of a quick bug fix, a new feature, or a walkthrough's pick
         with its `ticket`. Like any designs, it takes no yes."""
         main = self._repo(repo)
         called = self._called(main)
         self._store.ask_for_designs(
-            self._conversation, ticket=ticket, title=name,
+            self._conversation, ticket=ticket, title=name, pressed=pressed,
             agent=self._agent(None, workflow.DESIGNER, _usual_tool(), tickets.EVERYDAY),
             agreed={"what": what, "count": 1, "repo": called, **self._begins_from(main, called), "right": [], "setup": "",
                     "checks": ""})

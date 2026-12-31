@@ -3889,11 +3889,22 @@ def test_a_pick_added_later_that_shares_a_file_waits_for_the_one_with_a_ticket(w
     assert tickets_of(project).show(first).blocked_by == (second,)
 
 
-def test_a_spot_is_still_answered_after_the_owner_has_gone_on_to_their_pick(world, git):
-    chat, flow, _ = walked(world, option("Keep the timer running", ["timer.py"]))
+def test_a_pick_of_one_walkthrough_cant_be_picked_in_another(world, git):
+    _, _, picks = walked(world, option("Keep the timer running", ["timer.py"]))
+    other = world.store.start_flow(world.store.state()["projects"][0]["id"], "walk", "Lists", "prove", "other")["id"]
+    with pytest.raises(AeError, match="isn't in this walkthrough"):
+        world.store.flow_pick(world.store.flow_of(other)["id"], picks[0]["id"], True)
+
+
+@pytest.mark.parametrize("made", [False, True], ids=["at your pick", "with the tickets made"])
+def test_a_spot_is_still_answered_after_the_owner_has_gone_on(world, git, made):
+    chat, flow, picks = walked(world, option("Keep the timer running", ["timer.py"]))
     (shot,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
     pin = world.store.flow_pin(flow, shot["walk"]["id"], 0, 100, 100, "another")
-    world.store.flow_walked(flow, "choose")
+    if made:
+        tickets_made(world, chat, flow, picks)
+    else:
+        world.store.flow_walked(flow, "choose")
     answered(world.store, pin["id"], [option("Show it larger", ["cook.py"])])
     assert [one["text"] for one in world.store.picks_of(flow)] == ["Keep the timer running", "Show it larger"]
 
@@ -3903,3 +3914,16 @@ def test_what_the_tickets_will_say_has_the_files_that_go_with_them(world, git):
     world.store.flow_pick(flow, picks[0]["id"], True)
     (shown,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
     assert "private/timer.py" in shown["spots"]["tickets"]
+
+
+def test_every_front_end_pick_gets_its_design_on_the_one_press_that_asks_for_them(world, git):
+    chat, flow, picks = walked(world, *(option(f"Change {word}", [f"{word}.py"], back_end=False) for word in ("one", "two", "three")))
+    (shown,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    pin = world.store.flow_pin(flow, shown["walk"]["id"], 0, 100, 100, "another")
+    answered(world.store, pin["id"], [option("Change four", ["four.py"], back_end=False)])
+    tickets_made(world, chat, flow, world.store.picks_of(flow))
+    world.store.flow_draw(flow, "draw")
+    for _ in range(3):  # no more than three designers at once, so the last waits for a place
+        world.works.wake()
+        world.goes_on()
+    assert len(world.store.state()["design_sets"]) == 4

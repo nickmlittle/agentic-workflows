@@ -126,7 +126,7 @@ class Fixes:
                     pin = made_of["pins"][pick["pin"]]
                     self._desk(made_of).fix_design(pick["design"], fixing.feature_design_brief(
                         pick["text"], [f"It's on the screen “{pin['screen']}”, at `{pin['path']}`."], [], pin["notes"]
-                        or [pick["text"]]), self._designs_in(project), ticket=pick["ticket"])
+                        or [pick["text"]]), self._designs_in(project), ticket=pick["ticket"], pressed=True)
                     made = True
                 built = [one for one in its if not workflow.is_design(one)]
                 current = next((one for one in built if one["state"] in (workflow.PROPOSED, workflow.GOING)), None)

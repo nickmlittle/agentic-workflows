@@ -2725,7 +2725,7 @@ class Store:
             its = self._one("reading", reading)
             found = self._with_steps(self._one("flow", its["flow"]))
             if its["block"] in workflow.PIN_READINGS:
-                return found["at"] in ("walk", "pick") and any(its["since"] == _asked_as(one) for one in self._all("pin", "flow = ?", found["id"]))
+                return bool(found["at"]) and any(its["since"] == _asked_as(one) for one in self._all("pin", "flow = ?", found["id"]))
             step = next(one for one in found["steps"] if one["block"] == its["block"])
             return found["at"] == its["block"] and step["changed"] == its["since"]
 
@@ -2918,12 +2918,12 @@ class Store:
             return made
 
     def pins_to_read(self) -> list[str]:
-        """The pins that a reading is to begin for: those of walkthroughs that are walked or picked from, and not
-        paused."""
+        """The pins that a reading is to begin for: those of walkthroughs that aren't finished or paused. An answer that's
+        under way when they go on isn't lost."""
         with self._reading():
             if self.all_stopped():
                 return []
-            return [pin["id"] for flow in self._all("flow", "kind = 'walk' AND at IN ('walk', 'pick') AND paused IS NULL")
+            return [pin["id"] for flow in self._all("flow", "kind = 'walk' AND at != '' AND paused IS NULL")
                     for pin in self._all("pin", "flow = ?", flow["id"])
                     if workflow.next_pin_reading(False, self._pin_readings(pin))[0] == workflow.BEGIN]
 
@@ -2973,7 +2973,7 @@ class Store:
         what can be picked there."""
         flow = self._one("flow", reading["flow"])
         pin = next((one for one in self._all("pin", "flow = ?", flow["id"]) if reading["since"] == _asked_as(one)), None)
-        if not report or not pin or flow["at"] not in ("walk", "pick"):
+        if not report or not pin or not flow["at"]:
             return
         developer = reading["block"] == workflow.PIN_COST
         self._add_entry(flow["conversation"], "note", "ae", f"{'The developer' if developer else 'The designer'} looked at {pin['screen']}",
@@ -3072,7 +3072,8 @@ class Store:
         with self._change():
             found = self._with_steps(self._one("flow", flow))
             _walk_at(found, "walk", "pick")
-            if not picked and self._pick_begun(found, self._pick(found, pick)):
+            its = self._pick(found, pick)
+            if not picked and self._pick_begun(found, its):
                 raise AeError("Building has begun on it, so it stays picked.", "Talk about it instead.")
             self._put("pick", pick, picked=int(picked))
             return self._with_steps(self._one("flow", flow))
@@ -4176,11 +4177,12 @@ class Store:
             return self._new_task(found, ticket, title, agreed, stages, once, epic)
 
     def ask_for_designs(self, conversation: str, *, ticket: str, title: str, agreed: Row, agent: Mapping[str, str], once: str = "",
-                        epic: str | None = None) -> Row:
+                        epic: str | None = None, pressed: bool = False) -> Row:
         """Designs to try, for a ticket or for only a thought. It takes no yes, as nothing is built. So its stages come
         from here alone, and none of them can merge.
 
-        Their name is the title. A set of that name that's there, or being made, stays the only one."""
+        Their name is the title. A set of that name that's there, or being made, stays the only one. `pressed` is that the
+        owner's press asks for them, so it isn't a lead going on by itself."""
         stages = workflow.design_plan(agent)
         _must_have_a_title(title)
         _refuse(len(title) > designs.LONGEST["name"] and f"Give the designs a name of up to {designs.LONGEST['name']} letters.")
@@ -4198,7 +4200,7 @@ class Store:
                 return before  # asked again, such as after a call that seemed to fail
             if before or self._all("design_set", "conversation = ? AND name = ?", conversation, title):
                 raise AeError(f"There are designs called {title} already, and what's there never changes.", "To change them, use `change_designs`. For something else, give it another name.")
-            _refuse(self._why_not_more(conversation))
+            _refuse(self._why_not_more(conversation, pressed))
             made = self._new_task(found, ticket, title, {**agreed, **self._unread(conversation)}, stages, once, epic)
             self._ask_anew(found["project"])
             return made
