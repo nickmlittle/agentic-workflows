@@ -1,0 +1,155 @@
+"""The order of a flow's steps: what may be left, gone back to or skipped, and what may be done at each."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from ae.errors import AeError
+from ae.rules import flows
+
+ACTIONS = ("design", "plan", "build", "review", "merge")
+
+
+def _all(run: flows.Run) -> dict[str, bool]:
+    return {check: True for block in flows.blocks(run) for check in block.needs}
+
+
+def _at(kind: str, name: str, **how: str) -> flows.Run:
+    run = flows.new(kind, **how)
+    while run.at != name:
+        run = flows.advance(run, _all(run))
+    return run
+
+
+def _may(run: flows.Run) -> set[str]:
+    return {action for action in ACTIONS if not flows.why_not_do(run, action)}
+
+
+def test_the_three_flows_read_as_the_drawings_steps() -> None:
+    assert {kind: [block.title for block in blocks] for kind, blocks in flows.FLOWS.items()} == {
+        "bug": ["Investigate", "Fix", "Review", "Your check"],
+        "feature": ["Interview", "Design", "Can it be built", "Build plan", "Plan review", "Build", "Your check"],
+        "walk": ["Walk through", "Your pick", "Tickets"],
+    }
+
+
+def test_back_end_only_work_signs_off_an_example() -> None:
+    run = replace(flows.new("feature"), face="back")
+    assert [block.title for block in flows.blocks(run)][1] == "Example"
+    assert flows.blocks(run)[1].signs
+
+
+def test_a_new_run_is_at_its_first_step() -> None:
+    run = flows.new("bug")
+    assert (run.at, run.mode) == ("investigate", "prove")
+    assert dict(run.states) == {"investigate": "now", "fix": "todo", "review": "todo", "check": "todo"}
+
+
+@pytest.mark.parametrize("kind, mode", [("repo", "prove"), ("bug", "later")])
+def test_an_unknown_flow_or_mode_is_refused(kind: str, mode: str) -> None:
+    with pytest.raises(AeError):
+        flows.new(kind, mode=mode)
+
+
+@pytest.mark.parametrize("kind", ["bug", "feature", "walk"])
+def test_no_step_is_left_while_a_check_of_its_is_false(kind: str) -> None:
+    run = flows.new(kind)
+    while run.at:
+        block = next(one for one in flows.blocks(run) if one.name == run.at)
+        assert block.needs
+        for check in block.needs:
+            for facts in ({**_all(run), check: False}, {name: True for name in _all(run) if name != check}):
+                assert flows.why_not_leave(run, facts)
+                with pytest.raises(AeError):
+                    flows.advance(run, facts)
+        assert flows.why_not_leave(run, _all(run)) == ""
+        run = flows.advance(run, _all(run))
+    assert set(run.states.values()) == {"done"}
+    assert flows.why_not_leave(run, {})
+    assert not _may(run)
+
+
+def test_a_step_that_signs_something_off_cant_be_skipped() -> None:
+    for run in (_at("feature", "design"), _at("walk", "tickets")):
+        with pytest.raises(AeError):
+            flows.skip(run, _all(run))
+
+
+def test_your_check_cant_be_skipped_for_money_data_security_or_sign_in() -> None:
+    run = _at("bug", "check")
+    with pytest.raises(AeError):
+        flows.skip(run, {"sensitive": True})
+    assert flows.skip(run, {}).states["check"] == "skipped"
+
+
+def test_a_skip_is_noted_and_moves_on() -> None:
+    run = flows.skip(_at("bug", "review"), {})
+    assert (run.at, run.states["review"], run.states["check"]) == ("check", "skipped", "now")
+
+
+def test_going_back_leaves_the_later_steps_to_be_done_again() -> None:
+    run = flows.back(flows.skip(_at("bug", "review"), {}), "fix")
+    assert run.at == "fix"
+    assert dict(run.states) == {"investigate": "done", "fix": "now", "review": "todo", "check": "todo"}
+
+
+def test_a_finished_flow_can_be_gone_back_into() -> None:
+    run = _at("bug", "check")
+    run = flows.back(flows.advance(run, _all(run)), "investigate")
+    assert (run.at, run.states["check"]) == ("investigate", "todo")
+
+
+@pytest.mark.parametrize("block", ["check", "walk"])
+def test_back_never_goes_forward_or_to_another_flows_step(block: str) -> None:
+    with pytest.raises(AeError):
+        flows.back(_at("bug", "fix"), block)
+
+
+def test_a_feature_just_started_builds_nothing() -> None:
+    assert flows.why_not_do(flows.new("feature"), "build")
+
+
+@pytest.mark.parametrize("kind, mode, at, allowed", [
+    ("bug", "prove", "investigate", set()),
+    ("bug", "prove", "fix", {"build"}),
+    ("bug", "prove", "review", {"review"}),
+    ("bug", "prove", "check", {"review", "merge"}),
+    ("bug", "merge", "review", {"review", "merge"}),
+    ("bug", "merge", "check", {"review", "merge"}),
+    ("feature", "prove", "interview", set()),
+    ("feature", "prove", "design", {"design"}),
+    ("feature", "prove", "buildable", set()),
+    ("feature", "prove", "plan", {"plan"}),
+    ("feature", "prove", "review", {"plan"}),
+    ("feature", "prove", "build", {"build", "review", "merge"}),
+    ("feature", "prove", "check", set()),
+    ("walk", "prove", "walk", set()),
+    ("walk", "prove", "pick", set()),
+    ("walk", "prove", "tickets", {"design", "plan"}),
+])
+def test_work_is_allowed_only_at_its_step(kind: str, mode: str, at: str, allowed: set[str]) -> None:
+    assert _may(_at(kind, at, mode=mode)) == allowed
+
+
+def test_a_refusal_says_where_the_flow_is() -> None:
+    assert "Investigate" in flows.why_not_do(flows.new("bug"), "merge")
+
+
+def test_an_unknown_action_is_refused() -> None:
+    with pytest.raises(AeError):
+        flows.why_not_do(flows.new("bug"), "release")
+
+
+@pytest.mark.parametrize("kind, at, facts", [
+    ("bug", "review", {"reviewed": True, "tests_passed": False}),
+    ("feature", "review", {"plan_reviewed": True}),  # "Start building" hasn't been pressed
+])
+def test_one_check_alone_doesnt_move_it_on(kind: str, at: str, facts: dict[str, bool]) -> None:
+    with pytest.raises(AeError):
+        flows.advance(_at(kind, at), facts)
+
+
+def test_plan_review_waits_for_the_owner() -> None:
+    assert flows.FLOWS["feature"][4].stops
