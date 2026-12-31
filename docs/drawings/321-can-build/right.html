@@ -11,16 +11,20 @@ window.work = {
   title: "Can it be built",
   version: "v1",
   page: "../306-flows/v1.html",
-  finished: "1d387b9",
+  finished: "4d43d9a",
 
   examples: [
-    { says: "Both endings work.", mark: "", how: "a test", note: "" },
-    { says: "No flow has an approval step.", mark: "", how: "a test", note: "" },
-    { says: "A change returns to Design or Example and unsigns.", mark: "", how: "a test", note: "" },
-    { says: "No build plan while a question is open.", mark: "", how: "a test", note: "" },
+    { says: "Both endings work.", mark: "same", how: "a test", note: "" },
+    { says: "No flow has an approval step.", mark: "same", how: "a test", note: "" },
+    { says: "A change returns to Design or Example and unsigns.", mark: "", how: "a test", note: "The reviewer marked it the same. After that, a press on a change once the sign-off had already stopped counting was made to say so instead of failing, which nobody has reviewed." },
+    { says: "No build plan while a question is open.", mark: "same", how: "a test", note: "" },
   ],
 
   others: [
+    "No reason stands beside the recommendation on these pictures. The developer is now asked to give one.",
+    "The question's heading is small grey text, not the drawing's bold heading with a dot.",
+    "After the keeping press the flow moves on; “You chose: …” is in the talk and the write-up, not shown in the pane at once.",
+    "The “nothing changes it” picture is looking back from Build plan, since the flow has already moved on.",
     "The drawing's approval step is left out, as decided: it goes straight to the build plan, so there's no “Go on to your approval” button.",
     "The question isn't in a box: its choices stand at the foot of the pane, as other steps' presses do.",
     "While a question is open the box says it's to the Lead, not the Developer: typed words answer nothing, only the press does.",
