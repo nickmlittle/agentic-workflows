@@ -797,7 +797,7 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
 .sixparts .s { color: var(--bad); font-weight: var(--fw-find); }
 .sixparts .off i { background: none; border-style: dashed; }
 .sixparts small { display: block; font-size: var(--fs-mini); line-height: 14px; }
-.beside > header .shut, .chathead > .underlined { min-height: 32px; display: inline-flex; align-items: center; }
+.chathead > .underlined { min-height: 32px; display: inline-flex; align-items: center; }
 .foot .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 .beside > .foot > p { margin-bottom: var(--space-sm); color: var(--quiet); font-size: var(--fs-small); }
 .beside > .foot > p.bad { color: var(--bad); }
@@ -811,6 +811,7 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
 .frombacklog { display: none; }
 @media (min-width: 900px) {
   .chathead > .frombacklog { display: inline-flex; }
+  .beside > header .shut { min-height: 32px; display: inline-flex; align-items: center; }
   body.opened .bl .nl { grid-template-columns: 14px minmax(0, 1fr) 40px; }
   /* Beside an open ticket a row that has a reason keeps it, under its name. */
   body.opened .bl .nl > .nw { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
