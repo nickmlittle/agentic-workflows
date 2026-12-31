@@ -1,0 +1,75 @@
+
+/* ---- Only what's new for 335. All of the rest is the app's own look.css. ---- */
+.chat.flowed .flowtop > .steps { display: block; }
+.needsdot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--needs); }
+.answers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+.asked.short .do { max-width: 420px; }
+.asked.whole .do { margin-top: var(--space-sm); }
+.asked pre { max-height: none; }
+.asked .what .choice { color: var(--quiet); }
+.picks { display: grid; gap: var(--space-xs); margin-top: var(--space-xs); }
+.picks .tick small { display: block; color: var(--quiet); font-size: var(--fs-small); }
+.own { display: grid; gap: var(--space-xs); width: 100%; max-width: 620px; }
+.own label { color: var(--quiet); font-size: var(--fs-small); }
+.own textarea, .asked select, .writeup select { font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r); }
+.own textarea { min-height: 64px; padding: var(--space-sm); resize: vertical; }
+.own textarea:focus { border-color: var(--edge); }
+.own .btn { justify-self: start; }
+.who { display: grid; gap: var(--space-xs); list-style: none; }
+.who li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+.who li b { min-width: 104px; }
+.who select { min-height: 32px; max-width: 100%; padding: 0 var(--space-sm); }
+.facts { display: grid; gap: var(--space-xs); list-style: none; }
+.facts li { display: grid; grid-template-columns: 14px minmax(0, 1fr); }
+.facts li > i { font-style: normal; color: var(--quiet); }
+.facts li > i.bad { color: var(--bad); }
+.fold summary { cursor: pointer; list-style: none; color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; width: fit-content; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold > :not(summary) { margin-top: var(--space-sm); }
+.diff span { display: block; }
+.diff .add { color: var(--ink-strong); font-weight: var(--fw-find); }
+.diff .cut { color: var(--quiet); text-decoration: line-through; }
+.covered h3 { margin-top: var(--space-md); }
+.covered > p, .covered li { max-width: 68ch; }
+.writeup > .read > .asked { border: 0; padding: 0; max-width: 720px; }
+.writeup > .read > .asked > .what > h3 { font-size: var(--fs-large); line-height: 25px; }
+.writeup .answered, .writeup .wait-line { padding: 0; }
+.talk .asked { grid-template-columns: minmax(0, 1fr); }
+.wrong { display: grid; gap: var(--space-xs); justify-items: start; }
+.wrong h3 { color: var(--bad); font-weight: var(--fw-find); }
+.wrong.calm h3 { color: var(--ink-strong); }
+code { font-family: var(--mono); font-size: var(--fs-small); overflow-wrap: anywhere; }
+a { cursor: pointer; }
+
+/* A made-up page that's being built or designed. Its colours are the shop's, not ae's. */
+.shot { border: 1px solid var(--line-strong); border-radius: var(--r); background: #fff; color: #14303a; overflow: hidden; font: 12px/1.4 system-ui, sans-serif; }
+.shot .top { display: flex; justify-content: space-between; padding: 8px 14px; background: #0d4f57; color: #fff; font-weight: 600; }
+.shot .in { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; padding: 14px; }
+.shot.one .in { grid-template-columns: minmax(0, 1fr); max-width: 320px; margin: 0 auto; }
+.shot h4 { margin: 0 0 6px; font-size: 14px; }
+.shot label { display: block; margin-bottom: 6px; }
+.shot label i { display: block; height: 22px; border: 1px solid #7d979b; border-radius: 4px; }
+.shot .pay { display: block; padding: 7px; border-radius: 4px; background: #c8402f; color: #fff; font-weight: 600; text-align: center; }
+.shot p { display: flex; justify-content: space-between; margin: 0; padding: 3px 0; border-bottom: 1px solid #cbd8da; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-md); }
+.shots figure { margin: 0; display: grid; gap: var(--space-xs); align-content: start; }
+.shots figcaption { color: var(--quiet); font-size: var(--fs-small); }
+
+@media (min-width: 900px) {
+  body[data-view="chat"] .chat.flowed.written { grid-template: "head head" auto "top top" auto "talk pane" minmax(0, 1fr) "below pane" auto / minmax(0, 1fr) minmax(0, 1.45fr); }
+  .chathead .readtab { display: none; }
+}
+@media (max-width: 899px) {
+  .own textarea { font-size: 16px; }
+  .who select { min-height: 44px; font-size: 16px; width: 100%; }
+  .fold summary { display: flex; align-items: center; min-height: 44px; }
+  .do { align-items: center; }
+  .do .btn, .own .btn { min-height: 44px; }
+  .tick { min-height: 44px; }
+  .picks .tick { align-items: center; }
+  .shot .in { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .shots { grid-template-columns: minmax(0, 1fr); }
+  .written.on-pane > .writeup > .read { padding: var(--space-lg) var(--space-lg) calc(var(--space-2xl) + env(safe-area-inset-bottom)); }
+  .wrong .btn { min-height: 44px; }
+  .covered button.underlined, .asked .do > .underlined { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+}
