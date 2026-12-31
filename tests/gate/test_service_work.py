@@ -1256,25 +1256,22 @@ def test_the_leads_plan_is_refused_at_plan_review(store, every_flow):
 
 def test_where_the_step_allows_it_and_outside_a_flow_the_lead_is_not_held(store, every_flow):
     project = store.make_project("Garden")
-    at_plan, _ = a_flows_chat(store, "feature", "plan", project=project["project"]["id"])
-    assert "no plan" in uses(store, at_plan, "plan")
+    at_tickets, _ = a_flows_chat(store, "walk", "tickets", project=project["project"]["id"])
+    assert "no plan" in uses(store, at_tickets, "plan")
     plain = project["conversation"]["id"]
     assert "no plan" in uses(store, plain, "plan")
-    assert "step" not in tools_of(store, plain) and "step" in tools_of(store, at_plan)
+    assert "step" not in tools_of(store, plain) and "step" in tools_of(store, at_tickets)
 
 
-def test_step_writes_the_write_up_and_moves_on_where_no_press_is_needed(store, every_flow):
-    chat, _ = a_flows_chat(store, "feature", "plan")
+def test_step_writes_the_write_up_and_the_leads_word_moves_nothing_on(store, every_flow):
+    chat, flow = a_flows_chat(store, "feature", "plan")
     assert "Build plan" in uses(store, chat, "step")
-    with pytest.raises(AeError, match="write"):
-        uses(store, chat, "step", at="Build plan", done=True)
     uses(store, chat, "step", at="Build plan", write_up="Two tickets.")
-    assert store.flow_of(chat)["at"] == "plan"
     assert now.answer(store.records_of_now())["flows"][0]["steps"][3]["write_up"] == "Two tickets."
-    assert "Plan review" in uses(store, chat, "step", at="Build plan", write_up="Two tickets.", done=True)
-    flow = store.flow_of(chat)
-    (step,) = [one for one in flow["steps"] if one["block"] == "plan"]
-    assert (flow["at"], step["state"], step["press"], step["write_up"]) == ("review", "done", "", "Two tickets.")
+    with pytest.raises(AeError, match="ae moves Build plan"):
+        uses(store, chat, "step", at="Build plan", write_up="Two tickets.", done=True)
+    assert store.flow_of(chat)["at"] == "plan"
+    come_to(store, flow, "review")
     with pytest.raises(AeError, match="at Plan review"):  # it's an old picture of the flow, so nothing is written
         uses(store, chat, "step", at="Build plan", write_up="Three tickets.")
 
@@ -1294,24 +1291,6 @@ def test_step_cannot_skip_or_sign_whatever_the_words_say(store, every_flow, kind
     assert set(tools_of(store, chat)["step"].takes["properties"]) == {
         "at", "write_up", "done", "agreed", "still_open", "face", "face_why", "goes_in", "comes_out", "failure"}
     assert not [name for name in tools_of(store, chat) if name.startswith(("skip", "sign"))]
-
-
-def test_a_step_that_was_gone_back_to_is_not_done_by_what_was_written_the_last_time(store, every_flow):
-    chat, flow = a_flows_chat(store, "feature", "plan")
-    uses(store, chat, "step", at="Build plan", write_up="Two tickets.", done=True)
-    store.flow_back(flow, "plan", "look again")
-    with pytest.raises(AeError, match="write_up"):
-        uses(store, chat, "step", at="Build plan", done=True)
-    assert store.flow_of(chat)["at"] == "plan"
-    assert [one["write_up"] for one in store.flow_of(chat)["steps"] if one["block"] == "plan"] == ["Two tickets."]  # nothing is deleted
-
-
-def test_step_moves_nothing_while_the_flow_is_paused(store, every_flow):
-    chat, flow = a_flows_chat(store, "feature", "plan")
-    store.flow_pause(flow)
-    with pytest.raises(AeError, match="paused"):
-        uses(store, chat, "step", at="Build plan", write_up="Two tickets.", done=True)
-    assert store.flow_of(chat)["at"] == "plan"
 
 
 def in_a_flow(world, lands="laptop"):
@@ -2686,7 +2665,21 @@ def to_be_read(world, face, *reports):
     designs = world.tools.does
     a_developer(world, *reports)
     developer = world.tools.does
-    world.tools.does = lambda session, text: (developer if "impossible" in text else designs)(session, text)
+    a_developer(world, PLAN)
+    planner = world.tools.does
+    a_developer(world, CLEAR)
+    reviewer = world.tools.does
+
+    def does(session, text):
+        if "impossible" in text:
+            return developer(session, text)
+        if text.startswith(going.BRIEFS["feature", "plan"]):
+            return planner(session, text)
+        if text.startswith(going.BRIEFS["feature", "review"]):
+            return reviewer(session, text)
+        return designs(session, text)
+
+    world.tools.does = does
     if face == "front":
         signs(world, flow)
     else:
@@ -2717,7 +2710,7 @@ def test_no_flow_has_an_approval_step():
 @pytest.mark.parametrize("face", ["front", "back"])
 def test_with_nothing_that_changes_what_was_signed_it_goes_straight_to_the_build_plan(world, git, face):
     chat, _ = to_be_read(world, face, NOTHING)
-    assert at_of(world.store, chat) == "plan"
+    assert at_of(world.store, chat) == "review"
     (session,) = readers(world)
     asked = session.got[0]
     assert "The orders go out." in asked and "Overnight" in asked
@@ -2750,7 +2743,7 @@ def test_the_choice_that_keeps_what_was_signed_goes_on_to_the_build_plan(world, 
     chooses(world, chat, flow, "Keep picking the day")
     world.store.flow_choose(flow, reading, "Keep picking the day", "chosen")  # the page didn't hear back
     world.goes_on()
-    assert at_of(world.store, chat) == "plan" and flow_shown(world.store, chat)["example_signed"]
+    assert at_of(world.store, chat) == "review" and flow_shown(world.store, chat)["example_signed"]
     assert "You chose: Keep picking the day" in world.store.flow_of(chat)["steps"][2]["write_up"]
 
 
@@ -2769,7 +2762,7 @@ def test_a_change_returns_to_example_unsigns_and_takes_a_new_one(world, git):
     world.store.flow_sign_example(flow, changed, "sign the new one")
     world.works.wake()
     world.goes_on()
-    assert at_of(world.store, chat) == "plan" and len(readers(world)) == 2
+    assert at_of(world.store, chat) == "review" and len(readers(world)) == 2
     assert "Send when bought" in readers(world)[1].got[0]  # so that it isn't asked again
 
 
@@ -2788,7 +2781,7 @@ def test_a_change_returns_to_design_unsigns_and_has_the_next_version_drawn(world
     world.store.flow_sign(flow, again["id"], "A", "sign the new one")
     world.works.wake()
     world.goes_on()
-    assert at_of(world.store, chat) == "plan"
+    assert at_of(world.store, chat) == "review"
 
 
 def test_a_question_that_cant_be_answered_is_not_taken(world, git):
@@ -2801,18 +2794,18 @@ def test_a_question_that_cant_be_answered_is_not_taken(world, git):
 
 @pytest.mark.parametrize("face, signed", [("front", "design"), ("back", "example")])
 def test_what_the_developer_says_in_the_talk_is_the_drawings_words(world, git, face, signed):
-    chat, flow = to_be_read(world, face, ONE_THING)
+    chat, flow = to_be_read(world, face, ONE_THING, NOTHING)
     asked = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"][-1]
     assert asked["data"]["said"] == f"One thing would change your {signed}. The rest I'll handle in the plan."
     world.store.flow_back(flow, "design", "again")
-    a_developer(world, NOTHING)
     if face == "back":
         world.store.flow_sign_example(flow, EXAMPLE, "sign again")
     else:
         world.store.flow_sign(flow, flow_shown(world.store, chat)["design"]["set"]["id"], "A", "sign again")
     world.works.wake()
     world.goes_on()
-    clear = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"][-1]
+    clear = [one for one in world.store.conversation(chat)["entries"]
+             if one["data"].get("move") == "read" and one["data"]["block"] == "buildable"][-1]
     assert clear["data"]["said"] == f"I found nothing that changes your {signed}."
     assert world.store.flow_of(chat)["steps"][2]["write_up"].startswith(f"Nothing that changes your {signed}.")
 
@@ -2832,3 +2825,115 @@ def test_a_change_pressed_after_the_sign_off_stopped_counting_says_so(world, git
     world.store.drop_idea(chat, drawn["name"])
     with pytest.raises(AeError, match="signed off"):
         world.store.flow_choose(flow, last_reading(world.store, chat)["id"], "Send when bought", "late")
+
+
+# The build plan: a developer writes the tickets from what was signed, and someone new reads the plan.
+
+PLAN = {
+    "summary": "Two tickets, the store first.", "hours": 6, "outcome_changed": "", "sensitive": "no", "changes_screen": "no",
+    "tickets": [
+        {"title": "Keep gift cards", "text": "A table for them.", "files": ["shop/store.py"], "after": [], "level": "risky",
+         "spike": False},
+        {"title": "Sell one", "text": "At checkout.", "files": ["shop/checkout.py"], "after": ["1"], "level": "everyday",
+         "spike": True},
+    ],
+}
+CLEAR = {"summary": "Nothing is missing.", "findings": [], "outcome_changed": "", "sensitive": "no", "changes_screen": "no"}
+FOUND_ONE = {**CLEAR, "summary": "One thing is missing.", "findings": ["Guessing of codes has no ticket."]}
+THIRD = {"title": "Stop guessing", "text": "Limit the tries.", "files": ["shop/checkout.py"], "after": ["2"],
+         "level": "everyday", "spike": False}
+
+
+def to_be_planned(world, *reports, face="back"):
+    """A feature whose plan these readers write and read: the plan first, then each review and fix. Chat and flow."""
+    designs = world.tools.does
+    a_developer(world, NOTHING)
+    looker = world.tools.does
+    a_developer(world, *reports)
+    planner = world.tools.does
+    plans = tuple(going.BRIEFS["feature", one] for one in ("plan", "review", "fix"))
+    world.tools.does = lambda session, text: (
+        looker if "impossible" in text else planner if text.startswith(plans) else designs)(session, text)
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat, flow = a_feature(world.store, face, "People can buy a gift card.", project=project)
+    uses(world.store, chat, "step", at="Example", **EXAMPLE)
+    world.store.say(chat, "Zebra crossing: my cousin asked for this.", "talk")
+    world.store.flow_sign_example(flow, EXAMPLE, "sign the example")
+    world.works.wake()
+    world.goes_on()
+    return chat, flow
+
+
+def planners(world, block):
+    return [session for session, text in world.asked if text.startswith(going.BRIEFS["feature", block])]
+
+
+def test_a_reviewed_plan_shows_on_the_flow_page_and_no_ticket_is_made(world, git):
+    chat, _ = to_be_planned(world, PLAN, CLEAR)
+    assert at_of(world.store, chat) == "review"
+    plan = flow_shown(world.store, chat)["plan"]
+    assert [(one["title"], one["files"], one["after"], one["level"], one["spike"]) for one in plan["tickets"]] == [
+        ("Keep gift cards", ["shop/store.py"], [], "risky", False), ("Sell one", ["shop/checkout.py"], [1], "everyday", True)]
+    assert (plan["hours"], plan["reviewed"], plan["findings"], plan["asks"]) == (6, True, [], [])
+    assert not world.store.tasks() and not world.open_questions() and world.store.plan_in(chat) is None
+    (writer,), (reviewer,) = planners(world, "plan"), planners(world, "review")
+    assert "The orders go out." in writer.got[0] and "One new table." in writer.got[0]  # what Can it be built found
+    assert "Keep gift cards" in reviewer.got[0] and "The orders go out." in reviewer.got[0]
+    world.goes_on()
+    assert len(planners(world, "review")) == 1 and not planners(world, "fix")  # once is enough
+
+
+def test_neither_reader_is_told_the_talk(world, git):
+    to_be_planned(world, PLAN, CLEAR)
+    for block in ("plan", "review"):
+        (session,) = planners(world, block)
+        assert "Zebra" not in session.got[0] and "People can buy" not in session.got[0]
+
+
+def test_what_the_review_finds_gets_one_round_of_fixes(world, git):
+    fixed = {**PLAN, "tickets": [*PLAN["tickets"], THIRD]}
+    chat, _ = to_be_planned(world, PLAN, FOUND_ONE, fixed)
+    (fixer,) = planners(world, "fix")
+    assert "Guessing of codes has no ticket." in fixer.got[0] and "Sell one" in fixer.got[0]
+    plan = flow_shown(world.store, chat)["plan"]
+    assert [one["title"] for one in plan["tickets"]][-1] == "Stop guessing"
+    assert (plan["reviewed"], plan["findings"]) == (True, ["Guessing of codes has no ticket."])
+    world.goes_on()
+    assert len(planners(world, "review")) == 1 and len(planners(world, "fix")) == 1 and at_of(world.store, chat) == "review"
+
+
+def test_the_owner_is_asked_only_about_what_changes_what_they_approved(world, git):
+    costly = {**PLAN, "tickets": [{**PLAN["tickets"][0], "costs_money": True}], "outcome_changed": "No codes by post."}
+    chat, _ = to_be_planned(world, costly, {**CLEAR, "outcome_changed": "No codes by post."})
+    asks = flow_shown(world.store, chat)["plan"]["asks"]
+    assert any("Keep gift cards" in one and "costs money" in one for one in asks) and any("No codes by post." in one for one in asks)
+    assert "costs money" in uses(world.store, chat, "step")  # so that the lead can talk it over
+
+
+def test_at_the_build_plan_the_lead_writes_no_tickets_and_cant_say_that_its_done(world, git):
+    chat, flow = to_be_planned(world, None)
+    assert at_of(world.store, chat) == "plan"
+    for tool, given in (("plan", {}), ("propose_tickets", LEADS["propose_tickets"])):
+        with pytest.raises(AeError, match="Build plan"):
+            uses(world.store, chat, tool, **given)
+    with pytest.raises(AeError):
+        uses(world.store, chat, "step", at="Build plan", write_up="Two tickets.", done=True)
+    assert at_of(world.store, chat) == "plan" and step_states(world.store, chat)["plan"] == "stuck"
+    a_developer(world, PLAN, CLEAR)
+    world.store.flow_read_again(flow, flow_shown(world.store, chat)["steps"][3]["reading"]["id"])
+    world.works.wake()
+    world.goes_on()
+    assert flow_shown(world.store, chat)["plan"]["reviewed"]
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"files": []}, "files"),
+    ({"after": ["2"]}, "after"),
+    ({"title": "Sell one"}, "title"),
+    ({"files": ["a.py, b.py"]}, "files"),
+], ids=["no files", "after a later one", "a title twice", "two files in one"])
+def test_a_ticket_with_no_files_or_no_order_is_refused(change, said):
+    given = {**PLAN, "tickets": [{**PLAN["tickets"][0], **change}, PLAN["tickets"][1]]}
+    found, wrong = worker.read(worker.READER, given, gives="plan")
+    assert not found and said in " ".join(wrong)
+    assert not worker.read(worker.READER, PLAN, gives="plan")[1]

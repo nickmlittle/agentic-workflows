@@ -187,7 +187,10 @@ function fixing(flow, step) {
   return doc(title, check && fix.merge ? 'Waits for you' : fix.waits ? 'Waiting' : '', { parts, acts });
 }
 
-const BUSY = { bug: { investigate: 'The developer is making it happen' }, feature: { buildable: 'A developer is checking it can be built' } };
+const BUSY = { bug: { investigate: 'The developer is making it happen' }, feature: { buildable: 'A developer is checking it can be built',
+  plan: 'The developer is writing the build plan', review: 'Someone new is reading the plan' } };
+// What's said at these goes to the lead, as the plan's writer and reader are told nothing of the talk.
+const UNTOLD = ['plan', 'review'];
 
 /** What the talk says while a developer reads for the step it's at. Empty for none. */
 export function atWork(flow) {
@@ -200,7 +203,7 @@ export function box(flow) {
   if (flow && atSignOff(flow) && flow.face === 'back') return { to: 'Lead', hint: 'Say what\'s wrong with it' };
   if (flow && (atSignOff(flow) || (flow.at === 'fix' && unsigned(flow))) && flow.design?.set) return { to: 'Designer', hint: 'Say what to change' };
   if (flow?.at === 'check' && flow.fix) return { to: 'Lead', hint: 'Say if it\'s still wrong' };
-  if (!BUSY[flow?.kind]?.[flow.at]) return null;
+  if (!BUSY[flow?.kind]?.[flow.at] || UNTOLD.includes(flow.at)) return null;
   const step = flow.steps.find((one) => one.block === flow.at);
   if (flow.kind === 'feature' && step.state === 'stuck' && step.reading?.found) return null; // only a press answers it
   return { to: 'Developer', hint: step.state === 'stuck' && step.reading?.found === false ? 'Say what you saw' : 'Say something' };
@@ -253,12 +256,37 @@ function interview(flow, step) {
     lead: Boolean(step.write_up), written: false, parts, acts, left };
 }
 
+const hoursWords = (hours) => `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+
+/** A new feature's build plan, at Build plan and Plan review: being written or read, stuck, or there to read. */
+function planned(flow, step) {
+  const plan = flow.plan, read = step.reading, reviewing = step.block === 'review', now = flow.at === step.block;
+  const title = reviewing ? 'Plan review' : 'Build plan';
+  const doc = (tag, text, more = {}) => ({ title, tab: 'The plan', tag, text, written: false, parts: [], acts: [], ...more });
+  if (now && step.state === 'stuck') return doc('Stuck', read.why, { acts: [{ does: 'retry', reading: read.id, words: 'Try again' }] });
+  if (now && read?.state === 'limit') return doc('Waiting', `${read.why} It goes on once that's over.`);
+  const done = !reviewing || !now || plan?.reviewed;
+  if (!plan) return doc(read ? 'Being written' : 'Nothing yet', read ? 'The developer is writing the tickets from what you signed off.' : 'Nothing yet.');
+  const count = plan.tickets.length;
+  const list = plan.tickets.map((one) => ({ head: `${one.number}. ${one.title}`, text: [
+    one.files.join(', '), one.after.length ? `after ${one.after.join(', ')}` : '', one.level === 'risky' ? 'risky' : '',
+    one.spike ? 'spike' : '', ...one.marks].filter(Boolean).join(' · ') }));
+  const changed = done && plan.findings.length ? [{ head: 'Changed after the review', list: plan.findings }] : [];
+  const asks = plan.reviewed && plan.asks.length ? [{ head: 'This changes what you approved', list: plan.asks },
+    { none: 'Say what you think in the talk, or go back to an earlier step.' }] : [];
+  const tag = !done ? (read?.state === 'going' && plan.findings.length ? 'Being fixed' : 'Being reviewed')
+    : plan.reviewed ? (asks.length ? 'Waits for you' : 'Reviewed') : 'Written';
+  return doc(tag, `${count} ${count === 1 ? 'ticket' : 'tickets'}, in this order. ${hoursWords(plan.hours)[0].toUpperCase()}${hoursWords(plan.hours).slice(1)}.`,
+    { lead: true, parts: [...asks, ...list, ...changed] });
+}
+
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */
 export function pane(flow, see) {
   const step = flow.steps[see];
   // Also when it was skipped, as this is where the mark is changed.
   if (flow.kind === 'feature' && step.block === 'interview') return interview(flow, step);
   if (flow.kind === 'feature' && step.block === 'design') return flow.face === 'back' ? example(flow, step) : screens(flow, step);
+  if (flow.kind === 'feature' && ['plan', 'review'].includes(step.block) && step.state !== 'skipped' && (flow.plan || step.reading)) return planned(flow, step);
   if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return flow.kind === 'feature' ? buildable(flow, step) : reading(step, empty);

@@ -759,3 +759,52 @@ def test_a_phones_tab_is_the_look_until_there_is_a_question():
     done = checking("done", at="plan")
     assert js("r.pane(f, 2)", f=done)["tab"] == "The look"
     assert js("r.pane(f, 2)", f=checking("stuck", reading()))["tab"] == "The question"
+
+
+PLAN = {"hours": 6, "reviewed": True, "findings": ["Guessing of codes has no ticket."], "asks": [], "tickets": [
+    {"number": 1, "title": "Keep gift cards", "text": "", "files": ["shop/store.py"], "after": [], "level": "risky",
+     "spike": False, "marks": []},
+    {"number": 2, "title": "Sell one", "text": "", "files": ["shop/checkout.py"], "after": [1], "level": "everyday",
+     "spike": True, "marks": ["costs money"]}]}
+
+
+def planned(at="review", reading=None, **plan):
+    shown = signing(at=at, example=EXAMPLE, signed=True) | {"plan": {**PLAN, **plan} if plan is not None else None}
+    for step in shown["steps"]:
+        if step["block"] == at:
+            step["reading"] = reading
+    return shown
+
+
+@needs_node
+def test_a_reviewed_plan_shows_its_tickets_and_what_the_review_changed():
+    pane = js("r.pane(f, 4)", f=planned())
+    assert (pane["title"], pane["tag"], pane["text"]) == ("Plan review", "Reviewed", "2 tickets, in this order. About 6 hours.")
+    assert [one["head"] for one in pane["parts"]] == ["1. Keep gift cards", "2. Sell one", "Changed after the review"]
+    assert pane["parts"][1]["text"] == "shop/checkout.py · after 1 · spike · costs money"
+    assert buttons(pane) == []
+
+
+@needs_node
+def test_what_changes_what_was_approved_waits_for_the_owner():
+    pane = js("r.pane(f, 4)", f=planned(asks=["“Sell one” costs money."]))
+    assert pane["tag"] == "Waits for you" and pane["parts"][0]["list"] == ["“Sell one” costs money."]
+
+
+@needs_node
+def test_while_the_plan_is_written_or_read_the_page_says_so_and_the_box_goes_to_the_lead():
+    going = {"id": "r1", "state": "going", "why": "", "found": None}
+    writing = signing(at="plan", example=EXAMPLE, signed=True) | {"plan": None}
+    writing["steps"][3]["reading"] = going
+    assert js("r.pane(f, 3)", f=writing)["tag"] == "Being written"
+    assert js("r.atWork(f)", f=writing) == "The developer is writing the build plan"
+    assert js("r.box(f)", f=writing) is None
+    assert js("r.pane(f, 4)", f=planned(reading=going, reviewed=False, findings=[]))["tag"] == "Being reviewed"
+
+
+@needs_node
+def test_a_plan_that_couldnt_be_reviewed_is_tried_again():
+    shown = planned(reading={"id": "r2", "state": "failed", "why": "It didn't report.", "found": None}, reviewed=False)
+    shown["steps"][4]["state"] = "stuck"
+    pane = js("r.pane(f, 4)", f=shown)
+    assert (pane["tag"], pane["text"], buttons(pane)) == ("Stuck", "It didn't report.", ["Try again"])
