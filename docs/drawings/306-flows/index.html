@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>306: New work and the flow page</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+header { padding: 5px 12px; border-bottom: 1px solid #a9b8c4; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.end { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+button, select { min-height: 28px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #cfd9e2; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+select { padding: 0 4px; } label { margin-inline-start: 10px; }
+button[aria-pressed=true] { background: #fff; font-weight: 600; } :focus-visible { outline: 2px solid #17222b; outline-offset: 2px; }
+#about { padding: 6px 2px 4px; } #about p { margin: 0; }
+#room { position: relative; min-height: 0; overflow: hidden; }
+iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+@media (max-width: 899px) { .big { display: none; } .end { margin: 0; } label { margin: 0; } select { max-width: 150px; } button, select { min-height: 36px; } }
+</style>
+<header>
+  <div class="line"><div id="which" class="line" role="group" aria-label="Versions"></div><label for="case">Look at</label><select id="case"></select>
+    <div class="end"><span id="scaled" class="big" role="status"></span><select id="size" class="big" aria-label="Size of the screen"></select><button type="button" id="mode"></button><button type="button" id="again">Start again</button><button type="button" id="notes" aria-controls="about">Notes</button></div></div>
+  <div id="about"></div>
+</header>
+<div id="room"><iframe title="The prototype"></iframe></div>
+<script>
+'use strict';
+// Newest first. Once handed over, a version is never changed.
+const VERSIONS = [
+  { file: 'v1.html', name: 'Version 1, chosen', what: 'Signed off 31 December 2026. Later decisions differ and win: signing off a design is the approval; the walkthrough uses a practice copy of real data; going back lets builders finish their step and wait. New work and one flow page. Phase one first: bug fix, new feature, walkthrough on screenshots. Later flows are marked.' },
+];
+const CASES = [
+  ['new', 'New work', 'Press a flow.'], ['new-bug', 'New work: a bug filled in', 'Choose "Merge it", then Start.'], ['new-say', 'New work: said in your own words', 'Start it that way, or just talk.'], ['new-missing', 'New work: something missing', 'Choose a project and press Start.'], ['new-first', 'New work: nothing yet', 'Start the first thing.'], ['chats', 'Chats (phone)', 'Open one from the list.'],
+  ['investigate', 'Phase 1. Bug 1: investigate', 'Go on.'], ['notfound', 'Bug 1: can\'t make it happen', 'Answer it.'], ['fix', 'Bug 2: fix', '"Merge it instead".'], ['sentback', 'Bug 2: review sent it back', 'Nothing needed from you.'], ['bugstuck', 'Bug 2: blocked', 'Answer the choice.'], ['bugreview', 'Bug 3: review', 'Go on.'], ['prove', 'Bug 4: try it (prove it to me)', 'Merge, or "Still wrong".'], ['merged', 'Bug: merged without you (merge it)', 'Press "Your check".'], ['money', 'Bug: money, so it asks', 'Try it first, or merge.'],
+  ['interview', 'Phase 1. Feature 1: interview', 'Answer the lead, then "Start the design".'], ['design', 'Feature 2: design with the designer', 'Say what to change in the talk, then "Sign off the design".'], ['design2', 'Feature 2: design, second version', '"Sign off the design".'], ['looking2', 'Feature 3: can it be built, checking', 'Wait 3 seconds: from New work, or Skip.'], ['question', 'Feature 3: it would change the design', 'Choose.'], ['clear', 'Feature 3: nothing to change', 'Go on.'], ['approval', 'Feature 4: your approval', 'Approve it.'], ['plan', 'Feature 5: build plan', 'Send it to review.'], ['review', 'Feature 6: plan review', 'Start building.'], ['build', 'Feature 7: build', 'Read the columns.'], ['stuck', 'Feature 7: build, one blocked', 'Press "Try again".'], ['check', 'Feature 8: your check', 'Mark one "Not right".'], ['done', 'Feature: finished', 'Press an earlier step.'], ['back', 'Feature: looking back', '"Go back to this step", then Undo.'], ['skipped', 'Feature: a skipped step', '"Do it after all".'],
+  ['backend', 'Front or back end: marked back end only', 'Read why. Change it, or "Start the example".'], ['example', 'Back end only: sign off the example', 'Sign it off, then wait 3 seconds.'], ['turned', 'Back end only needed a screen: back to design', 'Sign off the screen.'], ['changed', 'You changed a front end one to back end', 'Press "Back end only" at the top.'], ['mapdesign', 'Bug that changes how it looks: design first', 'No Skip, no Go on, until signed.'], ['walksign', 'Walkthrough tickets: designs to sign off', 'Sign them off.'],
+  ['taking', 'Phase 1. Screenshots: being taken', 'Start it from New work to watch it finish.'], ['walk', 'Screenshots: ready', 'Tap the picture. Try the other screens.'], ['spot', 'Screenshots: a spot marked', 'Pick a suggestion. On a phone, "Show the talk".'], ['pulled', 'Screenshots: talk pulled up (phone)', '"Show the app".'], ['noshots', 'Screenshots: could not be taken', 'Try again.'], ['pick', 'Walkthrough: your pick', 'Make the tickets.'], ['nopick', 'Walkthrough: nothing picked', 'Go back.'], ['tickets', 'Walkthrough: tickets made', 'Build them now.'],
+  ['live', 'LATER. Walkthrough on the running app (Docker)', 'Tap a thing in the app.'], ['livespot', 'LATER. Running app: a thing tapped', 'Pick a suggestion.'], ['appdown', 'LATER. Running app: will not start', 'Try again.'],
+  ['looking', 'LATER. Repo review 1: investigate', 'Go on.'], ['findings', 'LATER. Repo 2: your choice', 'Choose, then press the button.'], ['nothing', 'LATER. Repo: nothing found', 'Close it.'], ['repobuild', 'LATER. Repo 3: build', 'Look at the columns.'], ['repocheck', 'LATER. Repo 4: your check', 'Finish.'],
+];
+const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), KEEP = 'ae-306-index';
+let at = { which: 0, look: 'new', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark', notes: innerWidth > 899 };
+try { at = { ...at, ...JSON.parse(localStorage.getItem(KEEP) || '{}') }; } catch { /* it begins with the first */ }
+const tell = (words) => frame.contentWindow?.postMessage(words, '*');
+function fit() {
+  const room = $('room').getBoundingClientRect(), [, wide, high] = matchMedia('(max-width: 899px)').matches ? [] : SIZES[at.size], scale = wide ? Math.min(1, room.width / wide, room.height / high) : 1;
+  Object.assign(frame.style, wide ? { width: `${wide}px`, height: `${high}px`, transform: `translate(${(room.width - wide * scale) / 2}px, ${(room.height - high * scale) / 2}px) scale(${scale})` } : { width: '', height: '', transform: '' });
+  $('scaled').textContent = scale < 1 ? `Shown at ${Math.round(scale * 100)}%` : '';
+}
+function show(load) {
+  try { localStorage.setItem(KEEP, JSON.stringify(at)); } catch { /* it forgets */ }
+  const v = VERSIONS[at.which] || VERSIONS[0], c = CASES.find(([id]) => id === at.look) || CASES[0];
+  [...$('which').children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === at.which)));
+  $('case').value = c[0]; $('size').value = at.size; $('mode').textContent = at.mode === 'light' ? 'Dark' : 'Light';
+  $('about').hidden = !at.notes; $('notes').setAttribute('aria-expanded', String(at.notes)); $('notes').textContent = at.notes ? 'Hide notes' : 'Notes';
+  $('about').innerHTML = `<p><b>${v.what}</b></p><p><b>Try:</b> ${c[2]}</p>`;
+  if (load) frame.src = v.file;
+  fit();
+}
+VERSIONS.forEach((v, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = v.name; b.onclick = () => { at.which = i; show(true); }; $('which').append(b); });
+CASES.forEach(([id, name]) => $('case').append(new Option(name, id)));
+SIZES.forEach(([name], i) => $('size').append(new Option(name, i)));
+$('case').onchange = (e) => { at.look = e.target.value; show(); tell({ look: at.look }); };
+$('size').onchange = (e) => { at.size = Number(e.target.value); show(); };
+$('mode').onclick = () => { at.mode = at.mode === 'light' ? 'dark' : 'light'; show(); tell({ mode: at.mode }); };
+$('again').onclick = () => { at.look = 'new'; show(); tell({ look: 'again' }); };
+$('notes').onclick = () => { at.notes = !at.notes; show(); };
+frame.onload = () => { fit(); tell({ mode: at.mode }); tell({ look: at.look }); };
+addEventListener('resize', fit);
+show(true);
+</script>
+</html>

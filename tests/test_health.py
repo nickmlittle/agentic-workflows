@@ -63,6 +63,7 @@ def test_what_is_left_without_others():
 # From ae's own records
 
 
+@pytest.mark.usefixtures("asks_first")
 def test_the_numbers_are_those_of_the_table(store, a_day):  # noqa: F811
     (garden,) = store.state()["projects"]
     got = health.of(store, garden["id"])
