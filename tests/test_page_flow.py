@@ -812,13 +812,13 @@ def test_a_plan_that_couldnt_be_reviewed_is_tried_again():
 
 
 @needs_node
-def test_start_building_is_offered_where_building_can_begin_and_not_for_another_plan():
+def test_start_building_is_offered_where_building_can_begin_and_again_for_a_plan_made_again():
     skipped = planned(at="build")
     skipped["steps"][4]["state"], skipped["started"] = "skipped", None
     assert buttons(js("r.pane(f, 5)", f=skipped)) == ["Start building"]
     other = planned() | {"started": {"same": False}}
     pane = js("r.pane(f, 4)", f=other)
-    assert buttons(pane) == [] and "earlier plan" in pane["parts"][-1]["none"]
+    assert buttons(pane) == ["Start building"] and "Building has begun" in pane["parts"][-1]["none"]
     assert buttons(js("r.pane(f, 4)", f=planned(reviewed=False))) == []
 
 
@@ -853,7 +853,8 @@ def test_your_check_takes_works_or_not_right_on_each_thing_and_then_its_right():
     assert [(one["text"], one["mark"]) for one in pane["tries"]] == [
         ("Buy one: a code comes.", ""), ("Spend it: the total drops.", "")]
     wrong = js("r.pane(f, 6)", f=tried({"1": "not"}))
-    assert buttons(wrong) == [] and wrong["tries"][1]["mark"] == "not" and "isn't possible here yet" in wrong["parts"][0]["none"]
+    assert buttons(wrong) == ["Make the ticket and build"] and wrong["tries"][1]["mark"] == "not"
+    assert buttons(js("r.pane(f, 6)", f=tried({"0": "not", "1": "not"}))) == ["Make 2 tickets and build"]
     going = js("r.pane(f, 6)", f=tried({}, state="going"))
     assert going["tag"] == "Being tried" and buttons(going) == []
     assert js("r.atWork(f)", f=tried({}, state="going")) == "A developer is trying it" and js("r.box(f)", f=tried({})) is None
@@ -866,6 +867,11 @@ def test_the_presses_on_the_flow_page_are_sent_as_they_are():
         out.push(posted.filter(([name]) => name.startsWith('flow_')).map(([name, body]) => [name, body.flow, body.item ?? body.reading, body.how ?? '']));
     """, tried({}))
     assert sent == [["flow_tried", "f", "0", "works"], ["flow_tried", "f", "0", "not"], ["flow_right", "f", "t1", ""]]
+    sent, = page("""
+        await pressed('Make the ticket and build');
+        out.push(posted.filter(([name]) => name === 'flow_wrong').map(([, body]) => [body.flow, body.reading]));
+    """, tried({"1": "not"}))
+    assert sent == [["f", "t1"]]
     sent, = page("""
         await pressed('Start building');
         out.push(posted.filter(([name]) => name.startsWith('flow_')).map(([name, body]) => [name, body.flow, Boolean(body.once), body.seen]));

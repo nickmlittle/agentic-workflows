@@ -55,6 +55,7 @@ function answer(flow, act, ctx) {
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
   if (act.does === 'agree') return move(ctx, 'flow_agree', { flow: flow.flow, once: crypto.randomUUID() });
   if (act.does === 'start') return move(ctx, 'flow_start', { flow: flow.flow, seen: act.seen, once: crypto.randomUUID() });
+  if (act.does === 'make') return move(ctx, 'flow_wrong', { flow: flow.flow, reading: act.reading, once: crypto.randomUUID() });
   if (act.does === 'right') return move(ctx, 'flow_right', { flow: flow.flow, reading: act.reading, once: crypto.randomUUID() });
   if (act.does === 'tried') return move(ctx, 'flow_tried', { flow: flow.flow, reading: act.reading, item: act.item, how: act.how });
   if (act.does === 'face') {

@@ -98,9 +98,24 @@ def decided(one: Mapping[str, Any]) -> Row:
 def built(report: Mapping[str, Any], outcome: str, chat: str, now: str) -> Row:
     """A feature's build plan, as its developer reported it, in the shape of a stream's plan."""
     outcome = " ".join(outcome.split())[:LONGEST_OUTCOME]
-    tickets = [{**one, "after": [f"t{number}" for number in one["after"]]} for one in report["tickets"]]
+    tickets = [{**one, "after": [f"t{number}" for number in one.get("after", ())]} for one in report["tickets"]]
     content, _ = change(new(), {**({"outcome": outcome} if outcome else {}), "hours": report["hours"], "tickets": tickets},
                         chat, now)
+    return content
+
+
+def built_again(report: Mapping[str, Any], given: Mapping[str, Row], outcome: str, chat: str, now: str) -> Row:
+    """The same for a plan that's made again, from its tickets as `revised` gives them. One that the writer left out stays
+    as the tracker has it, also where that's more than a plan's ticket may say."""
+    fits = [{**one, "title": one["title"][:LONGEST_TITLE], "text": "Kept.", "files": []} if one.get("kept") else dict(one)
+            for one in report["tickets"]]
+    content = built({**report, "tickets": [{name: value for name, value in one.items() if name != "ticket"} for one in fits]},
+                    outcome, chat, now)
+    for ticket, one in zip(content["tickets"], report["tickets"]):
+        if one["ticket"]:
+            ticket["ticket"] = one["ticket"]
+        if one.get("kept"):
+            ticket.update(title=one["title"], text=one["text"], files=list(one["files"]))
     return content
 
 
@@ -134,17 +149,131 @@ def approval(content: Mapping[str, Any], signed: Any, warned: str = "") -> str:
     return hashlib.sha256(json.dumps([content["outcome"], built, signed, warned], sort_keys=True).encode()).hexdigest()
 
 
-def changes_approved(content: Mapping[str, Any], outcome_changed: str) -> list[str]:
+def changes_approved(content: Mapping[str, Any], outcome_changed: str, approved: Mapping[str, Any] | None = None) -> list[str]:
     """What of a build plan changes what the owner approved, so that they're asked: another outcome, or a ticket that
-    costs money or can't be undone. Time is held against a reviewed plan's: none was approved before one."""
+    costs money or can't be undone. A plan that's made again is held against `approved`, the one that building goes by:
+    a quarter more time and at least an hour asks too, and a ticket that they agreed to as such doesn't. None was
+    approved before the first plan."""
     said = [f"The outcome would change: {outcome_changed}"] if outcome_changed else []
-    return said + [f"“{one['title']}” {words}." for one, words in _marked(content["tickets"], [])]
+    agreed = []
+    if approved:
+        had, needs = approved["hours"], content["hours"]
+        if needs > had * 1.25 and needs >= had + 1:
+            said.append(f"The rough time would go up from {hours(had)} to {hours(needs)}.")
+        # Only the ticket's number says which is which, as a plan that's made again numbers its own anew.
+        agreed = [{**one, "id": None} for one in approved["tickets"] if one.get("ticket")]
+    return said + [f"“{one['title']}” {words}." for one, words in _marked(content["tickets"], agreed)]
+
+
+def as_reviewed(tickets: list[Row], made: Mapping[str, str]) -> dict[str, Row]:
+    """A plan's tickets by their numbers, as who reviewed it read them. `made` has the number of each."""
+    number = {one["id"]: made[one["id"]] for one in tickets if one["id"] in made}
+    return {number[one["id"]]: as_ticket(one["title"], one["text"], one.get("files", ()), one.get("level"),
+                                         [number[each] for each in follows(tickets, one) if each in number],
+                                         spike=bool(one.get("spike")), **{name: True for name in MARKS if one.get(name)})
+            for one in tickets if one["id"] in number}
+
+
+def as_ticket(title: str, text: str, files: Any, level: str | None, after: Any, **more: Any) -> Row:
+    """What's compared of a ticket, so that no way of writing the same reads as a change."""
+    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip().split("\n")
+    return {"title": " ".join(title.split()), "text": "\n".join(line.rstrip() for line in lines),
+            "files": sorted({one.strip() for one in files if one.strip()}), "level": level or "everyday",
+            "after": sorted(after), **more}
+
+
+def changed_since(reviewed: Mapping[str, Row], now: Mapping[str, Row], epic: str, over: Set[str]) -> list[str]:
+    """What of a feature's tickets isn't as it was reviewed, in words. `now` has the open tickets by their numbers, each
+    with its `parent`, and `over` those that are merged or dropped. A status and comments count for nothing."""
+    found = [f"Ticket {number} was added: {one['title']}." for number, one in now.items()
+             if one["parent"] == epic and number not in reviewed and number not in over]
+    open_ = set(reviewed) & set(now) - over
+    for number in sorted(open_):
+        was, is_ = reviewed[number], now[number]
+        if is_["parent"] != epic:
+            found.append(f"Ticket {number} was taken out of it: {was['title']}.")
+        elif any(was[name] != is_[name] for name in ("title", "text", "files", "level")) or (
+                set(was["after"]) & open_) != (set(is_["after"]) & open_):  # the order among its own, while open
+            found.append(f"Ticket {number} changed: {is_['title']}.")
+    return found
+
+
+def revised(report: list[Row], given: Mapping[str, Row], done: Set[str]) -> list[Row]:
+    """The tickets of a plan that's made again, as its writer reported them. `given` has those that were open, by their
+    numbers: each stays, as it was if the writer left it out, as none is theirs to drop. One that's done isn't built
+    again."""
+    kept: list[Row] = []
+    place: dict[str, int] = {}  # by its number in the report
+    had: set[str] = set()
+    for at, one in enumerate(report, 1):
+        number = str(one.get("ticket") or "").strip().lstrip("#")
+        if number in done:
+            continue
+        number = number if number in given and number not in had else ""
+        had.add(number)
+        kept.append({**one, "ticket": number,
+                     "after": [str(place[each]) for each in one.get("after", ()) if each in place]})
+        place[str(at)] = len(kept)
+    for number in sorted(set(given) - had, key=lambda one: (len(one), one)):
+        kept.append({**given[number], "ticket": number, "after": [], "kept": True})
+    kept = _linked(kept, given)
+    titles: set[str] = set()
+    for one in kept:  # two of a name would be taken for one ticket
+        title, again = " ".join(one["title"].split()), 2
+        while title.casefold() in titles:
+            title, again = f"{' '.join(one['title'].split())} ({again})", again + 1
+        titles.add(title.casefold())
+        one["title"] = title
+    return kept
+
+
+def _linked(tickets: list[Row], given: Mapping[str, Row]) -> list[Row]:
+    """The same tickets, each after what it waits for. What the writer left out is waited for, and waits, as it did: the
+    link isn't theirs to drop. `after` has places in the list, from 1."""
+    at = {one["ticket"]: place for place, one in enumerate(tickets) if one["ticket"]}
+    waits = [{int(each) - 1 for each in one["after"]} for one in tickets]
+
+    def reaches(one: int, other: int) -> bool:
+        return one == other or any(reaches(each, other) for each in waits[one])
+
+    for place, one in enumerate(tickets):
+        for number in given.get(one["ticket"], {}).get("after", ()):
+            first = at.get(number)
+            # Unless the writer turned the two round, as then neither would ever start.
+            if first is not None and (one.get("kept") or tickets[first].get("kept")) and not reaches(first, place):
+                waits[place].add(first)
+    order: list[int] = []
+
+    def put(place: int) -> None:
+        if place not in order:
+            for each in sorted(waits[place]):
+                put(each)
+            order.append(place)
+
+    for place in range(len(tickets)):
+        put(place)
+    numbered = {place: str(number) for number, place in enumerate(order, 1)}
+    return [{**tickets[place], "after": sorted((numbered[each] for each in waits[place]), key=int)} for place in order]
+
+
+def resumed(before: Mapping[str, Any], done: list[Row], again: Mapping[str, Any]) -> Row:
+    """The stream's plan once building goes on by a plan that was made again: the tickets that were `done` stay, each
+    with its number, and then those of `again`."""
+    content = _copied(before)
+    tickets: list[Row] = []
+    for part in (done, again["tickets"]):
+        ids = {one["id"]: f"t{len(tickets) + at}" for at, one in enumerate(part, 1)}
+        tickets += [{**one, "id": ids[one["id"]], "after": [ids[each] for each in one.get("after", ()) if each in ids]}
+                    for one in _copied(part)]
+    content.update(tickets=tickets, hours=again["hours"], outcome=again["outcome"] or content["outcome"], own=[])
+    content["last"]["tickets"] = len(tickets)
+    return content
 
 
 def build_tickets(content: Mapping[str, Any]) -> list[Row]:
     """A build plan's tickets as they're listed, with what each follows as numbers."""
     number = {one["id"]: at for at, one in enumerate(content["tickets"], 1)}
-    return [{"number": number[one["id"]], "title": one["title"], "text": one["text"], "files": one["files"],
+    return [{"number": number[one["id"]], "ticket": one.get("ticket", ""), "title": one["title"], "text": one["text"], "files": one["files"],
              "after": sorted(number[each] for each in follows(content["tickets"], one)), "level": one.get("level", "everyday"),
              "spike": bool(one.get("spike")), "marks": [words for name, words in MARKS.items() if one.get(name)]}
             for one in content["tickets"]]
@@ -156,7 +285,8 @@ def listed(content: Mapping[str, Any]) -> str:
     for one in build_tickets(content):
         more = [f"files: {', '.join(one['files'])}", f"after {', '.join(map(str, one['after']))}" if one["after"] else "",
                 one["level"], "spike" if one["spike"] else "", *one["marks"]]
-        lines.append(f"{one['number']}. {one['title']} ({'; '.join(filter(None, more))})\n{one['text']}")
+        named = f", ticket {one['ticket']}" if one["ticket"] else ""
+        lines.append(f"{one['number']}. {one['title']}{named} ({'; '.join(filter(None, more))})\n{one['text']}")
     return "\n".join(lines)
 
 

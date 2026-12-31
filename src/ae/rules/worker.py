@@ -224,6 +224,7 @@ _OUTCOME = {"type": "string", "description":
             "differs, in a sentence. Leave it empty otherwise"}
 _TICKET = {"type": "object", "required": ["title", "text", "files"], "properties": {
     "title": {"type": "string", "description": "In a few words. No two the same"},
+    "ticket": {"type": "string", "description": "Only when a plan is made again: the number of the ticket that there is already that this is. Empty for a new one"},
     "text": {"type": "string", "description": "What it delivers, and how to tell it's right"},
     "files": {"type": "array", "items": TEXT, "description": "Each file that it changes or adds, one path each"},
     "after": {"type": "array", "items": TEXT, "description":
@@ -240,14 +241,14 @@ _PLAN = {"summary": {"type": "string", "description": "The plan in a few plain s
          "tickets": {"type": "array", "items": _TICKET, "description": "In the order they're built"},
          "outcome_changed": _OUTCOME, **_SHARED}
 GIVES = {
-    "plan": _PLAN, "fix": _PLAN,
+    "plan": _PLAN, "revise": _PLAN, "fix": _PLAN,
     "review": {"summary": {"type": "string", "description": "What you make of the plan, in a few plain sentences"},
                "findings": {"type": "array", "items": TEXT, "description":
                             "What would make the build go wrong or leave something out, one each, with what to do about "
                             "it. Empty if nothing would"},
                "outcome_changed": _OUTCOME, **_SHARED},
 }
-NEEDS = {"plan": ("summary", "hours", "tickets"), "fix": ("summary", "hours", "tickets"), "review": ("summary", "findings")}
+NEEDS = {"plan": ("summary", "hours", "tickets"), "revise": ("summary", "hours", "tickets"), "fix": ("summary", "hours", "tickets"), "review": ("summary", "findings")}
 NEEDED = {BUILDER: ("summary", "finished", "unchecked"), REVIEWER: ("summary", "findings", "unchecked"),
           DESIGNER: ("summary", "finished", "designs", "why", "unchecked"), READER: ("found", "summary")}
 
@@ -695,7 +696,7 @@ def read(
         if gives:
             found["found"], found["items"] = False, []
             if gives != "review":
-                wrong += [one for one in [_why_not_planned(found)] if one]
+                wrong += [one for one in [_why_not_planned(found, gives == "revise")] if one]
         found["question"] = found.get("question") or {"ask": "", "choices": [], "pick": ""}
         found["sensitive"], found["changes_screen"] = found["sensitive"] or "unsaid", found["changes_screen"] or "unsaid"
         question = found["question"]
@@ -712,13 +713,13 @@ def read(
     return (found if not wrong else {}), tuple(wrong)
 
 
-def _why_not_planned(report: Mapping[str, Any]) -> str:
+def _why_not_planned(report: Mapping[str, Any], again: bool = False) -> str:
     """What's wrong with the tickets of a build plan, so that it's put right before it's reported. The rest of what a
     ticket may be is `ae.rules.planning`'s."""
     tickets, hours = report["tickets"], report["hours"]
     if not 0 < hours <= 1_000:
         return "hours should be a number of hours, up to 1,000"
-    if not 1 <= len(tickets) <= 40:
+    if not (0 if again else 1) <= len(tickets) <= 40:  # made again, all of it may be built
         return "tickets should be 1 to 40"
     titles: set[str] = set()
     for number, one in enumerate(tickets, 1):

@@ -29,7 +29,7 @@ from ae import process, worktrees
 from ae.errors import AeError
 from ae.rules import designs as designs_rules
 from ae.rules import going, workflow
-from ae.service import app_of, checks, copies, designs, drawn, looking, shut, workers
+from ae.service import app_of, checks, copies, designs, drawn, looking, reviewed, shut, workers
 from ae.service.known import with_folders
 from ae.service.sharing import Locks, Tests
 from ae.service.store import Store
@@ -732,6 +732,8 @@ class Merging:
         since it began, or what made it fine to merge by itself can have changed."""
         if self.stop.is_set():
             raise checks.Stopped
+        if flow := self.store.feature_of(task):
+            reviewed.look(self.store, flow)  # which moves the flow back, so that the work says why it can't
         work = self.store.work(task)
         why = workflow.why_not_here(work) or work.task.get("flow_waits", "") or (
             work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else

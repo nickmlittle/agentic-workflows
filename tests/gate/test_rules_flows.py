@@ -313,3 +313,9 @@ def test_an_example_missing_one_part_cant_be_signed(part: str, named: str) -> No
 ])
 def test_an_example_is_signed_only_at_the_example(run: flows.Run) -> None:
     assert flows.why_not_sign_example(run, EXAMPLE)
+
+
+def test_once_building_has_begun_the_plan_review_cant_be_skipped() -> None:
+    run = _at("feature", "review")
+    with pytest.raises(AeError, match="can't be skipped"):
+        flows.skip(run, {"started": True})

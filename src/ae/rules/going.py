@@ -222,6 +222,13 @@ BRIEFS = {
         "in the order they're built, each with the files that it changes and what it has to follow. Read the project "
         "for them. Plan only what was signed off, and add nothing of your own."
     ),
+    ("feature", "revise"): (
+        "The owner signed off what's below, a plan was made for it, and building has begun. Since then what's below the "
+        "line has changed, or been found out, so plan what's left again. Give every ticket that's still open, with its "
+        "number in `ticket`, changed where it has to be, and any new one that's needed, with `ticket` empty. Those "
+        "that are done stay as they are, so don't give them. In `hours`, a rough time for the whole feature, what's "
+        "built included. Read the project for it, and add nothing that wasn't signed off or asked for in a ticket."
+    ),
     ("feature", "review"): (
         "Somebody else wrote the build plan below for what the owner signed off. You're new to it, and are told nothing "
         "of the talk that led to it. Read it and the project, and say what would make the build go wrong or leave "
