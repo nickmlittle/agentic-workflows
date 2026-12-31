@@ -1803,6 +1803,27 @@ class Store:
         there = {one["block"]: one["state"] for one in flow["steps"]}
         return last if last and last["move"] == "back" and last["after"] == there else None
 
+    def flow_mode(self, flow: str, mode: str, once: str) -> Row:
+        """The owner changes their mind between "prove it to me" and "merge it", which they can until the merge begins."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            if mode not in flows.MODES:
+                raise AeError(f"There's no mode called {mode}.", f"Use one of: {', '.join(flows.MODES)}.")
+            if found["kind"] != "bug" or not found["at"]:
+                raise AeError("This is finished, so there's nothing left to choose.")
+            if found["mode"] == mode:
+                return found
+            task = self._fix_of(flow)
+            if task and workflow.merge_has_begun(self._work(task["id"])):
+                raise AeError("The merge has begun, so it's too late to change that.")
+            self._put("flow", flow, mode=mode)
+            words = "merge it" if mode == "merge" else "prove it to me"
+            self._add_entry(found["conversation"], "note", "owner", f'You changed it to "{words}"',
+                            data={"how": FLOW_NOTE, "move": "mode", "block": found["at"], "press": once})
+            return self._with_steps(self._one("flow", flow))
+
     def _with_steps(self, flow: Row) -> Row:
         """With its steps in order, `signed`: the owner's sign-off of a design that counts, `screens`: the reviews that
         found a screen change, `seen`: what a press about the screen goes by, and `undo`: the step that going back to can
@@ -2074,12 +2095,16 @@ class Store:
             after = fixing.moves(run, work, back, found["signed"])
             if after == run:
                 return False
-            self.move_flow(flow, lambda run: after)
+            # A skip is the owner's: here it's their "merge it", which is kept as the press.
+            unchecked = after.states["check"] == "skipped" != run.states["check"]
+            self.move_flow(flow, lambda run: after, f"merge it:{flow}:{back}" if unchecked else "")
             merged = work.task["state"] == workflow.DONE
             words = {"fix": "The builder fixed it", "review": "Review and tests passed",
                      "check": "Merged, after your check" if merged else "Checked"}
+            if unchecked:
+                words["check"] = 'Your check was skipped: you chose "merge it"'
             for block, state in after.states.items():
-                if state == "done" and run.states[block] != "done":
+                if state != run.states[block] and (state == "done" or state == "skipped" and unchecked):
                     self._add_entry(found["conversation"], "note", "ae", words[block],
                                     data={"how": FLOW_NOTE, "move": "followed", "block": block, "press": ""})
             return True
@@ -2091,8 +2116,7 @@ class Store:
             if found["kind"] != "bug" or found["at"] not in fixing.FOLLOWED or found["paused"] or self.all_stopped():
                 return None
             first = found["steps"][0]
-            reports = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", flow, first["block"])
-                       if one["report"] and one["report"]["found"]]
+            report = self._finding(found)
             read = first["state"] == "done"
             chat = self._one("conversation", found["conversation"])
             return {
@@ -2100,8 +2124,17 @@ class Store:
                 "flow": found, "conversation": chat["id"], "project": self._one("project", chat["project"]),
                 "title": chat["title"].rstrip("…") or "A fix", "task": self._fix_of(flow), "back": self._went_back(found),
                 "words": list(self._owners_messages(found).values()), "found": first["write_up"] if read else "",
-                "sensitive": reports[-1]["sensitive"] if read and reports else "unsaid",
+                "sensitive": report.get("sensitive", "unsaid"),
             }
+
+    def _finding(self, flow: Row) -> Row:
+        """What the developer found, if the flow's first step was done by it. Nothing if it was skipped."""
+        first = flow["steps"][0]
+        if first["state"] != "done":
+            return {}
+        reports = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", flow["id"], first["block"])
+                   if one["report"] and one["report"]["found"]]
+        return reports[-1] if reports else {}
 
     def brief_fix(
         self, flow: str, back: int, agreed: Row, title: str, ticket: str, agents: Mapping[str, Mapping[str, str]],
@@ -2969,6 +3002,13 @@ class Store:
                 why = "You said something that it hadn't heard yet."
             return self._put("attempt", attempt, state=state, how=how, why=why, said=said or found["said"], ended=_now())
 
+    def declared(self, attempt: str, answers: Mapping[str, str]) -> Row:
+        """What a fix's reviewer says that it touches and changes, as soon as it's said, however the attempt ends.
+        It only ever makes ae ask: see `fixing.why_asks`."""
+        with self._change():
+            said = self._one("attempt", attempt)["said"] or {}
+            return self._put("attempt", attempt, said={**said, **answers})
+
     def saw(
         self, task: str, kind: str, sha: str, passed: bool, data: Row | None = None,
         attempt: str | None = None,
@@ -3343,6 +3383,10 @@ class Store:
         found = {}
         for flow in self._all("flow", "kind = 'bug'"):
             if task := self._fix_of(flow["id"]):
+                # A merged fix that the owner opened again is history: another is to be made.
+                if task["state"] == workflow.DONE and flow["at"] in ("investigate", "fix") and (
+                        task["agreed"].get(fixing.BRIEFED, 0) != self._went_back(flow)):
+                    continue
                 work = self._work(task["id"])
                 found[flow["id"]] = fixing.shown(work)
                 if work.task["agreed"].get("lands") == "github" and work.task["state"] != workflow.DONE:
@@ -3550,7 +3594,8 @@ class Store:
 
     def _flow_says(self, work: workflow.Work) -> Row:
         """What the flow of this work says of it: `flow_waits`, why its next stage doesn't begin, and for a bug flow's
-        fix, `flow_asks`, that it never merges by itself, and `went_back`."""
+        fix, `flow_fix`, `went_back`, and `flow_asks`, why it doesn't merge by itself. `asked_why` is that for one that
+        the owner set to "merge it"."""
         task = work.task
         if not task["flow"]:
             return {}
@@ -3563,7 +3608,15 @@ class Store:
         if turns := back + (sum(one["move"] in ("design", "restore", "sign") for one in self._flow_notes(flow)) if own else 0):
             says["went_back"] = turns
         if own:
-            says["flow_asks"] = "You chose to try it first." if flow["mode"] == "prove" else "ae asks before a fix merges."
+            says["flow_fix"] = True
+            if flow["mode"] == "prove":
+                says["flow_asks"] = "You chose to try it first."
+            else:
+                # All that a reviewer reported, also where the work was briefed again before ae had read it.
+                reviews = [one["said"] for one in work.attempts if one["role"] == workflow.REVIEWER and one["said"]]
+                why = fixing.why_asks(run, self._finding(flow), reviews)
+                if why:
+                    says["flow_asks"] = says["asked_why"] = f'You chose "merge it", but ae asks first. {why}'
         if not work.stage:
             return says
         waits = workflow.flow_waits(run, bool(flow["paused"]), workflow.flow_role(work, own), own)

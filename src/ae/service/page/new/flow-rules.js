@@ -29,6 +29,8 @@ export function notes(flow, see) {
   const step = flow.steps[see], now = atStep(flow), over = !flow.at;
   const to = { does: 'see', block: flow.steps[now].block, words: over ? 'Back to the end' : `Back to ${flow.steps[now].title}` };
   const note = (looking, text, acts = [], bold = '') => ({ looking, bold, text, acts });
+  // Only "merge it" passes your check by, and the write-up says so.
+  if (step.state === 'skipped' && step.block === 'check' && flow.kind === 'bug') return [];
   if (step.state === 'skipped') {
     const bold = `You skipped ${step.title}`;
     return [note(true, `${bold} on ${day(step.changed)}. It's noted.`, [{ does: 'back', block: step.block, words: 'Do it after all' }, to], bold)];
@@ -88,6 +90,13 @@ function front(flow, step) {
   return [{ aside: true, head: 'Front end, with a design', text: why, link: press(false, 'It only puts it back') }];
 }
 
+/** How it was to be merged once it's fixed, with the press for the other. That can change until the merge begins. */
+function choice(flow, step) {
+  if (flow.kind !== 'bug' || !flow.at || flow.fix?.merging || !['fix', 'review', 'check'].includes(step.block)) return [];
+  const merging = flow.mode === 'merge', words = merging ? 'Prove it to me instead' : 'Merge it instead';
+  return [{ aside: true, text: `You chose "${merging ? 'merge it' : 'prove it to me'}".`, link: { does: 'mode', words, mode: merging ? 'prove' : 'merge' } }];
+}
+
 /** What stands at Fix while there's a design to sign off. */
 function drawing(flow, step) {
   const { set, making } = flow.design, several = set?.keys.length > 1;
@@ -99,7 +108,8 @@ function drawing(flow, step) {
     ...(making ? [] : set.keys.map((one) => ({ does: 'sign', words: several ? `Sign off design ${one.key}` : 'Sign off the design', yes: true, set: set.id, key: one.key }))),
     ...set.keys.map((one) => ({ does: 'try', words: several ? named('Open', one) : 'Open it to try', set: set.id, key: one.key })),
   ];
-  return { title: 'The design', tag: making ? 'Being made' : set ? 'Waits for you' : 'Waiting', text: '', written: false, parts: [...parts, ...front(flow, step)], acts };
+  const all = [...parts, ...front(flow, step), ...choice(flow, step)];
+  return { title: 'The design', tag: making ? 'Being made' : set ? 'Waits for you' : 'Waiting', text: '', written: false, parts: all, acts };
 }
 
 /** What stands for Fix, Review and Your check once ae has made the fix, or has its ticket to show before it does. */
@@ -110,7 +120,8 @@ function fixing(flow, step) {
   if (fix.draft) {
     return doc('The ticket', 'Waits for you', {
       text: 'This project\'s tickets are on GitHub, so ae sends nothing there until you have read it. It will say:',
-      parts: [{ head: fix.draft.title, pre: [fix.draft.text, fix.draft.why && `**Risky:** ${fix.draft.why}`].filter(Boolean).join('\n\n') }, ...front(flow, step)],
+      parts: [{ head: fix.draft.title, pre: [fix.draft.text, fix.draft.why && `**Risky:** ${fix.draft.why}`].filter(Boolean).join('\n\n') },
+        ...front(flow, step), ...choice(flow, step)],
       acts: [{ does: 'file', words: 'Make the ticket and fix it', go: true, text: fix.draft.text }],
     });
   }
@@ -119,16 +130,20 @@ function fixing(flow, step) {
   parts.push({ head: 'Not checked', list: fix.unchecked });
   parts.push({ head: 'Different from the design', list: fix.differs });
   if (check && fix.pull_request) parts.push({ head: 'The pull request will say', pre: fix.pull_request });
+  if (check && fix.merge && fix.asked_why) parts.push({ head: 'Why it asks', text: fix.asked_why });
   if (check && fix.merge) parts.push({ head: 'Before it merges', text: fix.merge.question });
   else if (fix.asks) parts.push({ head: 'ae asks you about it on Now', text: fix.asks });
   if (fix.waits) parts.push({ head: 'It waits', text: fix.waits });
-  if (!fix.done) parts.push(...front(flow, step));
+  if (!fix.done) parts.push(...front(flow, step), ...choice(flow, step));
   const acts = [];
   if (check && now && !fix.done) {
     if (fix.merge) acts.push({ does: 'merge', words: fix.merge.label, go: true, decision: fix.merge.decision, choice: fix.merge.choice });
     acts.push({ does: 'wrong', words: 'Still wrong' });
   }
-  if (fix.done) return doc('What happened', 'Merged', { parts });
+  if (fix.done) {
+    if (flow.steps[3].state === 'skipped') parts.push({ aside: true, text: 'Your check was skipped: you chose "merge it". It\'s noted in this talk.' });
+    return doc('What happened', 'Merged', { parts, acts: flow.at ? [] : [{ does: 'wrong', words: 'It\'s still wrong' }] });
+  }
   const title = check ? 'Try it' : 'The change';
   return doc(title, check && fix.merge ? 'Waits for you' : fix.waits ? 'Waiting' : '', { parts, acts });
 }
@@ -153,12 +168,12 @@ export function box(flow) {
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */
 export function pane(flow, see) {
   const step = flow.steps[see];
-  if (step.state === 'skipped') return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
+  if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return reading(step, empty);
   if (flow.at === 'fix' && step.block === 'fix' && unsigned(flow)) return drawing(flow, step);
   if (flow.fix && see > 0) return fixing(flow, step);
   const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0] : null;
   return { title, tag: step.reading ? 'Found' : '', text: step.write_up || empty, written: Boolean(step.write_up), acts: [],
-    cause: found && see > 0 ? found.write_up : '', parts: front(flow, step) };
+    cause: found && see > 0 ? found.write_up : '', parts: [...front(flow, step), ...choice(flow, step)] };
 }

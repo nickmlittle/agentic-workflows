@@ -5,14 +5,17 @@ On Windows this waits for the night. Whole merges run there before that too, in 
 """
 
 import subprocess
+from dataclasses import replace
 
 import pytest
 
+from ae import sessions
 from ae.errors import AeError
-from ae.rules import workflow
+from ae.rules import fixing, flows, going, workflow
 from ae.service import merging
 from ae.settings import ProjectSettings, save_project
 from simulated_work import BUILT, switched_on
+from test_service_work import FOUND, a_bug, builds_and_says_what_to_try, fix_of, shown
 
 pytestmark = [pytest.mark.night_on_windows, pytest.mark.usefixtures("asks_first")]
 LANDS = pytest.mark.parametrize("lands", ["laptop", "github"])
@@ -459,3 +462,289 @@ def _without_the_names(saw):
     def older(store, task, kind, sha, passed, data, *more):
         return saw(store, task, kind, sha, passed, {name: value for name, value in data.items() if name != "secrets"}, *more)
     return older
+
+
+# "Merge it": a quick bug fix that merges without the owner's check, only where all of it plainly may.
+
+
+@pytest.fixture
+def merge_it(world, git, asks_first):
+    """A world that asks only where something isn't fine, with a fix that both sides have nothing to say about."""
+    asks_first.clear()
+    builds_and_says_what_to_try(world)
+    world.finds = [[], []]
+    return world
+
+
+def asked_to_merge(world):
+    return [one for one in world.work.decisions if one["kind"] == "merge"]
+
+
+def states(world, chat):
+    return {one["block"]: one["state"] for one in world.store.flow_of(chat)["steps"]}
+
+
+def talk(world, chat):
+    return [one["text"] for one in world.store.conversation(chat)["entries"] if one["data"].get("how") == "flow"]
+
+
+def waits_for_the_owner(world, chat, before):
+    work, flow = fix_of(world, chat)
+    assert world.main() == before and work.task["state"] != "done"
+    (asked,) = world.open_questions()
+    assert asked["kind"] == "merge" and flow["at"] == "check" and states(world, chat)["check"] == "now"
+    assert shown(world, chat)["fix"]["merge"]["decision"] == asked["id"]
+    return shown(world, chat)["fix"]["asked_why"]
+
+
+def test_merge_it_merges_clean_work_with_no_press_and_says_the_check_was_skipped(merge_it):
+    world = merge_it
+    chat, _ = a_bug(world, mode="merge")
+    before = world.main()
+    world.goes_on()
+    world.again()
+    world.goes_on()
+    work, flow = fix_of(world, chat)
+    assert work.task["state"] == "done" and world.main() != before and workflow.merged_by_itself(work)
+    assert not asked_to_merge(world) and not world.open_questions()
+    assert flow["at"] == "" and states(world, chat) == {
+        "investigate": "done", "fix": "done", "review": "done", "check": "skipped"}
+    assert 'Your check was skipped: you chose "merge it"' in talk(world, chat)
+
+
+@pytest.mark.parametrize("found,sensitive,screens", [
+    ({"sensitive": "yes"}, [], []),
+    ({"sensitive": "unsaid"}, [], []),
+    ({"changes_screen": "yes"}, [], []),
+    ({"changes_screen": "unsaid"}, [], []),
+    ({}, ["yes"], []),
+    ({}, ["unsaid"], []),
+    ({}, [], ["unsaid"]),
+    ({"sensitive": "yes"}, ["no", "no"], []),  # a review that says no doesn't take back what was found
+    ({"sensitive": "unsaid"}, ["no", "no"], []),
+], ids=["found: sensitive", "found: nothing said", "found: a screen", "found: nothing said of screens",
+        "a review: sensitive", "a review: nothing said", "a review: nothing said of screens",
+        "found against the reviews", "found unsaid against the reviews"])
+def test_merge_it_asks_when_the_finding_or_a_review_says_sensitive_or_says_nothing(merge_it, found, sensitive, screens):
+    world = merge_it
+    chat, _ = a_bug(world, {**FOUND, **found}, mode="merge")
+    world.sensitive, world.screens = sensitive, screens
+    before = world.main()
+    world.goes_on()
+    world.again()
+    world.goes_on()
+    assert 'You chose "merge it"' in waits_for_the_owner(world, chat, before)
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.work.task["state"] == "done" and states(world, chat)["check"] == "done"  # that's their check
+
+
+def test_a_review_that_said_sensitive_still_counts_after_the_owner_went_back(merge_it):
+    world = merge_it
+    chat, flow = a_bug(world, mode="merge")
+    world.sensitive = ["yes"]  # and the next one says no
+    before = world.main()
+    world.goes_on()
+    waits_for_the_owner(world, chat, before)
+    reviews = len(world.work.attempts)
+    world.store.flow_back(flow, "fix", "once more")
+    world.works.wake()
+    world.goes_on()
+    assert len(world.work.attempts) > reviews and waits_for_the_owner(world, chat, before)
+
+
+def test_a_review_that_said_sensitive_counts_also_if_they_went_back_before_ae_had_read_it(merge_it):
+    world = merge_it
+    chat, flow = a_bug(world, mode="merge")
+    world.sensitive = ["yes"]  # and the next one says no
+    really, went = world.store.ended, []
+
+    def ended(attempt, state, *given, **more):
+        done = really(attempt, state, *given, **more)
+        if done["role"] == "reviewer" and not went:
+            went.append(attempt)
+            world.store.flow_back(flow, "fix", "just then")
+        return done
+
+    world.store.ended = ended
+    before = world.main()
+    world.goes_on()
+    assert went
+    waits_for_the_owner(world, chat, before)
+
+
+@pytest.mark.parametrize("how", [sessions.LIMIT, sessions.INTERRUPTED, sessions.FAILED])
+def test_a_reviewers_sensitive_counts_also_if_its_turn_never_ends_well(merge_it, how):
+    world = merge_it
+    chat, _ = a_bug(world, mode="merge")
+    world.sensitive = ["yes"]  # and the next one says no
+    cut, reports = [], world.reports
+
+    def cut_off(session, report):
+        if cut or "sensitive" not in report:
+            return reports(session, report)
+        cut.append(how)
+        worked, told = session.uses("report", **report)
+        assert worked, told
+        session.ends(how, "No usage left.", world.now + 100 if how == sessions.LIMIT else 0)
+
+    world.reports = cut_off
+    before = world.main()
+    world.goes_on()
+    world.now += 200
+    world.goes_on()
+    assert cut
+    waits_for_the_owner(world, chat, before)
+    # What was kept of the review that was cut off isn't listed as something it said of its work.
+    assert "- reviewer:" not in [line.rstrip() for line in going.described(world.work).splitlines()]
+
+
+def test_merge_it_asks_when_the_review_step_was_skipped(merge_it):
+    world = merge_it
+    chat, flow = a_bug(world, mode="merge")
+    really = world.reviews
+
+    def reviews(session, stage):
+        world.store.flow_skip(flow, "review", "skip it")
+        really(session, stage)
+
+    world.reviews = reviews
+    before = world.main()
+    world.goes_on()
+    assert "skipped" in waits_for_the_owner(world, chat, before)
+
+
+def test_merge_it_asks_when_nobody_looked_first(merge_it):
+    """The finding says nothing, as there's none."""
+    world = merge_it
+    chat, flow = a_bug(world, mode="merge")
+    world.store.flow_skip(flow, "investigate", "from what I said")
+    before = world.main()
+    world.goes_on()
+    assert waits_for_the_owner(world, chat, before)
+
+
+def test_merge_it_asks_when_a_check_is_missing(merge_it):
+    world = merge_it
+    chat, _ = a_bug(world, mode="merge", checks="")
+    before = world.main()
+    world.goes_on()
+    work, _ = fix_of(world, chat)
+    unasked = replace(work, decisions=[one for one in work.decisions if one["kind"] != "merge"])
+    assert "no checks" in workflow.why_not_by_itself(unasked)
+    waits_for_the_owner(world, chat, before)
+
+
+def test_a_review_that_finds_a_screen_change_still_merges_nothing(merge_it):
+    world = merge_it
+    chat, _ = a_bug(world, mode="merge")
+    world.screens = ["yes"]
+    before = world.main()
+    world.goes_on()
+    assert world.main() == before and world.store.flow_of(chat)["at"] == "fix"
+    assert not [one for one in world.open_questions() if one["kind"] == "merge"]
+
+
+def test_the_choice_can_change_to_merge_it_at_your_check(merge_it):
+    world = merge_it
+    chat, flow = a_bug(world)
+    before = world.main()
+    world.goes_on()
+    assert waits_for_the_owner(world, chat, before) == ""  # they chose to try it, so there's no more to say
+    world.store.flow_mode(flow, "merge", "go on then")
+    world.works.wake()
+    world.goes_on()
+    work, _ = fix_of(world, chat)
+    assert work.task["state"] == "done" and workflow.merged_by_itself(work)
+    assert states(world, chat)["check"] == "skipped" and 'You changed it to "merge it"' in talk(world, chat)
+
+
+def test_the_choice_can_change_to_prove_it_while_the_review_is_still_going(merge_it):
+    world = merge_it
+    chat, flow = a_bug(world, mode="merge")
+    really = world.reviews
+
+    def reviews(session, stage):
+        world.store.flow_mode(flow, "prove", "let me see it")
+        really(session, stage)
+
+    world.reviews = reviews
+    before = world.main()
+    world.goes_on()
+    waits_for_the_owner(world, chat, before)
+    assert world.store.flow_of(chat)["mode"] == "prove"
+
+
+def test_the_choice_is_too_late_once_the_merge_has_begun(merge_it):
+    world = merge_it
+    chat, flow = a_bug(world, mode="merge")
+    really, refused, seen = world.works.merging._must_be_on, [], []
+
+    def pressed_as_it_lands(task):
+        seen[:] = [shown(world, chat)["fix"]["merging"]]
+        with pytest.raises(AeError, match="merge has begun") as error:
+            world.store.flow_mode(flow, "prove", "too late")
+        refused.append(error)
+        really(task)
+
+    world.works.merging._must_be_on = pressed_as_it_lands
+    world.goes_on()
+    fix_of(world, chat)
+    assert refused and world.work.task["state"] == "done"
+    assert seen == [True]  # the page is told, so that it offers the other no more
+    with pytest.raises(AeError, match="finished"):
+        world.store.flow_mode(flow, "prove", "far too late")
+
+
+def test_the_same_press_on_the_choice_counts_once(merge_it):
+    world = merge_it
+    chat, flow = a_bug(world, mode="merge")
+    world.store.flow_mode(flow, "prove", "a")
+    world.store.flow_mode(flow, "merge", "b")
+    world.store.flow_mode(flow, "prove", "a")  # a page that didn't hear back sends it again
+    assert world.store.flow_of(chat)["mode"] == "merge"
+    assert [one for one in talk(world, chat) if one.startswith("You changed it")] == [
+        'You changed it to "prove it to me"', 'You changed it to "merge it"']
+
+
+@pytest.mark.parametrize("mode", ["merge", "prove"])
+def test_still_wrong_on_a_merged_fix_opens_the_flow_again_at_step_one(merge_it, mode):
+    world = merge_it
+    chat, flow = a_bug(world, mode=mode)
+    world.goes_on()
+    if mode == "prove":
+        world.answer("merge", "yes")
+        world.goes_on()
+    (first,) = [one["id"] for one in world.store.tasks()]
+    assert world.store.flow_of(chat)["at"] == ""
+    merged = world.main()
+
+    world.store.flow_back(flow, "investigate", "it's still wrong")
+    assert world.store.flow_of(chat)["at"] == "investigate" and shown(world, chat)["fix"] is None
+    assert states(world, chat) == {"investigate": "now", "fix": "todo", "review": "todo", "check": "todo"}
+    world.store.say(chat, "It still squeaks in the rain.", "")
+    world.works.wake()
+    world.goes_on()
+    second = next(one for one in world.store.tasks() if one["id"] != first)
+    world.task = second["id"]
+    assert "still squeaks in the rain" in second["agreed"]["what"]
+    if mode == "merge":
+        assert second["state"] == "done" and world.main() != merged and states(world, chat)["check"] == "skipped"
+    else:  # they try this one too
+        assert world.main() == merged and world.store.flow_of(chat)["at"] == "check"
+        world.answer("merge", "yes")
+        world.goes_on()
+        assert world.main() != merged and states(world, chat)["check"] == "done"
+
+
+@pytest.mark.parametrize("face,said,asks", [
+    ("", [{"sensitive": "no", "changes_screen": "no"}], False),
+    ("", [], True),  # nobody reviewed it
+    ("", [{"changes_screen": "no"}], True),  # a review from before reviews said
+    ("", [{"sensitive": "no", "changes_screen": "no"}, {"sensitive": "yes", "changes_screen": "no"}], True),
+    ("front", [{"sensitive": "no", "changes_screen": "no"}], True),  # its design is signed off, so it changes a screen
+])
+def test_only_plain_words_from_all_let_a_fix_go_without_being_asked(face, said, asks):
+    run = replace(flows.new("bug", mode="merge"), face=face)
+    assert bool(fixing.why_asks(run, {"sensitive": "no", "changes_screen": "no"}, said)) is asks
+

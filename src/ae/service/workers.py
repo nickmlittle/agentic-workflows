@@ -107,6 +107,7 @@ class Job:
     copy_of: Path | None = None  # the worktree, for a reviewer whose folder is a copy: see `copies`
     python_path: Sequence[Path] = ()  # what has to be found in that copy, and not in the worktree
     ticks: Callable[[Mapping[str, Any]], str] | None = None  # hears of each finding that a builder is done with
+    keeps: Callable[[Mapping[str, str]], Any] | None = None  # hears what a fix's reviewer says it touches and changes
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
     agreed: str = ""  # the checks that the owner approved with the work
     makes: Sequence[Path] = ()  # the files that a designer is asked for. Their folder is there, and it writes nothing else
@@ -352,6 +353,10 @@ class Worker:
         found, wrong = worker.read(self.job.role, given, len(self.job.makes), bool(self.job.design), self.job.fix)
         if wrong:
             raise AeError(f"ae can't read this report: {'; '.join(wrong)}.", "Put that right, and call it again.")
+        # Kept at once: the report is dropped if the turn never ends well, and another review may say otherwise.
+        answers = {name: found[name] for name in ("sensitive", "changes_screen") if name in found}
+        if answers and self.job.keeps:
+            self.job.keeps(answers)
         with self._lock:
             self._report = found
         return "ae has it. End your turn now."

@@ -113,6 +113,7 @@ class Bench:
         self.seconds = 0.0
         self.asked = []  # what each agent was asked, with its stage
         self.screens = []  # what each review of a flow's fix says of screens. "no" once these are used up
+        self.sensitive = []  # and of money, data, security and sign-in, the same way
         self.open()
 
     def open(self):
@@ -254,6 +255,7 @@ class Bench:
         report = {**FINE, "findings": self.finds[number] if number < len(self.finds) else []}
         if "changes_screen" in next(one for one in session.start.tools if one.name == "report").takes["properties"]:
             report["changes_screen"] = self.screens.pop(0) if self.screens else "no"
+            report["sensitive"] = self.sensitive.pop(0) if self.sensitive else "no"
         self.reports(session, report)
 
     def takes(self, key="A", version=1, name="The gate", ticket=None, loose=(), title="", **more):

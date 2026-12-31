@@ -253,6 +253,7 @@ EVERY_REQUEST = [
     ("POST", "flow_file", {"flow": "{flow}", "text": "What the owner saw"}),
     ("POST", "flow_design", {"flow": "{flow}", "first": True, "once": "fd"}),
     ("POST", "flow_sign", {"flow": "{signing}", "set": "{drawn}", "key": "A", "once": "fg"}),
+    ("POST", "flow_mode", {"flow": "{flow}", "mode": "merge", "once": "fm"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
