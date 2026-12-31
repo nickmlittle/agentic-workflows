@@ -270,6 +270,11 @@ def project_image(project: str, setup: str) -> str:
     return f"{PROJECT_IMAGE}:{named[:16]}"
 
 
+def never() -> bool:
+    """Whether this laptop can't take pictures at all, as far as that's known without asking Docker anything."""
+    return sys.platform != "darwin" or not shutil.which("docker")
+
+
 def why_not(platform: str = "", which: Any = shutil.which, run: Any = subprocess.run,
             sockets: Sequence[Path] | None = None, image: str = IMAGE) -> str:
     """Why ae can't take a picture on this laptop, or nothing. It only asks."""

@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 from ae.errors import AeError
 from ae.rules import backlog, commands, decisions, designs, fixing, flows, going, lead, planning, prototypes, rip, streams, switch, workflow
 from ae.rules import now as now_rules
-from ae.service import schema
+from ae.service import looking, schema
 
 Row = dict[str, Any]
 
@@ -611,6 +611,8 @@ class Store:
 
     def _may_answer(self, asked: Row, choices: list[str] | None, words: str) -> None:
         _must_fit(asked, choices, words)
+        if asked["kind"] == decisions.PLAN and choices == [decisions.YES]:
+            _refuse(self._why_plan_waits(asked["project"]))
         if asked["kind"] == decisions.WORK and choices == [decisions.YES]:
             _refuse(self._being_undone(asked["project"], self._one("task", asked["task"])["ticket"]))
         if asked["kind"] == decisions.WORK and asked["about"]["agreed"].get("design") and choices == [decisions.YES]:
@@ -698,6 +700,15 @@ class Store:
         """Repo -> the owner's yes that counts now."""
         with self._reading():
             return self._switched(project)
+
+    def why_plan_waits(self, project: str) -> str:
+        with self._reading():
+            return self._why_plan_waits(project)
+
+    def _why_plan_waits(self, project: str) -> str:
+        if looking.never():  # nothing here can be seen, also while a check waits its turn
+            return ""
+        return switch.why_plan_waits(self._switched(project), self._open_offers(project))
 
     def switch_off(self, project: str) -> None:
         """The owner's own button. Nothing of any work there goes on from here. Whoever runs it has to be
@@ -3621,6 +3632,7 @@ class Store:
             state = self.state()
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
+                "no_pictures": looking.never(),
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
                 "pressed": self.pressed_answers(), "settled": self._settled(),
                 # The answers that an open question would change.

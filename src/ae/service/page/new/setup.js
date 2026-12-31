@@ -79,25 +79,51 @@ export function fails(see, about) {
 /** The warning on a laptop that can't take pictures at all. `again` is the button, where there's something to check. */
 export const warning = (again) => h('div', { class: 'banner' },
   h('p', {}, h('b', {}, 'Agents can\'t look at screens on this laptop. '), 'ae needs Docker on a Mac for that. Planning and building go on. Each merge that changes a screen says that no agent has seen it, so try those yourself.'),
-  h('details', {}, h('summary', {}, 'How to set it up'), h('ol', { class: 'how' }, h('li', {}, 'On a Mac, install and start Docker Desktop.'), h('li', {}, 'On Windows there is no way yet. Nothing for you to do.'))),
+  h('details', {}, h('summary', {}, 'How to set it up'), h('ol', { class: 'how' }, h('li', {}, 'On a Mac, install and start Docker Desktop.'), h('li', {}, 'On Windows there is no way yet. Nothing for you to do.'), again && h('li', {}, 'Then press Check again. ae does the rest.'))),
   again);
+
+/** Why there's no picture: what it said, what to do, and the two ways on. `talk` is the chat that hears of it. */
+function failure(yes, ctx, again, talk) {
+  const { about, outcome } = yes, repo = about.repo, see = outcome.see, [why, how] = fails(see, about);
+  return h('div', { class: 'did failed', role: 'group', 'aria-label': `Agents can't see ${repo}` },
+    h('h2', {}, `! Agents can't see ${repo}'s app`), h('p', {}, h('b', {}, see.why), why && ` ${why}`),
+    see.said && h('details', {}, h('summary', {}, 'What it said'), h('pre', {}, see.said.trim().split('\n').slice(-8).join('\n'))),
+    h('div', {}, h('p', { class: 'muted' }, 'What to do'), h('ol', { class: 'how' }, how.map((one) => h('li', {}, one)))),
+    h('p', {}, h('b', {}, 'Planning waits until a picture is taken. '), 'You can still talk to the lead.'),
+    h('div', { class: 'acts' }, again('Try again', 'btn go'),
+      see.kind !== 'nodocker' && press(`${yes.id}lead`, () => tell(ctx, talk, 'Please find out why the app can\'t be seen.'), 'btn', 'Have the lead fix it', { disabled: ctx.down })));
+}
+
+const tryAgain = (yes, ctx) => (words = 'Try again', cls = 'btn') =>
+  press(`${yes.id}again`, () => ctx.tell(() => api.post('retry', { decision: yes.id, part: 'try' })), cls, words, { disabled: ctx.down });
+
+const unfolded = new Set(); // the checks that passed whose picture is open
+
+/** What stands in the chat that planning began in, for the picture that was taken again then. */
+export function planning(yes, ctx) {
+  const see = yes.outcome.see || {}, app = rules.seeing(yes), again = tryAgain(yes, ctx);
+  if (!see.planning) return null;
+  if (app === 'cant') return warning(again('Check again'));
+  if (app === 'failed') return failure(yes, ctx, again, see.planning);
+  if (app === 'going') return h('p', { class: 'quietline' }, 'Checking that agents can see the app.');
+  const open = unfolded.has(yes.id);
+  const turn = () => { if (!unfolded.delete(yes.id)) unfolded.add(yes.id); ctx.draw(); };
+  return h('div', { class: 'act' },
+    press(`${yes.id}seen`, turn, 'quiet', ['Checked that the app can be seen', h('span', { 'aria-hidden': 'true' }, open ? ' ▴' : ' ▾')], { 'aria-expanded': String(open) }),
+    open && [picture(see, ctx.draw, true), h('p', { class: 'quietline' }, `Taken ${when(see.at)}, as planning began.`)]);
+}
+
+export const noScreen = () => h('p', { class: 'quietline' }, 'No screen in this project yet, so there is nothing to look at. ae sets that up when the first one appears.');
 
 /** What stands where the question was, once it's answered with a yes that has an app and counts. */
 export function card(yes, ctx) {
   const { about, outcome } = yes, repo = about.repo, see = outcome.see || {}, app = rules.seeing(yes), checks = rules.tried(yes);
-  const retry = () => ctx.tell(() => api.post('retry', { decision: yes.id, part: 'try' }));
-  const again = (words = 'Try again', cls = 'btn') => press(`${yes.id}again`, retry, cls, words, { disabled: ctx.down });
+  const again = tryAgain(yes, ctx);
+  // A picture that was taken as planning began is told of there, not a second time here.
+  if (see.planning && checks !== 'going' && !(app === 'passed' && checks === 'failed')) return null;
   if (app === 'going' || checks === 'going') return progress(repo, yes);
   if (app === 'cant') return warning(again('Check again'));
-  if (app === 'failed') {
-    const [why, how] = fails(see, about);
-    return h('div', { class: 'did failed', role: 'group', 'aria-label': `Agents can't see ${repo}` },
-      h('h2', {}, `! Agents can't see ${repo}'s app`), h('p', {}, h('b', {}, see.why), why && ` ${why}`),
-      see.said && h('details', {}, h('summary', {}, 'What it said'), h('pre', {}, see.said.trim().split('\n').slice(-8).join('\n'))),
-      h('div', {}, h('p', { class: 'muted' }, 'What to do'), h('ol', { class: 'how' }, how.map((one) => h('li', {}, one)))),
-      h('div', { class: 'acts' }, again('Try again', 'btn go'),
-        see.kind !== 'nodocker' && press(`${yes.id}lead`, () => tell(ctx, yes.conversation, 'Please find out why the app can\'t be seen.'), 'btn', 'Have the lead fix it', { disabled: ctx.down })));
-  }
+  if (app === 'failed') return failure(yes, ctx, again, yes.conversation);
   if (app !== 'passed') return null;
   const partly = checks === 'failed', how = outcome.try || {};
   return h('div', { class: 'did' },

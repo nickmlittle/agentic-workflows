@@ -83,6 +83,7 @@ class Desk:
         project's streams, in the background."""
         self._store, self._project, self._conversation, self._works = store, project, conversation, works
         self._notes, self._make, self._look = notes, make, look
+        self._seen_to = False  # whether the app was looked at since this session began to plan
 
     def tools(self) -> tuple[Tool, ...]:
         """In a flow's chat, those that make something go by the flow's step, and there's `step` too."""
@@ -496,6 +497,9 @@ class Desk:
                 return noted or "There's no plan in this talk yet."
             added = self._add_own(its)
             return "\n".join(filter(None, [noted, self._planned(self._store.plan(its["id"])), added]))
+        if not self._seen_to and self._works:
+            self._seen_to = True
+            self._works.trials.planning(self._project["id"], self._conversation)
         if given.get("tickets"):
             of = its["content"]["epic"] if its else epic
             given["tickets"] = [self._of_the_backlog(one, of) for one in given["tickets"] if isinstance(one, Mapping)]
@@ -564,6 +568,8 @@ class Desk:
     def _planned(self, plan: Row) -> str:
         content = plan["content"]
         told = [f"Plan {lead.short(plan['id'])}.", planning.described(content)]
+        if app := switch.at_planning(self._store.switched(self._project["id"])):
+            told.append(app)
         asked = [one for one in self._store.decisions(self._project["id"]) if one["state"] == "open" and one["about"].get("plan") == plan["id"]]
         for one in asked:
             if one["kind"] == decisions.PLAN:

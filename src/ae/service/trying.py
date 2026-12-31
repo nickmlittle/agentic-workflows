@@ -50,6 +50,7 @@ class Trials:
         self._one, self._lock = threading.Lock(), threading.Lock()
         self._going: dict[str, tuple[threading.Thread, threading.Event]] = {}  # by the yes
         self._closed = False
+        self._again: set[str] = set()  # asked for while its thread was still finishing
         self._left = threading.Thread(target=self._clear_what_was_left, daemon=True)
         if runs:
             self._left.start()
@@ -78,6 +79,19 @@ class Trials:
             self._going[decision] = thread, stop
             thread.start()
 
+    def planning(self, project: str, conversation: str) -> None:
+        """The check as planning starts in this chat: each app that a yes set up is pictured again."""
+        if not self._runs or self.store.all_stopped():  # or it'd wait for a picture that nobody takes
+            return
+        for yes in self.store.switched(project).values():
+            with self._lock:
+                busy = yes["id"] in self._going  # it's being tried, so it was just looked at
+            if busy or not yes["about"].get("page_command") or decisions.seeing(yes) == decisions.TRYING:
+                continue
+            since = datetime.now(timezone.utc).isoformat()
+            self.store.outcome(yes["id"], "see", {"state": decisions.TRYING, "planning": conversation, "since": since})
+            self.begin(yes["id"])
+
     def again(self, decision: str) -> None:
         """The owner wants it tried once more, such as after they put something right. Only what didn't pass is."""
         yes = self.store.decision(decision)
@@ -88,7 +102,10 @@ class Trials:
         if checks_failed:
             self.store.outcome(decision, "try", {"state": decisions.TRYING})
         if app_failed:
-            self.store.outcome(decision, "see", {"state": decisions.TRYING})
+            self.store.outcome(decision, "see", {"state": decisions.TRYING, **_planned(yes)})
+        with self._lock:
+            if decision in self._going:
+                self._again.add(decision)  # it begins once that one has let go
         self.begin(decision)
 
     def tell_to_stop(self, project: str) -> None:
@@ -184,6 +201,11 @@ class Trials:
                 how, done = None, False
             finally:
                 self._going.pop(decision, None)
+                again = decision in self._again
+                self._again.discard(decision)
+        if again and not stop.is_set():
+            with suppress(AeError):  # ae is stopping
+                self.begin(decision)
         if (how or done) and not stop.is_set():
             with suppress(AeError):  # the same
                 self._over(self.store.decision(decision))
@@ -193,11 +215,12 @@ class Trials:
         if stop.is_set() or not self._counts(yes["id"]):
             raise checks.Stopped
         about, merging = yes["about"], self._merging.for_one(lambda line: None, stop)
+        planned = _planned(yes)
 
         def step(at: str) -> None:
             if stop.is_set():
                 raise checks.Stopped
-            self.store.outcome(yes["id"], "see", {"state": decisions.TRYING, "step": at})
+            self.store.outcome(yes["id"], "see", {"state": decisions.TRYING, "step": at, **planned})
 
         try:
             main = merging._main({"id": None, "conversation": yes["conversation"], "agreed": about})
@@ -210,7 +233,7 @@ class Trials:
             came = {"state": decisions.FAILED, "kind": "other", "why": f"Something went wrong in ae: {error}"}
         if stop.is_set():
             raise checks.Stopped
-        self.store.outcome(yes["id"], "see", came)
+        self.store.outcome(yes["id"], "see", {**came, **planned})
 
     def _deferred(self, decision: str) -> bool:
         """Whether all work was held while it waited for its turn. Then it's left, still to be tried."""
@@ -289,6 +312,12 @@ class Trials:
     def _remove(self, tree: Worktree) -> None:
         worktrees._wait_until_unused(tree.folder)
         worktrees._remove(tree, lambda line: None, "--force", "--force")  # twice, as it's locked
+
+
+def _planned(yes: Row) -> Row:
+    """What says that a picture was taken as planning started, in which chat and since when."""
+    see = yes["outcome"].get("see") or {}
+    return {name: see[name] for name in ("planning", "since") if name in see}
 
 
 def _tree(main: Path) -> Worktree:
