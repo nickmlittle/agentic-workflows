@@ -82,7 +82,7 @@ const TROUBLE = {
 };
 // What "Look at" offers: [id, name, the items that wait, where it starts, what to try, state]
 const CASES = [
-  ['now', 'Now: several wait', ['run', 'stuck', 'merge', 'work', 'words'], '', 'Answer the permission. Then open the merge and the new work. Undo one.'],
+  ['now', 'Now: lots wait', ['run', 'stuck', 'merge', 'work', 'words', 'many', 'plan', 'switch'], '', 'Press a line. Answer it, and watch the line go. Undo one.'],
   ['run', 'Permission: outside the project', ['run']], ['always', 'Permission: may stop asking', ['always']], ['edit', 'Permission: change a file', ['edit']], ['folder', 'Permission: open a folder', ['folder']],
   ['files', 'A folder with many files', ['files']], ['many', 'Question: several answers', ['many'], '', 'Tick and untick, then choose.'], ['keep', 'Question: change what you decided', ['keep'], '', 'Try "Something else".'], ['words', 'Question: in your own words', ['words'], '', 'Press "Something else".'], ['free', 'Question: no choices', ['free']],
   ['stuck', 'Stuck: checks failed', ['stuck'], '', 'Press "Tell the builder something".'], ['signed', 'Stuck: AI tool signed out', ['signed']],
@@ -92,6 +92,6 @@ const CASES = [
   ['switch', 'Switch building on', ['switch']], ['checks', 'Change how work is checked', ['checks']], ['tried', 'Switched on, checks failed', ['tried']],
   ['tr-signed', 'Chat trouble: signed out', [], 'chat:trouble', 'Press "Check again".'], ['tr-missing', 'Chat trouble: not installed', [], 'chat:trouble'], ['tr-limit', 'Chat trouble: usage limit', [], 'chat:trouble'], ['tr-folder', 'Chat trouble: folder gone', [], 'chat:trouble'], ['tr-elsewhere', 'Chat trouble: open elsewhere', [], 'chat:trouble'], ['tr-start', 'Chat trouble: cannot start', [], 'chat:trouble'], ['tr-trust', 'Chat trouble: folder not trusted', [], 'chat:trouble'],
   ['empty', 'State: nothing waits', []], ['working', 'State: sending an answer', ['merge', 'words'], '', 'The merge answer is on its way.', 'working'],
-  ['done', 'State: answered', ['merge'], '', 'The line that stays, with Undo.', 'done'], ['partly', 'State: partly answered', ['run', 'words', 'stuck'], '', 'One is answered, two wait.', 'partly'],
+  ['done', 'State: answered', ['merge'], '', 'What stands in the line\'s place, with Undo.', 'done'], ['partly', 'State: partly answered', ['run', 'words', 'stuck'], '', 'One is answered, two wait.', 'partly'],
   ['moved', 'State: failed, it changed', ['merge'], '', 'Press "Merge". The commit has moved.', 'moved'], ['down', 'State: failed, ae is not running', ['run', 'merge'], '', 'Nothing can be pressed.', 'down'],
 ];

@@ -1,5 +1,5 @@
 'use strict';
-const KEEP = `ae-335-v1${WAY}`;
+const KEEP = 'ae-335-v2';
 const $ = (id) => document.getElementById(id);
 const narrow = matchMedia('(max-width: 899px)');
 function h(tag, props = {}, ...inside) {
@@ -26,7 +26,7 @@ function start(id) {
   if (c[5] === 'done') S.done.merge = { said: 'You chose “Merge 3f9a1c2b”', at: Date.now() };
   if (c[5] === 'partly') S.done.run = { said: 'You chose “Yes”', at: Date.now() };
   keep();
-  location.hash = c[3] === 'chat:trouble' ? '#chat/lead' : c[3] === 'chat:builder' ? '#chat/builder' : '#now';
+  location.hash = c[3] === 'chat:trouble' ? '#chat/lead' : c[3] === 'chat:builder' ? '#chat/builder' : c[2].length === 1 && c[5] !== 'done' ? `#now/${c[2][0]}` : '#now';
   draw(true);
 }
 
@@ -175,7 +175,8 @@ function answer(id, words) {
 function line(id) {
   const d = S.done[id], it = ITEMS[id];
   if (d.moved) return h('p', { class: 'answered bad', role: 'status' }, 'Your answer wasn\'t taken: main moved, so it\'s another commit now. You\'ll be asked about the new one.');
-  return h('p', { class: 'answered', role: 'status' }, `${d.said}: ${it.title} `,
+  // On Now it goes by the short name of its line.
+  return h('p', { class: 'answered', role: 'status' }, `${d.said}: ${route().view === 'now' && !route().item ? LINE[id][0] : it.title} `,
     Date.now() - d.at < 8000 || stateNow() === 'done' || stateNow() === 'partly'
       ? [h('button', { type: 'button', class: 'underlined', onclick: () => { delete S.done[id]; keep(); draw(true); } }, 'Undo'), ' Nothing is done with it yet.']
       : 'ae has it now.');
@@ -241,7 +242,7 @@ function full(id, where) {
 function brief(id) {
   const it = ITEMS[id];
   const size = { unread: 'Nobody reviewed the last changes. Checks passed.', checks: 'The checks would also run the browser tests.', merge: '14 files. 1 review, 2 fixed. Checks passed.', unfit: 'It clashes with main, and a file in it may hold a secret.', work: 'What you\'ll have, when it\'s right, and who does it.', missing: 'An AI tool that would review it isn\'t on this laptop.', plan: '4 tickets, about 3 hours.', design: '1 point still loose. The design to try is with it.', pick: 'Two designs to try, A and B.', switch: 'What agents could then do here, and what holds them.' }[it.what === 'work' && it.missing ? 'missing' : it.what];
-  const open = () => { if (WAY === 'a') { S.open[`${id}:all`] = true; keep(); draw(true); } else location.hash = `#chat/${it.chat}/${id}`; };
+  const open = () => { location.hash = `#chat/${it.chat}/${id}`; };
   return h('div', { class: 'asked', 'data-ask': id, role: 'group', 'aria-label': it.title },
     h('div', { class: 'what' }, h('h3', {}, h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }), it.title), p(size)),
     h('div', { class: 'do' },
@@ -253,10 +254,9 @@ function brief(id) {
 function card(id, where) {
   const it = ITEMS[id];
   if (S.done[id]) return line(id);
-  if (it.long && !(WAY === 'a' && S.open[`${id}:all`])) return brief(id);
+  if (it.long) return brief(id);
   const el = full(id, where);
   if (!it.long) el.className = 'asked whole';
-  if (it.long) el.querySelector('.do').append(h('button', { type: 'button', class: 'underlined', onclick: () => { delete S.open[`${id}:all`]; keep(); draw(true); } }, 'Close'));
   return el;
 }
 
@@ -289,24 +289,49 @@ const stream = (name, done, total, flight, ...inside) => h('section', { class: '
     flight.length ? h('ul', { class: 'blocks' }, flight) : h('p', { class: 'idle' }, 'Nothing is being built')),
   inside);
 
-function now() {
+/** What a line says of each thing: what it is, and what it needs. */
+const LINE = {
+  run: ['Late orders', 'May the lead run a command?'], always: ['Late orders', 'May the lead run the tests?'], edit: ['Late orders', 'May the lead write a file?'], folder: ['Winter sale prices', 'May the lead read a folder?'],
+  files: ['Save an address', 'Merged. Keep its folder?'], many: ['Winter sale prices', 'Which pages get the new header?'], keep: ['Buy without an account', 'Change what you decided?'], words: ['Buy without an account', 'Keep the basket at sign out?'], free: ['Winter sale prices', 'What should the sale be called?'],
+  plan: ['Follow an order', 'A plan to agree, 4 tickets'], work: ['Track an order by link', 'Start this work?'], missing: ['Print a packing slip', 'Start it? An AI tool is missing'], design: ['Checkout on one page', 'Build this design?'], pick: ['Paying', 'Choose between 2 designs'],
+  merge: ['Checkout on one page', 'Merge it?'], drawn: ['Checkout on one page', 'Merge it? It differs from the design'], unread: ['Save an address', 'Merge it? Not all was reviewed'], unfit: ['Track an order by link', 'It can\'t be merged as it is'],
+  switch: ['Tides a week ahead', 'Switch building on?'], checks: ['Project checks', 'Check work this way from now on?'], tried: ['Project checks', 'The checks failed. Try again?'], stuck: ['Pay with a phone', 'Stuck: the checks failed 3 times'], signed: ['Order mail', 'Stuck: Codex is signed out'],
+};
+const fresh8 = (id) => S.done[id] && (Date.now() - S.done[id].at < 8000 || stateNow() === 'done' || stateNow() === 'partly');
+
+function waitLine(id, at) {
+  const it = ITEMS[id];
+  if (S.done[id]) return fresh8(id) && h('li', {}, line(id));
+  return h('li', {}, h('a', { class: `wait${at.item === id ? ' on' : ''}`, href: `#now/${id}`, 'aria-current': at.item === id && 'true', 'data-ask': id },
+    h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'proj-of' }, it.tide ? P.tide : P.shop), h('b', {}, LINE[id][0]), h('span', { class: 'needs-what' }, LINE[id][1])));
+}
+
+function now(at) {
   const n = open().length, ids = waits();
-  const of = (name) => ids.filter((id) => ITEMS[id].of === name).map((id) => card(id));
-  const jump = () => { const all = [...document.querySelectorAll('[data-ask]')]; all[0]?.scrollIntoView({ block: 'center' }); all[0]?.focus(); };
+  const stuck = ids.includes('stuck') && !S.done.stuck, merging = ids.some((id) => ['merge', 'drawn'].includes(id) && !S.done[id]);
   return [
     down() && p('ae isn\'t running. This is how it was.', 'trouble'),
     said && p(said, 'muted'),
-    h('header', {}, h('h1', {}, n ? h('button', { type: 'button', class: 'jump', onclick: jump }, `${n} ${n === 1 ? 'waits' : 'wait'} for you`) : 'Nothing waits for you')),
+    h('header', {}, h('h1', {}, n ? h('button', { type: 'button', class: 'jump', onclick: () => { location.hash = `#now/${open()[0]}`; } }, `${n} ${n === 1 ? 'waits' : 'wait'} for you`) : 'Nothing waits for you')),
+    h('ul', { class: 'waitlist', 'aria-label': 'Waits for you' }, ids.map((id) => waitLine(id, at))),
     h('section', { class: 'proj' }, h('h2', {}, P.shop), h('div', { class: 'rows' },
-      stream('Buy without an account', 8, 14, ids.includes('stuck') ? [block('Checkout on one page', 'Fix', 42), block('Pay with a phone', 'Waits for you', 42, 'stuck')] : [block('Checkout on one page', ids.includes('merge') ? 'Waits for you' : 'Fix', ids.includes('merge') ? 92 : 42)], of('Buy without an account')),
-      stream('Late orders', 1, 3, [], of('Late orders')),
-      stream('Winter sale prices', 0, 4, [], of('Winter sale prices')),
-      stream('Follow an order', 0, 4, [], of('Follow an order')))),
-    h('section', { class: 'proj' }, h('h2', {}, P.tide), h('div', { class: 'rows' }, stream('Tides a week ahead', 3, 5, [], of('Tides a week ahead')))),
+      stream('Buy without an account', 8, 14, stuck ? [block('Checkout on one page', 'Fix', 42), block('Pay with a phone', 'Waits for you', 42, 'stuck')] : [block('Checkout on one page', merging ? 'Waits for you' : 'Fix', merging ? 92 : 42)]),
+      stream('Late orders', 1, 3, []), stream('Winter sale prices', 0, 4, []), stream('Follow an order', 0, 4, []))),
+    h('section', { class: 'proj' }, h('h2', {}, P.tide), h('div', { class: 'rows' }, stream('Tides a week ahead', 3, 5, []))),
   ];
 }
 
-const route = () => { const [view, chat, item] = location.hash.slice(1).split('/'); return { view: view === 'chat' ? 'chat' : 'now', chat: chat || 'lead', item: item || '' }; };
+/** What a line opens, beside Now, or over all of a phone's screen. */
+function beside(id) {
+  const it = ITEMS[id];
+  return [
+    h('header', {}, h('a', { class: 'back', href: '#now', 'aria-label': 'Back to Now' }, '‹'),
+      h('h2', {}, `${it.tide ? P.tide : P.shop}, ${LINE[id][0]}`), h('a', { class: 'underlined shut', href: '#now' }, 'Close')),
+    h('div', { class: 'read' }, S.done[id] ? [line(id), h('p', {}, h('a', { class: 'btn', href: '#now' }, 'Back to Now'))] : full(id, 'now')),
+  ];
+}
+
+const route = () => { const [view, chat, item] = location.hash.slice(1).split('/'); return view === 'chat' ? { view, chat: chat || 'lead', item: item || '' } : { view: 'now', chat: '', item: ITEMS[chat] ? chat : '' }; };
 
 const scrolled = {};
 function chat(at) {
@@ -316,7 +341,7 @@ function chat(at) {
   const mine = waits().filter((id) => (builder ? ITEMS[id].chat === 'builder' && ITEMS[id].task === of : true));
   const trouble = TROUBLE[S.look];
   // In B, the long one that was asked for, or else the first long one of this chat, is beside the talk.
-  const long = WAY === 'b' ? (mine.includes(at.item) && ITEMS[at.item].long ? at.item : mine.find((id) => ITEMS[id].long && !S.done[id])) || mine.find((id) => ITEMS[id].long) : '';
+  const long = (mine.includes(at.item) && ITEMS[at.item].long ? at.item : mine.find((id) => ITEMS[id].long && !S.done[id])) || mine.find((id) => ITEMS[id].long);
   const reading = Boolean(long) && at.item === long && narrow.matches && !S.talking;
   if (reading) requestAnimationFrame(() => { const read = document.querySelector('.read'); if (read) { read.scrollTop = scrolled[long] || 0; read.onscroll = () => { scrolled[long] = read.scrollTop; }; } });
   const task = builder && (ITEMS[mine[0]]?.task || 'Checkout on one page');
@@ -331,7 +356,7 @@ function chat(at) {
     mine.map((id) => {
       const it = ITEMS[id];
       if (S.done[id]) return line(id);
-      if (WAY === 'b' && it.long) return narrow.matches ? brief(id) : h('p', { class: 'quietline' }, `${it.title} · `, h('a', { class: 'needs underlined', href: `#chat/${at.chat}/${id}` }, 'waits beside'));
+      if (it.long) return narrow.matches ? brief(id) : h('p', { class: 'quietline' }, `${it.title} · `, h('a', { class: 'needs underlined', href: `#chat/${at.chat}/${id}` }, 'waits beside'));
       return card(id, 'chat');
     }),
     trouble && h('section', { class: `wrong ${trouble[3] || ''}` }, h('h3', {}, trouble[0]), p(trouble[1]), S.open.tried ? p('ae looked again, and it\'s the same.', 'muted') : '', h('button', { type: 'button', class: 'btn', onclick: () => { S.open.tried = true; keep(); draw(); } }, trouble[2]))));
@@ -352,16 +377,21 @@ function chat(at) {
 
 function draw(arrived) {
   if (arrived) born = Date.now();
-  const at = route(), scroll = [...document.querySelectorAll('.read, .talk')].map((el) => el.scrollTop), had = document.activeElement?.dataset?.own;
+  const at = route(), scroll = [...document.querySelectorAll('.read, .talk')].map((el) => el.scrollTop), was = $('beside').dataset.item, had = document.activeElement?.dataset?.own;
   document.body.dataset.view = at.view;
   $('side').replaceChildren(...side().flat(9).filter(Boolean));
-  if (at.view === 'now') { $('main').replaceChildren(...now().flat(9).filter(Boolean)); $('chat').replaceChildren(); $('chat').className = 'chat'; }
+  if (at.view === 'now') { $('main').replaceChildren(...now(at).flat(9).filter(Boolean)); $('chat').replaceChildren(); $('chat').className = 'chat'; }
   else { $('main').replaceChildren(); chat(at); }
-  if (!arrived) document.querySelectorAll('.read, .talk').forEach((el, i) => { el.scrollTop = scroll[i] || 0; });
+  const shown = at.view === 'now' && at.item;
+  document.body.classList.toggle('opened', Boolean(shown));
+  $('beside').replaceChildren(...(shown ? beside(at.item).flat(9).filter(Boolean) : []));
+  $('beside').dataset.item = shown || '';
+  if (!arrived || (shown && was === shown)) document.querySelectorAll('.read, .talk').forEach((el, i) => { el.scrollTop = scroll[i] || 0; });
   if (had) document.querySelector(`[data-own="${had}"]`)?.focus();
   $('tabs').replaceChildren(h('div', { class: 'bar' }, h('button', { type: 'button', class: 'on', onclick: () => { location.hash = '#now'; } }, 'Now'), ...['Chats', 'Backlog', 'More'].map((name) => h('button', { type: 'button', onclick: () => say(`${name} isn't part of this drawing.`) }, name))));
 }
 addEventListener('hashchange', () => { said = ''; S.talking = false; draw(true); window.scrollTo(0, 0); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && route().item && route().view === 'now') location.hash = '#now'; });
 addEventListener('message', (e) => {
   if (e.data?.look) start(e.data.look === 'again' ? 'now' : e.data.look);
   if (e.data?.mode) document.documentElement.dataset.mode = e.data.mode;
