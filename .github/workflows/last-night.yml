@@ -1,10 +1,13 @@
 name: Last night
 
-# After each merge: red on main if the last night failed, or if there was none. GitHub itself puts no
-# cross on a commit for a night. No merge waits for this.
+# Once each morning: red on main if the last night failed, or if there was none. GitHub itself puts no
+# cross on a commit for a night. No merge waits for this. By hand: gh workflow run last-night.yml.
+#
+# Late enough for the last of the times in nightly.yml, also when GitHub starts that one hours late.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "17 11 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read

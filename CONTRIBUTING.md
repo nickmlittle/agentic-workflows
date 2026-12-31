@@ -54,7 +54,7 @@ Tests of a whole piece of work begin from a state that's made once and then copi
 From a push to `Ready to merge`, and from a merge to `Main is fine`, may take three minutes. Each part of the set may take 60 seconds on Linux, and 120 on Windows. Both are in `scripts/checks`, in `night.py` and `times.py`. GitHub's machines aren't all as quick, so one slow run says little. This is how going over is noticed:
 
 - **In the pull request:** it's a warning, however long it took. A slow machine never stands in the way of a merge. A test that fails does, and so does one that hangs until the job's own limit.
-- **On main:** `night.py` takes the last five runs in which tests ran. If the middle one is over, it says so and ends with 1, so `Last night` is red too. Whoever sees that makes a ticket of it, with the command it gives, unless there is one.
+- **On main:** `night.py` takes the last five runs in which tests ran. If the middle one is over, it says so and ends with 1, so `Last night` is red too, the next morning. Whoever sees that makes a ticket of it, with the command it gives, unless there is one.
 
 A small change gets one review, of about five minutes, on what could now go wrong without anyone noticing. Mend what it finds that matters, and don't have that reviewed again. Making a test nicer after that waits for another time, unless it hides a real fault: each new push means another round of checks.
 
@@ -66,7 +66,7 @@ GitHub starts a night when it has time. That can be hours late, so there are thr
 python3 scripts/checks/night.py
 ```
 
-It says how the last night went and which jobs failed, or that it never came or isn't over. It also says if main itself is red, as two changes that are each fine can break it together, or if the last release is. `Last night` says the same on main after each merge. GitHub often has no Mac to give. If only Macs were missing, the night counts as well, and it says what didn't run. Once the same job had none for three nights, or if it failed when it last had one, that's red. If another machine was missing, or no night came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test: that commit gets no other night by itself.
+It says how the last night went and which jobs failed, or that it never came or isn't over. It also says if main itself is red, as two changes that are each fine can break it together, or if the last release is. `Last night` says the same on main once each morning, and when run by hand: `gh workflow run last-night.yml`. GitHub often has no Mac to give. If only Macs were missing, the night counts as well, and it says what didn't run. Once the same job had none for three nights, or if it failed when it last had one, that's red. If another machine was missing, or no night came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test: that commit gets no other night by itself.
 
 ### A release
 

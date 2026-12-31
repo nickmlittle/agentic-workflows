@@ -1,6 +1,6 @@
 """How the last night went: every test, on every system. It ends with 1 if that isn't known to be well.
 
-    python3 scripts/checks/night.py             for whoever looks in the morning, and after each merge
+    python3 scripts/checks/night.py             for whoever looks in the morning, and for `Last night`
     python3 scripts/checks/night.py of v1.2     before a release: whether exactly that commit passed all of it
     python3 scripts/checks/night.py due         for the night itself: whether this commit still needs one
 
