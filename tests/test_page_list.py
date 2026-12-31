@@ -81,6 +81,7 @@ def test_now_is_one_line_for_each_waiting_thing_and_none_of_them_is_answered_the
     assert seen == ["d1", "d2", "d3"] and "Do it" not in buttons
 
 
+# Answering one removes its line at once, nothing else jumps, and Undo brings it back.
 def test_answering_one_removes_its_line_at_once_nothing_else_jumps_and_undo_brings_it_back():
     before, after, at, receipt, back, again, sent = screen("""
         await opened('d1'); out.push(lines()); await answer('Do it');
@@ -100,6 +101,7 @@ def test_answering_the_last_one_closes_the_panel():
     assert at == "#now" and panel == ""
 
 
+# If an answer doesn't get through, the line stays and says so.
 def test_an_answer_that_doesnt_get_through_leaves_the_line_and_says_so():
     seen, at, panel, line, others, after = screen("""
         const row = (id) => said(main().querySelectorAll('a.line').find((one) => one.getAttribute('data-line') === id));
@@ -111,6 +113,7 @@ def test_an_answer_that_doesnt_get_through_leaves_the_line_and_says_so():
     assert "Your answer didn't get through" in line and "get through" not in others and "get through" not in after
 
 
+# "Talk about it" opens that chat at that question.
 def test_the_opened_line_has_the_question_and_its_buttons_and_talk_about_it_goes_to_that_question():
     panel, talk = screen("await opened('d2'); out.push(said(beside()), beside().querySelectorAll('a').map((a) => a.getAttribute('href')));")
     assert "Show seven days?" in panel and "Do it" in panel and "Leave it" in panel
