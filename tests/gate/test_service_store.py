@@ -793,6 +793,115 @@ def test_a_step_is_skipped_only_with_the_owners_press_and_one_press_moves_once(s
     assert (once["at"], store.flow_of(made["id"])["at"]) == ("fix", "fix")
 
 
+def a_bug(store):
+    """A new quick bug fix: its chat and its flow."""
+    _, made = flow_of_a_new_bug(store)
+    return made["id"], store.flow_of(made["id"])["id"]
+
+
+def said(store, chat):
+    return [one["text"] for one in store.conversation(chat)["entries"] if one["data"].get("how") == "flow"]
+
+
+def dated(flow):
+    return [(one["block"], one["state"], one["press"], one["changed"]) for one in flow["steps"]]
+
+
+def test_a_skip_is_kept_with_the_press_and_said_in_the_talk_once(store):
+    chat, flow = a_bug(store)
+    skipped = store.flow_skip(flow, "investigate", "skip")
+    assert stands(skipped)[:2] == [("investigate", "skipped", "skip"), ("fix", "now", "skip")]
+    assert store.flow_skip(flow, "investigate", "skip") == skipped  # a page that didn't hear back asks again
+    (line,) = said(store, chat)
+    assert line.startswith("You skipped Investigate, ")
+    assert store._trouble_now(chat) is None  # it isn't something in the way of a lead
+
+
+def test_a_press_from_an_older_page_skips_nothing(store):
+    chat, flow = a_bug(store)
+    before = store.flow_skip(flow, "investigate", "first")
+    with pytest.raises(AeError):
+        store.flow_skip(flow, "investigate", "second")
+    assert store.flow_of(chat) == before
+
+
+def test_your_check_cant_be_skipped_while_nothing_says_the_work_isnt_sensitive(store):
+    chat, flow = a_bug(store)
+    for number, block in enumerate(("investigate", "fix", "review")):
+        store.flow_skip(flow, block, f"skip {number}")
+    before = store.flow_of(chat)
+    with pytest.raises(AeError):
+        store.flow_skip(flow, "check", "skip check")
+    assert store.flow_of(chat) == before and len(said(store, chat)) == 3
+
+
+def test_a_step_thats_signed_off_cant_be_skipped(store, monkeypatch):
+    monkeypatch.setattr("ae.service.store.STARTED", ("feature",))
+    project = store.make_project("Garden")["project"]["id"]
+    chat = store.start_flow(project, "feature", "Gift cards.", "prove", "press")["id"]
+    flow = store.flow_of(chat)["id"]
+    store.flow_skip(flow, "interview", "skip")
+    before = store.flow_of(chat)
+    with pytest.raises(AeError, match="sign"):
+        store.flow_skip(flow, "design", "skip design")
+    assert store.flow_of(chat) == before
+
+
+def test_going_back_is_said_and_its_undo_puts_the_skips_back_as_they_were(store):
+    chat, flow = a_bug(store)
+    store.flow_skip(flow, "investigate", "skip 0")
+    store.flow_skip(flow, "fix", "skip 1")
+    before = store.flow_of(chat)
+    back = store.flow_back(flow, "investigate", "back")
+    assert [one["state"] for one in back["steps"]] == ["now", "todo", "todo", "todo"]
+    assert back["undo"] == "investigate"
+    assert store.flow_back(flow, "investigate", "back") == back
+    # The record of the skips stays in the talk, so that an old press moves nothing.
+    assert store.flow_skip(flow, "investigate", "skip 0") == back
+    undone = store.flow_back(flow, "investigate", "undo", undo=True)
+    assert dated(undone) == dated(before) and undone["at"] == before["at"] and undone["undo"] == ""
+    assert store.flow_back(flow, "investigate", "undo", undo=True) == undone
+    assert [line.split(",")[0] for line in said(store, chat)] == [
+        "You skipped Investigate", "You skipped Fix", "You went back to Investigate",
+        "You undid going back to Investigate"]
+
+
+def test_an_undo_is_only_for_the_going_back_that_still_stands(store):
+    chat, flow = a_bug(store)
+    with pytest.raises(AeError):
+        store.flow_back(flow, "investigate", "nothing", undo=True)
+    store.flow_skip(flow, "investigate", "skip 0")
+    store.flow_back(flow, "investigate", "back")
+    store.flow_skip(flow, "investigate", "skip again")
+    before = store.flow_of(chat)
+    assert before["undo"] == ""
+    with pytest.raises(AeError):
+        store.flow_back(flow, "investigate", "undo", undo=True)
+    assert store.flow_of(chat) == before
+
+
+def test_only_an_earlier_step_can_be_gone_back_to(store):
+    chat, flow = a_bug(store)
+    before = store.flow_of(chat)
+    for block in ("investigate", "fix", "nonsense"):
+        with pytest.raises(AeError):
+            store.flow_back(flow, block, block)
+    assert store.flow_of(chat) == before and said(store, chat) == []
+
+
+def test_a_pause_stays_over_a_restart_until_its_continued(path):
+    store = Store(path)
+    chat, flow = a_bug(store)
+    assert not store.flow_of(chat)["paused"]
+    since = store.flow_pause(flow)["paused"]
+    assert since and store.flow_pause(flow)["paused"] == since
+    store.close()
+    again = Store(path)
+    assert again.flow_of(chat)["paused"] == since
+    assert not again.flow_resume(flow)["paused"]
+    again.close()
+
+
 # From another version.
 
 
@@ -847,6 +956,28 @@ def test_one_from_before_there_were_flows_keeps_its_rows(path, monkeypatch):
     assert texts(store, "c") == [("owner", "Beans?", "waiting")]
     assert [(one["id"], one["ticket"], one["title"]) for one in store.state()["tasks"]] == [("t", "7", "The gate")]
     assert store._db.execute("SELECT flow FROM task").fetchall()[0][0] is None and store.flow_of("c") is None
+    store.close()
+    assert len(copies_of(path)) == 1
+
+
+def test_one_from_before_a_flow_could_be_paused_keeps_its_flows(path, monkeypatch):
+    now = schema.STEPS
+    added = next(at for at, step in enumerate(now) if any("flow ADD COLUMN paused" in str(one) for one in step))
+    monkeypatch.setattr(schema, "STEPS", now[:added])
+    with closing(schema.connect(path)) as old:
+        for statement in (
+            "INSERT INTO project (id, name, folders, made, rev) VALUES ('p', 'Garden', '[]', 'then', 1)",
+            "INSERT INTO conversation (id, project, title, made, rev) VALUES ('c', 'p', 'Beds', 'then', 1)",
+            "INSERT INTO flow (id, conversation, kind, mode, at, face, face_why, made, rev) "
+            "VALUES ('f', 'c', 'bug', 'prove', 'fix', '', '', 'then', 2)",
+            "INSERT INTO flow_step (id, flow, block, state, changed, press, rev) "
+            "VALUES ('s', 'f', 'investigate', 'skipped', 'then', 'press', 3)",
+        ):
+            old.execute(statement)
+    monkeypatch.setattr(schema, "STEPS", now)
+    store = Store(path)
+    flow = store.flow_of("c")
+    assert (flow["id"], flow["at"], flow["paused"], stands(flow)) == ("f", "fix", None, [("investigate", "skipped", "press")])
     store.close()
     assert len(copies_of(path)) == 1
 

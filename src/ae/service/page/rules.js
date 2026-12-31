@@ -5,6 +5,7 @@ export const TAKEN_BACK = 'taken back';
 // Why there's no lead. They last until `over`, and are shown above the box, not in the conversation.
 export const TROUBLES = ['missing', 'signed out', 'limit', 'no folder', 'elsewhere', "can't start"];
 const LIMIT = 'limit';
+const FLOW = 'flow'; // a line about a move of the chat's flow
 
 export const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
@@ -13,7 +14,7 @@ export const waiting = (entries) => entries.filter((one) => one.state === 'waiti
 
 /** What's in the way of this conversation now, if anything is. */
 export function trouble(entries) {
-  const last = entries.findLast((one) => one.kind === 'note' && !one.session && !one.design_set && !NOTED[one.data.how]);
+  const last = entries.findLast((one) => one.kind === 'note' && !one.session && !one.design_set && !NOTED[one.data.how] && one.data.how !== FLOW);
   return last && TROUBLES.includes(last.data.how) && !last.data.over ? { how: last.data.how, text: last.text, until: last.data.until } : null;
 }
 
@@ -37,7 +38,8 @@ export function items(entries, decisions, working = false) {
       if (before?.decision.state === 'withdrawn' && sameProposal(before.decision, decision)) before.decision = decision;
       else if (decision && !(decision.kind === 'plan' && decision.state === 'withdrawn')) list.push({ ...base, k: { tickets: 'set', said: 'kept', work: 'work' }[decision.kind] || 'ask', decision });
       if (decision?.kind === 'work' && list.at(-1)?.decision === decision) proposed.set(decision.task, list.at(-1));
-    } else if (NOTED[one.data.how] && (one.design_set || one.data.task)) list.push({ ...base, k: NOTED[one.data.how], set: one.design_set, by: one.by, ...one.data });
+    } else if (one.data.how === FLOW) list.push({ ...base, k: 'flow', text: one.text });
+    else if (NOTED[one.data.how] && (one.design_set || one.data.task)) list.push({ ...base, k: NOTED[one.data.how], set: one.design_set, by: one.by, ...one.data });
     else if (one.design_set) list.push({ ...base, k: 'designs', set: one.design_set });
     else if (one.data.how === 'asked') list.push({ ...base, k: 'asked', text: one.text });
     else if (one.data.how === 'fresh') list.push({ ...base, k: 'fresh', told: one.data.told || '' });

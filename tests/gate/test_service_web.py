@@ -224,6 +224,10 @@ EVERY_REQUEST = [
     ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),
     ("POST", "start_chat", {"project": "{project}", "words": "Why twice?", "once": "c2"}),
     ("POST", "start_flow", {"project": "{project}", "kind": "bug", "words": "It loses time.", "mode": "prove", "once": "f1"}),
+    ("POST", "flow_skip", {"flow": "{flow}", "block": "fix", "once": "fs"}),
+    ("POST", "flow_back", {"flow": "{flow}", "block": "investigate", "once": "fb"}),
+    ("POST", "flow_pause", {"flow": "{flow}"}),
+    ("POST", "flow_resume", {"flow": "{flow}"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
@@ -258,6 +262,9 @@ def request_of(request, served, chat):
     given["{decided}"] = served.store.record_decided(chat, "Kale", "It keeps.", "Take it out.")["id"]
     given["{set}"] =served.store.keep_designs(
         chat, "Beds", 1, repo="/gone", sha="0" * 40, designs=[{"key": "A", "file": "a.html"}], pick="", says="")["id"]
+    bug = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
+    given["{flow}"] = served.store.flow_of(bug)["id"]
+    served.store.flow_skip(given["{flow}"], "investigate", "first")  # so that there's a step to go back to
     text = json.dumps(request.param)
     for name, id in given.items():
         text = text.replace(name, id)
@@ -287,6 +294,45 @@ def test_a_fix_thats_started_is_told_to_the_lead_and_now_says_where_its_flow_is(
     assert flow["steps"][0]["note"] == "A developer makes it happen and finds why."
     status, refused = api(served, "start_flow", {**body, "kind": "feature", "once": "f2"})
     assert status == 400 and len(api(served, "now")[1]["flows"]) == 1
+
+
+def test_the_owners_presses_move_a_flow_and_now_says_what_can_be_done_with_it(served, chat):
+    project = served.store.project_of(chat)["id"]
+    api(served, "start_flow", {"project": project, "kind": "bug", "words": "Grey.", "mode": "prove", "once": "f1"})
+
+    def flow():
+        [its] = api(served, "now")[1]["flows"]
+        return its
+
+    at, id = flow(), flow()["flow"]
+    assert (at["paused"], at["skippable"], at["undo"]) == (False, True, "")
+    assert [one["signs"] for one in at["steps"]] == [False] * 4 and at["steps"][0]["changed"]
+    assert api(served, "flow_skip", {"flow": id, "block": "investigate", "once": "s1"})[0] == 200
+    assert (flow()["at"], flow()["steps"][0]["state"]) == ("fix", "skipped")
+    assert api(served, "flow_back", {"flow": id, "block": "investigate", "once": "b1"})[0] == 200
+    assert (flow()["at"], flow()["undo"]) == ("investigate", "investigate")
+    assert api(served, "flow_back", {"flow": id, "block": "investigate", "once": "u1", "undo": True})[0] == 200
+    assert flow()["at"] == "fix"
+    assert api(served, "flow_pause", {"flow": id})[0] == 200 and flow()["paused"] is True
+    assert api(served, "flow_resume", {"flow": id})[0] == 200 and flow()["paused"] is False
+    api(served, "flow_skip", {"flow": id, "block": "fix", "once": "s2"})
+    api(served, "flow_skip", {"flow": id, "block": "review", "once": "s3"})
+    assert (flow()["at"], flow()["skippable"]) == ("check", False)
+    status, refused = api(served, "flow_skip", {"flow": id, "block": "check", "once": "s4"})
+    assert status == 400 and refused["error"] and flow()["at"] == "check"
+
+
+def test_a_step_thats_signed_off_is_offered_no_skip_and_the_post_is_refused(served, chat, monkeypatch):
+    monkeypatch.setattr("ae.service.store.STARTED", ("feature",))
+    project = served.store.project_of(chat)["id"]
+    api(served, "start_flow", {"project": project, "kind": "feature", "words": "Gift cards.", "mode": "prove", "once": "f1"})
+    [at] = api(served, "now")[1]["flows"]
+    api(served, "flow_skip", {"flow": at["flow"], "block": "interview", "once": "s1"})
+    [at] = api(served, "now")[1]["flows"]
+    assert (at["at"], at["skippable"]) == ("design", False)
+    assert [one["signs"] for one in at["steps"]][:2] == [False, True]
+    status, _ = api(served, "flow_skip", {"flow": at["flow"], "block": "design", "once": "s2"})
+    assert status == 400 and api(served, "now")[1]["flows"] == [at]
 
 
 def test_the_front_page_is_the_new_one_where_the_page_has_it(served, page):

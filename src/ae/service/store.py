@@ -72,7 +72,7 @@ TOLD = {
         "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
-    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "rev"),
+    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "rev"),
 }
 LISTS = {
@@ -112,6 +112,7 @@ YES_OR_NO = ({"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"})
 LONGEST_NAME = 100
 LONGEST_ONCE = 100
 STARTED = ("bug",)  # the flows that can be started so far
+FLOW_NOTE = "flow"  # a line in a chat's talk about a move of its flow. The page shows it as it is
 MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
 SAID_OVER = 10  # seconds that Now still has what became of a pressed answer, for the pages to say it
@@ -387,7 +388,7 @@ class Store:
     def _trouble_now(self, conversation: str) -> Row | None:
         found = [one for one in self._all(
             "entry", "conversation = ? AND kind = 'note' AND session IS NULL AND design_set IS NULL", conversation, order="place",
-        ) if one["data"].get("how") not in designs.NOTED]
+        ) if one["data"].get("how") not in (*designs.NOTED, FLOW_NOTE)]
         return found[-1] if found and not found[-1]["data"].get("over") else None
 
     # Sessions.
@@ -1692,8 +1693,91 @@ class Store:
             self._put_if_new("flow", found, at=after.at, face=after.face, face_why=after.face_why)
             return self._with_steps(self._one("flow", flow))
 
+    # The owner's presses on a flow. Each move of a step is also a line in the talk, which is what keeps its history:
+    # a step's own row only says where it stands now. A press that's in one of those lines moves nothing again.
+
+    def flow_skip(self, flow: str, block: str, once: str) -> Row:
+        """`block` is the step that the page showed, so that an old page doesn't skip another one."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            if found["at"] != block:
+                raise AeError("The flow isn't at that step any more.")
+            # Nothing says yet that this work isn't about money, data, security or sign-in, so it's taken to be.
+            moved = self.move_flow(flow, lambda run: flows.skip(run, {"sensitive": True}), once)
+            self._note_move(found, moved, "skip", block, once)
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_back(self, flow: str, block: str, once: str, undo: bool = False) -> Row:
+        """Go back to a step, or with `undo` put the flow where it was before that, if nothing has moved since."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            if undo:
+                return self._undo_back(found, block, once)
+            if found["at"] == block:
+                raise AeError("The flow is already at that step.")
+            moved = self.move_flow(flow, lambda run: flows.back(run, block), once)
+            self._note_move(found, moved, "back", block, once)
+            return self._with_steps(self._one("flow", flow))
+
+    def _undo_back(self, found: Row, block: str, once: str) -> Row:
+        last = self._last_back(found)
+        if not last or last["block"] != block:
+            raise AeError("The flow has moved on since, so there's nothing to undo.")
+        before = {step: (state, changed, press) for step, state, changed, press in last["before"]}
+        for step in found["steps"]:
+            state, changed, press = before[step["block"]]
+            self._put_if_new("flow_step", step, state=state, changed=changed, press=press)
+        self._put_if_new("flow", found, at=last["at"])
+        moved = self._with_steps(self._one("flow", found["id"]))
+        self._note_move(found, moved, "undo", block, once)
+        return self._with_steps(self._one("flow", found["id"]))
+
+    def flow_pause(self, flow: str) -> Row:
+        with self._change():
+            found = self._one("flow", flow)
+            return self._with_steps(found if found["paused"] else self._put("flow", flow, paused=_now()))
+
+    def flow_resume(self, flow: str) -> Row:
+        with self._change():
+            return self._with_steps(self._put_if_new("flow", self._one("flow", flow), paused=None))
+
+    def _flow_notes(self, flow: Row) -> list[Row]:
+        return [one["data"] for one in self._all(
+            "entry", "conversation = ? AND kind = 'note'", flow["conversation"], order="place",
+        ) if one["data"].get("how") == FLOW_NOTE]
+
+    def _pressed(self, flow: Row, once: str) -> bool:
+        return any(step["press"] == once for step in flow["steps"]) or any(
+            note["press"] == once for note in self._flow_notes(flow))
+
+    def _note_move(self, before: Row, after: Row, move: str, block: str, press: str) -> None:
+        run = flows.run_of(after)
+        title = next(one.title for one in flows.blocks(run) if one.name == block)
+        today = datetime.now().astimezone()
+        words = {"skip": f"You skipped {title}, {today.day} {today:%b}", "back": f"You went back to {title}",
+                 "undo": f"You undid going back to {title}"}[move]
+        data = {"how": FLOW_NOTE, "move": move, "block": block, "press": press}
+        if move == "back":  # all that an undo needs
+            data |= {"at": before["at"], "after": dict(run.states),
+                     "before": [[one["block"], one["state"], one["changed"], one["press"]] for one in before["steps"]]}
+        self._add_entry(before["conversation"], "note", "owner", words, data=data)
+
+    def _last_back(self, flow: Row) -> Row | None:
+        """The going back that can still be undone: the last move, with every step where it left it."""
+        notes = self._flow_notes(flow)
+        last = notes[-1] if notes else None
+        there = {one["block"]: one["state"] for one in flow["steps"]}
+        return last if last and last["move"] == "back" and last["after"] == there else None
+
     def _with_steps(self, flow: Row) -> Row:
-        return {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"])}
+        """With its steps in order, and `undo`: the step that going back to can still be undone. "" if none can."""
+        found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"])}
+        last = self._last_back(found)
+        return {**found, "undo": last["block"] if last else ""}
 
     def take_as_its_chat(self, conversation: str, stream: str) -> None:
         """A quick chat that a new stream was planned in becomes its chat. One of another stream stays as it is."""

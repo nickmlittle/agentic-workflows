@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
+from ae.errors import AeError
 from ae.rules import flows, streams, workflow
 from ae.rules.decisions import HELD, PLAN, QUESTION, TICKETS
 from ae.rules.going import PAUSE, STOPPED_BY_OWNER
@@ -83,10 +84,26 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
         found.append({
             "flow": flow["id"], "conversation": flow["conversation"], "project": projects[flow["conversation"]],
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face,
-            "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name]}
-                      for one in flows.blocks(run)],
+            "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
+            "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
+                       "signs": one.signs, "changed": step["changed"]}
+                      for one, step in zip(flows.blocks(run), _in_order(flow, run))],
         })
     return found
+
+
+def _in_order(flow: Row, run: flows.Run) -> list[Row]:
+    steps = {one["block"]: one for one in flow["steps"]}
+    return [steps[one.name] for one in flows.blocks(run)]
+
+
+def _skippable(run: flows.Run) -> bool:
+    """Whether the step it's at may be skipped. Nothing says yet that the work isn't sensitive."""
+    try:
+        flows.skip(run, {"sensitive": True})
+    except AeError:
+        return False
+    return True
 
 
 def _opens(stream: Row, records: Mapping[str, Any]) -> dict[str, str | None]:

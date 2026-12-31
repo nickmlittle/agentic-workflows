@@ -480,3 +480,65 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   h1 > .jump { min-height: 44px; padding-block: 5px; margin-block: -5px; }
 
 }
+
+/* ---- A flow's chat: its steps along the top, the talk, and the step's write-up beside it. ---- */
+.writeup { display: none; }
+.chat .kind { color: var(--quiet); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat.flowed .chathead { border-bottom: 0; }
+.chat.flowed > .steps, .chat.flowed > .pictured { display: none; }
+.flowtop { min-width: 0; }
+.flowsteps { display: flex; gap: 4px; margin: 0; list-style: none; padding: 0 20px 8px; border-bottom: 1px solid var(--line); }
+.flowsteps li { flex: 1; min-width: 0; }
+.flowsteps button { display: block; width: 100%; padding: 0; text-align: start; }
+.flowsteps button[aria-disabled] { cursor: default; }
+.flowsteps i { display: block; height: 10px; background: var(--selected); box-shadow: inset 0 0 0 1px var(--edge); }
+.flowsteps li > button > span { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); line-height: 18px; color: var(--quiet); }
+.flowsteps .done i { background: var(--ink-strong); box-shadow: none; }
+.flowsteps .now i { background: linear-gradient(90deg, var(--ink-strong) 50%, var(--selected) 50%); box-shadow: none; }
+.flowsteps .now button > span { color: var(--ink-strong); font-weight: var(--fw-find); }
+.flowsteps .skip i { background: none; box-shadow: none; border: 1px dashed var(--edge); }
+.flowsteps .stuck i { background: linear-gradient(90deg, var(--bad) 50%, var(--selected) 50%); box-shadow: none; }
+.flowsteps .stuck button > span { color: var(--bad); }
+.flowsteps .shown button > span { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; color: var(--ink-strong); }
+.flowsteps button:hover > span { color: var(--ink-strong); }
+.about-step { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; padding: 8px 20px; border-bottom: 1px solid var(--line); color: var(--quiet); font-size: var(--fs-small); }
+.about-step b { color: var(--ink-strong); font-weight: var(--fw-find); }
+.about-step .end { display: flex; gap: 16px; margin-inline-start: auto; color: var(--ink); }
+.about-step.looking { background: var(--mine); color: var(--ink); }
+.writeup > header { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; padding: 6px 24px; border-bottom: 1px solid var(--line); }
+.writeup > header h2 { font-size: var(--fs-title); color: var(--ink-strong); font-weight: var(--fw-find); }
+.writeup > header span { margin-inline-start: auto; font-size: var(--fs-small); color: var(--quiet); }
+.writeup > .read { overflow-y: auto; padding: 16px 24px 24px; }
+body[data-view="chat"] .chat.flowed.written { display: grid; grid-template: "head head" auto "top top" auto "talk pane" minmax(0, 1fr) "below pane" auto / minmax(0, 1fr) minmax(0, 1.35fr); }
+.written > .chathead { grid-area: head; }
+.written > .flowtop { grid-area: top; }
+.written > .talk { grid-area: talk; }
+.written > .below { grid-area: below; }
+.written > .writeup { grid-area: pane; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; border-inline-start: 1px solid var(--line); }
+.flowtabs { display: flex; gap: 4px; padding: 4px 12px; border-bottom: 1px solid var(--line); }
+
+@media (min-width: 900px) and (max-width: 1199px) {
+  .flowsteps li > button > span { white-space: normal; }
+}
+
+@media (max-width: 899px) {
+  .chat .kind { display: none; }
+  .headrow > .holds { flex: none; min-width: 44px; min-height: 44px; margin-left: auto; }
+  .flowsteps { padding: 0 12px 6px; }
+  .flowsteps button { display: flex; flex-direction: column; min-height: 44px; }
+  .flowsteps i { margin-top: 6px; }
+  .flowsteps li > button > span { display: none; }
+  .flowsteps .shown button > span { display: block; overflow: visible; text-decoration: none; font-weight: var(--fw-find); }
+  .flowsteps li:nth-last-child(-n+2).shown button > span { direction: rtl; }
+  .about-step { padding: 4px 16px; gap: 0 14px; }
+  .about-step .end { margin-inline-start: 0; width: 100%; }
+  .about-step .end button { min-height: 44px; }
+  .flowtabs button { min-height: 44px; padding: 0 14px; border-radius: var(--r); color: var(--quiet); }
+  .flowtabs button[aria-pressed="true"] { background: var(--selected); color: var(--ink-strong); font-weight: var(--fw-find); }
+  body[data-view="chat"] .chat.flowed.written { display: flex; }
+  .written > .flowtop { flex: none; }
+  .written > .writeup { display: none; }
+  .written.on-pane > .writeup { display: grid; flex: 1; border: 0; grid-template-rows: minmax(0, 1fr); }
+  .written.on-pane > .writeup > header { display: none; }
+  .written.on-pane > .talk, .written.on-pane > .below { display: none; }
+}
