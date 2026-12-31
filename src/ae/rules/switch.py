@@ -14,7 +14,9 @@ from ae.rules import decisions, workflow
 Row = Mapping[str, Any]
 
 COMMANDS = ("setup", "checks", "leaves_out")
-SAME = ("repo", *COMMANDS, "into", "lands")  # the rest is what ae saw as it was asked
+# How the project's app is started for agents to look at, on the same yes. Empty where it has no screen yet.
+APP = ("page_command", "page_address", "page_files", "page_setup")
+SAME = ("repo", *COMMANDS, *APP, "into", "lands")  # the rest is what ae saw as it was asked
 OFF_AGAIN = "You switched work off in this project."
 LONGEST = 2_000  # letters of what a try said, for the lead
 
@@ -27,16 +29,44 @@ def why_not_offered(about: Row) -> str:
         return "The setup and the checks are each one line, so that the owner sees all that runs."
     if about["leaves_out"].strip() and not about["checks"].strip():
         return "There are no checks, so they leave nothing out."
+    app = {name: about.get(name, "") for name in APP}
+    if not all(isinstance(one, str) and "\n" not in one.strip() for one in app.values()):
+        return "How the app starts is given as text, each on one line, so that the owner sees all that runs."
+    if app["page_command"].strip():
+        if not app["page_address"].strip():
+            return "Give the address where the app answers, with its port."
+        if not app["page_files"].strip():
+            return "Name the files the app needs: nothing else of the project goes to the browser."
     if about.get("lands") not in workflow.LANDS:
         return f"Say where it lands: {' or '.join(workflow.LANDS)}."
     return "" if about.get("repo") and about.get("into") else "Say which repo it's in, and which branch work goes into."
 
 
-def question(about: Row, on: bool) -> str:
-    return f"Have work in {about['repo']} {'got ready and checked this way from now on' if on else 'built from this page'}?"
+def app_changed(about: Row, before: Row | None) -> bool:
+    """Whether what starts the app, or what goes into the browser, is another than the owner said yes to."""
+    was = (before or {}).get("about", {})
+    return bool(was.get("page_command")) and any(was.get(name, "") != about.get(name, "") for name in APP)
 
 
-def options(on: bool) -> list[dict[str, str]]:
+def question(about: Row, on: bool, before: Row | None = None) -> str:
+    repo = about["repo"]
+    if about.get("page_command"):
+        if not on:
+            return f"Set up {repo}?"
+        if app_changed(about, before):
+            return f"Start {repo}'s app the new way?"
+        if not (before or {}).get("about", {}).get("page_command"):
+            return f"Let agents see {repo}'s app?"
+    return f"Have work in {repo} {'got ready and checked this way from now on' if on else 'built from this page'}?"
+
+
+def options(on: bool, about: Row | None = None, before: Row | None = None) -> list[dict[str, str]]:
+    if about and about.get("page_command"):
+        if app_changed(about, before):
+            return [{"id": decisions.YES, "label": "Yes, use it from now"}, {"id": decisions.NO, "label": "No, keep the old one"}]
+        if not on or not (before or {}).get("about", {}).get("page_command"):
+            no = "No, leave it off" if not on else "No, not now"
+            return [{"id": decisions.YES, "label": "Yes, set it up"}, {"id": decisions.NO, "label": no}]
     if on:
         return [{"id": decisions.YES, "label": "Yes, from now on"}, {"id": decisions.NO, "label": "No, leave it as it is"}]
     return [{"id": decisions.YES, "label": "Yes, switch it on"}, {"id": decisions.NO, "label": "No, leave it off"}]
@@ -68,11 +98,32 @@ def in_a_line(on: Mapping[str, Row]) -> str:
 def _commands(about: Row) -> str:
     said = [f"A fresh copy is got ready with `{about['setup']}`." if about["setup"] else "",
             f"It's checked with `{about['checks']}`." if about["checks"] else "It has no checks.",
-            f"They leave out: {about['leaves_out']}" if about["leaves_out"] else ""]
+            f"They leave out: {about['leaves_out']}" if about["leaves_out"] else "",
+            f"Agents see its app, started with `{about['page_command']}`." if about.get("page_command") else
+            "Its app isn't set up for agents to see: if it has a screen, offer that with `offer_work`."]
     return " ".join(filter(None, said))
 
 
 def _how_it_went(yes: Row) -> str:
+    return " ".join(filter(None, [_checks_went(yes), _app_went(yes)]))
+
+
+def _app_went(yes: Row) -> str:
+    state = decisions.seeing(yes)
+    if not state:
+        return ""
+    how = yes["outcome"].get("see") or {}
+    if state == decisions.TRYING:
+        return "ae is taking a first picture of the app now."
+    if state == decisions.PASSED:
+        return "ae took a picture of the app."
+    said = f"\nThe end of what it said:\n{how['said'][-LONGEST:]}\n" if how.get("said") else ""
+    return (f"ae couldn't take a picture of the app. {how.get('why') or ''}{said}".strip() + (
+        " Find out why, and offer what's right with `offer_work`, or ask the owner to press Try again."
+        if state == decisions.FAILED else ""))
+
+
+def _checks_went(yes: Row) -> str:
     how, state = yes["outcome"].get("try") or {}, decisions.tried(yes)
     if state == decisions.TRYING:
         return "ae is trying that once now, and nothing new begins before it's over."

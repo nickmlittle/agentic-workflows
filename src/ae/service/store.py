@@ -686,9 +686,12 @@ class Store:
             for one in self._open_offers(project):
                 if one["about"]["repo"] == about["repo"]:
                     self.withdraw(one["id"], "A newer one took its place.")
-            on = about["repo"] in self._switched(project)
-            return self.ask(conversation, switch.question(about, on), kind=decisions.SWITCH, about=about,
-                            options=switch.options(on))
+            before = self._switched(project).get(about["repo"])
+            on = before is not None
+            if switch.app_changed(about, before):  # so that the question shows what it was
+                about = {**about, "was": {name: before["about"].get(name, "") for name in ("page_command", "page_files")}}
+            return self.ask(conversation, switch.question(about, on, before), kind=decisions.SWITCH, about=about,
+                            options=switch.options(on, about, before))
 
     def switched(self, project: str) -> dict[str, Row]:
         """Repo -> the owner's yes that counts now."""

@@ -45,7 +45,7 @@ def switched_on(store, chat, agreed, **outcome):
     about = {"leaves_out": "", "setup": "", "network": False,
              **{name: value for name, value in agreed.items() if name in switch.SAME}}
     on = store.switched(store.project_of(chat)["id"]).get(about["repo"])
-    if on and all(on["about"][name] == about[name] for name in switch.SAME):
+    if on and all(on["about"].get(name, "") == about.get(name, "") for name in switch.SAME):
         return on["id"]
     asked = store.offer(chat, about)["id"]
     store.answer(asked, ["yes"])

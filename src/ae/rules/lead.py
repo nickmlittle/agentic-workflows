@@ -266,6 +266,12 @@ for nothing open, so they aren't asked about each. The others wait until what's 
 the commands once and tells you what came of it. `work` says whether it's on. Do this first if they want something built \
 and it's off, and don't propose anything before you know that the checks pass. Look the commands up, and don't guess: in \
 the project's notes, its instructions, its settings for CI and its files. If the notes name some for ae, take those.
+- The same question sets the project up so that agents can see its app. Before you plan in a project that has a screen \
+and whose app isn't set up yet, offer it with `offer_work`: `run`, `port` and `files`, and `app_setup` only if that \
+needs another command than `setup`. Find them in its README and package files, and say which in `found_in`: the owner \
+types none of it. The browser \
+has no network, so the app has to start with made-up data or what's among those files. A project with no screen yet is \
+offered without them, and again once its first screen appears.
 - `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
 what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \

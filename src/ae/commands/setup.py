@@ -10,7 +10,7 @@ from ae import checks, owner, projects, screen
 from ae import setup as laptop_setup
 from ae.checks import Laptop, Look, tick
 from ae.errors import AeError
-from ae.settings import Settings, load_project, load_settings, save_settings, settings_path
+from ae.settings import Settings, data_dir, load_project, load_settings, save_settings, settings_path
 from ae.terminals import vscode_gone
 
 LOOKING = "Looking at what's on this laptop..."
@@ -80,7 +80,7 @@ def doctor() -> None:
     typer.echo(f"  {settings_path()}{done}")
     note = laptop_setup.folder_note(settings.projects_folder)
     typer.echo(f"  Projects folder: {settings.projects_folder}{note and f'   ({note})'}")
-    if settings.look_at_screens != "none":
+    if laptop.system == "macOS":
         from ae.service import looking  # the service is slow to load, and a hook never needs it
 
         typer.echo("\nLooking at screens")
@@ -99,19 +99,23 @@ def screens_set_up() -> None:
         "Only the owner makes this, at a terminal, as it fetches from the internet.",
         "Ask them to run `ae screens set-up`.",
     )
-    from ae.service import known, looking
+    from ae.service import app_of, known, looking
 
     projects_folder = load_settings().projects_path
-    wanted = []
+    found = {}
     for name in known.names():
         here = load_project(name)
         if here and here.page_setup.strip():
-            typer.echo(f"{name}: its page is made ready with `{here.page_setup}`.")
-            wanted.append((name, projects_folder / name, here.page_setup))
+            found[name] = (projects_folder / name, here.page_setup)
+    found.update(app_of.said_yes_to(data_dir()))
+    wanted = []
+    for name, (main, command) in found.items():
+        typer.echo(f"{name}: its page is made ready with `{command}`.")
+        wanted.append((name, main, command))
     if failed := looking.set_up(wanted, say=typer.echo):
         typer.echo("\nNot all of it could be made:\n" + "\n".join(f"- {one}" for one in failed))
         raise typer.Exit(1)
-    typer.echo("\nMade. Now choose how agents look at a screen, in the page's settings.")
+    typer.echo("\nMade.")
 
 
 def _list(title: str, looks: tuple[Look, ...], chosen: str) -> None:

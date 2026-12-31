@@ -10,6 +10,7 @@ import * as says from './chat-rules.js';
 import { tryIt } from './design.js';
 import * as flows from './flow.js';
 import * as flowSays from './flow-rules.js';
+import * as setup from './setup.js';
 import { bring, working } from './moves.js';
 import { need, today, work } from './now-rules.js';
 import * as asking from './ask.js';
@@ -373,7 +374,9 @@ function question(it, one) {
   // Where they said no to the folder, there's no lead until they're asked again.
   const refused = d.kind === 'trust' && d.choices?.[0] === 'no' && [...it.decisions.values()].filter((each) => each.kind === 'trust').sort((a, b) => (a.asked < b.asked ? -1 : 1)).at(-1) === d;
   if (refused) return h('div', { class: 'troubled' }, h('p', {}, `You don't trust ${d.about.folders.map(homeless).join(', ')}, so there's no lead here. What you write is kept.`), again('Ask me again'));
-  return h('p', { class: 'quietline said' }, says.answeredLine(d, one.also));
+  const answered = h('p', { class: 'quietline said' }, says.answeredLine(d, one.also));
+  if (d.kind !== 'switch' || !d.about.page_command || !rules.switched(it.decisions.values(), d.project).some((yes) => yes.id === d.id)) return answered;
+  return [answered, setup.card(d, { down: ctx.down, tell: ctx.tell, draw })];
 }
 
 function item(it, one) {

@@ -68,7 +68,6 @@ def shut(monkeypatch):
     marks = {"tree": "mark", "with_new": "mark"}
     monkeypatch.setattr(looking, "why_not", lambda **more: "")
     monkeypatch.setattr(looking, "pack", lambda folder, only=(), named=(), also=(): (b"tar", marks))
-    monkeypatch.setattr(looking.settings, "load_settings", lambda: SimpleNamespace(look_at_screens=looking.SCREENSHOTS))
     monkeypatch.setattr(looking, "Screen", Screen)
     return asked
 
@@ -278,7 +277,6 @@ def test_the_containers_script_says_each_step_that_it_did(tmp_path, first, then,
 
 @pytest.mark.parametrize("problem", [looking.Stopped("Its server answered 404", 1), looking.NoPicture("Nothing came", 1)])
 def test_a_step_that_took_effect_is_kept_also_where_no_picture_came(tmp_path, shut, monkeypatch, problem):
-    chose(monkeypatch, looking.STEER)
     screen = looking.Screen
 
     class Fails(screen):
@@ -507,22 +505,6 @@ def looks(tmp_path, **more):
     return looking.Looks(**given)
 
 
-def chose(monkeypatch, mode):
-    monkeypatch.setattr(looking.settings, "load_settings", lambda: SimpleNamespace(look_at_screens=mode))
-
-
-def test_what_the_owner_chose_last_holds_for_open_work(tmp_path, shut, monkeypatch):
-    one = looks(tmp_path, mode=looking.STEER)
-    chose(monkeypatch, looking.SCREENSHOTS)
-    with pytest.raises(AeError, match="screenshots"):
-        one(tmp_path, {**ASKED, "steps": [{"click": "#add"}]})
-    chose(monkeypatch, looking.NONE)
-    monkeypatch.setattr(looking, "why_not", lambda **more: pytest.fail("Docker was asked"))
-    with pytest.raises(AeError) as refused:
-        one(tmp_path, ASKED)
-    assert str(refused.value) == looking.NOT_ALLOWED and not shut
-
-
 def test_the_configured_address_is_where_it_looks_unless_asked_otherwise(tmp_path, shut):
     one = looks(tmp_path, address="http://localhost:3000/app?demo=1")
     one(tmp_path, ASKED)
@@ -556,7 +538,6 @@ def test_where_it_cannot_look_it_says_why_and_tries_nothing_else(tmp_path, shut,
 
 
 def test_the_screen_stays_open_and_each_thing_done_adds_to_the_last(tmp_path, shut, monkeypatch):
-    chose(monkeypatch, looking.STEER)
     one = looks(tmp_path, mode=looking.STEER)
     with pytest.raises(AeError) as refused:
         one(None, {"go_on": True})
@@ -585,7 +566,7 @@ def test_several_frames_of_a_movement_come_with_the_answer(tmp_path, shut):
 
 
 def test_a_project_that_does_not_say_how_its_page_starts_is_not_looked_at(tmp_path, shut):
-    with pytest.raises(AeError, match="made-up data"):
+    with pytest.raises(AeError, match="isn't set up"):
         looks(tmp_path, command="")(tmp_path, ASKED)
     assert not shut
 
@@ -601,18 +582,18 @@ def test_a_designer_looks_at_its_own_drawings_only(tmp_path, shut):
 # Who has it
 
 
-@pytest.mark.parametrize("mode", ["none", "screenshots"])
-def test_an_agent_has_look_only_once_the_owner_chose(tmp_path, mode):
-    settings.save_settings(settings.Settings(look_at_screens=mode))
+NOTHING_AGREED = SimpleNamespace(switched=lambda project: {})
+SHOP = {"id": "p", "settings": "shop", "folders": []}
+
+
+def test_an_agent_has_look_and_steers_wherever_the_page_is_known(tmp_path):
     settings.save_project("shop", settings.ProjectSettings(page_command="serve", page_address="http://127.0.0.1:8000/",
                                                            page_files="serve.py"))
-    work = SimpleNamespace(task={"id": "t1", "worktree": str(tmp_path)})
+    work = SimpleNamespace(task={"id": "t1", "worktree": str(tmp_path), "agreed": {}})
     for role in workflow.AGENTS:
-        given = Works._screens(None, work, role, {"settings": "shop"}, None, [])
-        if mode == "none":
-            assert given == {}
-        else:
-            assert given["looks"].command == "serve" and ("shown" in given) == (role == workflow.REVIEWER)
+        given = Works._screens(SimpleNamespace(store=NOTHING_AGREED), work, role, SHOP, None, [])
+        assert given["looks"].command == "serve" and given["looks"].mode == looking.STEER
+        assert ("shown" in given) == (role == workflow.REVIEWER)
 
 
 def test_a_worker_with_look_gets_the_picture(run, name, shut, tmp_path):
@@ -623,18 +604,15 @@ def test_a_worker_with_look_gets_the_picture(run, name, shut, tmp_path):
     assert shut and looking.records(tmp_path / "data", "t1")[0]["by"] == "builder"
 
 
-@pytest.mark.parametrize("mode", ["none", "screenshots"])
-def test_the_lead_has_look_at_the_main_folder_once_the_owner_chose(mode):
-    settings.save_settings(settings.Settings(look_at_screens=mode))
+def test_the_lead_has_look_at_the_main_folder():
     settings.save_project("shop", settings.ProjectSettings(page_command="serve", page_address="http://127.0.0.1:8000/",
                                                            page_files="serve.py", page_setup="npm ci"))
-    lead = SimpleNamespace(_close_screen=lambda: None, _looks=None)
-    tools = leads.Lead._screen_tools(lead, {"settings": "shop"})
-    assert [one.name for one in tools] == ([] if mode == "none" else ["look"])
-    if tools:
-        assert (lead._looks.task, lead._looks.by) == ("", "lead")
-        assert lead._looks.folder == settings.load_settings().projects_path / "shop"
-        assert lead._looks.image == looking.project_image("shop", "npm ci")
+    lead = SimpleNamespace(_close_screen=lambda: None, _looks=None, _store=NOTHING_AGREED)
+    tools = leads.Lead._screen_tools(lead, SHOP)
+    assert [one.name for one in tools] == ["look"]
+    assert (lead._looks.task, lead._looks.by) == ("", "lead")
+    assert lead._looks.folder == settings.load_settings().projects_path / "shop"
+    assert lead._looks.image == looking.project_image("shop", "npm ci")
 
 
 def test_a_worker_without_it_has_none(run, name, shut):
@@ -683,7 +661,6 @@ def test_the_merge_question_says_that_no_agent_has_seen_it(here):
 def screens(monkeypatch, container):
     """What the owner tries, where the container is a stand-in and the design is made up."""
     monkeypatch.setattr(screens_tried.looking, "why_not", lambda **more: "")
-    chose(monkeypatch, looking.SCREENSHOTS)
     monkeypatch.setattr(screens_tried.designs, "read", lambda store, set, key: b"<p>Way A")
     task = {"agreed": {"design": {"set": "s1", "key": "A"}}}
     return screens_tried.Screens(SimpleNamespace(work=lambda name: SimpleNamespace(task=task)))
@@ -698,9 +675,6 @@ def test_the_chosen_design_is_tried_in_the_shut_container_too(screens, container
     assert first["open"] and first["command"] == looking.DRAWING_COMMAND
     assert screens.do(told["screen"], {"click": "12,34"})["url"]
     assert program.stdin.getvalue().endswith(b'{"click": [12, 34]}\n')
-    chose(monkeypatch, looking.NONE)
-    assert screens.do(told["screen"], {"type": "a"}) == {"problem": looking.NOT_ALLOWED} and program.ended
-    assert screens.open("t1", "chosen", "0" * 40) == {"problem": looking.NOT_ALLOWED} and len(container) == 1
 
 
 def test_only_a_few_screens_stay_open_and_none_after_ae_ends(screens, container):

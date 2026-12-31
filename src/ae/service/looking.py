@@ -6,8 +6,8 @@ the browser both run in there, with no network and no folder of this laptop. Wha
 files of the page, also those git doesn't track, but none that usually holds secrets and no link. Where that can't be had,
 ae says why and takes no picture: it never tries another way.
 
-What a project needs beyond Python's standard library is made ready beforehand, by the owner's own `ae screens set-up`,
-which may fetch from the internet: see `set_up`.
+What a project needs beyond Python's standard library is made ready once the owner has said yes to the project's set-up,
+and may be fetched from the internet then: see `make_ready`. `ae screens set-up` does the same by hand.
 
 The container can stay open, so that an agent clicks through a screen, and the owner tries one at the merge question: see
 `Screen`.
@@ -29,18 +29,19 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import quote, urlsplit
 
-from ae import process, sessions, settings
+from ae import process, sessions
 from ae.errors import AeError
 from ae.rules import secrets
 from ae.service import shut
 
-NONE, SCREENSHOTS, STEER = "none", "screenshots", "steer"
+SCREENSHOTS, STEER = "screenshots", "steer"
 IMAGE = "ae-screens:2"
 PROJECT_IMAGE = "ae-screens-project"
 LABEL = "ae.screens"
@@ -98,13 +99,12 @@ NO_DOCKER = "Docker isn't installed, and without it ae can't look at a screen."
 NOT_RUNNING = "Docker isn't running, so ae can't look at a screen."
 NOT_LOCAL = ("ae uses only the Docker Desktop on this Mac itself, and can't find it. So it can't look at a screen: it "
              "sends nothing to a Docker that may be on another machine.")
-NO_IMAGE = "What ae looks at a screen with isn't made yet. The owner makes it with `ae screens set-up`."
-NOT_READY = ("This project's set-up for looking at a screen isn't made yet, or has changed since. The owner makes it with "
-             "`ae screens set-up`.")
+NO_IMAGE = "What ae looks at a screen with isn't made yet. ae makes it when a project is set up."
+NOT_READY = ("This project's set-up for looking at a screen isn't made yet, or has changed since. The owner can press Try "
+             "again on the project's set-up, which makes it.")
 NOT_OPEN = "No screen is open. Get a picture without `go_on` first: that loads the page."
-NO_PAGE = ("This project doesn't say how its page is started with made-up data, and which files it needs for that. The "
-           "owner says it in its settings.")
-NOT_ALLOWED = "The owner chose that no browser is started on this laptop."
+NO_PAGE = ("This project's app isn't set up for agents to see. Its lead finds how it starts and asks the owner once, with "
+           "`offer_work`.")
 IDLE = 15 * 60  # seconds that a screen stays open with nothing done on it
 
 # Runs in the container. Its input is a line that says what to do, then the files, and for a screen that stays open a
@@ -319,6 +319,39 @@ def set_up(projects: Sequence[tuple[str, Path, str]] = (), say: Callable[[str], 
     return failed
 
 
+def make_ready(project: str, folder: Path, command: str, stop: threading.Event) -> str:
+    """The images that this project's pictures are taken in, made if they aren't yet, with the network. What it said
+    where that didn't work, and nothing where it did. The owner's yes to the set-up is what lets it: the command runs the
+    code of the packages that it fetches."""
+    words, why = _local(shutil.which, subprocess.run, None)
+    if why:
+        raise AeError(why)
+    images = [(IMAGE, DOCKERFILE.encode())]
+    if command.strip():
+        images.append((project_image(project, command), set_up_context(folder, command)))
+    for tag, context in images:
+        if said := _built(words, tag, context, stop):
+            return said
+    return ""
+
+
+def _built(words: Sequence[str], tag: str, context: bytes, stop: threading.Event) -> str:
+    with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as heard:
+        given.write(context)
+        given.seek(0)
+        program = subprocess.Popen([*words, "build", "--label", LABEL, "--tag", tag, "-"], stdin=given, stdout=heard,
+                                   stderr=subprocess.STDOUT, env=_environment())
+        end = time.monotonic() + BUILDS_WITHIN
+        while program.poll() is None:
+            if stop.wait(0.2) or time.monotonic() > end:
+                program.kill()
+        program.wait()
+        if not program.returncode:
+            return ""
+        heard.seek(max(heard.seek(0, os.SEEK_END) - 4_000, 0))
+        return heard.read().decode("utf-8", "replace") or "Docker said nothing."
+
+
 def set_up_context(folder: Path, command: str) -> bytes:
     """What Docker is given to make a project's image: the recipe, the command, and what's committed."""
     listed = os.fsdecode(_git(folder, "ls-tree", "-r", "-l", "-z", "--full-tree", "HEAD"))
@@ -347,6 +380,15 @@ def path_of(address: str) -> str:
     """The page that the project's address names, which is shown where no other is asked for."""
     parts = urlsplit(address)
     return (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+
+
+def own(folder: Path, named: Sequence[str]) -> list[str]:
+    """Which of the named files git doesn't track, such as the owner's data, for them to see before they say yes."""
+    try:
+        names = _names(folder, named, "--others")
+    except AeError:
+        return []
+    return [name for name in names if _goes(name) and not set(name.split("/")[:-1]) & set(NEVER_NEW)][:20]
 
 
 def declared(files: str) -> list[str]:
@@ -592,7 +634,7 @@ class Screen:
 
     def __init__(self, packed: bytes, command: str, address: str, width: int, height: int, path: str = "/",
                  steps: Sequence[Mapping[str, str]] = (), live: bool = False, within: float = WITHIN,
-                 image: str = IMAGE, frames: int = 0, every: int = 0) -> None:
+                 image: str = IMAGE, frames: int = 0, every: int = 0, stop: threading.Event | None = None) -> None:
         words, why = _local(shutil.which, subprocess.run, None)
         if why:
             raise AeError(why)
@@ -605,11 +647,22 @@ class Screen:
              "--name", self._name, "--label", LABEL, *SHUT, image, "python3", "-I", "-c", SCRIPT],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_environment())
         self.frames: list[tuple[int, bytes]] = []
+        over = threading.Event()
+        if stop:
+            threading.Thread(target=self._until, args=(stop, over), daemon=True).start()
         try:
             self._hear(json.dumps(asked).encode() + b"\n" + packed, within)
         except BaseException:
             self.close()
             raise
+        finally:
+            over.set()
+
+    def _until(self, stop: threading.Event, over: threading.Event) -> None:
+        while not over.is_set():
+            if stop.wait(0.2):
+                self._program.kill()
+                return
 
     @property
     def picture(self) -> bytes:
@@ -781,6 +834,7 @@ class Looks:
     files: Sequence[str] = ()  # what the owner named for the page: nothing else of the folder goes in
     also: Sequence[Path] = ()  # folders that have what git doesn't track of those, where this one is a copy
     image: str = IMAGE  # the project's, where its page needs a set-up
+    now: Any = None  # what counts now of command, address, files and image, as the owner may say yes to others
     _held: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
     _lock: Any = field(default_factory=threading.Lock, compare=False, repr=False)
 
@@ -828,18 +882,17 @@ class Looks:
             screen.close()
 
     def __call__(self, temporary: Path | None, given: Mapping[str, Any]) -> str:
-        # As the owner has it set now, not as it was when this agent started.
-        mode = settings.load_settings().look_at_screens
+        mode = self.mode
         frames, every = motion_for(given)
         with self._lock:
+            self._follow()
             if given.get("go_on"):
                 return self._go_on(temporary, mode, given, frames, every)
             return self._load(temporary, mode, given, frames, every)
 
     def _load(self, temporary: Path | None, mode: str, given: Mapping[str, Any], frames: int, every: int) -> str:
         command, address, only, image = self.command, self.address, (), self.image
-        width, height, path, steps = asked_for(given, STEER if mode == NONE else mode,
-                                               path_of(address) if address else "/")
+        width, height, path, steps = asked_for(given, mode, path_of(address) if address else "/")
         if self.drawings:
             file = given.get("file")
             if file not in self.drawings:
@@ -849,8 +902,7 @@ class Looks:
         about = {"width": width, "height": height, "path": path, "steps": len(steps), "by": self.by, "shows": _shows(given)}
         self._shut()
         try:
-            if why := (NOT_ALLOWED if mode == NONE else
-                       why_not(image=image) or ("" if command and address and (only or self.files) else NO_PAGE)):
+            if why := why_not(image=image) or ("" if command and address and (only or self.files) else NO_PAGE):
                 raise AeError(why)
             packed, marks = pack(self.folder, only, self.files, self.also)
             screen = Screen(packed, command, address, width, height, path, steps, live=True, image=image,
@@ -866,9 +918,6 @@ class Looks:
 
     def _go_on(self, temporary: Path | None, mode: str, given: Mapping[str, Any], frames: int, every: int) -> str:
         screen, about = self._held.get("screen"), self._held.get("about")
-        if mode == NONE:
-            self._shut()
-            raise self._failed({**(about or {}), "by": self.by}, AeError(NOT_ALLOWED))
         if not screen or screen.ended():
             self._shut()
             raise AeError(NOT_OPEN)
@@ -891,6 +940,15 @@ class Looks:
             raise self._failed({**now, "did": did, "steps": len(did)}, error) from error
         self._held["about"] = now
         return self._answer(temporary, now, screen.frames)
+
+    def _follow(self) -> None:
+        """A screen that was opened the old way is shut, so that nothing taken back stays in it."""
+        if not self.now:
+            return
+        new = self.now()
+        if new != (self.command, self.address, list(self.files), self.image):
+            self._shut()
+            self.command, self.address, self.files, self.image = new
 
     def _keep(self, about: Mapping[str, Any], pictures: Sequence[bytes] = ()) -> None:
         if self.task:

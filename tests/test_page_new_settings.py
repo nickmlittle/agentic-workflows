@@ -62,20 +62,18 @@ def test_on_a_laptop_or_phone_you_can_change_any_setting_shown_without_going_to_
         await goes('#settings/projects/p'); out.push(names());
         out.push(view().querySelectorAll('a').concat(bar().querySelectorAll('a')).map((one) => one.getAttribute('href')));
         // One on each tab, saved from here.
-        await types('pcheck_command', 'make test'); await goes('#settings/tools'); await takes('laptopclaude.everyday.effort', 'high');
+        await takes('pticketsgithub'); await goes('#settings/tools'); await takes('laptopclaude.everyday.effort', 'high');
         await goes('#settings'); await types('laptopagents_at_once', '5'); await save(); out.push(saves().map(([name, body]) => [name, body.changed]));
-    """, phone=phone, shops={"p": {**SHOP, "values": {**SHOP["values"], "tickets": "github", "page_command": "", "page_address": "", "page_files": "", "page_setup": ""}}})
+    """, phone=phone)
     general, tools, project = (set(one) for one in got[:3])
-    assert general == {"modedark", "modelight", "modesystem", "laptopagents_at_once", "laptopprojects_folder",
-                       "laptoplook_at_screensnone", "laptoplook_at_screensscreenshots", "laptoplook_at_screenssteer"}
+    assert general == {"modedark", "modelight", "modesystem", "laptopagents_at_once", "laptopprojects_folder"}
     assert tools == {"laptopreviewerscodex,claude", "laptopreviewersclaude,codex", "laptopreview_outnext", "laptopreview_outwait",
                      "laptoptoolclaude", "laptoptoolcodex", "laptopcodex.everyday.effort", "laptopcodex.risky.effort", "laptopcodex.reviews.effort",
                      *(f"laptopclaude.{work}.{part}" for work in ("everyday", "risky", "reviews") for part in ("model", "effort"))}
-    assert project == {"pcheck_command", "pstaysyes", "pstaysno", "pmain", "pticketsfiles", "pticketsgithub", "ptickets_repo",
-                       "pinstall_dependencies", "ppage_command", "ppage_address", "ppage_files", "ppage_setup"}
+    assert project == {"pstaysyes", "pstaysno", "pticketsfiles", "pticketsgithub"}  # nothing to type
     assert got[3] == []
-    assert got[4] == [["save_project", {"check_command": "make test"}], ["save_settings", {"claude.everyday.effort": "high", "agents_at_once": "5"}]] \
-        or sorted(got[4]) == sorted([["save_project", {"check_command": "make test"}], ["save_settings", {"claude.everyday.effort": "high", "agents_at_once": "5"}]])
+    assert sorted(got[4]) == sorted([["save_project", {"tickets": "github", "tickets_repo": "someone/shop"}],
+                                     ["save_settings", {"claude.everyday.effort": "high", "agents_at_once": "5"}]])
 
 
 def test_you_change_who_reviews_save_and_reload_and_its_still_changed():
@@ -164,9 +162,9 @@ def test_the_projects_say_how_each_stands_by_what_is_saved():
 def test_saving_a_project_sends_only_what_was_changed_so_what_is_off_the_page_is_kept():
     shop = {**SHOP, "values": {**SHOP["values"], "copy_env_files": "yes", "lead_may_merge_small_fixes": "yes"}}
     got = shows("""
-        await types('pcheck_command', 'make test'); await save(); out.push(saves(), view().textContent);
+        await takes('pticketsgithub'); await save(); out.push(saves(), view().textContent);
     """, at="#settings/projects/p", shops={"p": shop})
-    assert got[0] == [["save_project", {"project": "p", "agreed": [], "mark": "p1", "changed": {"check_command": "make test"}}]]
+    assert got[0] == [["save_project", {"project": "p", "agreed": [], "mark": "p1", "changed": {"tickets": "github", "tickets_repo": "someone/shop"}}]]
     assert ".env" not in got[1] and "small fixes" not in got[1]
 
 
@@ -222,8 +220,8 @@ def test_an_open_lead_is_named_once_the_leads_tool_is_changed():
 
 
 def test_what_is_in_the_files_is_text():
-    shop = {**SHOP, "values": {**SHOP["values"], "main": NASTY}, "branches": [NASTY]}
-    got = shows(f"await types('pcheck_command', {NASTY!r}); await save(); out.push(bar().textContent, bar().querySelectorAll('img').length + view().querySelectorAll('img').length);",
+    shop = {**SHOP, "values": {**SHOP["values"], "main": "main"}, "branches": ["main", NASTY], "gone": "old"}
+    got = shows(f"await takes('pmain', {NASTY!r}); await takes('pticketsgithub'); await save(); out.push(bar().textContent, bar().querySelectorAll('img').length + view().querySelectorAll('img').length);",
                 at="#settings/projects/p", shops={"p": shop})
     assert NASTY in got[0] and got[1] == 0
 
@@ -274,16 +272,16 @@ def test_saving_the_laptop_from_a_project_reads_the_project_again():
     got = shows("""
         await takes('laptopreviewersclaude,codex'); await goes('#settings/projects/p'); await save(); out.push(view().textContent);
     """, at="#settings/tools")
-    assert "Looking at it" not in got[0] and "Command that checks it" in got[0]
+    assert "Looking at it" not in got[0] and "Its tickets" in got[0]
 
 
 def test_what_was_saved_stays_on_screen_when_the_page_goes_to_a_wrong_field():
     got = shows("""
-        await types('pcheck_command', 'make test'); await goes('#settings'); await types('laptopagents_at_once', '0'); await goes('#settings/projects/p');
+        await takes('pticketsgithub'); await goes('#settings'); await types('laptopagents_at_once', '0'); await goes('#settings/projects/p');
         answers.save_settings = () => ({ wrong: { agents_at_once: 'Give a whole number, 1 or more.' } });
         await save(); await goes(location.hash); out.push(location.hash, bar().textContent);
     """, at="#settings/projects/p")
-    assert got[0] == "#settings" and "Saved." in got[1] and "make → make test" in got[1] and "Not saved. Put right" in got[1]
+    assert got[0] == "#settings" and "Saved." in got[1] and "files on this laptop → GitHub Issues" in got[1] and "Not saved. Put right" in got[1]
 
 
 def test_opened_while_ae_is_not_running_it_says_so():

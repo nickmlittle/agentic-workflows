@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  "title": "Set a project up with one yes and a real picture (349)",
+  "version": "v1",
+  "page": "../303-setup/v1.html",
+  "finished": "240e2f4",
+  "examples": [
+    {
+      "says": "A new project is set up with one yes and you see its picture, without typing a command.",
+      "mark": "different",
+      "how": "a test, and the running page with a stand-in for Docker",
+      "note": "Reviewer (Codex): one yes set it up and the picture showed, with Docker stood in. Different: the question opens beside the talk, has \"No, leave it off\" where the drawing has \"Talk about it\", and doesn't highlight Yes. The message box also cut off the picture; that was fixed afterwards, and the reviewer hasn't seen the fix."
+    },
+    {
+      "says": "If the app won't start, the plan can't be agreed, and it says why and lets you try again.",
+      "mark": "",
+      "how": "",
+      "note": "Ticket 350 builds this; not marked here. This ticket does show why and offers Try again; it doesn't hold the plan."
+    },
+    {
+      "says": "On your work laptop it warns you and lets planning carry on.",
+      "mark": "",
+      "how": "",
+      "note": "Ticket 350 builds this; not marked here."
+    },
+    {
+      "says": "A changed start command isn't used until you've said yes to it.",
+      "mark": "different",
+      "how": "a test; the reviewer tried the answers in memory",
+      "note": "Reviewer (Codex): the old command held until the yes. Different: an agent already open kept the old command and files after it. Fixed afterwards, with a test; the reviewer hasn't seen the fix. There are no pictures of the changed-command question."
+    },
+    {
+      "says": "A project with no screen plans normally, and is asked when its first screen appears.",
+      "mark": "",
+      "how": "",
+      "note": "Ticket 350 builds this; not marked here."
+    }
+  ],
+  "others": [
+    "The question opens beside the talk (on a phone, under \"To answer\"), as other questions do now, and not inside the talk as drawn.",
+    "Its answers are \"Change something first\", \"Yes, set it up\" and \"No, leave it off\". The drawing has \"Talk about it\" where \"No\" is, and highlights Yes.",
+    "\"Recommended\" names the files the lead found it in, in other words than the drawing's.",
+    "No plan beside the talk: these pictures are from a lead that isn't planning. Holding the plan is ticket 350.",
+    "In a project's settings, the existing \"Work is on here\" box is above, and \"Passed\" and \"Seen 10:12\" don't say \"today\". \"ae looks again each time planning starts\" is ticket 350.",
+    "The picture of the app, the project and its commands are made up, and differ from the drawing's.",
+    "The old page (\"Today's page\") still has the command boxes, the tickets repo and \"Install dependencies\" in its settings.",
+    "In AI tool settings, model choices you've made show open. They fold away once reset to by level."
+  ],
+  "pictures": [
+    {
+      "state": "the question",
+      "size": "1366 by 800",
+      "signedOff": "ask-wide-signed-off.png",
+      "finished": "ask-wide.png"
+    },
+    {
+      "state": "the question",
+      "size": "390 by 844",
+      "signedOff": "ask-phone-signed-off.png",
+      "finished": "ask-phone.png"
+    },
+    {
+      "state": "ae is trying it",
+      "size": "1366 by 800",
+      "signedOff": "trying-wide-signed-off.png",
+      "finished": "trying-wide.png"
+    },
+    {
+      "state": "ae is trying it",
+      "size": "390 by 844",
+      "signedOff": "trying-phone-signed-off.png",
+      "finished": "trying-phone.png"
+    },
+    {
+      "state": "the picture",
+      "size": "1366 by 800",
+      "signedOff": "done-wide-signed-off.png",
+      "finished": "done-wide.png"
+    },
+    {
+      "state": "the picture",
+      "size": "390 by 844",
+      "signedOff": "done-phone-signed-off.png",
+      "finished": "done-phone.png"
+    },
+    {
+      "state": "it won't start",
+      "size": "1366 by 800",
+      "signedOff": "failed-wide-signed-off.png",
+      "finished": "failed-wide.png"
+    },
+    {
+      "state": "it won't start",
+      "size": "390 by 844",
+      "signedOff": "failed-phone-signed-off.png",
+      "finished": "failed-phone.png"
+    },
+    {
+      "state": "the project's settings",
+      "size": "1366 by 800",
+      "signedOff": "set-wide-signed-off.png",
+      "finished": "set-wide.png"
+    },
+    {
+      "state": "the project's settings",
+      "size": "390 by 844",
+      "signedOff": "set-phone-signed-off.png",
+      "finished": "set-phone.png"
+    },
+    {
+      "state": "General settings",
+      "size": "1366 by 800",
+      "signedOff": "general-wide-signed-off.png",
+      "finished": "general-wide.png"
+    },
+    {
+      "state": "General settings",
+      "size": "390 by 844",
+      "signedOff": "general-phone-signed-off.png",
+      "finished": "general-phone.png"
+    },
+    {
+      "state": "AI tool settings",
+      "size": "1366 by 800",
+      "signedOff": "tools-wide-signed-off.png",
+      "finished": "tools-wide.png"
+    },
+    {
+      "state": "AI tool settings",
+      "size": "390 by 844",
+      "signedOff": "tools-phone-signed-off.png",
+      "finished": "tools-phone.png"
+    }
+  ],
+  "noPictures": "",
+  "unchecked": [
+    "Docker itself was never run: the picture, the fetching and the failure come from a stand-in.",
+    "A real Claude or Codex lead offering the app.",
+    "Windows.",
+    "Nothing fixed after the review has been reviewed again."
+  ],
+  "open": [
+    "uv run python scripts/try_page.py switch (the question has no app there: a made-up lead doesn't offer one)",
+    "In your own ae, after merging: open a project with a screen and ask its lead to set it up."
+  ]
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>

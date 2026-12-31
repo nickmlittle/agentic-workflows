@@ -98,6 +98,16 @@ def tried(yes: Row) -> str:
     return ANYWAY if how.get("state") == FAILED and how.get("anyway") else how.get("state") or TRYING
 
 
+CANT = "cant"  # this laptop can't take pictures at all, which holds nothing up
+
+
+def seeing(yes: Row) -> str:
+    """How the first picture of the project's app went. Empty where the yes has no app to look at."""
+    if not yes["about"].get("page_command"):
+        return ""
+    return (yes["outcome"].get("see") or {}).get("state") or TRYING
+
+
 def replaces(one: Row) -> bool:
     """Whether the owner's answer put this in the place of another."""
     return bool(one["replaces"]) and one["state"] == "answered" and KEEP not in (one["choices"] or ())
