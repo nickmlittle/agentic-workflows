@@ -20,7 +20,7 @@ This is the first part: **VS Code, tidy up's lead dev, and workers in terminals*
 
 ## VS Code
 
-Goes first, by itself: `test_vscode`, `standin_vscode.js`, `scripts/try_vscode.py`, and the job on GitHub.
+Gone (120): `test_vscode`, `standin_vscode.js`, `scripts/try_vscode.py`, and the job on GitHub. `test_vscode_gone` has what an update does for a laptop that had it.
 
 ### Mixed
 
@@ -42,7 +42,7 @@ Goes first, by itself: `test_vscode`, `standin_vscode.js`, `scripts/try_vscode.p
 
 | Test | Why |
 | --- | --- |
-| `when_a_process_began_is_the_same_in_every_time_zone` | It's about `process.began`, which cmux uses too, and nothing else tests it. **Move it to a file of its own when VS Code goes,** and take it out with cmux |
+| `when_a_process_began_is_the_same_in_every_time_zone` | It's about `process.began`, which cmux uses too, and nothing else tests it. Moved to `test_process` when VS Code went. Take it out with cmux |
 
 ### Old
 

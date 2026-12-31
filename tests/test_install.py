@@ -45,9 +45,9 @@ if args[:2] == ["tool", "install"]:
     folder = Path(os.environ["UV_TOOL_BIN_DIR"])
     folder.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
-        (folder / "ae.cmd").write_text("@exit /b 0\\n")
+        (folder / "ae.cmd").write_text(f'@echo %*>>"{here / "ran.txt"}"\\n@exit /b 0\\n')
     else:
-        (folder / "ae").write_text("#!/bin/sh\\nexit 0\\n")
+        (folder / "ae").write_text(f'#!/bin/sh\\necho "$@" >>"{here / "ran.txt"}"\\nexit 0\\n')
         (folder / "ae").chmod(0o755)
 """
 
@@ -134,6 +134,19 @@ def test_installs_in_the_usual_places(laptop):
     assert args[args.index("--no-binary-package") + 1] == "claude-agent-sdk"  # or it's 150 MB
     assert env["UV_TOOL_DIR"] is None and env["UV_CACHE_DIR"] is None
     assert env["UV_PYTHON_DOWNLOADS"] == "never"
+
+
+@pytest.mark.parametrize("updating", [False, True])
+def test_has_the_new_ae_take_its_old_extension_out_of_vs_code(laptop, updating):
+    """Also in an update, where the update.py that runs can be from before there was anything to take out."""
+    laptop.path = [laptop.uv.parent]
+    if updating:
+        laptop.env["AE_UPDATING"] = str(laptop.root / "next")
+
+    done = laptop.install()
+
+    assert done.returncode == 0, done.said
+    assert "remove-vscode" in (laptop.parts / "ran.txt").read_text().split()
 
 
 def test_a_folder_holds_everything_and_is_remembered(laptop):

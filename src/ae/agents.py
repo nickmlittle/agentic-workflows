@@ -919,8 +919,7 @@ def _load(name: str) -> Agent | None:
 def _save(agent: Agent) -> None:
     path = record_path(agent.name)
     try:
-        # `doing` is for the VS Code sidebar, which can't work it out.
-        record = {**asdict(agent), "doing": agent.doing}
+        record = asdict(agent)
         files.write(path, json.dumps(record, indent=2, ensure_ascii=False) + "\n")
     except OSError as error:
         raise AeError(f"Can't save {path}: {error}") from error

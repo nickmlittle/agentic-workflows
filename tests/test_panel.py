@@ -1320,7 +1320,7 @@ def test_the_note_of_a_panel_that_was_cut_off_is_removed_by_the_next(ae, shop, a
 def test_everything_is_loaded_before_an_upgrade_can_replace_it():
     menu._load_everything()
 
-    for name in ("ae.tools.claude", "ae.terminals.cmux", "ae.terminals.vscode",
+    for name in ("ae.tools.claude", "ae.terminals.cmux",
                  "ae.tickets.files", "ae.tickets.github"):
         assert name in sys.modules
 
