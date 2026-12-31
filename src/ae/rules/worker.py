@@ -1,4 +1,5 @@
-"""A worker: an agent that does one stage, or makes designs. What it may do, what it's told, and what it has to report."""
+"""A worker: an agent that does one stage, makes designs or reads for a flow. What it may do, what it's told, and what it
+has to report."""
 
 from __future__ import annotations
 
@@ -9,13 +10,15 @@ from typing import Any, Callable, Mapping, Sequence
 from ae.rules import commands, designs, lead
 
 BUILDER, REVIEWER, DESIGNER = "builder", "reviewer", "designer"
-ROLES = (BUILDER, REVIEWER, DESIGNER)
+READER = "reader"  # reads the project for a step of a flow, and changes nothing
+ROLES = (BUILDER, REVIEWER, DESIGNER, READER)
 
 # A sandbox holds a worker to its worktree. These say no sooner, and they're all there is without one.
 NEVER = {
     BUILDER: (*commands.MERGING, *commands.ANY_MERGE, *commands.ANY_PUSH, "git send-pack *", *lead.BY_HAND),
     REVIEWER: lead.NEVER,
     DESIGNER: lead.NEVER,  # it doesn't commit either: ae takes exactly the files that it was asked for
+    READER: lead.NEVER,
 }
 # What moves a branch without going to it. For one whose tool judges what it runs: elsewhere a sandbox or a question holds it.
 MOVES_A_BRANCH = (
@@ -147,6 +150,23 @@ REPORTS = {
                 "harm": {"type": "boolean", "description":
                          "True only if this is a way to lose work or data, expose secrets, or merge or delete the wrong thing"}}}},
     },
+    READER: {
+        "found": {"type": "boolean", "description": "Whether you found what you were asked to find"},
+        "summary": {"type": "string", "description": "What you found and why it happens, or that you didn't, in a few plain sentences"},
+        "items": {"type": "array", "items": TEXT, "description":
+                  "One each, in a short sentence: what you found, or, if you didn't, what you tried"},
+        "question": {"type": "object", "required": ["ask", "choices", "pick"], "description":
+                     "The one thing that would help most to hear from the owner, if anything would. Leave it out if nothing",
+                     "properties": {
+                         "ask": {"type": "string", "description": "The question"},
+                         "choices": {"type": "array", "items": TEXT, "description": "Two to four answers to choose from, each in a few words"},
+                         "pick": {"type": "string", "description": "The one of them that you'd take for likeliest, word for word"}}},
+        "sensitive": {"type": "string", "enum": ["yes", "no", "unsaid"], "description":
+                      "Whether a change for this would touch money, data, security or sign-in. `unsaid` if you can't tell"},
+        "changes_screen": {"type": "string", "enum": ["yes", "no", "unsaid"], "description":
+                           "Whether a change for this would alter how a screen looks or works, and not only put it back as it was "
+                           "meant to be. `unsaid` if you can't tell"},
+    },
     DESIGNER: {
         "summary": {"type": "string", "description": "What you made and what it's based on, in a few sentences"},
         "finished": {"type": "boolean", "description": "Whether each design is there, and does what was asked. Nothing else counts for this: "
@@ -183,7 +203,7 @@ TICK = {"type": "object", "required": ["finding", "state"], "properties": {
     "state": {"type": "string", "enum": [FIXED, LEFT, OPEN], "description": "`open` takes back what you said before"},
     "came": {"type": "string", "description": "In one sentence what you did about it, or why you leave it"}}}
 NEEDED = {BUILDER: ("summary", "finished", "unchecked"), REVIEWER: ("summary", "findings", "unchecked"),
-          DESIGNER: ("summary", "finished", "designs", "why", "unchecked")}
+          DESIGNER: ("summary", "finished", "designs", "why", "unchecked"), READER: ("found", "summary")}
 
 BOTH = """\
 You do one piece of work, started by a program called ae. Nobody watches while you work, and nobody \
@@ -232,6 +252,15 @@ something, loses something or isn't what was asked. Don't make up findings to ha
 - ae runs all of the project's checks itself, and you're told how that stands. Don't run them all again. You may \
 run a single test, to be sure of something. One that fails here proves nothing by itself, as you can't write here \
 and not everything may be there: report it only if the code shows why.
+- You can't fix, commit, push, or answer for the owner.""",
+    READER: """\
+You read a project to find out one thing, for the owner. You're in a throwaway copy of it.
+
+- Change nothing. Nothing here can be written, and your report is thrown out if a file is different afterwards. Notes and \
+tries go in your temporary folder.
+- Find out from the code, the tests and the history. You may run a single test or command to be sure of something. One that \
+fails only because nothing can be written here proves nothing.
+- Say what you know and how you know it. Give `found` as true only if you have the cause, not a guess at it.
 - You can't fix, commit, push, or answer for the owner.""",
     DESIGNER: """\
 You make designs that the owner tries before anything is built. A design is one HTML page that works by itself. You \
@@ -333,6 +362,7 @@ allow that once for good, also with a Python by its path, and with `PYTHONPATH` 
 from here on, such as `src`. Name a Python in this folder from here on too, such as `.venv/Scripts/python.exe`, and one that's elsewhere from \
 the drive on: beginning with `C:/`, and not with `/c/`, in every shell."""},
     REVIEWER: {"otherwise": IS_REFUSED, "more": ""},
+    READER: {"otherwise": IS_REFUSED, "more": ""},
 }
 # For all who can run something.
 ALONE = """
@@ -602,12 +632,24 @@ def read(role: str, given: Mapping[str, Any], count: int = 0, from_design: bool 
     found = _read(form(role, from_design), given, "", wrong)
     if not wrong and not found["summary"]:
         wrong.append("summary is empty")
+    if not wrong and role == READER:
+        found["question"] = found["question"] or {"ask": "", "choices": [], "pick": ""}
+        found["sensitive"], found["changes_screen"] = found["sensitive"] or "unsaid", found["changes_screen"] or "unsaid"
+        wrong += [one for one in [_why_not_asked(found["question"])] if one]
     if not wrong and role == DESIGNER:
         if found["finished"]:
             wrong += [one for one in [_why_not_these(found, count)] if one]
         elif count and len(found["designs"]) == count:
             wrong.append(ALL_THERE)
     return (found if not wrong else {}), tuple(wrong)
+
+
+def _why_not_asked(question: Mapping[str, Any]) -> str:
+    """What's wrong with a reader's question."""
+    ask, choices, pick = question["ask"], question["choices"], question["pick"]
+    if (choices or pick) and not ask:
+        return "ask of question is empty"
+    return f"pick of question should be one of its choices: {', '.join(choices)}" if pick and pick not in choices else ""
 
 
 def _why_not_these(report: Mapping[str, Any], count: int) -> str:

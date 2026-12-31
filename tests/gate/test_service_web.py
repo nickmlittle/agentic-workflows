@@ -231,6 +231,7 @@ EVERY_REQUEST = [
     ("POST", "flow_back", {"flow": "{flow}", "block": "investigate", "once": "fb"}),
     ("POST", "flow_pause", {"flow": "{flow}"}),
     ("POST", "flow_resume", {"flow": "{flow}"}),
+    ("POST", "flow_read_again", {"flow": "{flow}", "block": "investigate"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
@@ -1161,6 +1162,21 @@ def test_what_the_owner_wants_with_it_reaches_the_runner(served, chat):
     api(served, "pause", {"now": True})  # all work, at once
     assert served.runner.told[-1] == ("pause", "", "", "now")
     assert api(served, "tools")[1]["tools"][0]["name"] == "claude"
+
+
+def test_try_again_reads_a_stuck_step_anew_and_wakes_whoever_reads(served, chat):
+    project = served.store.project_of(chat)["id"]
+    made = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
+    flow = served.store.flow_of(made)["id"]
+    assert api(served, "flow_read_again", {"flow": flow, "block": "investigate"})[0] == 200  # nothing to do
+    served.store.begin_reading(flow, "claude")
+    reading, = served.store.readings(flow, served.store.flow_of(made)["steps"][0])
+    served.store.end_reading(reading["id"], "failed", "signed out", "Sign in first.")
+    assert served.store.next_reading(flow) == ""
+    assert served.store.flow_of(made)["steps"][0]["state"] == "stuck"
+    served.runner.told.clear()
+    assert api(served, "flow_read_again", {"flow": flow, "block": "investigate"})[0] == 200
+    assert served.runner.told == [("flow_moved",)] and served.store.flow_of(made)["steps"][0]["state"] == "now"
 
 
 def test_a_press_on_a_flow_wakes_those_whose_work_waits_for_it(served, chat):

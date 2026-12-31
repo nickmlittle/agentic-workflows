@@ -509,6 +509,9 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .writeup > header h2 { font-size: var(--fs-title); color: var(--ink-strong); font-weight: var(--fw-find); }
 .writeup > header span { margin-inline-start: auto; font-size: var(--fs-small); color: var(--quiet); }
 .writeup > .read { overflow-y: auto; padding: 16px 24px 24px; }
+.writeup h3 { font-weight: var(--fw-find); color: var(--ink-strong); }
+.writeup .read > h3:not(:first-child), .writeup .acts { margin-top: 16px; }
+.writeup .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 body[data-view="chat"] .chat.flowed.written { display: grid; grid-template: "head head" auto "top top" auto "talk pane" minmax(0, 1fr) "below pane" auto / minmax(0, 1fr) minmax(0, 1.35fr); }
 .written > .chathead { grid-area: head; }
 .written > .flowtop { grid-area: top; }

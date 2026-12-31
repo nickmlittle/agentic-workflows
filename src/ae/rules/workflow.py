@@ -99,6 +99,35 @@ def flow_waits(run: flows.Run, paused: bool, role: str) -> str:
     return why and f"It waits, as {why[0].lower()}{why[1:]}"
 
 
+# Steps of a flow that a developer reads for, by the flow's kind and the step: see `ae.service.reading`. A reading is
+# no piece of work: it takes no yes, changes nothing and has no stages.
+READS = (("bug", "investigate"),)
+# What ae does next to read for a step. `BEGIN` takes a developer, and the others are only records.
+BEGIN, MOVE, STICK, READ_AGAIN = "begin", "move", "stick", "read again"
+
+
+def next_reading(run: flows.Run, paused: bool, readings: Sequence[Row], more: bool) -> str:
+    """What ae does next to read for the step that the flow is at. Empty for nothing.
+
+    `readings` are those of this time at the step, in order, and `more` whether the owner said something that the last
+    one wasn't told. What a reading found only counts once it's over, and nothing moves while the flow is `paused`.
+    """
+    if (run.kind, run.at) not in READS or paused:
+        return ""
+    if run.states[run.at] == "stuck":
+        return READ_AGAIN if more else ""
+    if not readings:
+        return BEGIN
+    last = readings[-1]
+    if last["state"] == GOING:
+        return ""
+    if last["state"] == DONE:
+        return MOVE if last["report"]["found"] else STICK
+    # A limit passes and a restart is nobody's fault. Signed out, only the owner can put right.
+    failed = sum(one["state"] == FAILED for one in readings)
+    return STICK if last["state"] == FAILED and (last["how"] == SIGNED_OUT or failed >= TRIES) else BEGIN
+
+
 # The stages, as data.
 
 

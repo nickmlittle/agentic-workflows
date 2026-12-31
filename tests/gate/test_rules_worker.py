@@ -408,3 +408,33 @@ def test_all_who_can_run_something_are_told_that_no_command_is_a_question(role):
 def test_a_builder_is_finished_once_it_did_all_it_could():
     assert worker.form(worker.BUILDER)["properties"]["finished"]["description"] == worker.FINISHED_ALL_THE_SAME
     assert worker.form(worker.REVIEWER)["properties"].keys() == worker.REPORTS[worker.REVIEWER].keys()
+
+
+READ = {"found": False, "summary": "It didn't happen here."}
+NO_QUESTION = {"ask": "", "choices": [], "pick": ""}
+
+
+def test_a_readers_report_has_one_shape_and_what_it_does_not_say_is_unsaid():
+    assert worker.read("reader", READ) == ({**READ, "items": [], "question": NO_QUESTION, "sensitive": "unsaid", "changes_screen": "unsaid"}, ())
+    whole = {"found": True, "summary": "A dry hinge.", "items": ["No oil"], "sensitive": "yes", "changes_screen": "no",
+             "question": {"ask": "Which gate?", "choices": ["Front", "Back"], "pick": "Back"}}
+    assert worker.read("reader", whole) == (whole, ())
+
+
+@pytest.mark.parametrize("given, wrong", [
+    ({"summary": "Hm."}, "found is missing"),
+    ({**READ, "summary": " "}, "summary is empty"),
+    ({**READ, "sensitive": "maybe"}, "sensitive should be one of"),
+    ({**READ, "question": "When?"}, "question should be an object"),
+    ({**READ, "question": {"ask": "When?", "choices": ["Now"], "pick": "Later"}}, "pick"),
+    ({**READ, "question": {"ask": "", "choices": ["Now"], "pick": "Now"}}, "ask"),
+])
+def test_a_readers_report_that_is_not_that_is_sent_back(given, wrong):
+    found, said = worker.read("reader", given)
+    assert not found and any(wrong in one for one in said)
+
+
+def test_a_reader_changes_nothing():
+    assert worker.never("reader") == worker.never("designer")
+    told = worker.told("reader", False)
+    assert "Change nothing" in told and "commit" in told

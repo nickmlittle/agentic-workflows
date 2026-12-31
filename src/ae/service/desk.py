@@ -114,7 +114,7 @@ class Desk:
                 self._works.wake()
         else:
             found = self._store.flow_of(self._conversation)
-        return lead.flow_told(flows.run_of(found), bool(found["paused"]))
+        return lead.flow_told(flows.run_of(found), bool(found["paused"]), going.cause(found))
 
     def _tools(self) -> tuple[Tool, ...]:
         return (

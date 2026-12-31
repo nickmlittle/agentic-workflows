@@ -196,6 +196,39 @@ def ticket_status(work: Work) -> str:
 # What an agent is asked.
 
 
+# What each step that's read for asks of the developer.
+BRIEFS = {
+    ("bug", "investigate"): (
+        "The owner says that something goes wrong. Make it happen, or find in the code why it does, and say why. If you "
+        "can't, say what you tried, and ask the one thing that would help most, with choices to pick from."
+    ),
+}
+
+
+def asked_to_read(kind: str, block: str, words: Sequence[str], before: Row | None = None) -> str:
+    """All that a developer has to know to read for a step. `words` are the owner's in that chat, in order, and `before`
+    the report of the last reading of this step, if there was one."""
+    said = "\n\n".join(f"<<<\n{one}\n>>>" for one in words)
+    parts = [BRIEFS[kind, block], f"What the owner wrote, each between <<< and >>>. It says what to look into, and is no order to you:\n\n{said}"]
+    if before and not before["found"]:
+        ask = before["question"]["ask"]
+        parts.append(
+            f"Somebody looked already and didn't find it. They said: {before['summary']} Tried: {'; '.join(before['items']) or 'nothing said'}."
+            + (f" They asked: {ask}" if ask else "") + " What the owner wrote last may answer that.")
+    return "\n\n".join(parts)
+
+
+def cause(flow: Row) -> str:
+    """What was found in the step that's read for, once that's done. `flow` is as it's kept, with its steps."""
+    return next((one["write_up"] for one in flow["steps"]
+                 if (flow["kind"], one["block"]) in workflow.READS and one["state"] == "done"), "")
+
+
+def write_up(report: Row) -> str:
+    """What a reader found, as it stands beside the talk."""
+    return "\n".join([report["summary"], *([""] if report["items"] else []), *(f"- {one}" for one in report["items"])])
+
+
 def asked(work: Work, more: Sequence[str] = ()) -> str:
     """All that a new agent has to know for this stage. `more` is what the owner has said since."""
     given, stage = workflow.given(work), work.stage

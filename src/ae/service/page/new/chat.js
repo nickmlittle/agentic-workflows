@@ -479,7 +479,7 @@ function drawFlow(it) {
   const written = Boolean(flow) && !says.hasPane(it), on = written && narrow.matches && flows.onPane(flow);
   box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', on && 'on-pane'].filter(Boolean).join(' ');
   redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && written) : []);
-  redraw(parts.writeup, written ? flows.writeup(flow) : []);
+  redraw(parts.writeup, written ? flows.writeup(flow, ctx) : []);
   return on;
 }
 

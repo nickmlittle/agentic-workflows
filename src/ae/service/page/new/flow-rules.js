@@ -52,10 +52,27 @@ const PANES = {
   },
 };
 
-/** The step's write-up, beside the talk. */
+/** What stands for a step that a developer reads for, until what they found does. */
+function reading(step, empty) {
+  const read = step.reading, fromSaid = { does: 'skip', block: step.block, words: 'Fix from what you said' };
+  const doc = (title, tag, text, more = {}) => ({ title, tag, text, written: false, acts: [], ...more });
+  if (step.state !== 'stuck') {
+    if (read.state === 'limit') return doc('What was wrong', 'Waiting', `${read.why} It goes on once that's over.`);
+    return doc('What was wrong', 'Looking', empty);
+  }
+  if (read.found !== false) return doc('What\'s known', 'Stuck', read.why, { acts: [{ does: 'retry', block: step.block, words: 'Try again' }, fromSaid] });
+  const { ask, choices, pick } = read.question;
+  const said = choices.map((words) => ({ does: 'say', words, yes: words === pick }));
+  return doc('What\'s known', 'Not found yet', 'It didn\'t happen here.', { summary: read.summary, tried: read.items, ask, acts: [...said, fromSaid] });
+}
+
+/** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */
 export function pane(flow, see) {
   const step = flow.steps[see];
-  if (step.state === 'skipped') return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false };
+  if (step.state === 'skipped') return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
-  return { title, tag: '', text: step.write_up || empty, written: Boolean(step.write_up) };
+  if (step.reading && step.state !== 'done') return reading(step, empty);
+  const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0] : null;
+  return { title, tag: step.reading ? 'Found' : '', text: step.write_up || empty, written: Boolean(step.write_up), acts: [],
+    cause: found && see > 0 ? found.write_up : '' };
 }

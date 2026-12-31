@@ -27,6 +27,7 @@ from ae.service import Runner, building, changed, checks, copies, designs, looki
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
+from ae.service.reading import Readings
 from ae.service.store import Store, _now
 from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
 from ae.service.trying import Trials
@@ -112,6 +113,7 @@ class Works:
         self._thread = threading.Thread(target=self._work, daemon=True)
         self._tried, self._happened = tried, happened
         self.trials = Trials(store, self.merging, self._have_been_tried, tries)
+        self.readings = Readings(store, tool, clock, self.merging._git_of, self.wake)
         if runs:
             self._thread.start()
 
@@ -188,6 +190,8 @@ class Works:
                 raise AeError("Only a stream that's under way can be paused.")
             self.store.change_stream(stream, state=streams.PAUSED)
         self.wake()
+        if now and not task and not stream:
+            self.readings.stop_all()
         if now:
             _at_once(self._cut_off, [one.task for one in self._all_lanes() if self.store.why_paused(one.task)])
 
@@ -220,7 +224,7 @@ class Works:
             if any(lane.thread or lane.beside or lane.in_step for lane in lanes):
                 return True
             agents = [lane.agent for lane in lanes if lane.agent]
-        return self.trials.running() or any(agent.asks() != OPEN for agent in agents)
+        return self.trials.running() or bool(self.readings.going()) or any(agent.asks() != OPEN for agent in agents)
 
     def _must_be_on(self, task: str) -> None:
         if workflow.is_off(self.store.work(task)):
@@ -358,6 +362,7 @@ class Works:
             for lane in lanes:
                 lane.halt.set()
         self.trials.closing()
+        self.readings.closing()
         self.merging.stop.set()
         for lane in lanes:
             beside = lane.beside  # once, as it can be over any moment
@@ -374,6 +379,7 @@ class Works:
         # All at once, as an agent can take a while to end.
         _at_once(lambda lane: self._stop_agent(lane, AE_STOPPED), [one for one in self._all_lanes() if one.agent or one.beside])
         self.trials.join()
+        self.readings.join()
         for lane in self._all_lanes():
             if lane.waits:
                 self.store.over(lane.waits[1], AE_STOPPED)
@@ -399,6 +405,7 @@ class Works:
             if not woken:
                 continue
             try:
+                self.readings.look()
                 for task in self._to_see_to() if ALL in woken else woken:
                     self._send(self._lane(task))
             except Exception:  # such as a full disk. It tries again when something happens
@@ -408,6 +415,7 @@ class Works:
 
     def _patience(self) -> float | None:
         waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at, lane.main_at, lane.note_at, lane.review_at) if at]
+        waits += [at - self.clock() for at in self.readings.waits()]
         waits += [NUMBER_AGAIN] if self._waits_for_a_place() else []
         return max(0.05, min(waits)) if waits else None
 
@@ -423,7 +431,7 @@ class Works:
                 if 0 < getattr(lane, kept) <= self.clock():
                     setattr(lane, kept, 0)
                     found.add(lane.task)
-        return found
+        return found | ({ALL} if self.readings.due() else set())
 
     def _to_see_to(self) -> list[str]:
         """All that isn't over, or has something left to do after that."""
@@ -457,6 +465,7 @@ class Works:
     def go_on(self) -> None:
         """Do all that can be done now, one thing of each at a time."""
         self._due()
+        self.readings.look()
         while any([self._one_thing(self._lane(task)) for task in self._to_see_to()]):
             pass
 
@@ -1492,7 +1501,11 @@ class Team(Runner):
         self.leads.look_again()
 
     def said(self, conversation: str) -> None:
-        (self.works if self._is_a_workers(conversation) else self.leads).said(conversation)
+        if self._is_a_workers(conversation):
+            return self.works.said(conversation)
+        self.leads.said(conversation)
+        if self.store.flow_of(conversation):
+            self.works.wake()  # what they wrote can be what its developer asked for
 
     def answered(self, decision: Row) -> None:
         if self._is_a_workers(decision["conversation"]):

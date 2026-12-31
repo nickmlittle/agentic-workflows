@@ -10,6 +10,7 @@ import pytest
 import simulated_work
 from simulated_work import switched_on
 
+from ae import sessions
 from ae import tickets
 from ae.errors import AeError
 from ae.rules import flows
@@ -1246,24 +1247,24 @@ def test_where_the_step_allows_it_and_outside_a_flow_the_lead_is_not_held(store,
     assert "step" not in tools_of(store, plain) and "step" in tools_of(store, at_plan)
 
 
-def test_step_writes_the_write_up_and_moves_on_where_no_press_is_needed(store):
-    chat, _ = a_flows_chat(store)
-    assert "Investigate" in uses(store, chat, "step")
+def test_step_writes_the_write_up_and_moves_on_where_no_press_is_needed(store, every_flow):
+    chat, _ = a_flows_chat(store, "feature", "plan")
+    assert "Build plan" in uses(store, chat, "step")
     with pytest.raises(AeError, match="write"):
-        uses(store, chat, "step", at="Investigate", done=True)
-    uses(store, chat, "step", at="Investigate", write_up="The hinge is dry.")
-    assert store.flow_of(chat)["at"] == "investigate"
-    assert now.answer(store.records_of_now())["flows"][0]["steps"][0]["write_up"] == "The hinge is dry."
-    assert "Fix" in uses(store, chat, "step", at="Investigate", write_up="The hinge is dry.", done=True)
+        uses(store, chat, "step", at="Build plan", done=True)
+    uses(store, chat, "step", at="Build plan", write_up="Two tickets.")
+    assert store.flow_of(chat)["at"] == "plan"
+    assert now.answer(store.records_of_now())["flows"][0]["steps"][3]["write_up"] == "Two tickets."
+    assert "Plan review" in uses(store, chat, "step", at="Build plan", write_up="Two tickets.", done=True)
     flow = store.flow_of(chat)
-    first = flow["steps"][0]
-    assert (flow["at"], first["state"], first["press"], first["write_up"]) == ("fix", "done", "", "The hinge is dry.")
-    with pytest.raises(AeError, match="at Fix"):  # it's an old picture of the flow, so nothing is written
-        uses(store, chat, "step", at="Investigate", write_up="The hinge is loose.")
+    (step,) = [one for one in flow["steps"] if one["block"] == "plan"]
+    assert (flow["at"], step["state"], step["press"], step["write_up"]) == ("review", "done", "", "Two tickets.")
+    with pytest.raises(AeError, match="at Plan review"):  # it's an old picture of the flow, so nothing is written
+        uses(store, chat, "step", at="Build plan", write_up="Three tickets.")
 
 
 @pytest.mark.parametrize("kind, at", [
-    ("bug", "fix"), ("bug", "review"), ("bug", "check"), ("feature", "interview"), ("feature", "design"),
+    ("bug", "investigate"), ("bug", "fix"), ("bug", "review"), ("bug", "check"), ("feature", "interview"), ("feature", "design"),
     ("feature", "build"), ("feature", "review"), ("walk", "walk"), ("walk", "pick"), ("walk", "tickets"),
 ])
 def test_step_cannot_skip_or_sign_whatever_the_words_say(store, every_flow, kind, at):
@@ -1278,22 +1279,22 @@ def test_step_cannot_skip_or_sign_whatever_the_words_say(store, every_flow, kind
     assert not [name for name in tools_of(store, chat) if name.startswith(("skip", "sign"))]
 
 
-def test_a_step_that_was_gone_back_to_is_not_done_by_what_was_written_the_last_time(store):
-    chat, flow = a_flows_chat(store)
-    uses(store, chat, "step", at="Investigate", write_up="The hinge is dry.", done=True)
-    store.flow_back(flow, "investigate", "look again")
+def test_a_step_that_was_gone_back_to_is_not_done_by_what_was_written_the_last_time(store, every_flow):
+    chat, flow = a_flows_chat(store, "feature", "plan")
+    uses(store, chat, "step", at="Build plan", write_up="Two tickets.", done=True)
+    store.flow_back(flow, "plan", "look again")
     with pytest.raises(AeError, match="write_up"):
-        uses(store, chat, "step", at="Investigate", done=True)
-    assert store.flow_of(chat)["at"] == "investigate"
-    assert store.flow_of(chat)["steps"][0]["write_up"] == "The hinge is dry."  # nothing is deleted
+        uses(store, chat, "step", at="Build plan", done=True)
+    assert store.flow_of(chat)["at"] == "plan"
+    assert [one["write_up"] for one in store.flow_of(chat)["steps"] if one["block"] == "plan"] == ["Two tickets."]  # nothing is deleted
 
 
-def test_step_moves_nothing_while_the_flow_is_paused(store):
-    chat, flow = a_flows_chat(store)
+def test_step_moves_nothing_while_the_flow_is_paused(store, every_flow):
+    chat, flow = a_flows_chat(store, "feature", "plan")
     store.flow_pause(flow)
     with pytest.raises(AeError, match="paused"):
-        uses(store, chat, "step", at="Investigate", write_up="The hinge is dry.", done=True)
-    assert store.flow_of(chat)["at"] == "investigate"
+        uses(store, chat, "step", at="Build plan", write_up="Two tickets.", done=True)
+    assert store.flow_of(chat)["at"] == "plan"
 
 
 def in_a_flow(world, lands="laptop"):
@@ -1441,3 +1442,207 @@ def test_a_flow_that_moves_just_as_something_starts_does_not_leave_the_work_stuc
     on_to_build(world, flow)
     world.goes_on()
     assert world.question("merge") if not merge else world.work.task["state"] == "done"
+
+
+# A step that reads and reports: see `ae.service.reading`. A developer of ae's looks into what the flow is about.
+
+FOUND = {"found": True, "summary": "The hinge is dry.", "items": ["The gate has no oil."], "sensitive": "no", "changes_screen": "no"}
+NOT_FOUND = {
+    "found": False, "summary": "It didn't squeak here.", "items": ["Opened it ten times"],
+    "question": {"ask": "When does it squeak?", "choices": ["In the rain", "At night"], "pick": "In the rain"},
+}
+
+
+def a_fix(world, words="The gate squeaks."):
+    """A Quick bug fix, as New starts it: its chat and its flow."""
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat = world.store.start_flow(project, "bug", words, "prove", "fix it")["id"]
+    return chat, world.store.flow_of(chat)["id"]
+
+
+def a_developer(world, *reports, writes=""):
+    """Each reading ends with the next of these reports, and the last one from then on. None is for no report."""
+    left = list(reports)
+
+    def does(session, text):
+        report = left[0] if len(left) == 1 or left[0] is None else left.pop(0)
+        world.asked.append((session, text))
+        if writes:
+            (session.start.folder / writes).write_text("It was here.\n", encoding="utf-8")
+        if report is not None:
+            worked, told = session.uses("report", **report)
+            assert worked, told
+        session.says("Done.")
+
+    world.tools.does = does
+
+
+def read(world):
+    """The conversations that read, in order."""
+    return [one for one in world.tools.opened if one.got]
+
+
+def first_step(world, chat):
+    step = next(one for one in world.store.flow_of(chat)["steps"] if one["block"] == "investigate")
+    (shown,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    return world.store.flow_of(chat)["at"], step["state"], shown["steps"][0]["reading"]
+
+
+def untouched(world):
+    """The project as it was, with no copy of it left beside."""
+    there = [one.name for one in world.repo.parent.iterdir() if one.name.startswith(f"{world.repo.name}-")]
+    return (merging._git(world.repo, "status", "--porcelain", "--untracked-files=all") == ""
+            and merging._git(world.repo, "rev-parse", "HEAD") == world.first and there == [])
+
+
+@pytest.fixture
+def fix(world, git):
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    return (world, *a_fix(world))
+
+
+def test_a_fix_flows_developer_says_why_and_nothing_in_the_project_changes(fix):
+    world, chat, _ = fix
+    a_developer(world, FOUND)
+    world.goes_on()
+    (session,) = read(world)
+    assert "The gate squeaks." in session.got[0]
+    assert session.start.folder != world.repo and not session.start.limits.edits and not session.start.limits.sandbox.network
+    assert [one.name for one in session.start.tools] == ["report"]
+    at, state, reading = first_step(world, chat)
+    assert (at, state) == ("fix", "done")
+    assert (reading["found"], reading["summary"], reading["sensitive"]) == (True, "The hinge is dry.", "no")
+    step = world.store.flow_of(chat)["steps"][0]
+    assert "The hinge is dry." in step["write_up"] and "The gate has no oil." in step["write_up"] and step["press"] == ""
+    assert untouched(world) and not world.store.tasks() and not world.open_questions()
+    world.goes_on()
+    assert len(read(world)) == 1  # once is enough
+
+
+@pytest.mark.parametrize("name", ["readme.txt", "new.txt"], ids=["a file that was there", "a new file"])
+def test_a_run_that_changed_a_file_is_thrown_out(fix, name):
+    world, chat, _ = fix
+    a_developer(world, FOUND, writes=name)
+    world.goes_on()
+    at, state, reading = first_step(world, chat)
+    assert (at, state, reading["found"]) == ("investigate", "stuck", None)
+    assert name in reading["why"] and len(read(world)) == 3
+    assert untouched(world)
+
+
+def test_an_unreadable_report_is_tried_again_and_then_shown_as_stuck(fix):
+    world, chat, flow = fix
+    a_developer(world, None)
+    world.goes_on()
+    at, state, reading = first_step(world, chat)
+    assert (at, state, len(read(world))) == ("investigate", "stuck", 3) and "report" in reading["why"]
+    world.goes_on()
+    assert len(read(world)) == 3  # nothing goes on by itself from there
+    a_developer(world, FOUND)
+    world.store.flow_read_again(flow, "investigate")
+    world.works.wake()
+    world.goes_on()
+    assert first_step(world, chat)[:2] == ("fix", "done") and len(read(world)) == 4
+
+
+def test_what_was_not_found_is_asked_about_and_read_again_with_what_the_owner_says(fix):
+    world, chat, _ = fix
+    a_developer(world, NOT_FOUND)
+    world.goes_on()
+    at, state, reading = first_step(world, chat)
+    assert (at, state, reading["found"], len(read(world))) == ("investigate", "stuck", False, 1)
+    assert reading["question"] == NOT_FOUND["question"] and reading["items"] == ["Opened it ten times"]
+    a_developer(world, FOUND)
+    world.store.say(chat, "Only at night.", "")
+    world.works.wake()
+    world.goes_on()
+    assert "Only at night." in read(world)[1].got[0] and "When does it squeak?" in read(world)[1].got[0]
+    assert first_step(world, chat)[:2] == ("fix", "done")
+
+
+def test_the_lead_is_told_what_was_found_and_that_it_is_not_an_order(fix):
+    world, chat, _ = fix
+    assert "Don't look into it" in uses(world.store, chat, "step")
+    a_developer(world, FOUND)
+    world.goes_on()
+    told = uses(world.store, chat, "step")
+    assert "at the step Fix" in told and "The hinge is dry." in told and "not an order" in told
+
+
+def test_fix_from_what_you_said_is_kept_as_a_skip(fix):
+    world, chat, flow = fix
+    a_developer(world, NOT_FOUND)
+    world.goes_on()
+    world.store.flow_skip(flow, "investigate", "from what I said")
+    world.store.say(chat, "Only at night.", "")
+    world.works.wake()
+    world.goes_on()
+    at, state, _ = first_step(world, chat)
+    assert (at, state, len(read(world))) == ("fix", "skipped", 1)
+    assert world.store.flow_of(chat)["steps"][0]["press"] == "from what I said"
+
+
+def test_after_a_restart_the_step_is_the_same_and_one_reading_goes_on(fix):
+    world, chat, _ = fix
+    world.tools.does = lambda session, text: None
+    world.works.go_on()
+    world.until(lambda: read(world), "the developer")
+    world.killed()
+    assert first_step(world, chat)[:2] == ("investigate", "now")
+    a_developer(world, FOUND)
+    world.goes_on()
+    assert first_step(world, chat)[:2] == ("fix", "done") and len(read(world)) == 2
+    assert untouched(world)
+
+
+def test_a_paused_flow_is_not_read_and_what_ends_while_paused_moves_it_on_later(fix):
+    world, chat, flow = fix
+    world.store.flow_pause(flow)
+    a_developer(world, FOUND)
+    world.goes_on()
+    assert not read(world)
+    world.store.flow_resume(flow)
+    held = []
+    world.tools.does = lambda session, text: held.append(session)
+    world.works.go_on()
+    world.until(lambda: held, "the developer")
+    world.store.flow_pause(flow)
+    held[0].uses("report", **FOUND)
+    held[0].says("Done.")
+    world.goes_on()
+    assert first_step(world, chat)[:2] == ("investigate", "now")
+    world.store.flow_resume(flow)
+    world.works.wake()
+    world.goes_on()
+    assert first_step(world, chat)[:2] == ("fix", "done") and len(read(world)) == 1
+
+
+def test_a_reading_that_the_flow_has_left_behind_is_stopped_and_moves_nothing(fix):
+    world, chat, flow = fix
+    held = []
+    world.tools.does = lambda session, text: held.append(session)
+    world.works.go_on()
+    world.until(lambda: held, "the developer")
+    world.store.flow_skip(flow, "investigate", "enough")
+    world.goes_on()
+    at, state, _ = first_step(world, chat)
+    assert (at, state, len(read(world))) == ("fix", "skipped", 1) and untouched(world)
+    a_developer(world, FOUND)
+    world.store.flow_back(flow, "investigate", "look after all")
+    world.works.wake()
+    world.goes_on()
+    assert len(read(world)) == 2 and first_step(world, chat)[:2] == ("fix", "done")
+
+
+def test_a_usage_limit_is_waited_out_and_is_no_try(fix):
+    world, chat, _ = fix
+    world.tools.does = lambda session, text: session.ends(sessions.LIMIT, "No usage left.", world.now + 100)
+    world.goes_on()
+    at, state, reading = first_step(world, chat)
+    assert (at, state, len(read(world))) == ("investigate", "now", 1) and "No usage left." in reading["why"]
+    a_developer(world, FOUND)
+    world.goes_on()
+    assert len(read(world)) == 1
+    world.now += 200
+    world.goes_on()
+    assert first_step(world, chat)[:2] == ("fix", "done")

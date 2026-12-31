@@ -86,10 +86,23 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face,
             "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
             "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
-                       "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"]}
+                       "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"], "reading": _read(flow, step)}
                       for one, step in zip(flows.blocks(run), _in_order(flow, run))],
         })
     return found
+
+
+def _read(flow: Row, step: Row) -> dict[str, Any] | None:
+    """The last reading of this time at the step, or for a step that's done the one that finished it, as the page shows it.
+    What it found is None until there's a report."""
+    mine = [one for one in flow["readings"] if one["block"] == step["block"]
+            and (one["state"] == workflow.DONE if step["state"] == "done" else one["since"] == step["changed"])]
+    last = mine[-1] if mine else None
+    if not last:
+        return None
+    report = last["report"] or {}
+    return {"state": last["state"], "why": last["why"], "found": report.get("found"), **{
+        name: report.get(name) for name in ("summary", "items", "question", "sensitive", "changes_screen")}}
 
 
 def _in_order(flow: Row, run: flows.Run) -> list[Row]:

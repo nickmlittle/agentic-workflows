@@ -549,6 +549,26 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         """UPDATE task SET flow = (SELECT id FROM flow WHERE flow.conversation = task.conversation)
         WHERE state IN ('proposed', 'going')""",
     ),
+    (
+        # A developer's reading of the project for a step of a flow: see `ae.service.reading`. `since` is the step's
+        # `changed` as it began, so that going back to a step reads anew. `heard` are the owner's messages that it was told.
+        """CREATE TABLE reading (
+            id TEXT PRIMARY KEY,
+            flow TEXT NOT NULL REFERENCES flow (id),
+            block TEXT NOT NULL,
+            since TEXT NOT NULL,
+            heard TEXT NOT NULL,
+            tool TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('going', 'done', 'failed', 'limit', 'lost')),
+            how TEXT NOT NULL,
+            why TEXT NOT NULL,
+            report TEXT,
+            made TEXT NOT NULL,
+            ended TEXT,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE INDEX reading_flow ON reading (flow)""",
+    ),
 )
 
 

@@ -174,3 +174,64 @@ def test_a_phone_shows_the_talk_or_the_write_up_by_its_tabs():
         out.push(of()); await pressed('The change'); out.push(of());
     """, flow(), phone=True)
     assert "on-pane" not in first and "on-pane" in then
+
+
+def looked(state="stuck", at="investigate", write_up="", **reading):
+    """A bug flow at its first step, with what a developer of ae's has read so far."""
+    shown = flow(at=at, states=(state, "todo", "todo", "todo") if at == "investigate" else ("done", "now", "todo", "todo"))
+    shown["steps"][0].update(write_up=write_up, reading={
+        "state": "done", "why": "", "found": False, "summary": "It didn't happen here.", "items": ["Opened the map ten times"],
+        "question": {"ask": "When is it grey?", "choices": ["In the day", "At night"], "pick": "At night"},
+        "sensitive": "no", "changes_screen": "no", **reading} if reading.get("state") != "none" else None)
+    return shown
+
+
+@needs_node
+def test_while_its_read_the_first_step_says_that_its_being_looked_into():
+    going = looked(state="now")
+    going["steps"][0]["reading"] = {**going["steps"][0]["reading"], "state": "going", "found": None}
+    pane = js("r.pane(f, 0)", f=going)
+    assert (pane["title"], pane["tag"], pane["written"], pane["acts"]) == ("What was wrong", "Looking", False, [])
+    going["steps"][0]["reading"].update(state="limit", why="No usage left.")
+    pane = js("r.pane(f, 0)", f=going)
+    assert pane["tag"] == "Waiting" and "No usage left." in pane["text"]
+
+
+@needs_node
+def test_what_wasnt_found_shows_what_was_tried_and_asks_with_the_likeliest_first_marked():
+    pane = js("r.pane(f, 0)", f=looked())
+    assert (pane["title"], pane["tag"], pane["text"]) == ("What's known", "Not found yet", "It didn't happen here.")
+    assert pane["tried"] == ["Opened the map ten times"] and pane["ask"] == "When is it grey?"
+    assert [(one["does"], one["words"], one.get("yes", False)) for one in pane["acts"]] == [
+        ("say", "In the day", False), ("say", "At night", True), ("skip", "Fix from what you said", False)]
+
+
+@needs_node
+def test_a_reading_that_couldnt_be_done_is_tried_again_or_left():
+    pane = js("r.pane(f, 0)", f=looked(found=None, why="It ended without a report that ae can read.", question=None, items=None, summary=None))
+    assert pane["tag"] == "Stuck" and "without a report" in pane["text"]
+    assert [(one["does"], one["words"]) for one in pane["acts"]] == [("retry", "Try again"), ("skip", "Fix from what you said")]
+
+
+@needs_node
+def test_what_was_found_stays_beside_the_talk_at_the_steps_after():
+    found = looked(at="fix", write_up="The style was renamed.", found=True)
+    for at in (1, 2, 3):
+        assert js("r.pane(f, i)", f=found, i=at)["cause"] == "The style was renamed."
+    assert js("r.pane(f, 0)", f=found)["text"] == "The style was renamed."
+
+
+@needs_node
+def test_its_choices_try_again_and_fix_from_what_you_said_are_the_owners_presses():
+    seen, said, skipped = page("""
+        out.push(text());
+        await pressed('At night'); out.push(posted.filter(([name]) => name === 'say').map(([, body]) => body));
+        await pressed('Fix from what you said'); out.push(posted.filter(([name]) => name === 'flow_skip').map(([, body]) => body));
+    """, looked())
+    assert "Tried" in seen and "Opened the map ten times" in seen and "When is it grey?" in seen
+    assert [(one["conversation"], one["text"], bool(one["once"])) for one in said] == [("c", "At night", True)]
+    assert [(one["flow"], one["block"]) for one in skipped] == [("f", "investigate")]
+    sent, = page("""
+        await pressed('Try again'); out.push(posted.filter(([name]) => name === 'flow_read_again').map(([, body]) => body));
+    """, looked(found=None, why="It crashed.", question=None, items=None))
+    assert sent == [{"flow": "f", "block": "investigate"}]
