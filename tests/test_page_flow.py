@@ -136,6 +136,15 @@ def test_looking_back_then_going_back_and_undo():
 
 
 @needs_node
+def test_going_back_on_a_phone_opens_that_steps_write_up():
+    talking, gone_back = page("""
+        const of = () => chat().className;
+        await pressed('Investigate'); out.push(of()); await pressed('Go back to this step'); out.push(of());
+    """, flow(), phone=True)
+    assert "on-pane" not in talking and "on-pane" in gone_back
+
+
+@needs_node
 def test_a_step_not_reached_yet_cant_be_opened():
     seen, = page("await pressed('Your check'); out.push(text());", flow())
     assert "A builder fixes it and adds a test." in seen and "Looking back" not in seen

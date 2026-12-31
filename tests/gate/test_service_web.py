@@ -314,6 +314,19 @@ def test_the_owners_presses_move_a_flow_and_now_says_what_can_be_done_with_it(se
     assert status == 400 and refused["error"] and flow()["at"] == "check"
 
 
+def test_a_step_thats_signed_off_is_offered_no_skip_and_the_post_is_refused(served, chat, monkeypatch):
+    monkeypatch.setattr("ae.service.store.STARTED", ("feature",))
+    project = served.store.project_of(chat)["id"]
+    api(served, "start_flow", {"project": project, "kind": "feature", "words": "Gift cards.", "mode": "prove", "once": "f1"})
+    [at] = api(served, "now")[1]["flows"]
+    api(served, "flow_skip", {"flow": at["flow"], "block": "interview", "once": "s1"})
+    [at] = api(served, "now")[1]["flows"]
+    assert (at["at"], at["skippable"]) == ("design", False)
+    assert [one["signs"] for one in at["steps"]][:2] == [False, True]
+    status, _ = api(served, "flow_skip", {"flow": at["flow"], "block": "design", "once": "s2"})
+    assert status == 400 and api(served, "now")[1]["flows"] == [at]
+
+
 def test_the_front_page_is_the_new_one_where_the_page_has_it(served, page):
     assert ask(f"{here(served)}/").status == 200  # a page without one is served as it is
     (page / "new").mkdir()

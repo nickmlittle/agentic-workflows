@@ -31,7 +31,8 @@ function press(flow, act, ctx, draw) {
   if (act.does === 'see') { of(flow).see = flow.steps.findIndex((one) => one.block === act.block); draw(); return; }
   const body = { flow: flow.flow, block: act.block, once: crypto.randomUUID() };
   if (act.does === 'skip') move(ctx, 'flow_skip', body);
-  else move(ctx, 'flow_back', act.does === 'undo' ? { ...body, undo: true } : body);
+  else if (act.does === 'undo') move(ctx, 'flow_back', { ...body, undo: true });
+  else { of(flow).tab = 'pane'; move(ctx, 'flow_back', body); } // a phone opens what was gone back to
 }
 
 /** What stands above the talk and the write-up. */
