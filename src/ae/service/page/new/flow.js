@@ -1,0 +1,59 @@
+// A flow's parts of its chat: the steps along the top, the lines under them, a phone's two tabs, and the step's write-up
+// beside the talk. `chat.js` puts them in place.
+
+import * as api from '../api.js';
+import { h } from '../kit.js';
+import * as says from './flow-rules.js';
+
+const looks = new Map(); // flow -> { at, see, tab }: the step that's looked at, and what a phone shows
+let busy = false;
+
+/** Which step is looked at: the one it's at, until another is picked. It goes along when the flow moves. */
+function of(flow) {
+  let look = looks.get(flow.flow);
+  if (!look || look.at !== flow.at) looks.set(flow.flow, look = { at: flow.at, see: says.atStep(flow), tab: look?.tab || 'talk' });
+  return look;
+}
+
+export const onPane = (flow) => of(flow).tab === 'pane';
+
+/** The owner's press on a step. One at a time, so that two quick ones aren't two moves. */
+async function move(ctx, name, body) {
+  if (busy) return;
+  busy = true;
+  await ctx.tell(() => api.post(name, body));
+  busy = false;
+}
+
+export const pause = (flow, ctx) => flow.at && move(ctx, flow.paused ? 'flow_resume' : 'flow_pause', { flow: flow.flow });
+
+function press(flow, act, ctx, draw) {
+  if (act.does === 'see') { of(flow).see = flow.steps.findIndex((one) => one.block === act.block); draw(); return; }
+  const body = { flow: flow.flow, block: act.block, once: crypto.randomUUID() };
+  if (act.does === 'skip') move(ctx, 'flow_skip', body);
+  else move(ctx, 'flow_back', act.does === 'undo' ? { ...body, undo: true } : body);
+}
+
+/** What stands above the talk and the write-up. */
+export function top(flow, ctx, draw, narrow) {
+  const look = of(flow);
+  const steps = says.bar(flow, look.see).map((one, i) => h('li', { class: `${one.state}${one.shown ? ' shown' : ''}` },
+    h('button', { type: 'button', 'data-f': `step:${one.block}`, title: `${one.title}: ${one.words}`, 'aria-current': one.shown ? 'step' : null, 'aria-disabled': one.reachable ? null : 'true', onclick: () => { if (!one.reachable) return; look.see = i; draw(); } },
+      h('i', { 'aria-hidden': 'true' }), h('span', {}, one.label, h('span', { class: 'unseen' }, `, ${one.words}`)))));
+  const line = (note) => h('div', { class: `about-step${note.looking ? ' looking' : ''}` },
+    h('span', {}, note.bold && h('b', {}, note.bold), note.text.slice(note.bold.length)),
+    note.acts.length > 0 && h('span', { class: 'end' }, note.acts.filter((act) => act.does === 'see' || !ctx.down).map((act) =>
+      h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${act.does}`, onclick: () => press(flow, act, ctx, draw) }, act.words))));
+  const tab = (name, words) => h('button', { type: 'button', 'data-f': `flowtab:${name}`, 'aria-pressed': String(look.tab === name), onclick: () => { look.tab = name; draw(); } }, words);
+  return [
+    h('ol', { class: 'flowsteps', 'aria-label': 'Steps' }, steps),
+    flow.paused && h('div', { class: 'about-step looking' }, h('span', {}, h('b', {}, 'Paused.'), ' Nothing new starts until you continue.')),
+    says.notes(flow, look.see).map(line),
+    narrow && h('div', { class: 'flowtabs', role: 'group', 'aria-label': 'Show' }, tab('talk', 'Talk'), tab('pane', says.pane(flow, look.see).tag || says.pane(flow, look.see).title)),
+  ];
+}
+
+export function writeup(flow) {
+  const { title, tag, text } = says.pane(flow, of(flow).see);
+  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read' }, h('p', { class: 'muted' }, text))];
+}

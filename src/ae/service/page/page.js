@@ -339,6 +339,7 @@ const DRAW = {
   lead: (it, p, its) => (its?.worker ? h('div', { class: 'said', title: clock(it.at) }, h('span'), prose(it.text, { live: it.live })) : h('div', { class: 'row', title: clock(it.at) }, h('span', { class: 'dot says', 'aria-hidden': 'true' }), fromLead(it))),
   act: (it, p, its) => (its?.worker ? workersActs(it) : h('div', { class: 'acts' }, it.steps.length ? rules.apart(it.steps).map((one) => (one.fold ? drawFold(one) : drawStep(one.step, p))) : row('going', 'Thinking…'))),
   took: (it) => h('div', { class: 'took' }, row(null, `Took ${long(it.secs)} · done ${clock(it.at)}`)),
+  flow: (it) => marked('·', '', h('div', { class: 'note' }, it.text)),
   note(it, p) {
     const [mark, usual] = NOTES[it.how] || NOTES.failed, words = p.session?.tool === 'codex' ? usual.replace('Claude Code', 'Codex') : usual;
     return marked(mark, mark === '!' ? 'bad' : '', h('div', { class: 'note' }, words, it.text && it.how !== 'interrupted' && ` ${it.text}`, rules.canCarryOn(p.list, it) && !p.working && !p.queue.length && canSend(p) && button('Carry on', carryOn)));

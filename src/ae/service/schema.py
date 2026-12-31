@@ -538,6 +538,10 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         # The flow that a piece of work belongs to. None for work outside a flow.
         """ALTER TABLE task ADD COLUMN flow TEXT REFERENCES flow (id)""",
     ),
+    (
+        # Since when the owner has paused it. None while it isn't.
+        """ALTER TABLE flow ADD COLUMN paused TEXT""",
+    ),
 )
 
 

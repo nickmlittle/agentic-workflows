@@ -7,6 +7,8 @@ import * as rules from '../rules.js';
 import { many } from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
+import * as flows from './flow.js';
+import * as flowSays from './flow-rules.js';
 import { bring, working } from './moves.js';
 import { today, work } from './now-rules.js';
 import * as asking from './ask.js';
@@ -152,14 +154,14 @@ function build() {
     e.preventDefault();
     if (!e.repeat) send();
   });
-  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
+  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
   // A phone's plan takes the talk's place, so what's asked goes elsewhere there.
   if (!narrow) {
     narrow = matchMedia('(max-width: 899px)');
     narrow.addEventListener?.('change', draw);
     addEventListener('resize', () => sheet && draw()); // the header above a phone's plan may wrap anew
   }
-  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.pictured, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
+  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)), parts.writeup);
 }
 function grow() {
   parts.box.style.height = 'auto';
@@ -202,7 +204,7 @@ function look() {
   const of_ = onScreen ? onScreen.stream : conv.stream;
   const others = (list, here) => says.pinned(list, here, conv, of_).filter((w) => !planAsks.includes(w));
   return {
-    conv, talk, entries, decisions, task, attempt, flight, working, stream, home, shown, conversations, waits, plan, allPlans,
+    conv, flow: ctx.now?.flows?.find((one) => one.conversation === id) || null, talk, entries, decisions, task, attempt, flight, working, stream, home, shown, conversations, waits, plan, allPlans,
     trouble: rules.trouble(entries),
     list: rules.items(entries, decisions, working),
     // The plan's own question and the stream's others are pinned beside the talk, the rest are under it.
@@ -237,6 +239,9 @@ function header(it) {
   const plus = it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
     links || narrow.matches ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat'));
   const planOpen = (cls, ...words) => press('planopen', () => { sheet = true; onPage = false; asking.stir(); draw(); }, cls, ...words);
+  const flow = it.flow;
+  const kind = flow && `${flowSays.kindOf(flow)}, ${ctx.kept.projects.get(conv.project)?.name || ''}`;
+  const holds = flow?.at && !ctx.down && press('pauseflow', () => flows.pause(flow, ctx), 'underlined holds', flow.paused ? 'Continue' : 'Pause');
   const tools = [
     pause?.note && h('span', { class: 'muted' }, pause.note),
     pause?.press && !ctx.down && press('pausetask', () => ctx.tell(() => api.post(pause.press === 'Continue' ? 'resume' : 'pause', { task: it.task.id })), 'underlined', pause.press),
@@ -262,8 +267,9 @@ function header(it) {
     const pageTab = shot && h('button', { type: 'button', 'data-f': 'page', 'aria-current': onPage ? 'page' : null, onclick: () => { onPage = true; asking.stir(); draw(); } }, 'Page');
     return [
       h('div', { class: 'headrow' }, back, h('h1', {}, name),
-        waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`))),
-      (up || tools.length > 0) && h('div', { class: 'headrow where' }, up && h('a', { class: 'up', ...up }, it.home.title), h('span', { class: 'tools' }, tools)),
+        waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`)),
+        holds),
+      (up || kind || tools.length > 0) && h('div', { class: 'headrow where' }, up && h('a', { class: 'up', ...up }, it.home.title), kind && h('span', { class: 'kind' }, kind), h('span', { class: 'tools' }, tools)),
       (links || plus || shot || opener) && h('div', { class: `headrow tabrow${shot ? ' paged' : ''}` },
         nav([links ? tabs.map((one, n) => tab(one.id, label(one, n))) : tab(id, 'Talk'), pageTab]),
         plus,
@@ -273,10 +279,12 @@ function header(it) {
   return [
     back,
     h('h1', {}, up && [h('a', { class: 'crumb', ...up }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
+    kind && h('span', { class: 'kind' }, kind),
     links && nav(links),
     plus,
     h('span', { class: 'gap' }),
     says.hasPane(it) && planOpen('underlined planopen', 'The plan'),
+    holds,
     tools,
     h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
   ];
@@ -433,6 +441,18 @@ function drawPicture(it) {
   return true;
 }
 
+/* ---- a flow ---- */
+
+/** Says whether a phone's write-up is in the talk's place. With a plan to show, that keeps its own pane. */
+function drawFlow(it) {
+  const flow = it.flow, box = document.getElementById('chat');
+  const written = Boolean(flow) && !says.hasPane(it), on = written && narrow.matches && flows.onPane(flow);
+  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', on && 'on-pane'].filter(Boolean).join(' ');
+  redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && written) : []);
+  redraw(parts.writeup, written ? flows.writeup(flow) : []);
+  return on;
+}
+
 /* ---- drawing it ---- */
 
 export function draw() {
@@ -444,7 +464,10 @@ export function draw() {
     redraw(parts.steps);
     redraw(parts.pictured);
     redraw(parts.talk);
+    redraw(parts.flow);
+    redraw(parts.writeup);
     document.getElementById('chat').classList.remove('paged', 'sided');
+    document.getElementById('chat').className = 'chat';
     return;
   }
   const stuck = parts.talk.scrollHeight - parts.talk.scrollTop - parts.talk.clientHeight < 40;
@@ -452,6 +475,7 @@ export function draw() {
   redraw(parts.head, header(it));
   drawSteps(it);
   const pictured = drawPicture(it);
+  const covering = drawFlow(it);
   redraw(parts.talk, talkOf(it));
   // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
   const talked = talkedIn(it), atSide = paned(it);
@@ -465,7 +489,7 @@ export function draw() {
   if (stuck) parts.talk.scrollTop = parts.talk.scrollHeight;
   const last = it.entries.at(-1)?.place || 0;
   // Not read while the plan or the page is in the talk's place, or while it isn't known yet whether the page will be.
-  const covered = pictured || document.getElementById('chat').classList.contains('sided') || (narrow.matches && it.task && onPage === null);
+  const covered = pictured || covering || document.getElementById('chat').classList.contains('sided') || (narrow.matches && it.task && onPage === null);
   if (last > (seenAt.get(id) ?? it.conv.seen) && !covered && !document.hidden && !ctx.down) {
     seenAt.set(id, last);
     api.post('seen', { conversation: id, place: last }).catch(() => {});
