@@ -141,8 +141,8 @@ export function talkAbout(wait, opens, conversations, plans = []) {
 export const today = (conversation = '') => `../index.html${conversation ? `#${encodeURIComponent(conversation)}` : ''}`;
 /** Today's page opens only a lead's talk by its own id, so a worker's goes by its piece of work. */
 export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
-/** A project's settings, in today's page. */
-export const settingsOf = (project) => `../index.html#settings/projects/${encodeURIComponent(project)}`;
+/** A project's settings. */
+export const settingsOf = (project) => `#settings/projects/${encodeURIComponent(project)}`;
 /** Today's page has no list of a project's backlog. This goes to the project's first chat there, whose lead can be asked.
  *  Nothing for a project that has no chat yet. */
 export function backlogOf(project, conversations) {
