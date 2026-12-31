@@ -11,7 +11,7 @@ window.work = {
   title: "Flows are kept, and New starts one",
   version: "v1",
   page: "../306-flows/v1.html",
-  finished: "4e74cf1",
+  finished: "5cb8343",
 
   // The "it's right when..." examples, word for word and in the same order.
   // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
@@ -20,20 +20,23 @@ window.work = {
   examples: [
     { says: 'choosing Fix makes a chat whose flow is at "Make it happen", also after a restart.', mark: "",
       how: "A test that closes the database and opens it again. Start pressed by hand on a practice copy and the stored flow read back, without a restart.",
-      note: '"Make it happen" is the plan\'s name for the first step. On screen it is "Investigate". The flow is kept but the chat does not show it yet: the step bar in the signed-off picture is the flow page, ticket 313.' },
+      note: '"Make it happen" is the plan\'s name for the first step. On screen it is "Investigate". The flow is kept but the chat does not show it yet: the step bar in the signed-off picture is the flow page, ticket 313. The reviewer marked this \"same\". The starting code was changed after that (a try that wasn\'t answered is now kept, and a step is skipped only with your press), so nobody has checked it since.' },
   ],
 
   // Anything else that isn't as signed off, one line each.
   others: [
-    "Only Quick bug fix can be started. New feature, App walkthrough and Repo review say Later and can't be opened (signed off: the first two open).",
-    "After Start the words go to the lead, as a chat's do. Nothing holds it to the step yet (ticket 314), and the chat is named from the words.",
+    "Only Quick bug fix can be started. New feature, App walkthrough and Repo review say Later and can't be opened (signed off: all three open and can be started, and only Repo review says Later).",
     "So the refusal is compared with Quick bug fix picked on both, where the signed-off picture of it picks New feature.",
+    "After Start the words go to the lead, as a chat's do. Nothing holds it to the step yet (ticket 314), and the chat is named from the words.",
     "The \"This sounds like a quick bug fix\" offer under the free box isn't built.",
     "The free box keeps its project picker where the signed-off one says Lead.",
     "The chats list shows no step counts such as 1/4.",
-    "On a phone, New keeps the app's tab bar and has no back arrow.",
+    "On a phone, New keeps the app's tab bar and has no back arrow. With the form filled in, the bar covers the lower choices until you scroll.",
     "On a computer New scrolls as a whole page, not inside its main area.",
     "The list at the side differs: it has Now, the practice copy's own chats and no counts.",
+    "The typing boxes are a few pixels taller.",
+    "Between 900 and 1199 pixels wide, a kind's name sits above its flows. Signed off, it stays beside them down to 900.",
+    "After Start your words show once. The signed-off picture shows them twice, and its computer one names harbor-shop, where this fix was started in trail-notes.",
   ],
 
   // The same state in a window of the same size. Pictures go beside this file.
