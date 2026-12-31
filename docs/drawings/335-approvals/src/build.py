@@ -1,13 +1,13 @@
-# Puts the app's own style sheets and this folder's sources into v3.html, beside it. Earlier versions were handed
+# Puts the app's own style sheets and this folder's sources into v4.html, beside it. Earlier versions were handed
 # over, so they're never built again.
 import pathlib
 h = pathlib.Path(__file__).parent; app = h.parents[3] / 'src/ae/service/page/new'
 css = ''.join((app / f).read_text() for f in ('tokens.css', 'inter.css', 'look.css')) + (h / 'extra.css').read_text()
-(h.parent / 'v3.html').write_text(f'''<!doctype html>
+(h.parent / 'v4.html').write_text(f'''<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ae, v3</title>
+<title>ae, v4</title>
 <style>
 {css}</style>
 <nav class="side" id="side"></nav>

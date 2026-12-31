@@ -1,5 +1,5 @@
 'use strict';
-const KEEP = 'ae-335-v3';
+const KEEP = 'ae-335-v4';
 const $ = (id) => document.getElementById(id);
 const narrow = matchMedia('(max-width: 899px)');
 function h(tag, props = {}, ...inside) {
@@ -169,8 +169,25 @@ function answer(id, words) {
   if (down() || Date.now() - born < 500) return;
   if (stateNow() === 'moved' && id === 'merge' && words.startsWith('You chose “Merge')) S.done[id] = { moved: true, at: Date.now() };
   else S.done[id] = { said: words, at: Date.now() };
-  keep(); draw(true);
+  keep();
   setTimeout(draw, 8100);
+  const at = route();
+  // On Now, what comes after it in the list is opened. One that wasn't taken stays, to say so.
+  if (at.view === 'now' && at.item === id && !S.done[id].moved) {
+    const order = [...$('main').querySelectorAll('a[data-ask]')].map((a) => a.dataset.ask), i = order.indexOf(id);
+    const next = [...order.slice(i + 1), ...order.slice(0, i)].find((one) => !S.done[one]);
+    location.replace(next ? `#now/${next}` : '#now');
+  } else draw(true);
+}
+
+/** What was last said here, while it can still be taken back. */
+function receipt() {
+  const [id, d] = Object.entries(S.done).filter(([one]) => fresh8(one)).sort((a, b) => b[1].at - a[1].at)[0] || [];
+  if (!id) return h('p', { class: 'receipt', role: 'status' });
+  if (d.moved) return h('p', { class: 'receipt', role: 'status' }, h('span', { class: 'bad' }, `Not taken, main moved: ${LINE[id][0]}`));
+  const words = d.said.replace(/^You (chose|wrote) /, '').replace(/[“”]/g, '');
+  const undo = () => { delete S.done[id]; keep(); if (route().view === 'now') location.hash = `#now/${id}`; draw(true); };
+  return h('p', { class: 'receipt', role: 'status' }, h('span', {}, h('b', {}, words), ` · ${LINE[id][0]}: ${LINE[id][1]}`), h('button', { type: 'button', class: 'underlined', 'data-undo': true, onclick: undo }, 'Undo'));
 }
 function line(id, short) {
   const d = S.done[id], it = ITEMS[id];
@@ -209,7 +226,7 @@ function buttons(id, where) {
     unsent && h('p', {}, 'What you wrote in the message box isn\'t in it yet. Send it or clear it first.'),
     sending && h('p', { class: 'muted', role: 'status' }, 'Sending your answer…'),
     it.write && h('div', { class: 'own' }, h('label', { for: `${id}:write` }, it.write[0]), h('textarea', { id: `${id}:write`, 'data-own': `${id}:write`, value: S.typed[`${id}:write`] || '', oninput: (e) => { S.typed[`${id}:write`] = e.target.value; keep(); e.target.nextSibling.disabled = !e.target.value.trim(); } }), h('button', { type: 'button', class: 'btn', disabled: off || !S.typed[`${id}:write`]?.trim(), onclick: () => answer(id, `You wrote “${S.typed[`${id}:write`].trim()}”`) }, it.write[1])),
-    h('div', { class: 'do' }, list, own, where !== 'chat' && h('a', { class: 'btn quiet', href: `#chat/${it.chat}` }, 'Talk about it')),
+    h('div', { class: 'do' }, list, own, where !== 'chat' && h('a', { class: 'btn quiet', href: `#chat/${it.chat}/${id}/talk` }, 'Talk about it')),
     it.own && box(`${id}:own`, it.own), it.change && box(`${id}:change`, it.change),
   ];
 }
@@ -217,8 +234,8 @@ function buttons(id, where) {
 /** What each answer does, where it says something that isn't plain from its words. */
 const effects = (it) => (it.answers || []).filter((one) => one[2]).map(([label, , detail]) => p(`${label}: ${detail}`, 'muted'));
 
-/** The whole question, with all that a yes covers. */
-function full(id, where) {
+/** The whole question, with all that a yes covers. `apart`: its answers are pinned elsewhere. */
+function full(id, where, apart) {
   const it = ITEMS[id];
   return h('div', { class: 'asked whole', 'data-ask': id, role: 'group', 'aria-label': it.title },
     h('div', { class: 'nw' },
@@ -234,8 +251,17 @@ function full(id, where) {
       }))],
       it.what && h('div', { class: 'covered' }, BODY[it.what](it, id)),
       it.small && p(it.small, 'muted'),
-      effects(it)),
-    buttons(id, where));
+      !apart && effects(it)),
+    !apart && buttons(id, where));
+}
+
+/** What's pinned under it: what each answer does, the commit and what nobody checked, then the answers. */
+const UNCHECKED = { merge: ['3f9a1c2b', 'with a real card, or very long names'], drawn: ['3f9a1c2b', 'with a real card, or very long names'], unread: ['c44e0a9d', 'the last changes'], unfit: ['9b20d4e8', 'the last changes, or how it looks'], design: ['7c41e9', 'with a long street name'] };
+function foot(id, where) {
+  const it = ITEMS[id], [commit, unchecked] = UNCHECKED[id] || [];
+  return h('div', { class: 'foot asked whole', 'data-ask': id },
+    commit && h('p', { class: 'covers' }, h('code', {}, commit), h('span', { class: 'bad' }, ` · Nobody checked ${unchecked}.`)),
+    effects(it), buttons(id, where));
 }
 
 /** A long one, shut: what it is, and the way to all of it. Its yes is only there. */
@@ -247,7 +273,7 @@ function brief(id) {
     h('div', { class: 'nw' }, h('h3', {}, h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }), it.title), p(size)),
     h('div', { class: 'do' },
       h('button', { type: 'button', class: 'btn', onclick: open }, 'Read and answer'),
-      h('a', { class: 'btn quiet', href: `#chat/${it.chat}` }, 'Talk about it')));
+      h('a', { class: 'btn quiet', href: `#chat/${it.chat}/${id}/talk` }, 'Talk about it')));
 }
 
 /** A question as it stands on Now or under a talk. */
@@ -322,13 +348,10 @@ const gap = () => h('span', { class: 'more nogap', 'aria-hidden': 'true' });
 /** A row for one thing that waits: its name, unless the row above has just said it, and what it needs. */
 function waitRow(id, at, { stream, tail, under } = {}) {
   const [name, need] = LINE[id];
-  if (S.done[id]) {
-    if (fresh8(id)) return h('li', { class: under ? 'nr sub' : 'nr' }, line(id, true));
-    return null;
-  }
-  const same = name === stream;
+  if (S.done[id] && !S.done[id].moved) return null;
+  const same = name === stream, draft = ['own', 'change', 'write'].some((k) => S.typed[`${id}:${k}`]?.trim());
   return h('li', { class: `nr waits${under ? ' sub' : ''}${under && same ? ' lone' : ''}` }, h('a', { class: `nl${at.item === id ? ' on' : ''}`, href: `#now/${id}`, 'aria-current': at.item === id && 'true', 'data-ask': id },
-    mark(id), !(under && same) && h('b', { class: 'nn' }, name), h('span', { class: 'nw' }, need)), tail || gap());
+    mark(id), !(under && same) && h('b', { class: 'nn' }, name), h('span', { class: 'nw' }, need, draft && h('span', { class: 'draft' }, ' · draft'))), tail || gap());
 }
 const flightRow = (name, step) => h('li', { class: 'nr sub making' }, h('a', { class: 'nl', href: '#chat/builder' }, none(), h('span', { class: 'nn' }, name), h('span', { class: 'nw' }, step)), gap());
 
@@ -345,11 +368,12 @@ function inside(key, s) {
 
 function streamRows(s, ids, at) {
   const key = `in:${s.name}`, paused = S.open[`paused:${key}`];
-  const mine = ids.filter((id) => IN[id] === s.name && (!S.done[id] || fresh8(id)));
-  const merging = mine.some((id) => !S.done[id] && LINE[id][0] === s.flight?.[0]);
+  const mine = ids.filter((id) => IN[id] === s.name && (!S.done[id] || S.done[id].moved));
+  // What has just been answered isn't shown as being built: that would read as if the answer was refused.
+  const merging = ids.some((id) => LINE[id][0] === s.flight?.[0]);
   const flight = s.flight && !merging ? s.flight : null;
   // One wait that is the stream's own goes on its row. Anything else is indented under it.
-  const own = mine.length === 1 && LINE[mine[0]][0] === s.name && !S.done[mine[0]] ? mine[0] : '';
+  const own = mine.length === 1 && LINE[mine[0]][0] === s.name ? mine[0] : '';
   const tail = count(key, s.name, s.done, s.total);
   const what = paused ? (flight ? 'Pausing after this step' : 'Paused') : '';
   const top = own ? waitRow(own, at, { tail })
@@ -375,6 +399,7 @@ function now(at) {
     down() && p('ae isn\'t running. This is how it was.', 'trouble'),
     said && p(said, 'muted'),
     h('header', { class: 'nowhead' }, h('h1', {}, n ? h('button', { type: 'button', class: 'jump', onclick: () => { location.hash = `#now/${open()[0]}`; } }, h('span', { class: 'needsdot', 'aria-hidden': 'true' }), `${n} ${n === 1 ? 'waits' : 'wait'} for you`) : 'Nothing waits for you'),
+      receipt(),
       h('p', { class: 'asides' }, h('button', { type: 'button', 'aria-expanded': String(Boolean(S.open.since)), onclick: toggle('since') }, '3 done since you left'),
         h('button', { type: 'button', onclick: elsewhere('What was decided without you') }, '2 decided without you'))),
     S.open.since && h('div', { class: 'since-list' }, SINCE.map(([name, list]) => [h('h3', {}, name), h('ul', {}, list.map((one) => h('li', {}, h('a', { class: 'underlined', href: '#chat/builder' }, one))))])),
@@ -388,22 +413,25 @@ function beside(id) {
   return [
     h('header', {}, h('a', { class: 'back', href: '#now', 'aria-label': 'Back to Now' }, '‹'),
       h('h2', {}, `${it.tide ? P.tide : P.shop}, ${LINE[id][0]}`), h('a', { class: 'underlined shut', href: '#now' }, 'Close')),
-    h('div', { class: 'read' }, S.done[id] ? [line(id), h('p', {}, h('a', { class: 'btn', href: '#now' }, 'Back to Now'))] : full(id, 'now')),
+    narrow.matches && Object.keys(S.done).length > 0 && receipt(),
+    h('div', { class: 'read', tabindex: '-1' }, S.done[id] ? [line(id), h('p', {}, h('a', { class: 'btn', href: '#now' }, 'Back to Now'))] : full(id, 'now', true)),
+    !S.done[id] && foot(id, 'now'),
   ];
 }
 
-const route = () => { const [view, chat, item] = location.hash.slice(1).split('/'); return view === 'chat' ? { view, chat: chat || 'lead', item: item || '' } : { view: 'now', chat: '', item: ITEMS[chat] ? chat : '' }; };
+const route = () => { const [view, chat, item, talk] = location.hash.slice(1).split('/'); return view === 'chat' ? { view, chat: chat || 'lead', item: ITEMS[item] ? item : '', talk: Boolean(talk) } : { view: 'now', chat: '', item: ITEMS[chat] ? chat : '' }; };
 
 const scrolled = {};
 function chat(at) {
   const builder = at.chat === 'builder';
   // The lead's chat has its builders' questions too, and a builder's chat has those of its own piece of work.
   const tide = waits().some((id) => ITEMS[id].tide), of = ITEMS[at.item]?.task || ITEMS[waits().find((id) => ITEMS[id].chat === 'builder')]?.task;
-  const mine = waits().filter((id) => (builder ? ITEMS[id].chat === 'builder' && ITEMS[id].task === of : true));
+  const streamOf = (id) => IN[id] || ITEMS[id].of, stream = !builder && at.item ? streamOf(at.item) : '';
+  const mine = waits().filter((id) => (builder ? ITEMS[id].chat === 'builder' && ITEMS[id].task === of : !stream || streamOf(id) === stream));
   const trouble = TROUBLE[S.look];
   // In B, the long one that was asked for, or else the first long one of this chat, is beside the talk.
   const long = (mine.includes(at.item) && ITEMS[at.item].long ? at.item : mine.find((id) => ITEMS[id].long && !S.done[id])) || mine.find((id) => ITEMS[id].long);
-  const reading = Boolean(long) && at.item === long && narrow.matches && !S.talking;
+  const reading = Boolean(long) && at.item === long && narrow.matches && !S.talking && !at.talk;
   if (reading) requestAnimationFrame(() => { const read = document.querySelector('.read'); if (read) { read.scrollTop = scrolled[long] || 0; read.onscroll = () => { scrolled[long] = read.scrollTop; }; } });
   const task = builder && (ITEMS[mine[0]]?.task || 'Checkout on one page');
   const merging = mine.some((id) => ['merge', 'unfit', 'drawn', 'unread'].includes(id));
@@ -426,19 +454,25 @@ function chat(at) {
   el.className = `chat${long ? ' flowed written' : ''}${reading ? ' on-pane' : ''}`;
   el.replaceChildren(
     h('header', { class: 'chathead' }, h('a', { class: 'back', href: '#now', 'aria-label': 'Now' }, '‹'),
-      h('h1', {}, task || (tide ? 'Tides a week ahead' : 'Buy without an account')),
+      h('h1', {}, task || stream || (tide ? 'Tides a week ahead' : 'Buy without an account')),
       long && narrow.matches && h('nav', { class: 'chattabs readtab', 'aria-label': 'Talk or answer' },
         h('button', { type: 'button', 'aria-current': !reading && 'page', onclick: tabTo(true) }, 'Talk'),
         h('button', { type: 'button', 'aria-current': reading && 'page', onclick: () => { S.talking = false; keep(); location.hash = `#chat/${at.chat}/${long}`; draw(true); } }, 'To answer'))),
     h('div', { class: 'flowtop' }, builder && h('div', { class: 'steps' }, h('ol', { 'aria-label': 'Steps' }, steps.map((name, i) => h('li', { class: skipped.includes(i) ? 'skipped' : i < step ? 'done' : i === step ? 'current' : 'waiting' }, h('span', { class: 'seg' }), h('span', { class: 'label' }, h('b', {}, name), i === step && mine.length && open().some((id) => mine.includes(id)) ? h('span', { class: 'words you' }, 'waits for you') : '')))), skipped.length ? h('p', { class: 'skips' }, 'Second review and final fixes skipped') : '')),
     talk,
     h('div', { class: 'below' }, h('div', { class: 'box' }, box, h('div', { class: 'to' }, h('span', {}, builder ? 'Builder' : 'Lead'), h('button', { type: 'button', class: 'send', onclick: () => say(''), disabled: Boolean(trouble) }, h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send'))))),
-    long ? h('section', { class: 'writeup', 'aria-label': 'To answer' }, h('header', {}, h('h2', {}, 'To answer'), h('a', { class: 'underlined', href: '#now' }, 'Back to Now')), h('div', { class: 'read' }, S.done[long] ? line(long) : full(long, 'chat'))) : h('div', { hidden: true }));
+    long ? h('section', { class: 'writeup', 'aria-label': 'To answer' }, h('header', {}, h('h2', {}, 'To answer'), h('a', { class: 'underlined', href: '#now' }, 'Back to Now')), h('div', { class: 'read' }, S.done[long] ? line(long) : full(long, 'chat', true)), !S.done[long] && foot(long, 'chat')) : h('div', { hidden: true }));
+  if (at.talk) requestAnimationFrame(() => el.querySelector(`.talk [data-ask="${at.item}"]`)?.scrollIntoView({ block: 'center' }));
 }
 
+let settling = 0;
 function draw(arrived) {
-  if (arrived) born = Date.now();
-  const at = route(), scroll = [...document.querySelectorAll('.read, .talk')].map((el) => el.scrollTop), was = $('beside').dataset.item, had = document.activeElement?.dataset?.own;
+  // For half a second after something new has come the answers show they aren't ready, as a press then isn't taken.
+  if (arrived) { born = Date.now(); document.body.classList.add('settling'); clearTimeout(settling); settling = setTimeout(() => document.body.classList.remove('settling'), 500); }
+  // Drawn again, the keyboard stays where it was, and so does the cursor in what's being written.
+  const active = document.activeElement, box = active?.closest('#main, #beside, #chat, #side'), FOCUS = 'a[href], button, textarea, select, input, summary, [tabindex]';
+  const spot = box && { id: box.id, i: [...box.querySelectorAll(FOCUS)].indexOf(active), from: active.selectionStart, to: active.selectionEnd };
+  const at = route(), scroll = [...document.querySelectorAll('.read, .talk')].map((el) => el.scrollTop), was = $('beside').dataset.item;
   document.body.dataset.view = at.view;
   $('side').replaceChildren(...side().flat(9).filter(Boolean));
   if (at.view === 'now') { $('main').replaceChildren(...now(at).flat(9).filter(Boolean)); $('chat').replaceChildren(); $('chat').className = 'chat'; }
@@ -448,11 +482,34 @@ function draw(arrived) {
   $('beside').replaceChildren(...(shown ? beside(at.item).flat(9).filter(Boolean) : []));
   $('beside').dataset.item = shown || '';
   if (!arrived || (shown && was === shown)) document.querySelectorAll('.read, .talk').forEach((el, i) => { el.scrollTop = scroll[i] || 0; });
-  if (had) document.querySelector(`[data-own="${had}"]`)?.focus();
+  const read = shown && $('beside').querySelector('.read');
+  if (read) {
+    // What was read of a long one is found again when it's opened again.
+    if (was !== shown) read.scrollTop = scrolled[`now:${shown}`] || 0;
+    read.onscroll = () => { scrolled[`now:${shown}`] = read.scrollTop; };
+  }
+  if (read && was !== shown) read.focus({ preventScroll: true });
+  else if (!shown && was) $('main').querySelector(`a[data-ask="${was}"]`)?.focus({ preventScroll: true });
+  else if (spot && spot.i >= 0) {
+    const el = $(spot.id).querySelectorAll(FOCUS)[spot.i];
+    el?.focus({ preventScroll: true });
+    if (el?.tagName === 'TEXTAREA' && spot.from != null) el.setSelectionRange(spot.from, spot.to);
+  }
   $('tabs').replaceChildren(h('div', { class: 'bar' }, h('button', { type: 'button', class: 'on', onclick: () => { location.hash = '#now'; } }, 'Now'), ...['Chats', 'Backlog', 'More'].map((name) => h('button', { type: 'button', onclick: () => say(`${name} isn't part of this drawing.`) }, name))));
 }
 addEventListener('hashchange', () => { said = ''; S.talking = false; draw(true); window.scrollTo(0, 0); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && route().item && route().view === 'now') location.hash = '#now'; });
+addEventListener('keydown', (e) => {
+  const at = route();
+  if (at.view !== 'now' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape' && at.item) { location.hash = '#now'; return; }
+  const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
+  if (!step || /^(TEXTAREA|SELECT|INPUT)$/.test(document.activeElement?.tagName)) return;
+  const rows = [...$('main').querySelectorAll('a[data-ask]')], here = at.item || document.activeElement?.dataset?.ask;
+  const i = rows.findIndex((a) => a.dataset.ask === here), next = rows[i < 0 ? 0 : (i + step + rows.length) % rows.length];
+  if (!next) return;
+  e.preventDefault();
+  if (at.item) location.replace(next.getAttribute('href')); else next.focus();
+});
 addEventListener('message', (e) => {
   if (e.data?.look) start(e.data.look === 'again' ? 'now' : e.data.look);
   if (e.data?.mode) document.documentElement.dataset.mode = e.data.mode;
