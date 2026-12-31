@@ -232,12 +232,12 @@ On a phone: body 15, headline 28, a page's title 17, and anything you type into 
 
 ## Layout
 
-Steps of 4, with 2 between the blocks of a progress bar. Tickets in flight are 2 apart, each with 6 of padding above and below; on a phone none apart, with 10.
+Steps of 4, with 2 between the blocks of a progress bar. On Now, rows are flat and touch: 32 high, 44 or more on a phone. Beside a plan, tickets in flight are 2 apart, each with 6 of padding above and below; on a phone none apart, with 10.
 
 **Laptop, 900 and wider**
 - The list, 248 wide (220 under 1200), sits on `ground`.
 - The content runs to the window's edges, divided from the list by one `line`. A header of 44 and what scrolls beneath it.
-- Now: a project's name, then the stream with its blocks, its tickets in flight as plain rows, and what's lined up. A question runs under its row.
+- Now: one flat list grouped by project, each thing once. A row for each stream, with a short thin bar and its count at the right; its one wait stands on that row, and more waits and tickets in flight are indented under it. New work and a project's checks sit under their project. A line that waits opens beside the list (over the whole screen on a phone) with its answers pinned at its foot.
 - A stream: the talk, and the plan 372 wide beside it (300 under 1200), with one `line` between. Talk and box never wider than 780.
 - A builder: the six steps across the top, the talk, and the page it's making as the larger half.
 - Backlog: the map, the rows beneath, and a narrow talk that can be closed.
@@ -248,7 +248,7 @@ Steps of 4, with 2 between the blocks of a progress bar. Tickets in flight are 2
 - A floating bar for the places (Now, Chats, Backlog, More), and a square + with the bar's corners beside it for something new. It goes away inside a chat, where the message box has the bottom.
 - A page has a back button and a "more" button. A first-level page has a large bold title.
 - A stream has two tabs, Talk and Plan. An open question also stands above the message box.
-- A ticket in flight is a row: its name, its step in words, and one thin line.
+- A ticket in flight is a row: its name and its step in words. Beside a plan it has one thin line too.
 - The backlog's rows are the map: a dot for each stream.
 - Everything to press is at least 44 high.
 
@@ -286,21 +286,22 @@ A new kind of control needs a reason. These cover Now, the chats and the backlog
 12 px, one shape for each state, with its word for a screen reader: working (a turning arc), needs you (indigo dot), something new (small ink dot), stuck (red !), done (tick), not started (ring), stopped (two bars).
 
 ### List row
-A mark, a name, a count. Selected: `ground-selected`. A stream that needs you is 600 with an indigo dot. "…" beside a project's name opens a menu with Backlog and Project settings, by pointer, keyboard or touch. A backlog item that waits shows as a dot without opening it. Chats that belong to no project are under "Quick chats". "Finished" and "Stop all work" stay at the bottom.
+A mark, a name, a count. Selected: `ground-selected`. A stream that needs you is 600 with an indigo dot, except on Now, which says that itself: there the list has no dots or counts, only the number beside "Now". "…" beside a project's name opens a menu with Backlog and Project settings, by pointer, keyboard or touch. A backlog item that waits shows as a dot without opening it. Chats that belong to no project are under "Quick chats". "Finished" and "Stop all work" stay at the bottom.
 
 ### Progress
-- **A stream:** one block for each ticket. `edge` done earlier, `ink-strong` done since you left, half for being built, red stuck, outline to come, dashed held off.
+- **A stream, beside its chat:** one block for each ticket. `edge` done earlier, `ink-strong` done since you left, half for being built, red stuck, outline to come, dashed held off.
+- **A stream, on Now:** one short bar, 96 by 3, and "8/14". Pressed, it opens what's lined up, what's done, and Pause.
 - **A ticket, in flight:** one thin line, filled as far as it has got, and its step in words.
 - **A ticket, in its builder's chat:** six parts for Build, First review, Fix, Second review, Final fixes, Merge, each with its name. Full, half for where it is, empty.
 
 ### Ticket row
-Name, the step in words, one thin line 2 high. No frame; a row lights under the pointer. Stuck: red name, red !, red line, and the step it stopped in with when it tries again. Claude away, or paused by you: a grey line, "Waits in Fix" or "Paused in Fix". A ticket that was stuck already keeps saying why: "Bank busy, waits in Build".
+Beside a plan: name, the step in words, one thin line 2 high. No frame; a row lights under the pointer. Stuck: red name, red !, red line, and the step it stopped in with when it tries again. Claude away, or paused by you: a grey line, "Waits in Fix" or "Paused in Fix". A ticket that was stuck already keeps saying why: "Bank busy, waits in Build".
 
 ### Question
 A plain box on `page` with a `line-strong` frame: the question, what it means, **the recommendation** and why, then the answers: recommended (needs), other (button), talk about it (quiet). On a phone the box has 12 corners and 14 of padding. Once answered, a plain line in the same place says what happened, with Undo. There are no pop-up messages.
 
-### A plan or a draft that waits
-One neutral line on Now with a thin frame: the indigo dot, the stream's name, what it has ("has a plan", "has a draft"). The whole line opens it.
+### A line that waits
+On Now, no frame: the indigo dot (a red ! if stuck), the name, and in a few words what it needs ("Merge it?", "A plan to agree, 4 tickets"). The whole line opens it.
 
 ### Counts that open
 "8 of 14", "3 lined up", "done since you left" and "Finished" carry a small chevron, and open their list in place.
@@ -386,7 +387,7 @@ Short, plain and calm. It raises its voice only for what needs you.
 ### Do:
 - **Do** take every colour, size and timing from the tokens.
 - **Do** show the thing itself: the page being made, the table, the draft.
-- **Do** keep an answer, an error or a change where it happened.
+- **Do** keep an answer, an error or a change where it happened. On Now an answered line goes at once, and what you chose stands by the headline with Undo, so that nothing below moves twice.
 - **Do** check both modes, 1366 x 650 and a 360 to 390 phone.
 
 ### Don't:

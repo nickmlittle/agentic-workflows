@@ -129,11 +129,26 @@ function planToAgree(w) {
     h('div', { class: 'do' }, h('a', { class: 'btn', href: says.talk(w.conversation, w.about.plan), 'data-f': `look:${w.decision}` }, 'Read and agree')));
 }
 
+/** The last answer that can still be taken back, for beside Now's heading, or why one wasn't taken. It goes by its
+ *  line's `name` and need. `undone` is told which question came back. */
+export function receipt(ctx) {
+  const { now, tell, draw, down, words, undone } = ctx;
+  const last = [...now?.pressed || []].reverse().find((w) => still(`undo:${w.press}`, w.left * 1000, draw));
+  const lost = !last && [...now?.settled || []].reverse().find((w) => w.state === 'withdrawn' && still(`over:${w.press}`, LATE, draw));
+  if (lost) return h('p', { class: 'receipt bad', role: 'status' }, `Your answer wasn't taken, as the question is closed: ${words(lost)}. ${lost.why}`);
+  if (!last) return h('p', { class: 'receipt', role: 'status' });
+  const said = (told.get(last.press)?.[0] || 'You answered').replace(/^You chose “(.*)”$/, '$1');
+  const take = async () => { if (await tell(() => api.post('take_answer_back', { decision: last.decision, press: last.press }))) undone?.(last.decision); };
+  return h('p', { class: 'receipt', role: 'status' }, h('span', {}, h('b', {}, said), ` · ${words(last)}`),
+    h('button', { type: 'button', class: 'underlined', 'data-f': `undo:${last.decision}`, disabled: down, onkeydown: held, onclick: take }, 'Undo'));
+}
+
 /** A question as a card. `tell` does what's asked of ae and draws again. `here` is the chat it's drawn in, if any, and
- *  `full` says that all of a plan is on the screen beside it. */
+ *  `full` says that all of a plan is on the screen beside it. With `panel`, it's opened beside Now: what's to be read and
+ *  what's pinned under it come apart. */
 export function card(w, ctx) {
-  const { down, tell, draw, here = '', full = false, tools = [] } = ctx;
-  if (w.kind === 'plan' && !here && !full) return planToAgree(w);
+  const { down, tell, draw, here = '', full = false, tools = [], panel = false } = ctx;
+  if (w.kind === 'plan' && !here && !full && !panel) return planToAgree(w);
   const exact = w.kind === 'permission';
   const answers = says.answersHere(w, tools) || (full && w.kind === 'plan' && !w.many && w.options.length > 0);
   since(w, answers);
@@ -145,40 +160,58 @@ export function card(w, ctx) {
     const it = born.get(w.decision);
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
     sending.add(w.decision);
-    await tell(async () => {
+    const order = ctx.sending?.(w);
+    const sent = await tell(async () => {
       const { decision } = await api.post('answer', { decision: w.decision, choices: press.choices, undoable: true });
       told.set(decision.pressed, [press.said, w.title || w.question]);
     });
     sending.delete(w.decision);
+    if (sent) ctx.answered?.(w, order); else ctx.lost?.(w);
   };
   // What it means for them, what happens otherwise and what's recommended are one paragraph. In a chat, where there's
   // room, each choice's detail is told by itself.
   // In a chat on a phone (`phone`) a question is as short as on Now, and the rest of it is under "Why".
   const folded = Boolean(ctx.phone && here && answers) && w.kind === 'question';
-  const short = (!here || folded) && answers ? says.consequences(w) : { words: w.about.means, rest: w.options.filter((one) => one.detail) };
+  const short = ((!here && !panel) || folded) && answers ? says.consequences(w) : { words: w.about.means, rest: w.options.filter((one) => one.detail) };
   const rest = answers && !ticks ? short.rest.map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)) : [];
   const reason = folded && pick ? says.reasonUnderWhy(w, short.rest) : '';
   const advised = pick && answers && [h('b', {}, `Recommended: ${pick.label}`), !reason && w.pick_why && `, ${w.pick_why}`];
   const cost = (short.words || advised) && h('p', {}, short.words, short.words && advised && ' ', advised);
   const more = folded && Boolean(w.about.background || rest.length || reason), shut = more && !opened.has(w.decision);
   const why = () => { if (!opened.delete(w.decision)) opened.add(w.decision); draw(); };
-  return h('div', { class: all ? 'asked whole' : 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
-    h('div', { class: 'what' },
-      h('h3', {}, exact ? 'May it do this?' : w.question),
-      exact && h('pre', {}, w.question),
-      facts(shut ? { ...w, about: { ...w.about, background: '' } } : w, cost),
-      all,
-      !shut && rest,
-      !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`),
-      busy && h('p', { class: 'muted' }, 'They can be approved once the lead has finished.')),
-    h('div', { class: 'do' },
-      answers
-        ? presses(w, ticks, busy).map((one) => h('button', { type: 'button', class: `btn${one.yes ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down || one.off, onkeydown: held, onclick: answer(one) }, one.label))
-        : h('a', { class: 'btn', href: says.lookAt(w), 'data-f': `look:${w.decision}` }, 'Look and answer'),
-      // In a chat, where they've come to talk it over, as words of their own are given in today's page.
-      answers && here && says.takesWords(w) && h('a', { class: 'btn quiet', href: says.lookAt(w), 'data-f': `own:${w.decision}` }, 'Something else'),
-      answers && w.conversation !== here && h('a', { class: 'btn quiet', href: says.talk(w.conversation), 'data-f': `talk:${w.decision}` }, 'Talk about it'),
-      more && h('button', { type: 'button', class: 'underlined why', 'data-f': `why:${w.decision}`, 'aria-expanded': String(!shut), onclick: why }, shut ? 'Why' : 'Less')));
+  const what = [
+    h('h3', {}, exact ? 'May it do this?' : w.question),
+    exact && h('pre', {}, w.question),
+    facts(shut ? { ...w, about: { ...w.about, background: '' } } : w, panel ? short.words && h('p', {}, short.words) : cost),
+    all,
+    !panel && !shut && rest,
+    !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`),
+    busy && h('p', { class: 'muted' }, 'They can be approved once the lead has finished.'),
+  ];
+  const talkTo = ctx.talkHref ? ctx.talkHref(w) : says.talk(w.conversation, '', w.decision);
+  const link = w.kind === 'plan' && panel
+    ? h('a', { class: 'btn', href: talkTo, 'data-f': `look:${w.decision}` }, 'Read and agree')
+    : h('a', { class: 'btn', href: says.lookAt(w), 'data-f': `look:${w.decision}` }, 'Look and answer');
+  const buttons = h('div', { class: 'do' },
+    answers
+      ? presses(w, ticks, busy).map((one) => h('button', { type: 'button', class: `btn${one.yes ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down || one.off, onkeydown: held, onclick: answer(one) }, one.label))
+      : link,
+    // In a chat, where they've come to talk it over, as words of their own are given in today's page.
+    answers && here && says.takesWords(w) && h('a', { class: 'btn quiet', href: says.lookAt(w), 'data-f': `own:${w.decision}` }, 'Something else'),
+    w.conversation !== here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it'),
+    more && h('button', { type: 'button', class: 'underlined why', 'data-f': `why:${w.decision}`, 'aria-expanded': String(!shut), onclick: why }, shut ? 'Why' : 'Less'));
+  const named = { 'data-ask': w.decision, role: 'group', 'aria-label': w.question };
+  if (panel) {
+    return [
+      h('div', { class: 'read', tabindex: '-1', 'data-f': `read:${w.decision}`, 'data-id': w.decision }, h('div', { class: 'asked whole', ...named }, h('div', { class: 'what' }, what))),
+      h('div', { class: 'foot asked whole', ...named },
+        ctx.hinted && h('p', { class: 'trouble', role: 'alert' }, ctx.hinted),
+        advised && h('p', {}, advised),
+        rest,
+        buttons),
+    ];
+  }
+  return h('div', { class: all ? 'asked whole' : 'asked', tabindex: '-1', 'data-f': `card:${w.decision}`, ...named }, h('div', { class: 'what' }, what), buttons);
 }
 
 /** These questions, and what was just answered of those that `here` picks. */

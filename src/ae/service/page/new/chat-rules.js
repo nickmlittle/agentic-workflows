@@ -5,9 +5,10 @@ import * as work from '../work-rules.js';
 export { talk } from './now-rules.js';
 
 export function route(hash) {
-  const [view, id, plan] = hash.slice(1).split('/');
+  const [view, id, plan, at] = hash.slice(1).split('/');
   try {
-    if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }) };
+    if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }), ...(at && { at: decodeURIComponent(at) }) };
+    if (view === 'now' && id) return { view, id: decodeURIComponent(id) };
   } catch { return { view: 'now', id: '' }; }
   return { view: view === 'chats' || view === 'decided' || view === 'new' ? view : 'now', id: '' };
 }

@@ -163,8 +163,16 @@ export function doneBy({ projects, done }) {
   return [...found].map(([name, its]) => ({ name, done: its }));
 }
 
-/** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own. */
-export const talk = (conversation, plan) => `#chat/${encodeURIComponent(conversation)}${plan ? `/${encodeURIComponent(plan)}` : ''}`;
+/** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own, and the question `at` which it
+ *  opens. */
+export const talk = (conversation, plan, at) => `#chat/${[conversation, ...(plan || at ? [plan || ''] : []), ...(at ? [at] : [])].map(encodeURIComponent).join('/')}`;
+/** Where "Talk about it" goes: the stream's own chat if that has the question, and otherwise the one it was asked in,
+ *  such as a builder's. */
+export function talkAbout(wait, opens, conversations) {
+  const its = wait.stream && opens[wait.stream]?.chat, find = (id) => conversations.find((c) => c.id === id);
+  const to = its && !find(wait.conversation)?.attempt && find(its)?.stream === wait.stream ? its : wait.conversation;
+  return talk(to, wait.kind === 'plan' ? wait.about.plan : '', wait.decision);
+}
 /** Today's page, for what isn't drawn here yet. */
 export const today = (conversation = '') => `../index.html${conversation ? `#${encodeURIComponent(conversation)}` : ''}`;
 /** Today's page opens only a lead's talk by its own id, so a worker's goes by its piece of work. */
@@ -190,3 +198,72 @@ export function refusedName(name, projects) {
 /** Where a question with no shape here is answered: in today's page. */
 // Work that's only proposed has no screen of its own there yet: its question is in the lead's talk.
 export const lookAt = (wait) => (wait.task && wait.kind !== 'work' ? work(wait.task) : today(wait.conversation));
+
+/* ---- Now's list: each project once, a row for each of its streams, and each thing that waits in it once ---- */
+
+/** A flight's words, with the name of what's being built. */
+const beingBuilt = (f) => ({ type: 'flight', name: f.title, says: flight(f).says, stuck: flight(f).kind === 'stuck', flight: f });
+
+/** One stream's row and the rows under it. A single wait of its own stands on the row, and so does a single thing being
+ *  built while nothing waits there. */
+function streamRows(s, waits, busy) {
+  const flights = (s.flight || []).filter((f) => !busy.has(f.task));
+  const own = waits.length === 1 && !waits[0].task ? waits[0] : null;
+  const lone = !waits.length && flights.length === 1 ? beingBuilt(flights[0]) : null;
+  const paused = s.state === 'paused' && (finishing(s) ? 'Pausing after this step' : 'Paused');
+  const says = s.planned ? 'Not started' : paused || (lone ? `${lone.name}: ${lone.says}` : '');
+  return [
+    { type: 'stream', name: s.title, stream: s, wait: own, says: own ? '' : says, stuck: Boolean(lone?.stuck) },
+    ...own ? [] : waits.map((wait) => ({ type: 'wait', sub: true, name: wait.task && wait.title !== s.title ? wait.title : '', wait })),
+    ...lone ? [] : flights.map((f) => ({ ...beingBuilt(f), sub: true })),
+  ];
+}
+
+/** The list, from the answer of /api/now and the `projects` the page knows: for each project its name and its rows. */
+export function rows(now, projects = []) {
+  const planned = now.planned || [], pressed = now.pressed || [];
+  const names = new Map([...projects.map((p) => [p.id, p.name]), ...planned.map((p) => [p.project, p.name]), ...now.projects.map((p) => [p.project, p.name])]);
+  // What waits is that wait's own row. What was just answered isn't shown as being built, as it would look refused.
+  const busy = new Set([...now.waits, ...pressed].map((w) => w.task).filter(Boolean));
+  const ids = new Set([...now.projects, ...planned, ...now.waits, ...pressed, ...now.settled || []].map((one) => one.project));
+  return [...ids].map((id) => {
+    const its = now.projects.find((p) => p.project === id), waits = now.waits.filter((w) => w.project === id);
+    const streams = [...its?.streams || [], ...(planned.find((p) => p.project === id)?.streams || []).map((s) => ({ ...s, planned: true }))];
+    const known = new Set(streams.map((s) => s.id));
+    const out = streams.flatMap((s) => streamRows(s, waits.filter((w) => w.stream === s.id), busy));
+    out.push(...waits.filter((w) => !known.has(w.stream)).map((wait) => ({ type: 'wait', name: wait.title, wait })));
+    if (its?.fixes) {
+      const flights = its.fixes.flight.filter((f) => !busy.has(f.task)), lone = flights.length === 1 ? beingBuilt(flights[0]) : null;
+      out.push({ type: 'fixes', name: 'Small fixes', says: lone ? `${lone.name}: ${lone.says}` : '', stuck: Boolean(lone?.stuck), fixes: its.fixes });
+      if (!lone) out.push(...flights.map((f) => ({ ...beingBuilt(f), sub: true })));
+    }
+    return { project: id, name: names.get(id) || '', rows: out };
+  }).filter((group) => group.rows.length);
+}
+
+const DOES = { edit: 'write a file', read: 'read a folder', run: 'run a command' };
+
+/** In a few words, what a wait needs. `builder` says that a builder asked it, and `tools` is what /api/tools says. */
+export function need(wait, { builder = false, tools = [] } = {}) {
+  const { kind, about, question, options } = wait, who = builder ? 'builder' : 'lead';
+  if (kind === 'permission') return `May the ${who} ${DOES[about.what] || 'do this'}?`;
+  if (kind === 'trust') return `May the ${who} read a folder?`;
+  if (kind === 'merge') return 'Merge it?';
+  if (kind === 'folder') return 'Merged. Keep its folder?';
+  if (kind === 'held') return about.why ? `Stuck: ${about.why}` : 'Stuck';
+  if (kind === 'switch') return options.some((one) => one.label === 'Yes, from now on') ? 'Check work this way from now on?' : 'Switch building on?';
+  if (kind === 'plan') return Array.isArray(about.tickets) ? `A plan to agree, ${about.tickets.length} ${about.tickets.length === 1 ? 'ticket' : 'tickets'}` : 'A plan to agree';
+  if (kind === 'tickets') return `${options.length} ticket ${options.length === 1 ? 'change' : 'changes'} to approve`;
+  if (kind === 'work') {
+    if (about.designs || about.agreed?.design) return 'Build this design?';
+    const missing = about.agreed && about.workflow && doing(about).some((row) => !tools.some((one) => one.name === row.tool && one.there));
+    return missing && tools.length ? 'Start it? An AI tool is missing' : 'Start this work?';
+  }
+  return question;
+}
+
+/** The line that opens once the one `at` is answered: the next that isn't `gone`, and then from the top. */
+export function nextLine(order, at, gone) {
+  const i = order.indexOf(at);
+  return [...order.slice(i + 1), ...order.slice(0, Math.max(i, 0))].find((one) => !gone.includes(one)) || '';
+}
