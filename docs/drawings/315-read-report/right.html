@@ -11,21 +11,19 @@ window.work = {
   title: "A step that reads and reports",
   version: "v1",
   page: "../306-flows/v1.html",
-  finished: "e9cf8da",
+  finished: "5052674",
 
   examples: [
     { says: "a Fix flow shows why the made-up bug happens and the worktree is untouched.", mark: "",
       how: "Tests with real git and made-up agents. By hand, one developer of Claude Code and one of Codex on a made-up shop: Claude found the planted cause, Codex was given a complaint the shop can't explain and said so with a question. Both left the project's files and commit as they were.",
-      note: "" },
+      note: "The reviewer, on e021360, saw a made-up finding reach Fix but couldn't run a developer on a worktree of its own, so gave no mark. It found the developer's words, the box and the buttons not as drawn. Those were changed after its review, so nobody has checked them, and the pictures are of the change." },
   ],
 
   others: [
-    "The developer doesn't speak in the talk. A line says that they found the cause or couldn't make it happen, and their question stands with its choices beside the talk. The drawing has the question in the talk.",
-    "The box says Lead and \"Say something\". The drawing says Developer, and \"Say what you saw\" when it wasn't found. What you write goes to both.",
     "The talk has no \"Tried it 6 times\" line. What was tried is listed beside the talk.",
-    "Under Not found yet, what the developer says about it and their question stand beside the talk too.",
-    "The buttons stand under the text. The drawing has them at the bottom of the pane.",
-    "At Fix, only \"What was wrong\" is there. The fix, the front end part, \"Merge it instead\" and \"A builder is fixing it\" belong to later tickets, and nothing starts the fix by itself yet.",
+    "At Investigate the box says Developer as drawn, but the lead reads what you write too, and can answer. At Fix it says Lead, where the drawing says Developer.",
+    "A message that the developer has been given says so, and can't be taken back. The drawing has no such line.",
+    "At Fix, \"What was wrong\" is there, and \"The change\" says \"Nothing yet\". The fix, the front end part, \"Merge it instead\" and \"A builder is fixing it\" belong to later tickets, and nothing starts the fix by itself yet.",
     "\"Go on\" isn't there. It only moves the drawing on.",
     "Two states aren't drawn: waiting for a usage limit, and couldn't finish looking, with Try again.",
     "The list of chats and the header differ as on ticket 313's page.",
