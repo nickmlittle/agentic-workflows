@@ -124,6 +124,9 @@ def shown(work: workflow.Work) -> dict[str, Any]:
         "changed": list(dict.fromkeys(report["summary"] for report in reports if report.get("summary"))),
         "to_try": next((list(report["to_try"]) for report in reversed(reports) if report.get("to_try")), []),
         "unchecked": list(dict.fromkeys(one["text"] for one in workflow.unchecked(work))),
+        "differs": list(dict.fromkeys(
+            f"{one['text']} (said before the last review)" if one.get("earlier") else one["text"]
+            for one in (workflow.differs(work) if work.task["agreed"].get("design") else ()))),
         "waits": STOPPED if work.task["state"] == workflow.DROPPED else work.task.get("flow_waits") or work.task["held"],
         "merge": merge,
     }

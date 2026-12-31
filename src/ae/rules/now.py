@@ -102,7 +102,7 @@ def _design(flow: Row, run: flows.Run) -> dict[str, Any] | None:
     signed = flow["signed"]
     return {
         "wanted": run.face == "front", "making": flow["drawn"]["making"], "set": flow["drawn"]["set"],
-        "found": flow["screens"],  # the press that sets them aside names them
+        "found": flow["screens"], "seen": flow["seen"],  # the press that sets a design aside says what it went by
         "signed": {name: signed[name] for name in ("name", "version", "key")} if signed else None,
     }
 

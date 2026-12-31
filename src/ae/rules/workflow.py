@@ -673,8 +673,10 @@ def _repaired(work: Work) -> list[Row]:
 
 def unchecked(work: Work) -> list[dict[str, str]]:
     """What the agents say they didn't try or couldn't judge, from the last report of each stage."""
-    return [{"stage": stage["name"], "text": text}
-            for stage, report in _reports(work) for text in report.get("unchecked") or ()]
+    return [{"stage": stage["name"], "text": text} for stage, report in _reports(work) for text in [
+        *(report.get("unchecked") or ()),
+        # A reviewer of a fix that can't tell this hasn't checked it, so it's said before the merge.
+        *(["Whether it changes how a screen looks or works."] if report.get("changes_screen") == "unsaid" else [])]]
 
 
 def seen_on_screen(work: Work) -> list[dict[str, str]]:

@@ -2057,7 +2057,7 @@ def screen_bug(world, git, **found):
 
 def design_first(world, flow, first=True, once="design first"):
     """The owner's press, on a page that shows all that reviews have found."""
-    seen = next(one for one in now.answer(world.store.records_of_now())["flows"] if one["flow"] == flow)["design"]["found"]
+    seen = next(one for one in now.answer(world.store.records_of_now())["flows"] if one["flow"] == flow)["design"]["seen"]
     world.store.flow_design(flow, first, once, seen)
     world.works.wake()
 
@@ -2218,10 +2218,39 @@ def test_a_press_from_before_a_review_said_so_waives_nothing(world, git):
     design_first(world, flow, False, "only back")
     world.goes_on()
     assert shown(world, chat)["design"]["found"]
-    with pytest.raises(AeError, match="hadn't shown"):
+    with pytest.raises(AeError, match="has changed since"):
         world.store.flow_design(flow, False, "an old tab")
     world.goes_on()
     assert world.store.flow_of(chat)["face"] == "front" and not world.open_questions() and world.main() == world.first
+
+
+def test_a_press_from_before_a_sign_off_drops_nothing_that_was_signed_since(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    old = shown(world, chat)["design"]["seen"]
+    signs(world, flow)
+    another_version(world, chat)
+    with pytest.raises(AeError, match="has changed since"):
+        world.store.flow_design(flow, False, "an old tab", old)
+    assert world.store.flow_of(chat)["face"] == "front"
+
+
+def test_a_review_that_cant_tell_is_said_before_the_merge(world, git):
+    world, chat, flow = screen_bug(world, git)
+    world.screens, world.finds = ["unsaid"], [[], []]
+    world.goes_on()
+    assert world.question("merge") and "Whether it changes how a screen looks or works." in shown(world, chat)["fix"]["unchecked"]
+    assert "couldn't check" in world.question("merge")["question"]
+
+
+def test_your_check_is_given_what_differs_from_the_signed_design(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    signs(world, flow)
+    world.goes_on()
+    assert shown(world, chat)["fix"]["differs"] == ["The latch is grey. The project has no blue."]  # as a builder says
 
 
 def test_a_later_review_asks_again_even_in_the_same_millisecond_as_the_press(world, git, monkeypatch):

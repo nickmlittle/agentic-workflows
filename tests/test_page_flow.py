@@ -300,6 +300,13 @@ def test_your_check_lists_what_was_wrong_what_changed_and_what_to_try():
 
 
 @needs_node
+def test_your_check_lists_what_differs_from_the_design_by_the_button_that_merges():
+    seen, = page("out.push(text());", fixed(differs=["The latch is grey."]))
+    assert "Different from the design" in seen and "The latch is grey." in seen and "It works, merge" in seen
+    assert "Different from the design" not in page("out.push(text());", fixed(differs=[]))[0]
+
+
+@needs_node
 def test_it_works_merge_answers_the_merge_question_and_still_wrong_goes_back_to_step_one():
     merged, wrong = page("""
         await pressed('It works, merge'); out.push(posted.filter(([name]) => name === 'answer').map(([, body]) => body));
@@ -342,13 +349,13 @@ def test_a_pull_request_is_shown_before_it_is_opened():
 # A fix that's designed first. The words are the signed drawing's.
 
 
-def designed(at="fix", wanted=True, signed=None, making=False, keys="A", found=(), **more):
+def designed(at="fix", wanted=True, signed=None, making=False, keys="A", found=(), seen=(), **more):
     """A bug flow with what `now` says of its design."""
     shown = fixed(at=at, merge=None, **more)
     shown["skippable"] = not (wanted and not signed)
     drawn = {"id": "s1", "name": "The map", "version": 2,
              "keys": [{"key": key, "name": f"Way {key}", "line": f"What {key} is."} for key in keys]} if keys else None
-    shown["design"] = {"wanted": wanted, "found": list(found), "making": making, "set": drawn if wanted else None,
+    shown["design"] = {"wanted": wanted, "found": list(found), "seen": list(seen), "making": making, "set": drawn if wanted else None,
                        "signed": signed}
     return shown
 
@@ -381,9 +388,9 @@ def test_at_fix_the_design_waits_to_be_signed_off_and_the_step_cant_be_skipped()
 def test_what_a_review_found_is_said_beside_the_link_and_the_press_says_that_it_was_shown():
     seen, sent = page("""
         out.push(text()); await pressed('It only puts it back'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
-    """, designed(found=["r1"]))
+    """, designed(found=["r1"], seen=["r1", "s1"]))
     assert "A review found that it changes how a screen looks or works." in seen and "You said it changes" not in seen
-    assert [one["seen"] for one in sent] == [["r1"]]
+    assert [one["seen"] for one in sent] == [["r1", "s1"]]
 
 
 @needs_node

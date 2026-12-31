@@ -79,7 +79,7 @@ function reading(step, empty) {
 function front(flow, step) {
   const design = flow.design;
   if (!design || !['fix', 'review'].includes(step.block)) return [];
-  const press = (first, words) => (flow.at === step.block && !design.signed ? { does: 'design', first, words, seen: design.found } : null);
+  const press = (first, words) => (flow.at === step.block && !design.signed ? { does: 'design', first, words, seen: design.seen } : null);
   if (!design.wanted) {
     return [{ aside: true, head: 'Front end, no design', text: 'It puts the screen back how it was meant to be.', link: press(true, 'It changes how it looks: design it first') }];
   }
@@ -117,6 +117,7 @@ function fixing(flow, step) {
   const parts = [{ head: 'The fix', list: fix.changed, none: step.write_up || 'Nothing yet. This fills in as the fix is made.' }];
   if (check) parts.push({ head: 'What to try', list: fix.to_try });
   parts.push({ head: 'Not checked', list: fix.unchecked });
+  parts.push({ head: 'Different from the design', list: fix.differs });
   if (check && fix.pull_request) parts.push({ head: 'The pull request will say', pre: fix.pull_request });
   if (check && fix.merge) parts.push({ head: 'Before it merges', text: fix.merge.question });
   else if (fix.asks) parts.push({ head: 'ae asks you about it on Now', text: fix.asks });

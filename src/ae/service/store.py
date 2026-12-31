@@ -1802,9 +1802,14 @@ class Store:
 
     def _with_steps(self, flow: Row) -> Row:
         """With its steps in order, `signed`: the owner's sign-off of a design that counts, `screens`: the reviews that
-        found a screen change, and `undo`: the step that going back to can still be undone. "" if none can."""
+        found a screen change, `seen`: what a press about the screen goes by, and `undo`: the step that going back to can
+        still be undone. "" if none can."""
+        screens = self._screens_found(flow)
+        # What reviews found, and the last sign-off and designs: if any of these is new, a page from before is out of date.
+        newest = [*self._all("flow_sign", "flow = ?", flow["id"])[-1:],
+                  *self._all("design_set", "conversation = ?", flow["conversation"])[-1:]]
         found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": self._signed(flow),
-                 "screens": self._screens_found(flow)}
+                 "screens": screens, "seen": [*screens, *(one["id"] for one in newest)]}
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
 
@@ -1815,8 +1820,8 @@ class Store:
         """The owner says that the fix changes how a screen looks or works, so it's designed first, or with `first` not,
         that it only puts the screen back. Not once they've signed a design off: that's what's built.
 
-        `seen` is which reviews their page said had found a screen change. A press from before one did sets nothing
-        aside."""
+        `seen` is what their page went by. A press from before a review found a screen change, or from before a later
+        design or sign-off, sets nothing aside."""
         with self._change():
             found = self._with_steps(self._one("flow", flow))
             if self._pressed(found, once):
@@ -1828,8 +1833,8 @@ class Store:
                 return found
             if not first and found["signed"]:
                 raise AeError("You signed a design off, so that's what is built.")
-            if not first and sorted(seen) != sorted(screens):
-                raise AeError("A review has said something of the screen that this page hadn't shown you.",
+            if not first and sorted(seen) != sorted(found["seen"]):
+                raise AeError("Something about the screen has changed since this page was drawn.",
                               "Look again, and press once more.")
             if first:
                 self._design_first(found, "You said that it changes how the screen looks.", "owner",
