@@ -170,7 +170,7 @@ function header(project, ctx, answer, open) {
 function banner(project, ctx, answer) {
   if (ctx.down) return h('div', { class: 'banner2' }, h('p', {}, h('b', {}, 'ae isn\'t running.'), ' This is how it was.'));
   if (!answer?.tickets || !answer.problem) return null;
-  return h('div', { class: 'banner2' }, h('p', {}, h('b', {}, `The tickets couldn't be read. ${answer.problem}`), ` This is how it was at ${clock(answer.at)}.`),
+  return h('div', { class: 'banner2' }, h('p', {}, h('b', {}, 'The tickets couldn\'t be read.'), ` ${answer.problem} This is how it was at ${clock(answer.at)}.`),
     press('again', again(project, ctx), 'btn', 'Try again'));
 }
 
