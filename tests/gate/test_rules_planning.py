@@ -217,3 +217,29 @@ def test_what_a_ticket_follows_is_earlier_in_the_plan_so_that_no_two_wait_for_ea
 def test_each_file_is_one_name_of_its_own(files):
     with pytest.raises(AeError):
         numbered({"files": files})
+
+
+BUILT = {"outcome": "Gift cards.", "hours": 6, "tickets": [{"id": "t1", "title": "Keep them", "text": "A table.", "files": ["a.py"]}]}
+
+
+@pytest.mark.parametrize("hours, asks", [(7.5, False), (8, True)])
+def test_a_revised_plan_asks_once_its_time_is_up_a_quarter_and_an_hour(hours, asks):
+    said = planning.changes_approved({**BUILT, "hours": hours}, "", {"hours": 6, "tickets": []})
+    assert bool(said) == asks
+
+
+def test_a_revised_plan_asks_about_a_costly_ticket_only_if_they_havent_agreed_to_it():
+    costly = [{**BUILT["tickets"][0], "ticket": "2", "costs_money": True}]
+    assert not planning.changes_approved({**BUILT, "tickets": costly}, "", {"hours": 6, "tickets": costly})
+    # Numbered anew in a revision, so it's the ticket's number that says which is which.
+    other = [{**costly[0], "ticket": "3"}]
+    assert planning.changes_approved({**BUILT, "tickets": other}, "", {"hours": 6, "tickets": costly})
+
+
+def test_a_revised_plan_keeps_what_the_writer_leaves_out_and_adds_nothing_for_what_is_done():
+    given = {"2": {"title": "Keep them", "text": "A table.", "files": ["a.py"], "level": "everyday", "after": []},
+             "3": {"title": "Sell one", "text": "At the till.", "files": ["b.py"], "level": "everyday", "after": ["2"]}}
+    report = [{"ticket": "9", "title": "Already merged", "text": "Old.", "files": ["c.py"], "after": []},
+              {"ticket": "2", "title": "Keep them all", "text": "A bigger table.", "files": ["a.py"], "after": []}]
+    found = planning.revised(report, given, done={"9"})
+    assert [(one["ticket"], one["title"], one["after"]) for one in found] == [("2", "Keep them all", []), ("3", "Sell one", ["1"])]

@@ -16,7 +16,7 @@ from ae.rules import advice as advice_rules, backlog, decisions, designs, flows,
 from ae.sessions import Tool
 from ae.service import advice, designs as drawings, looking
 from ae.service import planning as service_planning, shut, streams
-from ae.service.known import with_folders
+from ae.service.known import tickets_of, with_folders
 from ae.service.merging import branch_to_take, how_far_behind
 from ae.service.notes import Notes
 from ae.service.store import Store
@@ -60,13 +60,6 @@ SAID = {"type": "string", "description": "What the owner said for this, since th
 
 FOR_NONE = {"type": "string", "enum": [designs.NONE], "description": "Only while there are designs to try that aren't built yet: that this isn't "
             "built from any of those"}
-
-
-def tickets_of(project: Row) -> tickets.Store:
-    """A project that was made on the page has its tickets in files, under its own id."""
-    name = project["settings"] or project["id"]
-    chosen = settings.load_project(name) if project["settings"] else None
-    return tickets.open_store(name, chosen or settings.ProjectSettings())
 
 
 def as_row(ticket: tickets.Ticket) -> Row:

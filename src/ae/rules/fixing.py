@@ -5,6 +5,8 @@ ae makes the work itself once the flow is at Fix. Nothing here reads or writes: 
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -212,6 +214,26 @@ def ticket_brief(
         "What you commit can be published, so don't copy what the owner agreed or their example into a commit message, "
         "the code or a test: say it in your own words, with made-up names and figures.",
     ]))
+
+
+def brief_key(ticket: Mapping[str, Any], signed: Mapping[str, Any] | None, example: Mapping[str, str] | None) -> str:
+    """A mark of what a ticket's work is briefed from: the ticket as it was reviewed, and what the owner signed off. Its
+    order and the rest of the plan are no part of it."""
+    said = [ticket["title"], ticket["text"], ticket.get("level") or "everyday", sorted(ticket.get("files") or ()),
+            signed and [signed["design"], signed["key"], signed["sha"]], example]
+    return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
+
+
+def is_briefed(
+    agreed: Mapping[str, Any], ticket: Mapping[str, Any], signed: Mapping[str, Any] | None, example: Mapping[str, str] | None,
+) -> bool:
+    """Whether what's agreed for a ticket's work is the brief of it as it is now."""
+    start = agreed.get(STARTED_BY)
+    if not start:
+        return False
+    if "of" not in start:  # from before that was kept
+        return start["public"] == f"{ticket['title']}\n\n{ticket['text']}"
+    return start["of"] == brief_key(ticket, signed, example)
 
 
 def ticket_right(title: str, signed: bool, example: bool) -> list[str]:

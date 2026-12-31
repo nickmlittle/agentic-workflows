@@ -24,6 +24,7 @@ from ae import sessions, settings, tickets, tools
 from ae.errors import AeError, NotBuilt
 from ae.rules import commands, decisions, fixing, going, reviewers, rip, streams, switch, worker, workflow
 from ae.service import Runner, app_of, building, changed, checks, copies, designs, looking, pythons, workers
+from ae.service import reviewed
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
@@ -550,6 +551,9 @@ class Works:
                 one.limited = one.task in works and self._at_limit(one, works[one.task])
                 one.paused = self._held_back(one, works[one.task]) if one.task in works else ""
                 one.flow = _waits_for_flow(works[one.task]) if one.task in works else ""
+                # A plan that's made again can change a ticket's order, so what was read of it is read once more.
+                if one.flow and not going.has_begun(works[one.task]):
+                    one.touches, one.blocked, one.blocked_at = None, (), 0.0
             self._most = _most_at_once()
             agents = {task: one.agent for task, one in lanes.items()}  # once, as each can be gone any moment
             turns = going.turns(
@@ -864,6 +868,9 @@ class Works:
             workflow.RUNNING: lambda work: self._running(lane, work),
         }[now.do]
         try:
+            # A feature's tickets are compared with what was reviewed before anything of it begins: see `reviewed`.
+            if now.do in (workflow.PLACE, workflow.START) and (flow := self.store.feature_of(task)) and reviewed.look(self.store, flow):
+                return True
             if does(work) is False:
                 return False
             if work.stage and work.stage["plan"]["role"] == workflow.REVIEWER and now.do in (workflow.FINISH, workflow.SKIP_IT):

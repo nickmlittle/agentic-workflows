@@ -55,6 +55,9 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
         if trying == "epic":
             trying = ""
         now = {item["id"]: item for item in plan["content"]["tickets"]}
+        again = bool(about.get("again"))  # a feature's plan that was made again, for the tickets that are there too
+        if again:
+            _unlink(tracker, about["tickets"], made)
         for item in about["tickets"]:
             touches, blockers = _order(about["tickets"], item, made)
             if stopping():
@@ -75,6 +78,10 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
             store.plan_made(plan["id"], tickets={id: number})
             note(backlog.GOING)
             if not fresh:  # one that was made just now is as it should be, and GitHub may not show it yet
+                if again:
+                    if tracker.show(number).status in streams.OVER:
+                        continue  # it stays as it was built
+                    _as_planned(tracker, number, item)
                 _into(tracker, epic, number)
                 _put_in_order(tracker, number, touches, blockers)
         _write(tracker, epic, about, store.plan_wrote(plan["id"]))
@@ -95,6 +102,40 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
         traceback.print_exc()
         note(backlog.FAILED, f"Something went wrong in ae: {error}")
     return store.decision(decision)
+
+
+def _unlink(tracker: tickets.Store, every: list[Row], made: dict[str, str]) -> None:
+    """Before a plan that's made again is put in order, what its tickets waited for among themselves and don't now."""
+    numbers = {one["id"]: number for one in every if (number := made.get(one["id"]) or one.get("ticket"))}
+    for item in every:
+        if not (number := numbers.get(item["id"])):
+            continue
+        ticket = tracker.show(number)
+        wanted = {numbers.get(id) for id in planning.follows(every, item)}
+        gone = tuple(one for one in ticket.blocked_by if one in set(numbers.values()) - wanted)
+        if gone and ticket.status not in streams.OVER:
+            tracker.edit(number, tickets.Changes(not_blocked_by=gone))
+
+
+def _as_planned(tracker: tickets.Store, number: str, item: Row) -> None:
+    """A ticket that's there says what the reviewed plan says of it. What it said before is kept in a comment."""
+    ticket = tracker.show(number)
+    level = item.get("level") or tickets.EVERYDAY
+    wanted = planning.as_ticket(item["title"], item["text"], item.get("files", ()), level, ())
+    has = planning.as_ticket(ticket.title, ticket.text, ticket.touches.split(","), ticket.level, ())
+    changes: dict[str, str] = {}
+    if wanted["title"] != has["title"]:
+        changes["title"] = item["title"]
+    if wanted["text"] != has["text"]:
+        if has["text"]:
+            tracker.comment(number, f"What it said before the plan was made again:\n\n{ticket.text.strip()}")
+        changes["text"] = item["text"]
+    if wanted["files"] != has["files"]:
+        changes["touches"] = planning.touches(item)
+    if wanted["level"] != has["level"]:
+        changes.update(level=level, why="The build plan marked it risky." if level == tickets.RISKY else "")
+    if changes:
+        tracker.edit(number, tickets.Changes(**changes))
 
 
 def add(store: Store, tracker: tickets.Store, plan: str) -> list[Row]:

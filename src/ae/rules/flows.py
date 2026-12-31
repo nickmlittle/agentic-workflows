@@ -199,7 +199,7 @@ def back(run: Run, block: str) -> Run:
 def skip(run: Run, facts: Mapping[str, bool]) -> Run:
     """Move on without doing this step. Only the owner's press may ask for this.
 
-    facts["sensitive"] says the work touches money, data, security or sign-in.
+    facts["sensitive"] says the work touches money, data, security or sign-in, and facts["started"] that building began.
     """
     if not run.at:
         raise AeError("The flow is finished.")
@@ -212,6 +212,8 @@ def skip(run: Run, facts: Mapping[str, bool]) -> Run:
         raise AeError(f"{block.title} can't be skipped, as there would be no tickets to review or build.")
     if run.kind == "feature" and block.name == "build":
         raise AeError(f"{block.title} can't be skipped: it moves on when every ticket is over.")
+    if run.kind == "feature" and block.name == "review" and facts.get("started"):
+        raise AeError(f"{block.title} can't be skipped: building has begun, so the whole plan is reviewed again.")
     if _unmarked(run):
         raise AeError(f"{block.title} can't be skipped: {UNMARKED}.")
     if block.name == "check" and facts.get("sensitive"):

@@ -15,8 +15,8 @@ from typing import Any, Callable
 
 from ae import sessions, settings, tickets, worktrees
 from ae.errors import AeError, MadeInPart
-from ae.rules import designs, fixing, flows, workflow
-from ae.service import reading
+from ae.rules import backlog, designs, fixing, flows, workflow
+from ae.service import planning, reading, reviewed
 from ae.service.desk import Desk, tickets_of
 from ae.service.store import Store
 
@@ -39,8 +39,13 @@ class Fixes:
     def one(self, flow: str) -> bool:
         with self._lock:
             try:
+                # Before a feature leaves Build, what was built is still what was reviewed.
+                if self._store.leaves_build(flow) and reviewed.look(self._store, flow):
+                    return True
                 moved = self._store.follow_flow(flow)
-                return self._make(flow) or self._draw_feature(flow) or self._build(flow) or moved
+                return self._go_on(flow) or self._make(flow) or self._draw_feature(flow) or self._build(flow) or moved
+            except AeError as error:  # a feature's tickets can't be read. It tries again when something happens
+                return self._store.wait_step(flow, "build", f"ae can't read the tickets: {error} {error.next_step or ''}".strip())
             except Exception:  # such as a full disk. It tries again when something happens
                 traceback.print_exc()
                 return False
@@ -111,25 +116,55 @@ class Fixes:
         self._store.wait_design(flow, why)
         return not why or why != step["write_up"]
 
+    def _go_on(self, flow: str) -> bool:
+        """Building goes on by a plan that was made again, if nothing that the owner approved changed, and its tickets
+        are made and written. Whether anything changed."""
+        went = False
+        if self._store.goes_on_by_itself(flow):
+            if reviewed.look(self._store, flow):
+                return True
+            self._store.go_on_building(flow)
+            went = True
+        yes = self._store.unmade(flow)
+        if not yes:
+            return went
+        decision = self._store.decision(yes)
+        made = planning.start(self._store, tickets_of(self._store.project_of(decision["conversation"])), yes)
+        made = made["outcome"].get("made", {})
+        if made.get("state") == backlog.MADE:
+            return True
+        why = f"ae can't make the plan's tickets yet: {made.get('why', '')}".strip()
+        return self._store.wait_step(flow, "build", why) or went
+
     def _build(self, flow: str) -> bool:
         """A feature's work, one piece for each ticket of the plan that the owner pressed "Start building" on. Whether
-        anything changed. One that was made stays, so after a stop halfway the rest are made."""
+        anything changed. One that was made stays, so after a stop halfway the rest are made. Work whose ticket or
+        sign-off changed is briefed again."""
         made_of = self._store.build_of(flow)
         if not made_of:
             return False
         made, why = False, ""
+        signed, example = _signed_off(made_of["flow"])
+        again = [(one, task) for one, task in made_of["open"]
+                 if task["flow"] != flow or not fixing.is_briefed(task["agreed"], one, signed, example)]
         try:
+            if (made_of["waiting"] or again) and reviewed.look(self._store, flow):
+                return True
             for one in made_of["waiting"]:
-                self._build_ticket(made_of, one)
+                agreed, agents = self._brief_of(made_of, one)
+                self._store.start_ticket(flow, one["ticket"], one["title"], agreed, agents)
                 made = True
+            for one, task in again:
+                agreed, agents = self._brief_of(made_of, one)
+                made = self._store.brief_ticket_again(flow, task["id"], agreed, agents) or made
         except AeError as error:
             why = f"ae can't start building yet: {error} {error.next_step or ''}".strip()
         return self._store.wait_step(flow, "build", why) or made
 
-    def _build_ticket(self, made_of: dict[str, Any], one: dict[str, Any]) -> None:
+    def _brief_of(self, made_of: dict[str, Any], one: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """What's agreed for a ticket's work, from the reviewed plan, and who builds it."""
         flow, project = made_of["flow"], made_of["project"]
-        signed = flow["signed"] if flow["face"] == "front" else None
-        example = flow["example"] if flow["face"] == "back" else None
+        signed, example = _signed_off(flow)
         titles = [each["title"] for each in made_of["tickets"]]
         what = fixing.ticket_brief(one, made_of["tickets"].index(one) + 1, titles, made_of["outcome"], flow["agreed"] or [], example)
         repo = self._repo(project)
@@ -139,8 +174,9 @@ class Fixes:
         agreed, agents = self._desk(made_of).fix_piece(
             what=what, right=fixing.ticket_right(one["title"], bool(signed), bool(example)), repo=repo,
             level=one.get("level") or tickets.EVERYDAY, design=signed, without=made_of["drawn"] and not signed)
-        agreed[fixing.STARTED_BY] = {"flow": flow["id"], "what": agreed["what"], "public": f"{one['title']}\n\n{one['text']}"}
-        self._store.start_ticket(flow["id"], one["ticket"], one["title"], agreed, agents)
+        agreed[fixing.STARTED_BY] = {"flow": flow["id"], "what": agreed["what"], "public": f"{one['title']}\n\n{one['text']}",
+                                     "of": fixing.brief_key(one, signed, example)}
+        return agreed, agents
 
     def _designs_in(self, project: dict[str, Any]) -> str:
         """The repo that a feature's screens are drawn for. Nothing is built by it, so work needn't be on."""
@@ -192,3 +228,8 @@ class Fixes:
             raise AeError(workflow.OFF_HERE, "Ask the lead to switch it on.")
         read = reading._main(project)
         return next((one for one in on if one in (read.name, str(read))), "")
+
+
+def _signed_off(flow: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
+    """What the owner signed off for a feature: a design, or a worked example."""
+    return (flow["signed"] if flow["face"] == "front" else None), (flow["example"] if flow["face"] == "back" else None)

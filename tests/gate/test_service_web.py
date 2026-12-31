@@ -18,7 +18,7 @@ from ae import service, settings, tickets
 from ae.errors import AeError
 from ae.rules import flows, now
 from ae.rules.counting import Counting
-from ae.service import designs, looking, web
+from ae.service import designs, looking, planning, web
 from ae.service.desk import tickets_of
 
 
@@ -235,9 +235,14 @@ def at_its_plan(served, project):
     return flow
 
 
-def at_its_check(served, project):
-    """A feature at Your check, with one thing to try. Its flow and that try."""
+def at_its_check(served, project, built=False):
+    """A feature at Your check, with one thing to try. Its flow and that try. With `built`, its tickets were made."""
     flow = at_its_plan(served, project)
+    if built:
+        (plan,) = [one["plan"] for one in now.answer(served.store.records_of_now())["flows"] if one["plan"]]
+        yes = served.store.flow_start(flow, "go", plan["seen"])
+        its = next(one for one in served.store.state()["projects"] if one["id"] == project)
+        planning.start(served.store, tickets_of(its), yes["id"])
     while served.store.move_flow(flow, lambda run: run)["at"] != "check":
         served.store.move_flow(flow, lambda run: flows.advance(run, {
             "plan_reviewed": True, "start_pressed": True, "all_merged": True}))
@@ -311,6 +316,7 @@ EVERY_REQUEST = [
     ("POST", "flow_choose", {"flow": "{asked}", "reading": "{reading}", "choice": "Keep it", "once": "fz"}),
     ("POST", "flow_start", {"flow": "{planned}", "once": "go", "seen": "{shown}"}),
     ("POST", "flow_tried", {"flow": "{checked}", "reading": "{tried}", "item": "0", "how": "works"}),
+    ("POST", "flow_wrong", {"flow": "{checked}", "reading": "{tried}", "once": "wrong"}),
     ("POST", "flow_right", {"flow": "{checked}", "reading": "{tried}", "once": "right"}),
     ("POST", "flow_mode", {"flow": "{flow}", "mode": "merge", "once": "fm"}),
     ("POST", "flow_face", {"flow": "{feature}", "face": "back", "once": "ff"}),
@@ -366,8 +372,10 @@ def request_of(request, served, chat, monkeypatch):
         given["{planned}"] = at_its_plan(served, project)
         (plan,) = [one["plan"] for one in now.answer(served.store.records_of_now())["flows"] if one["plan"]]
         given["{shown}"] = plan["seen"]
-    if request.param[1] in ("flow_tried", "flow_right"):
-        given["{checked}"], given["{tried}"] = at_its_check(served, project)
+    if request.param[1] in ("flow_tried", "flow_wrong", "flow_right"):
+        given["{checked}"], given["{tried}"] = at_its_check(served, project, built=request.param[1] == "flow_wrong")
+    if request.param[1] == "flow_wrong":
+        served.store.flow_tried(given["{checked}"], given["{tried}"], "0", "not")
     if request.param[1] in ("flow_face", "flow_agree"):
         talk = served.store.start_flow(project, "feature", "Gift cards.", "prove", "shaped")["id"]
         served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A page."})

@@ -258,7 +258,8 @@ function interview(flow, step) {
 
 const hoursWords = (hours) => `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
 
-const EARLIER = 'Building began from an earlier plan or sign-off, and this one differs. Changing a feature that\'s being built isn\'t possible yet.';
+const EARLIER = 'Building began from an earlier plan or sign-off, and this one differs. Go back to Build plan, so that it\'s planned and reviewed again.';
+const AGAIN = 'Building has begun. Press “Start building” to go on with this plan.';
 
 /** "Start building", where building can begin: the only press that makes tickets and starts builders. It says which
  *  plan and sign-off were shown. */
@@ -297,8 +298,11 @@ function trying(flow, step) {
   const items = read.items || [], wrong = now && Object.values(marks).includes('not');
   const tries = items.map((text, i) => ({ text, n: String(i), reading: read.id, mark: marks[i] || '', open: now }));
   const count = items.length === 1 ? '1 thing to try.' : `${items.length} things to try.`;
-  const parts = wrong ? [{ none: 'Changing what was built isn\'t possible here yet. Say in the talk what wasn\'t right.' }] : [];
-  return doc(now ? 'Waits for you' : 'Finished', now ? (items.length ? count : 'Try it.') : 'Finished.', { lead: true, tries, parts, acts: now && !wrong ? [{ does: 'right', words: 'It\'s right, finish', yes: true, reading: read.id }] : [] });
+  // What isn't right becomes a ticket each, and they're planned and built with the rest.
+  const nots = Object.values(marks).filter((one) => one === 'not').length;
+  const next = wrong ? { does: 'make', words: nots === 1 ? 'Make the ticket and build' : `Make ${nots} tickets and build`, go: true, reading: read.id }
+    : { does: 'right', words: 'It\'s right, finish', yes: true, reading: read.id };
+  return doc(now ? 'Waits for you' : 'Finished', now ? (items.length ? count : 'Try it.') : 'Finished.', { lead: true, tries, acts: now ? [next] : [] });
 }
 
 /** A new feature's build plan, at Build plan and Plan review: being written or read, stuck, or there to read. Also at
@@ -325,7 +329,7 @@ function planned(flow, step) {
   const tag = !done ? (plan.fixing ? 'Being fixed' : 'Being reviewed')
     : plan.reviewed ? (asks.length ? 'Waits for you' : 'Reviewed') : 'Written';
   return doc(tag, `${count} ${count === 1 ? 'ticket' : 'tickets'}, in this order. ${hoursWords(plan.hours)[0].toUpperCase()}${hoursWords(plan.hours).slice(1)}.`,
-    { lead: true, parts: [...asks, ...outcome, ...list, ...changed, ...(ready && other ? [{ none: EARLIER }] : [])], acts: ready && !other ? [starts(flow)] : [] });
+    { lead: true, parts: [...asks, ...outcome, ...list, ...changed, ...(ready && other ? [{ none: AGAIN }] : [])], acts: ready ? [starts(flow)] : [] });
 }
 
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */

@@ -21,8 +21,10 @@ from ae.rules import workflow as rules
 from ae.service import schema
 from ae.service import fixing
 from ae.service import streams
+from ae.service import work as engine
 from ae.service import merging
 from ae.service import planning
+from ae.service import reviewed
 from ae.service.desk import Desk, tickets_of
 from ae.service.store import Store
 
@@ -2838,7 +2840,7 @@ PLAN = {
         {"title": "Keep gift cards", "text": "A table for them.", "files": ["shop/store.py"], "after": [], "level": "risky",
          "spike": False},
         {"title": "Sell one", "text": "At checkout.", "files": ["shop/checkout.py"], "after": ["1"], "level": "everyday",
-         "spike": True},
+         "spike": False},
     ],
 }
 CLEAR = {"summary": "Nothing is missing.", "findings": [], "outcome_changed": "", "sensitive": "no", "changes_screen": "no"}
@@ -2876,7 +2878,7 @@ def test_a_reviewed_plan_shows_on_the_flow_page_and_no_ticket_is_made(world, git
     assert at_of(world.store, chat) == "review"
     plan = flow_shown(world.store, chat)["plan"]
     assert [(one["title"], one["files"], one["after"], one["level"], one["spike"]) for one in plan["tickets"]] == [
-        ("Keep gift cards", ["shop/store.py"], [], "risky", False), ("Sell one", ["shop/checkout.py"], [1], "everyday", True)]
+        ("Keep gift cards", ["shop/store.py"], [], "risky", False), ("Sell one", ["shop/checkout.py"], [1], "everyday", False)]
     assert (plan["hours"], plan["reviewed"], plan["findings"], plan["asks"]) == (6, True, [], [])
     assert not world.store.tasks() and not world.open_questions() and world.store.plan_in(chat) is None
     (writer,), (reviewer,) = planners(world, "plan"), planners(world, "review")
@@ -3103,24 +3105,63 @@ def test_start_building_waits_until_work_is_switched_on(world, git):
     assert at_of(world.store, chat) == "review" and world.store.plan_in(chat) is None
 
 
-def test_after_going_back_the_same_plan_goes_on_and_another_plan_is_refused(world, git):
-    chat, flow = ready_to_start(world)
-    builds_each(world)
-    presses_start(world, flow)
-    world.goes_on()
+def test_after_going_back_the_same_plan_goes_on_and_another_plan_takes_their_press(world, git):
+    chat, flow = building(world)
     world.store.flow_back(flow, "review", "back once")
     world.works.wake()
     world.goes_on()
     presses_start(world, flow, "start again")
     world.goes_on()
     assert at_of(world.store, chat) == "build" and len(world.store.tasks()) == 2
-    a_developer(world, {**PLAN, "tickets": [*PLAN["tickets"], THIRD]}, CLEAR)
+    revises(world, revision(world, chat, new=[THIRD]), CLEAR)
     world.store.flow_back(flow, "plan", "back twice")
     world.works.wake()
     world.goes_on()
-    with pytest.raises(AeError, match="earlier plan"):
-        world.store.flow_start(flow, "start a third time", shows(world, flow))
-    assert at_of(world.store, chat) == "review" and len(world.store.tasks()) == 2
+    assert at_of(world.store, chat) == "review" and len(world.store.tasks()) == 2  # they went back, so it takes their press
+    presses_start(world, flow, "start a third time")
+    world.goes_on()
+    assert at_of(world.store, chat) == "build" and len(world.store.tasks()) == 3
+
+
+def test_once_building_has_begun_the_plan_review_cant_be_skipped(world, git):
+    chat, flow = building(world)
+    revises(world, None)
+    world.store.flow_back(flow, "plan", "plan it again")
+    world.works.wake()
+    world.goes_on()
+    revises(world, revision(world, chat, new=[THIRD]), None)
+    world.store.flow_read_again(flow, flow_shown(world.store, chat)["steps"][3]["reading"]["id"])
+    world.works.wake()
+    world.goes_on()
+    assert at_of(world.store, chat) == "review" and not flow_shown(world.store, chat)["skippable"]
+    with pytest.raises(AeError, match="can't be skipped"):
+        world.store.flow_skip(flow, "review", "skip the review")
+
+
+def test_after_another_example_the_work_agreed_on_the_old_one_is_briefed_again(world, git):
+    chat, flow = building(world)
+    first, _ = of_the_flow(world)
+    builders = world.tools.does
+    a_developer(world, NOTHING)
+    looker = world.tools.does
+    a_developer(world, revision(world, chat), CLEAR)
+    planner = world.tools.does
+    plans = tuple(going.BRIEFS["feature", one] for one in ("revise", "review"))
+    world.tools.does = lambda session, text: (
+        looker if "impossible" in text else planner if text.startswith(plans) else builders)(session, text)
+    world.store.flow_back(flow, "design", "another example")
+    other = {**EXAMPLE, "comes_out": "A file for each warehouse."}
+    uses(world.store, chat, "step", at="Example", **other)
+    world.store.flow_sign_example(flow, other, "sign the other one")
+    world.works.wake()
+    world.goes_on()
+    assert at_of(world.store, chat) == "review"  # they signed something else, so it takes their press
+    assert world.store.work(first["id"]).task["agreed"]["what"] == first["agreed"]["what"]
+    presses_start(world, flow, "start again")
+    world.goes_on()
+    now = world.store.work(first["id"]).task
+    assert "A file for each warehouse." in now["agreed"]["what"] and now["version"] > first["version"]
+    assert len(world.store.tasks()) == 2 and not [one for one in world.store.tasks() if one["state"] == rules.DONE]
 
 
 def test_what_was_said_at_the_interview_isnt_put_in_the_tracker(world, git):
@@ -3169,55 +3210,6 @@ def test_a_plain_chat_starts_nothing_on_a_features_start_building(world, git):
         {"ticket": ticket["ticket"], "what": "It's kept.", "right": ["It's kept."]})
     (task,) = world.store.tasks()
     assert task["state"] == rules.PROPOSED and [one["kind"] for one in world.open_questions()] == ["work"]
-
-
-def test_another_plan_let_through_by_skipping_its_review_builds_nothing(world, git):
-    chat, flow = ready_to_start(world)
-    builds_each(world)
-    presses_start(world, flow)
-    world.goes_on()
-    a_developer(world, {**PLAN, "tickets": [*PLAN["tickets"], THIRD]}, CLEAR)
-    builds_each(world)
-    world.store.flow_back(flow, "plan", "plan it again")
-    other = world.tools.does
-    a_developer(world, {**PLAN, "tickets": [*PLAN["tickets"], THIRD]})
-    planner = world.tools.does
-    world.tools.does = lambda session, text: (planner if text.startswith(going.BRIEFS["feature", "plan"]) else other)(session, text)
-    world.works.wake()
-    world.goes_on()
-    world.store.flow_skip(flow, "review", "skip it this time")
-    world.works.wake()
-    world.goes_on()
-    assert not [one for one in world.open_questions() if one["kind"] == "merge"]  # nothing is offered to be merged
-    assert at_of(world.store, chat) == "build" and flow_shown(world.store, chat)["started"] == {"same": False}
-    assert len(world.store.tasks()) == 2 and not [one for one in world.store.tasks() if one["state"] == rules.DONE]
-
-
-def test_after_another_example_the_work_agreed_on_the_old_one_is_held(world, git):
-    chat, flow = ready_to_start(world)
-    builds_each(world)
-    presses_start(world, flow)
-    world.goes_on()
-    reads = world.tools.does
-    a_developer(world, NOTHING)
-    looker = world.tools.does
-    a_developer(world, PLAN, CLEAR)
-    planner = world.tools.does
-    plans = tuple(going.BRIEFS["feature", one] for one in ("plan", "review"))
-    world.tools.does = lambda session, text: (
-        looker if "impossible" in text else planner if text.startswith(plans) else reads)(session, text)
-    world.store.flow_back(flow, "design", "another example")
-    other = {**EXAMPLE, "comes_out": "A file for each warehouse."}
-    uses(world.store, chat, "step", at="Example", **other)
-    world.store.flow_sign_example(flow, other, "sign the other one")
-    world.works.wake()
-    world.goes_on()
-    with pytest.raises(AeError, match="earlier plan or sign-off"):
-        world.store.flow_start(flow, "start again", shows(world, flow))
-    world.works.wake()
-    world.goes_on()
-    assert not [one for one in world.open_questions() if one["kind"] == "merge"]
-    assert not [one for one in world.store.tasks() if one["state"] == rules.DONE]
 
 
 def test_a_dropped_ticket_isnt_shown_as_merged(world, git):
@@ -3397,12 +3389,246 @@ def test_the_page_shows_each_ticket_in_the_column_that_its_at(world, git):
 
 
 def test_the_page_says_that_building_began_from_another_plan(world, git):
-    chat, flow = ready_to_start(world)
-    builds_each(world)
-    presses_start(world, flow)
-    world.goes_on()
-    a_developer(world, {**PLAN, "tickets": [*PLAN["tickets"], THIRD]}, CLEAR)
+    chat, flow = building(world)
+    revises(world, revision(world, chat, new=[THIRD]), CLEAR)
     world.store.flow_back(flow, "plan", "back")
     world.works.wake()
     world.goes_on()
     assert flow_shown(world.store, chat)["started"] == {"same": False}
+
+
+# Tickets added or changed after the plan was reviewed: the whole plan goes back. See `ae.service.reviewed`.
+
+
+def building(world, plan=None):
+    """A feature of two tickets that's being built: the first waits for the yes to its merge, the second for the first."""
+    if plan is None:
+        chat, flow = ready_to_start(world)
+    else:
+        chat, flow = to_be_planned(world, plan, CLEAR)
+        switched_on(world.store, chat, simulated_work.AGREED)
+    builds_each(world)
+    presses_start(world, flow)
+    world.goes_on()
+    return chat, flow
+
+
+def tracker_of(world, chat):
+    return tickets_of(world.store.project_of(chat))
+
+
+def made_for(world, chat):
+    """The tickets of the feature that are open, in the order they were made."""
+    found = [one for one in tracker_of(world, chat).open_tickets() if one.type != "epic"]
+    return sorted(found, key=lambda one: int(one.id))
+
+
+def epic_of(world, chat):
+    (epic,) = [one for one in tracker_of(world, chat).open_tickets() if one.type == "epic"]
+    return epic.id
+
+
+def approves_one(world):
+    asked = world.open_questions()[0]
+    world.works.answered(world.store.answer(asked["id"], ["yes"]))
+
+
+def adds_a_ticket(world, chat, title="Email the code"):
+    draft = tickets.Draft(title, "Send it by email.", "feature", status="ready", parent=epic_of(world, chat))
+    return tracker_of(world, chat).new(draft).id
+
+
+def revision(world, chat, new=(), changed={}):
+    """What the developer who revises the plan reports: each open ticket under its number, then the new ones."""
+    kept = [{"ticket": one.id, "title": one.title, "text": one.text,
+             "files": [each.strip() for each in one.touches.split(",") if each] or ["shop/mail.py"], "after": [],
+             "level": one.level, "spike": False, **changed.get(one.title, {})} for one in made_for(world, chat)]
+    return {**PLAN, "tickets": [*kept, *({**one, "after": []} for one in new)]}
+
+
+def revises(world, *reports):
+    """From here on a developer who reads ends with these, and builders go on as before."""
+    a_developer(world, *reports)
+    builds_each(world)
+
+
+def plans_again(world, chat, flow, *reports):
+    """Try again at Build plan, with a developer who reports these."""
+    revises(world, *reports)
+    world.store.flow_read_again(flow, flow_shown(world.store, chat)["steps"][3]["reading"]["id"])
+    world.works.wake()
+    world.goes_on()
+
+
+def begun(world):
+    """How many builders and reviewers have begun."""
+    return sum(len(world.store.work(one["id"]).attempts) for one in world.store.tasks())
+
+
+@pytest.mark.parametrize("change", ["added", "text", "files", "level", "order", "taken out"])
+def test_a_ticket_added_or_changed_after_the_review_starts_no_new_build_and_nothing_merges(world, git, change):
+    chat, flow = building(world)
+    first, second = made_for(world, chat)
+    tracker, had = tracker_of(world, chat), begun(world)
+    revises(world, None)
+    if change == "added":
+        adds_a_ticket(world, chat)
+    elif change == "order":
+        tracker.edit(second.id, tickets.Changes(not_blocked_by=(first.id,)))
+    elif change == "taken out":
+        tracker.edit(second.id, tickets.Changes(no_parent=True))
+    else:
+        tracker.edit(second.id, tickets.Changes(**{"text": {"text": "At the till."}, "files": {"touches": "shop/till.py"},
+                                                   "level": {"level": "risky", "why": "Money."}}[change]))
+    merges(world)
+    assert at_of(world.store, chat) == "plan"
+    assert not [one for one in world.store.tasks() if one["state"] == rules.DONE] and begun(world) == had
+    assert not world.open_questions()
+    assert f"Ticket {second.id}" in planners(world, "revise")[0].got[0]  # who plans it is told the tickets as they are now
+
+
+def test_a_comment_or_a_status_doesnt_send_the_plan_back(world, git):
+    chat, flow = building(world)
+    _, second = made_for(world, chat)
+    tracker_of(world, chat).comment(second.id, "The owner asked about colours.")
+    tracker_of(world, chat).set_status(second.id, "in review")
+    merges(world)
+    assert at_of(world.store, chat) == "build" and of_the_flow(world)[0]["state"] == rules.DONE
+    assert world.store.work(of_the_flow(world)[1]["id"]).attempts
+
+
+def test_after_a_fresh_review_of_the_whole_plan_building_goes_on_by_itself(world, git):
+    chat, flow = building(world)
+    first, _ = of_the_flow(world)
+    adds_a_ticket(world, chat)
+    revises(world, revision(world, chat), CLEAR)
+    merges(world)
+    world.goes_on()
+    assert at_of(world.store, chat) == "build"
+    assert [one["title"] for one in of_the_flow(world)] == ["Keep gift cards", "Sell one", "Email the code"]
+    assert world.store.work(first["id"]).task["version"] == first["version"]  # it didn't change
+    (_, again) = planners(world, "review")
+    assert all(title in again.got[0] for title in ("Keep gift cards", "Sell one", "Email the code"))
+    while world.open_questions():  # the two that wait for nothing are built side by side
+        approves_one(world)
+        world.goes_on()
+    assert [one["state"] for one in of_the_flow(world)] == ["done"] * 3 and at_of(world.store, chat) == "check"
+
+
+def test_no_work_runs_on_an_old_brief_after_the_new_review(world, git):
+    chat, flow = building(world)
+    first, _ = of_the_flow(world)
+    had = begun(world)
+    revises(world, revision(world, chat, changed={"Keep gift cards": {"text": "A table for them, with an end date."}}), CLEAR)
+    tracker_of(world, chat).edit(first["ticket"], tickets.Changes(text="A table with an end date."))
+    merges(world)
+    world.goes_on()
+    now = world.store.work(first["id"]).task
+    assert "with an end date." in now["agreed"]["what"] and now["version"] > first["version"]
+    assert now["state"] != rules.DONE and begun(world) >= had + 2  # built and reviewed again
+    kept = tracker_of(world, chat).show(first["ticket"])
+    assert kept.text == "A table for them, with an end date."
+    assert any("A table with an end date." in one.text for one in kept.comments)  # their words aren't lost
+
+
+def test_waiting_work_takes_the_order_of_the_revised_plan(world, git, monkeypatch):
+    monkeypatch.setattr(engine, "_most_at_once", lambda: 1)  # so that the second waits for a place, not for the first
+    chat, flow = to_be_planned(world, {**PLAN, "tickets": [PLAN["tickets"][0], {**PLAN["tickets"][1], "after": []}]}, CLEAR)
+    switched_on(world.store, chat, simulated_work.AGREED)
+    builds_each(world)
+    presses_start(world, flow)
+    world.works.fixes.one(flow)  # the work is there, and waits
+    world.works.how_they_go([one["id"] for one in of_the_flow(world)])  # which reads each ticket's order
+    number = adds_a_ticket(world, chat)
+    first, was, new = revision(world, chat)["tickets"]
+    revises(world, {**PLAN, "tickets": [first, new, {**was, "after": ["2"]}]}, CLEAR)
+    world.works.wake()
+    world.goes_on()
+    second = next(one for one in of_the_flow(world) if one["title"] == "Sell one")
+    while not world.store.work(second["id"]).attempts:
+        approves_one(world)
+        world.goes_on()
+    (added,) = [one for one in world.store.tasks() if one["ticket"] == number]
+    assert added["state"] == rules.DONE  # the second waited for it
+
+
+def test_a_ticket_the_revised_plan_leaves_out_is_kept(world, git):
+    chat, flow = building(world)
+    adds_a_ticket(world, chat)
+    short = revision(world, chat)
+    revises(world, {**short, "tickets": short["tickets"][:1]}, CLEAR)
+    merges(world)
+    world.goes_on()
+    assert [one["title"] for one in of_the_flow(world)] == ["Keep gift cards", "Sell one", "Email the code"]
+
+
+def test_a_revised_plan_that_changes_what_they_approved_waits_for_their_press(world, git):
+    chat, flow = building(world)
+    adds_a_ticket(world, chat)
+    revises(world, revision(world, chat, changed={"Email the code": {"costs_money": True}}), CLEAR)
+    merges(world)
+    world.goes_on()
+    assert at_of(world.store, chat) == "review" and len(world.store.tasks()) == 2
+    asks = flow_shown(world.store, chat)["plan"]["asks"]
+    assert any("Email the code" in one and "costs money" in one for one in asks)
+    presses_start(world, flow, "yes to the cost")
+    world.goes_on()
+    assert at_of(world.store, chat) == "build" and len(world.store.tasks()) == 3
+
+
+def test_tickets_that_change_while_the_plan_waits_are_planned_again(world, git):
+    chat, flow = building(world)
+    adds_a_ticket(world, chat)
+    revises(world, revision(world, chat, changed={"Email the code": {"costs_money": True}}), CLEAR)
+    merges(world)
+    world.goes_on()
+    second = of_the_flow(world)[1]["ticket"]
+    tracker_of(world, chat).edit(second, tickets.Changes(text="At the till, too."))
+    revises(world, None)
+    with pytest.raises(AeError, match="planned again"):
+        reviewed.before_start(world.store, flow)
+    assert at_of(world.store, chat) == "plan" and tracker_of(world, chat).show(second).text == "At the till, too."
+
+
+def test_a_finished_spike_leads_back_before_what_waited_for_it_starts(world, git):
+    chat, flow = building(world, {**PLAN, "tickets": [{**PLAN["tickets"][0], "spike": True}, PLAN["tickets"][1]]})
+    second = of_the_flow(world)[1]
+    revises(world, None)
+    merges(world)
+    assert at_of(world.store, chat) == "plan" and of_the_flow(world)[0]["state"] == rules.DONE
+    assert not world.store.work(second["id"]).attempts
+    plans_again(world, chat, flow, revision(world, chat), CLEAR)
+    assert at_of(world.store, chat) == "build" and world.store.work(second["id"]).attempts  # one spike leads back once
+
+
+def test_work_on_a_ticket_added_from_another_chat_doesnt_start(world, git):
+    chat, flow = building(world)
+    revises(world, None)
+    number = adds_a_ticket(world, chat)
+    project = world.store.project_of(chat)
+    streams.look(world.store, project["id"], tickets_of(project))
+    other = world.store.new_chat(project["id"])["id"]
+    agreed = {**simulated_work.AGREED, "what": "Built from the other chat."}
+    task = world.store.propose(other, ticket=number, title="Email the code", agreed=agreed, agents=AGENTS, epic=epic_of(world, chat))
+    world.works.wake()
+    world.goes_on()
+    world.answer("work", "yes")
+    world.goes_on()
+    assert at_of(world.store, chat) == "plan" and not world.store.work(task["id"]).attempts
+
+
+def test_what_wasnt_right_at_your_check_becomes_tickets_and_is_planned_and_built(world, git):
+    chat, flow, _ = at_your_check(world)
+    reading = flow_shown(world.store, chat)["steps"][-1]["reading"]["id"]
+    with pytest.raises(AeError, match="Not right"):
+        reviewed.wrong(world.store, flow, reading, "nothing marked")
+    world.store.flow_tried(flow, reading, "1", "not")
+    revises(world, None)
+    reviewed.wrong(world.store, flow, reading, "make it")
+    reviewed.wrong(world.store, flow, reading, "make it")  # sent again
+    world.works.wake()
+    world.goes_on()
+    (made,) = made_for(world, chat)
+    assert "Spend it at checkout" in made.text and at_of(world.store, chat) == "plan"
+    plans_again(world, chat, flow, revision(world, chat), CLEAR, TRIED)
+    assert at_of(world.store, chat) == "build" and len(of_the_flow(world)) == 4
