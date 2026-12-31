@@ -3183,6 +3183,9 @@ class Store:
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
                 "pressed": self.pressed_answers(), "settled": self._settled(),
+                # The answers that an open question would change.
+                "replaced": {one["id"]: one for asked in state["decisions"] if asked["replaces"]
+                             for one in self._all("decision", "id = ?", asked["replaces"])},
                 "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"])} for one in self._all("flow")],
                 "fixes": self._fixes_shown(),
                 # The builder's latest chat of each piece of work, also of work that's over.

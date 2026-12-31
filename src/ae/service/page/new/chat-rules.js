@@ -72,11 +72,12 @@ export function loose(conversations, streams, plans, waits) {
   return { quick, planning, away };
 }
 
-/** The questions that belong under this chat. A stream's main chat also has those from its builders. */
-export function waitsHere(waits, conv, conversations, plans = []) {
+/** The questions that belong under this chat. A stream's main chat also has those from its builders, and a builder's
+ *  chat has those about its piece of work, `task`, also where they're put in the lead's talk. */
+export function waitsHere(waits, conv, conversations, plans = [], task = '') {
   const own = new Set(conv.stream && !conv.attempt ? ofStream(conv.stream, conversations).map((one) => one.id) : []);
   const main = own.size > 0 && mainChat(conv.stream, conversations, plans).id === conv.id;
-  return waits.filter((w) => w.conversation === conv.id || (main && w.stream === conv.stream && !own.has(w.conversation)));
+  return waits.filter((w) => w.conversation === conv.id || (Boolean(conv.attempt && task) && w.task === task) || (main && w.stream === conv.stream && !own.has(w.conversation)));
 }
 
 /** The questions to pin in the pane, of the stream `shown` in it: those waiting `here` that are its own or no stream's.

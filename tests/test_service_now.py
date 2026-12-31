@@ -242,6 +242,20 @@ def test_a_question_about_work_goes_with_its_stream(bench):
     assert (one["kind"], one["task"], one["ticket"], one["stream"], one["title"]) == ("work", bench.task, gate, its["id"], "The gate")
 
 
+@pytest.mark.git
+def test_a_yes_to_building_whose_checks_didnt_pass_waits_again(bench):
+    asked = bench.store.offer(bench.chat, {"repo": "shop", "setup": "", "checks": "make check", "leaves_out": "",
+                                           "network": False, "lands": "laptop", "into": "main"})
+    bench.store.answer(asked["id"], ["yes"])
+    assert on_now(bench)["waits"] == []  # it's being tried: nothing to press
+    bench.store.outcome(asked["id"], "try", {"state": "failed", "why": "2 tests failed.", "said": "2 failed"})
+    (one,) = on_now(bench)["waits"]
+    assert (one["kind"], one["decision"]) == ("switch", asked["id"])
+    assert one["failed"] == {"state": "failed", "why": "2 tests failed.", "said": "2 failed"}
+    bench.store.anyway(asked["id"])
+    assert on_now(bench)["waits"] == []
+
+
 # What was done since they were here.
 
 
@@ -560,3 +574,13 @@ def test_ending_ae_does_not_wait_for_a_look_that_now_began(bench, monkeypatch):
     assert not asked[0]()
     requests.stop_looking()
     assert asked[0]()
+
+
+def test_a_question_that_would_change_an_answer_says_what_it_would_change_and_why(bench):
+    first = bench.store.ask(bench.chat, "Which paint?", options=[{"id": "a", "label": "Green"}, {"id": "b", "label": "Blue"}])
+    bench.store.answer(first["id"], ["a"])
+    bench.store.ask(bench.chat, "Blue after all?", options=[{"id": decisions.KEEP, "label": "Keep it"}, {"id": "b", "label": "Blue"}],
+                    replaces=first["id"], replaces_why="The green is sold out.")
+    (waits,) = on_now(bench)["waits"]
+    assert waits["replaces"] == {"question": "Which paint?", "options": first["options"], "choices": ["a"], "words": ""}
+    assert waits["replaces_why"] == "The green is sold out."

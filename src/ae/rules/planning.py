@@ -320,6 +320,8 @@ def _add_ticket(content: Row, given: Mapping[str, Any], chat: str, now: str) -> 
         raise AeError(f"Ticket {same['ticket']} is made already, so the plan doesn't have its text any more.", "Change it with `propose_tickets`.")
     if number:
         row["ticket"] = number
+        if given.get("as_written"):  # what the ticket says now, so the card can show all a yes covers
+            row["as_written"] = str(given["as_written"])
     elif same is None or "text" in given:
         row.update(text=_text(given.get("text")), type=str(given.get("type") or "feature"))
     if same:

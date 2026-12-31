@@ -2,17 +2,19 @@
 // so that what's being typed stays. Whatever an agent wrote goes in as text, never as HTML.
 
 import * as api from '../api.js';
-import { clock, draft, drafts, h, prose, redraw, when } from '../kit.js';
+import { clock, draft, drafts, h, homeless, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
 import { many } from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
+import { tryIt } from './design.js';
 import * as flows from './flow.js';
 import * as flowSays from './flow-rules.js';
 import { bring, working } from './moves.js';
-import { today, work } from './now-rules.js';
+import { need, today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
+import { isLong } from './sheet.js';
 
 const MOST = 100; // entries fetched at a time
 const talks = new Map(); // conversation -> what was said in it
@@ -25,6 +27,8 @@ let gone = ''; // a chat that ae couldn't give
 let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
 let tried = null, trying = false; // the review that was just tried again, with how often it had met a limit, and whether a press is on its way
 let onPage = null; // a phone's "Page" tab, of a builder's chat. null until it's known whether there's a picture to open on
+// The long question that was picked to be read beside the talk, and whether a phone has it in the talk's place.
+let reading = '', onRead = false;
 
 /** The newest picture ae took of the page that a builder is making, if there's one. */
 const shotOf = (it) => (it?.task && works.get(it.task.id)?.pictures?.at(-1)) || null;
@@ -137,7 +141,7 @@ setInterval(() => {
 function point(at) {
   if (!at) return;
   if (ctx.now?.waits.some((w) => w.decision === at && w.kind === 'plan')) showPlan(at);
-  const el = document.querySelector(`[data-ask="${CSS.escape(at)}"]`);
+  const el = document.querySelector(`[data-ask="${CSS.escape(at)}"]`) || document.querySelector(`[data-brief="${CSS.escape(at)}"]`);
   el?.scrollIntoView({ block: 'center' });
   el?.focus({ preventScroll: true });
 }
@@ -145,9 +149,10 @@ function point(at) {
 export async function show(conversation, context, plan = '', at = '') {
   ctx = context;
   const changed = conversation !== id;
-  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = ''; asking.stir(); }
+  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = reading = ''; onRead = false; asking.stir(); }
   id = conversation;
   wanted = plan;
+  if (at) reading = at; // a long one is opened beside the talk, and a phone shows the talk where it's asked
   if (!changed && talks.get(id)?.there) {
     const task = look()?.task;
     if (task) fetchWork(task.id);
@@ -224,7 +229,7 @@ function look() {
   // A builder's own chat goes by its own agent: the work may be at another's step by now.
   const working = !ctx.down && (session?.state === 'working' || (!conv.attempt && flight?.state === 'working'));
   const conversations = [...ctx.kept.conversations.values()];
-  const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations, allPlans) : [];
+  const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations, allPlans, task?.id) : [];
   const answered = ctx.now ? [...ctx.now.pressed, ...ctx.now.settled] : [];
   const plan = says.planFor(conv, allPlans, wanted);
   const headed = says.selected(conv, plan, wanted);
@@ -236,7 +241,7 @@ function look() {
   const shown = of && ctx.now && says.progress(ctx.now, of);
   const planAsks = says.planQuestions(ctx.now?.waits || [], waits, conv, wanted);
   // And those of the plan that were just answered, whose line stays where the question was pinned.
-  const answeredHere = says.waitsHere(answered, conv, conversations, allPlans);
+  const answeredHere = says.waitsHere(answered, conv, conversations, allPlans, task?.id);
   const planSaid = says.planQuestions(answered, answeredHere, conv, wanted);
   const asked = says.asked(planAsks, picked, wanted && plan?.id);
   // Whose questions the pane has: the stream of the plan that's on the screen in it.
@@ -249,7 +254,8 @@ function look() {
     list: rules.items(entries, decisions, working),
     // The plan's own question and the stream's others are pinned beside the talk, the rest are under it.
     planAsks, planSaid, asked, answeredHere,
-    pinned: others(ctx.now?.waits || [], waits),
+    pinned: others(ctx.now?.waits || [], waits).filter((w) => !isLong(w)),
+    long: [...new Set([...waits, ...others(ctx.now?.waits || [], waits)])].filter(isLong),
     pinnedSaid: others(answered, answeredHere),
     /** Whether a line about an answer is the plan's own. */
     isPlans: (w) => w.kind === 'plan' && (w.about.plan === plan?.id || w.conversation === (planAsks[0] || planSaid[0])?.conversation),
@@ -291,17 +297,18 @@ function header(it) {
     // As drawn for a phone: the name and how many wait, then where it's from and what can be done, then the tabs.
     const waiting = ctx.now?.waits.length || 0;
     const asks = says.planCount(it.planAsks, it.pinned);
-    const shot = shotOf(it), viewing = sheet || (onPage && shot);
+    const shot = shotOf(it), viewing = sheet || onRead || (onPage && shot);
     // The tab of this chat goes back to its talk from the plan or the page.
     const toTalk = (e) => {
       if (!viewing) return;
       e.preventDefault();
-      sheet = onPage = false;
+      sheet = onPage = onRead = false;
       asking.stir();
       draw();
       if (shot) parts.talk.scrollTop = parts.talk.scrollHeight;
     };
     const tab = (one, words) => h('a', { href: says.talk(one), 'data-f': `tab:${one}`, 'aria-current': one === id && !viewing ? 'page' : null, onclick: one === id ? toTalk : null }, words);
+    const readTab = it.long.length > 0 && !says.hasPane(it) && h('button', { type: 'button', 'data-f': 'toanswer', 'aria-current': onRead ? 'page' : null, onclick: () => { onRead = true; onPage = false; asking.stir(); draw(); } }, 'To answer');
     const opener = says.hasPane(it) && planOpen('planopen', asks > 0 && h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, asks ? `Plan, ${many(asks, 'question')}` : 'Plan'));
     if (opener && sheet) opener.setAttribute('aria-current', 'page');
     const pageTab = shot && h('button', { type: 'button', 'data-f': 'page', 'aria-current': onPage ? 'page' : null, onclick: () => { onPage = true; asking.stir(); draw(); } }, 'Page');
@@ -310,8 +317,8 @@ function header(it) {
         waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`)),
         holds),
       (up || kind || tools.length > 0) && h('div', { class: 'headrow where' }, up && h('a', { class: 'up', ...up }, it.home.title), kind && h('span', { class: 'kind' }, kind), h('span', { class: 'tools' }, tools)),
-      (links || plus || shot || opener) && h('div', { class: `headrow tabrow${shot ? ' paged' : ''}` },
-        nav([links ? tabs.map((one, n) => tab(one.id, label(one, n))) : tab(id, 'Talk'), pageTab]),
+      (links || plus || shot || opener || readTab) && h('div', { class: `headrow tabrow${shot ? ' paged' : ''}` },
+        nav([links ? tabs.map((one, n) => tab(one.id, label(one, n))) : tab(id, 'Talk'), pageTab, readTab]),
         plus,
         opener),
     ];
@@ -341,7 +348,8 @@ function showPlan(decision) {
 /* ---- the talk ---- */
 
 const toggle = (key) => () => { if (!open.delete(key)) open.add(key); draw(); };
-const elsewhere = (it, words) => h('p', { class: 'quietline' }, words, ' ', h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': `look:${words}` }, 'Look'));
+/** Has the lead look again at what's in its way. */
+const again = (words) => !ctx.down && h('button', { type: 'button', class: 'btn', 'data-f': 'again', onclick: () => ctx.tell(() => api.post('again', { conversation: id })) }, words);
 
 function question(it, one) {
   const d = one.decision;
@@ -350,13 +358,18 @@ function question(it, one) {
   const [lines] = asking.cards([], (w) => w.decision === d.id, { ...ctx.forCards(id), named: d.kind === 'question' && d.question });
   if (lines.length) return lines;
   if (d.state === 'open') {
-    // One that `now` doesn't have is put in today's page only.
-    if (!it.waits.some((w) => w.decision === d.id)) return elsewhere(it, about);
+    if (!it.waits.some((w) => w.decision === d.id)) return h('p', { class: 'quietline' }, about, ' · waits for you');
     const planned = d.kind === 'plan' && !it.task;
     const atSide = paned(it) && [...it.pinned, ...it.planAsks].some((w) => w.decision === d.id);
-    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : atSide ? 'waits beside' : 'waits below');
+    // On a laptop a long one is opened from here, as a plan can have the place beside the talk.
+    const long = !narrow.matches && it.long.find((w) => w.decision === d.id);
+    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you')
+      : long ? press(`read:${d.id}`, openIt(long), 'underlined needs', 'waits beside') : atSide ? 'waits beside' : 'waits below');
   }
   if (d.state === 'withdrawn') return h('p', { class: 'quietline' }, `Not answered: ${about}`);
+  // Where they said no to the folder, there's no lead until they're asked again.
+  const refused = d.kind === 'trust' && d.choices?.[0] === 'no' && [...it.decisions.values()].filter((each) => each.kind === 'trust').sort((a, b) => (a.asked < b.asked ? -1 : 1)).at(-1) === d;
+  if (refused) return h('div', { class: 'troubled' }, h('p', {}, `You don't trust ${d.about.folders.map(homeless).join(', ')}, so there's no lead here. What you write is kept.`), again('Ask me again'));
   return h('p', { class: 'quietline said' }, says.answeredLine(d, one.also));
 }
 
@@ -372,7 +385,11 @@ function item(it, one) {
       shown && h('ol', {}, one.steps.map((step) => h('li', {}, h('b', {}, rules.DID[step.what] || 'Used'), ' ', step.about, step.out && h('pre', {}, step.out)))));
   }
   if (['ask', 'set', 'kept', 'work'].includes(one.k)) return question(it, one);
-  if (['designs', 'shown', 'dropped', 'picked'].includes(one.k)) return elsewhere(it, one.k === 'designs' ? 'There are designs to try.' : `Designs ${one.k === 'picked' ? 'picked up' : one.k}.`);
+  if (['designs', 'shown', 'dropped', 'picked'].includes(one.k)) {
+    const set = ctx.kept.design_sets.get(one.set);
+    return h('p', { class: 'quietline' }, one.k === 'designs' ? 'There are designs to try.' : `Designs ${one.k === 'picked' ? 'picked up' : one.k}.`, ' ',
+      set && press(`designs:${one.id}`, () => tryIt(set, one.key), 'underlined', set.designs.length > 1 ? 'Try them' : 'Try it'));
+  }
   if (one.k === 'asked') { // a worker's brief, which is long: shut until it's asked for
     const shown = open.has(one.id);
     return h('div', { class: 'act' }, h('button', { type: 'button', class: 'quiet', 'data-f': `asked:${one.id}`, 'aria-expanded': String(shown), onclick: toggle(one.id) }, 'What it was told'), shown && h('pre', {}, one.text));
@@ -393,7 +410,7 @@ function talkOf(it) {
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
     says.inShort(it.list).map((one) => item(it, one)),
     reviewOf(it) && h('p', { class: 'quietline' }, h('b', {}, reviewOf(it).line)),
-    it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
+    it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), !it.task && again({ limit: 'Try now', "can't start": 'Try again' }[it.trouble.how] || 'Check again')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       // A developer who reads for a flow's step has it as soon as they begin, so it can't be taken back then.
       h('span', { class: 'quietline' }, entry.data.developer ? 'Waiting for the lead. The developer has it.'
@@ -442,9 +459,9 @@ function foot() {
 
 /* ---- the plan, and how the building goes ---- */
 
-function beside(it) {
+function beside(it, long) {
   const box = document.getElementById('plan');
-  const has = says.hasPane(it);
+  const has = says.hasPane(it) && !long;
   document.body.classList.toggle('planned', has);
   box.classList.toggle('open', has && sheet);
   const other = it.asked && it.plan && it.asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
@@ -489,15 +506,50 @@ function drawPicture(it) {
   return true;
 }
 
+/* ---- what's long, beside the talk ---- */
+
+/** The long question that's open beside the talk: the one that was picked, or else the first, where nothing else has
+ *  that place. A phone's is only there once it's asked for. */
+function opened(it) {
+  const one = it.long.find((w) => w.decision === reading) || (!says.hasPane(it) && !it.flow && it.long[0]) || null;
+  return narrow.matches && !onRead ? null : one;
+}
+
+const openIt = (w) => () => { reading = w.decision; onRead = true; onPage = false; asking.stir(); draw(); };
+
+/** A few words of it under the talk, with the way to where it's read and answered: on a laptop only a line, as that's
+ *  beside the talk. */
+function brief(w) {
+  const builder = Boolean(ctx.kept.conversations.get(w.conversation)?.attempt);
+  const words = need(w, { builder, tools: ctx.forCards(id).tools });
+  if (!narrow.matches) return h('p', { class: 'quietline', 'data-brief': w.decision }, w.title ? `${w.title}: ${words}` : words, ' · ', press(`read:${w.decision}`, openIt(w), 'underlined needs', 'waits beside'));
+  return h('div', { class: 'asked', 'data-brief': w.decision, role: 'group', 'aria-label': w.question },
+    h('div', { class: 'what' }, h('p', {}, h('span', { class: 'needsdot', 'aria-hidden': 'true' }), ' ', h('b', {}, w.title ? `${w.title}: ${words}` : words))),
+    h('div', { class: 'do' }, press(`read:${w.decision}`, openIt(w), 'btn', 'Read and answer'),
+      w.conversation !== id && h('a', { class: 'btn quiet', href: says.talk(w.conversation, '', w.decision), 'data-f': `talk:${w.decision}` }, 'Talk about it')));
+}
+
+function answering(it, w) {
+  const shut = (words, run) => press('readshut', () => { run(); asking.stir(); draw(); }, 'underlined', words);
+  const back = narrow.matches ? shut('‹ Talk', () => { onRead = false; })
+    : says.hasPane(it) || it.flow ? shut('Close', () => { reading = ''; }) : h('a', { class: 'underlined', href: '#now', 'data-f': 'readback' }, 'Back to Now');
+  return [h('header', {}, h('h2', {}, 'To answer'), h('span', {}, back)), asking.card(w, ctx.forCards(id, { panel: true }))];
+}
+
 /* ---- a flow ---- */
 
-/** Says whether a phone's write-up is in the talk's place. With a plan to show, that keeps its own pane. */
-function drawFlow(it) {
+/** Says whether a phone's write-up is in the talk's place. With a plan to show, that keeps its own pane. A long
+ *  question that's open, `long`, has the place before either. */
+function drawFlow(it, long) {
   const flow = it.flow, box = document.getElementById('chat');
-  const written = Boolean(flow) && !says.hasPane(it), on = written && narrow.matches && flows.onPane(flow);
-  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', on && 'on-pane'].filter(Boolean).join(' ');
-  redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && written) : []);
-  redraw(parts.writeup, written ? flows.writeup(flow, ctx) : []);
+  const steps = Boolean(flow) && !says.hasPane(it), written = steps || Boolean(long);
+  const on = narrow.matches && (Boolean(long) || (steps && flows.onPane(flow)));
+  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', on && 'on-pane'].filter(Boolean).join(' ');
+  redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && steps) : []);
+  // What was read of a long one stays where it was.
+  const read = parts.writeup.querySelector('.read'), at = read?.dataset.id === long?.decision && read?.scrollTop;
+  redraw(parts.writeup, long ? answering(it, long) : steps ? flows.writeup(flow, ctx) : []);
+  if (at) parts.writeup.querySelector('.read').scrollTop = at;
   return on;
 }
 
@@ -523,16 +575,20 @@ export function draw() {
   redraw(parts.head, header(it));
   drawSteps(it);
   const pictured = drawPicture(it);
-  const covering = drawFlow(it);
+  const long = opened(it);
+  const covering = drawFlow(it, long);
   redraw(parts.talk, talkOf(it));
   // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
-  const talked = talkedIn(it), atSide = paned(it);
-  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it), asking.cards(
-    it.waits.filter((w) => !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
+  const talked = talkedIn(it), atSide = !long && paned(it);
+  const linked = new Set(it.list.filter((one) => one.decision?.state === 'open').map((one) => one.decision.id));
+  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it),
+    // On a laptop, one that the talk already has a way to needs no second one.
+    it.long.filter((w) => narrow.matches || !linked.has(w.decision)).map(brief), asking.cards(
+    it.waits.filter((w) => !isLong(w) && !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
     (w) => it.answeredHere.includes(w) && !talked.has(w.decision) && !(atSide && (it.isPlans(w) || it.pinnedSaid.includes(w))),
     ctx.forCards(id, { phone: narrow.matches })));
   foot();
-  beside(it);
+  beside(it, long);
   asking.drawn();
   if (stuck) parts.talk.scrollTop = parts.talk.scrollHeight;
   const last = it.entries.at(-1)?.place || 0;
@@ -546,7 +602,7 @@ export function draw() {
 
 /** The phone's plan or page is in the talk's place. */
 export function shutPlan() {
-  if (!sheet && !onPage) return false;
-  sheet = onPage = false; asking.stir(); draw();
+  if (!sheet && !onPage && !onRead) return false;
+  sheet = onPage = onRead = false; asking.stir(); draw();
   return true;
 }
