@@ -271,14 +271,15 @@ def test_a_night_can_come_late_or_be_started_by_hand_and_says_that_it_was_one():
 
 def test_how_the_last_night_went_is_said_once_each_morning_and_not_after_each_merge():
     text = (FOLDER / "last-night.yml").read_text(encoding="utf-8")
-    on = text.split("\non:\n")[1].split("\n\n")[0]
+    on = text.split("\non:\n")[1].split("\npermissions:")[0]
     assert re.findall(r"^  (\w+):", on, re.M) == ["schedule", "workflow_dispatch"]
     assert "run: python3 scripts/checks/night.py\n" in text
-    # Once, and after the night's last time with hours to spare, as GitHub starts late.
+    # Once, and late enough for the night's last time also when GitHub starts that 7½ hours late, as it has.
+    assert on.count("cron:") == 1
     ((minute, hour),) = re.findall(r'- cron: "(\d+) (\d+) \* \* \*"', on)
     nights = re.findall(r'- cron: "(\d+) (\d+) ', (FOLDER / "nightly.yml").read_text(encoding="utf-8"))
     last = max(int(h) * 60 + int(m) for m, h in nights if int(h) < 12)
-    assert last + 5 * 60 <= int(hour) * 60 + int(minute) < 12 * 60
+    assert last + 8 * 60 <= int(hour) * 60 + int(minute) < 12 * 60
 
 
 def test_a_release_has_everything_on_its_own_commit():

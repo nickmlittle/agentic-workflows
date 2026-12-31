@@ -6,7 +6,7 @@ name: Last night
 # Late enough for the last of the times in nightly.yml, also when GitHub starts that one hours late.
 on:
   schedule:
-    - cron: "47 8 * * *"
+    - cron: "17 11 * * *"
   workflow_dispatch:
 
 permissions:
