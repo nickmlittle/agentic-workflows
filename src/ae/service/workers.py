@@ -116,6 +116,7 @@ class Job:
     fix: bool = False  # a quick bug fix's builder, which says what the owner should try
     back_end: bool = False  # of a feature that's marked back end only, so it says whether it needs a screen
     must_ask: bool = False  # a reader that finds something asks the owner about it
+    gives: str = ""  # what a reader of a build plan's step is asked for: see `worker.GIVES`
     shown: Sequence[tuple[str, bytes]] = ()  # pictures that ae took for this work, and what each shows. For a reviewer
 
 
@@ -263,7 +264,7 @@ class Worker:
     def _run(self, temporary: Path) -> Outcome:
         job, tool = self.job, self._tool(self.job.tool)
         gets = [sessions.Tool(
-            "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role, bool(job.design), job.fix, job.back_end),
+            "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role, bool(job.design), job.fix, job.back_end, job.gives),
             self._reports, "report", "summary")]
         if job.ticks:
             gets.append(sessions.Tool(
@@ -353,7 +354,7 @@ class Worker:
 
     def _reports(self, given: Mapping[str, Any]) -> str:
         found, wrong = worker.read(
-            self.job.role, given, len(self.job.makes), bool(self.job.design), self.job.fix, self.job.back_end, self.job.must_ask)
+            self.job.role, given, len(self.job.makes), bool(self.job.design), self.job.fix, self.job.back_end, self.job.must_ask, self.job.gives)
         if wrong:
             raise AeError(f"ae can't read this report: {'; '.join(wrong)}.", "Put that right, and call it again.")
         # Kept at once: the report is dropped if the turn never ends well, and another review may say otherwise.

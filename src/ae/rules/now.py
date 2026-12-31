@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import flows, streams, switch, workflow
+from ae.rules import flows, planning, streams, switch, workflow
 from ae.rules.decisions import CANT, FAILED, HELD, PLAN, QUESTION, SWITCH, TICKETS, seeing, tried
 from ae.rules.going import PAUSE, STOPPED_BY_OWNER
 
@@ -87,7 +87,7 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "flow": flow["id"], "conversation": flow["conversation"], "project": projects[flow["conversation"]],
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face, "face_why": run.face_why,
             "agreed": flow["agreed"] or [], "still_open": flow["still_open"], "turned": flow["turned"], "to_change": flow["to_change"],
-            "example": flow["example"], "example_signed": run.face == "back" and run.signed,
+            "example": flow["example"], "example_signed": run.face == "back" and run.signed, "plan": _plan(flow, run),
             "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
             "fix": _fix(flow, records["fixes"].get(flow["id"])),
             "design": _design(flow, run),
@@ -96,6 +96,21 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
                       for one, step in zip(flows.blocks(run), _in_order(flow, run))],
         })
     return found
+
+
+def _plan(flow: Row, run: flows.Run) -> dict[str, Any] | None:
+    """A feature's build plan as its page shows it, from Plan review on. `reviewed` is whether that was done for the plan
+    as it is, and `asks` what of it changes what the owner approved."""
+    kept = flow["plan"]
+    if not kept or run.states.get("plan") != "done":
+        return None
+    content = kept["content"]
+    # Gone back to, Plan review is to be done again.
+    step = next(one for one in flow["steps"] if one["block"] == "review")
+    reviewed = bool(kept["reviewed"]) and (run.at != "review" or kept["reviewed"] == step["changed"])
+    return {"hours": content["hours"], "tickets": planning.build_tickets(content), "reviewed": reviewed,
+            "findings": kept["findings"],
+            "fixing": not kept["reviewed"] and bool(kept["findings"]), "asks": planning.changes_approved(content, kept["outcome_changed"])}
 
 
 def _design(flow: Row, run: flows.Run) -> dict[str, Any] | None:

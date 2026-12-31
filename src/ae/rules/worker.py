@@ -217,6 +217,37 @@ TICK = {"type": "object", "required": ["finding", "state"], "properties": {
     "finding": {"type": "string", "description": "Its number, as you were given it"},
     "state": {"type": "string", "enum": [FIXED, LEFT, OPEN], "description": "`open` takes back what you said before"},
     "came": {"type": "string", "description": "In one sentence what you did about it, or why you leave it"}}}
+# A reader that writes a feature's build plan, and one that reads that plan as someone new. `gives` says which: see
+# `ae.rules.workflow.READS`. A round of fixes gives the plan again.
+_OUTCOME = {"type": "string", "description":
+            "Only if the plan would deliver something other than the outcome and what was agreed with the owner: what "
+            "differs, in a sentence. Leave it empty otherwise"}
+_TICKET = {"type": "object", "required": ["title", "text", "files"], "properties": {
+    "title": {"type": "string", "description": "In a few words. No two the same"},
+    "text": {"type": "string", "description": "What it delivers, and how to tell it's right"},
+    "files": {"type": "array", "items": TEXT, "description": "Each file that it changes or adds, one path each"},
+    "after": {"type": "array", "items": TEXT, "description":
+              "The numbers of earlier tickets in this list that it has to follow, counted from 1. Those that share a file "
+              "follow by themselves"},
+    "level": {"type": "string", "enum": ["everyday", "risky"], "description":
+              "risky only if a mistake could expose secrets, lose work or data, or merge or delete the wrong thing"},
+    "spike": {"type": "boolean", "description": "True if it's there to find something out, so that the plan is looked at again after"},
+    "costs_money": {"type": "boolean", "description": "True if doing it costs money"},
+    "cant_be_undone": {"type": "boolean", "description": "True if it can't be undone"}}}
+_SHARED = {name: REPORTS[READER][name] for name in ("sensitive", "changes_screen")}
+_PLAN = {"summary": {"type": "string", "description": "The plan in a few plain sentences"},
+         "hours": {"type": "number", "description": "A rough time for all of it, in hours"},
+         "tickets": {"type": "array", "items": _TICKET, "description": "In the order they're built"},
+         "outcome_changed": _OUTCOME, **_SHARED}
+GIVES = {
+    "plan": _PLAN, "fix": _PLAN,
+    "review": {"summary": {"type": "string", "description": "What you make of the plan, in a few plain sentences"},
+               "findings": {"type": "array", "items": TEXT, "description":
+                            "What would make the build go wrong or leave something out, one each, with what to do about "
+                            "it. Empty if nothing would"},
+               "outcome_changed": _OUTCOME, **_SHARED},
+}
+NEEDS = {"plan": ("summary", "hours", "tickets"), "fix": ("summary", "hours", "tickets"), "review": ("summary", "findings")}
 NEEDED = {BUILDER: ("summary", "finished", "unchecked"), REVIEWER: ("summary", "findings", "unchecked"),
           DESIGNER: ("summary", "finished", "designs", "why", "unchecked"), READER: ("found", "summary")}
 
@@ -632,10 +663,12 @@ def _is_here(word: str) -> bool:
     return word[0] not in "/~" and ":" not in word and ".." not in word.split("/")
 
 
-def form(role: str, from_design: bool = False, fix: bool = False, back_end: bool = False) -> dict[str, Any]:
+def form(role: str, from_design: bool = False, fix: bool = False, back_end: bool = False, gives: str = "") -> dict[str, Any]:
     """What `report` takes, as a JSON Schema. `from_design` is whether the work is built from one that the owner chose,
     `fix` whether it's a quick bug fix, which the owner tries before it merges, and `back_end` whether it's of a feature
-    that's marked back end only."""
+    that's marked back end only. `gives` is what a reader of a build plan's step is asked for: see `GIVES`."""
+    if gives:
+        return {"type": "object", "properties": GIVES[gives], "required": list(NEEDS[gives])}
     more = {"differs": DIFFERS} if from_design else {}
     if fix and role == BUILDER:
         more["to_try"] = TO_TRY
@@ -650,16 +683,20 @@ def form(role: str, from_design: bool = False, fix: bool = False, back_end: bool
 
 def read(
     role: str, given: Mapping[str, Any], count: int = 0, from_design: bool = False, fix: bool = False,
-    back_end: bool = False, must_ask: bool = False,
+    back_end: bool = False, must_ask: bool = False, gives: str = "",
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
     """The report, and what's wrong with it. It's the agent's word, which proves nothing. `count` is how many designs
     a designer was asked for, and `must_ask` whether a reader that finds something has to ask the owner about it."""
     wrong: list[str] = []
-    found = _read(form(role, from_design, fix, back_end), given, "", wrong)
+    found = _read(form(role, from_design, fix, back_end, gives), given, "", wrong)
     if not wrong and not found["summary"]:
         wrong.append("summary is empty")
     if not wrong and role == READER:
-        found["question"] = found["question"] or {"ask": "", "choices": [], "pick": ""}
+        if gives:
+            found["found"], found["items"] = False, []
+            if gives != "review":
+                wrong += [one for one in [_why_not_planned(found)] if one]
+        found["question"] = found.get("question") or {"ask": "", "choices": [], "pick": ""}
         found["sensitive"], found["changes_screen"] = found["sensitive"] or "unsaid", found["changes_screen"] or "unsaid"
         question = found["question"]
         if not question.get("keeps"):
@@ -673,6 +710,30 @@ def read(
         elif count and len(found["designs"]) == count:
             wrong.append(ALL_THERE)
     return (found if not wrong else {}), tuple(wrong)
+
+
+def _why_not_planned(report: Mapping[str, Any]) -> str:
+    """What's wrong with the tickets of a build plan, so that it's put right before it's reported. The rest of what a
+    ticket may be is `ae.rules.planning`'s."""
+    tickets, hours = report["tickets"], report["hours"]
+    if not 0 < hours <= 1_000:
+        return "hours should be a number of hours, up to 1,000"
+    if not 1 <= len(tickets) <= 40:
+        return "tickets should be 1 to 40"
+    titles: set[str] = set()
+    for number, one in enumerate(tickets, 1):
+        title = " ".join(one["title"].split())
+        if not title or len(title) > 250 or title.casefold() in titles:
+            return f"title of tickets {number} should be its own, up to 250 letters"
+        titles.add(title.casefold())
+        if not one["text"] or len(one["text"]) > 4_000:
+            return f"text of tickets {number} should be up to 4,000 letters, and not empty"
+        files = one["files"]
+        if not files or len(files) > 40 or any(not each or len(each) > 200 or re.search(r"[,;\n\r]", each) for each in files):
+            return f"files of tickets {number} should be 1 to 40 paths, one each"
+        if any(each not in [str(earlier) for earlier in range(1, number)] for each in one["after"]):
+            return f"after of tickets {number} should be numbers of tickets before it"
+    return ""
 
 
 def _why_not_asked(question: Mapping[str, Any]) -> str:
@@ -710,9 +771,9 @@ def read_tick(given: Mapping[str, Any]) -> tuple[int, str, str, tuple[str, ...]]
 
 
 def _read(form: Mapping[str, Any], given: Any, name: str, wrong: list[str]) -> Any:
-    kinds = {"object": Mapping, "array": Sequence, "string": str, "boolean": bool}
+    kinds = {"object": Mapping, "array": Sequence, "string": str, "boolean": bool, "number": (int, float)}
     kind = form["type"]
-    if not isinstance(given, kinds[kind]) or kind == "array" and isinstance(given, str):
+    if not isinstance(given, kinds[kind]) or kind == "array" and isinstance(given, str) or kind == "number" and isinstance(given, bool):
         wrong.append(f"{name or 'the report'} should be {'an' if kind[0] in 'ao' else 'a'} {kind}")
         return None
     if kind == "string":
