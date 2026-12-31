@@ -773,12 +773,13 @@ class Works:
                 continue
             try:
                 tracker = tickets_of(self.store.project_of(one["conversation"]))
-                ticket = tracker.show(one["ticket"])
+                # A look again takes the light read: if that gives up, what's known stays.
+                ticket = (tracker.show if other.touches is None else tracker.glance)(one["ticket"])
                 other.touches, other.blocked = ticket.touches, _still_open(tracker, ticket.blocked_by)
-            except Exception as error:  # then it's as if it named nothing. What it was blocked by stays
+            except Exception as error:  # then it's as if it named nothing. What was known of it stays
                 if not isinstance(error, AeError):
                     traceback.print_exc()
-                other.touches = ""
+                other.touches = other.touches or ""
             other.blocked_at = self.clock() + BLOCKED_AGAIN if other.blocked else 0.0
             if other.blocked_at:
                 with self._new:

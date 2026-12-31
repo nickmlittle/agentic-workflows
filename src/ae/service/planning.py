@@ -170,8 +170,10 @@ def _put_in_order(tracker: tickets.Store, number: str, touches: str, blockers: t
         return
     if touches and ticket.touches != touches:
         tracker.edit(number, tickets.Changes(touches=touches))
-    if set(blockers) - set(ticket.blocked_by):
-        tracker.link(number, blocked_by=blockers)
+    # A link from before may go the other way, and then neither would ever start.
+    added = tuple(one for one in blockers if one not in ticket.blocked_by and number not in tracker.show(one).blocked_by)
+    if added:
+        tracker.link(number, blocked_by=added)
 
 
 def _new(tracker: tickets.Store, epic: str, item: Row, tried: bool, touches: str, blockers: tuple[str, ...]) -> tuple[str, bool]:

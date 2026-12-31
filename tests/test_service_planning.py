@@ -464,3 +464,12 @@ def test_a_ticket_that_is_added_after_the_yes_is_put_in_order_too(talk):
     talk.agrees()
     talk.plan(hours=4, tickets=[{"title": "The end too", "text": "As well.", "files": ["shop.py"]}])
     assert ordered(talk, talk.titled("The end too").id) == ("shop.py", (talk.titled("Start and end by date").id,))
+
+
+def test_an_older_link_the_other_way_is_not_answered_with_a_second_that_would_stop_both(talk):
+    first, second = talk.in_the_backlog("Old price crossed out"), talk.in_the_backlog("New price in red")
+    talk.tracker.link(first, blocked_by=(second,))
+    talk.plan(outcome="Winter sale prices show in the shop.", hours=4,
+              tickets=[{"ticket": first, "files": ["shop.py"]}, {"ticket": second, "files": ["shop.py"]}])
+    talk.agrees()
+    assert ordered(talk, first)[1] == (second,) and ordered(talk, second)[1] == ()
