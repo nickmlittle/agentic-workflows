@@ -29,10 +29,8 @@ export function notes(flow, see) {
   const step = flow.steps[see], now = atStep(flow), over = !flow.at;
   const to = { does: 'see', block: flow.steps[now].block, words: over ? 'Back to the end' : `Back to ${flow.steps[now].title}` };
   const note = (looking, text, acts = [], bold = '') => ({ looking, bold, text, acts });
-  if (step.state === 'skipped' && step.block === 'check' && flow.kind === 'bug') { // only "merge it" passes that by
-    const bold = 'Your check was skipped';
-    return [note(true, `${bold}: you chose "merge it". It's noted.`, see === now ? [] : [to], bold)];
-  }
+  // Only "merge it" passes your check by, and the write-up says so.
+  if (step.state === 'skipped' && step.block === 'check' && flow.kind === 'bug') return [];
   if (step.state === 'skipped') {
     const bold = `You skipped ${step.title}`;
     return [note(true, `${bold} on ${day(step.changed)}. It's noted.`, [{ does: 'back', block: step.block, words: 'Do it after all' }, to], bold)];
@@ -92,10 +90,9 @@ function front(flow, step) {
   return [{ aside: true, head: 'Front end, with a design', text: why, link: press(false, 'It only puts it back') }];
 }
 
-/** How it was to be merged once it's fixed, with the press for the other. That can change until the merge begins,
- *  which ae holds to. */
+/** How it was to be merged once it's fixed, with the press for the other. That can change until the merge begins. */
 function choice(flow, step) {
-  if (flow.kind !== 'bug' || !flow.at || !['fix', 'review', 'check'].includes(step.block)) return [];
+  if (flow.kind !== 'bug' || !flow.at || flow.fix?.merging || !['fix', 'review', 'check'].includes(step.block)) return [];
   const merging = flow.mode === 'merge', words = merging ? 'Prove it to me instead' : 'Merge it instead';
   return [{ aside: true, text: `You chose "${merging ? 'merge it' : 'prove it to me'}".`, link: { does: 'mode', words, mode: merging ? 'prove' : 'merge' } }];
 }

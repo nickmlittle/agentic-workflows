@@ -464,6 +464,8 @@ def test_the_choice_is_said_with_a_link_to_the_other_until_the_flow_is_finished(
             shown = {**fixed(at=at), "mode": mode}
             (part,) = [one for one in parts_of(shown, step) if one.get("link", {}).get("does") == "mode"]
             assert part["text"] == f'You chose "{said}".' and part["link"] == {"does": "mode", "words": words, "mode": other}
+    landing = fixed(merging=True, merge=None)
+    assert not [one for one in parts_of(landing, 3) if (one.get("link") or {}).get("does") == "mode"]
     done = fixed(at="", done=True, merge=None)
     assert not [one for one in parts_of(done, 3) if (one.get("link") or {}).get("does") == "mode"]
 
@@ -492,7 +494,7 @@ def passed_by(**fix):
 @needs_node
 def test_a_merge_it_fix_says_that_your_check_was_skipped_and_why():
     seen, = page("out.push(text());", passed_by())
-    assert 'Your check was skipped: you chose "merge it".' in seen and "What happened" in seen and "Merged" in seen
+    assert seen.count('Your check was skipped: you chose "merge it".') == 1 and "What happened" in seen and "Merged" in seen
     assert "Do it after all" not in seen and "You skipped Your check" not in seen
 
 

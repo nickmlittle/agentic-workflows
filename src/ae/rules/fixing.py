@@ -156,4 +156,5 @@ def shown(work: workflow.Work) -> dict[str, Any]:
         "waits": STOPPED if work.task["state"] == workflow.DROPPED else work.task.get("flow_waits") or work.task["held"],
         "merge": merge,
         "asked_why": work.task.get("asked_why", ""),
+        "merging": workflow.merge_has_begun(work),
     }

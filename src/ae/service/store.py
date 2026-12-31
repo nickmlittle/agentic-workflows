@@ -3602,8 +3602,9 @@ class Store:
             if flow["mode"] == "prove":
                 says["flow_asks"] = "You chose to try it first."
             else:
-                read = {one["attempt"] for one in work.evidence if one["kind"] == workflow.REVIEW and one["passed"]}
-                why = fixing.why_asks(run, self._finding(flow), [one["said"] for one in work.attempts if one["id"] in read])
+                # All that a reviewer reported, also where the work was briefed again before ae had read it.
+                reviews = [one["said"] for one in work.attempts if one["role"] == workflow.REVIEWER and one["said"]]
+                why = fixing.why_asks(run, self._finding(flow), reviews)
                 if why:
                     says["flow_asks"] = says["asked_why"] = f'You chose "merge it", but ae asks first. {why}'
         if not work.stage:

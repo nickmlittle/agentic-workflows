@@ -552,6 +552,26 @@ def test_a_review_that_said_sensitive_still_counts_after_the_owner_went_back(mer
     assert len(world.work.attempts) > reviews and waits_for_the_owner(world, chat, before)
 
 
+def test_a_review_that_said_sensitive_counts_also_if_they_went_back_before_ae_had_read_it(merge_it):
+    world = merge_it
+    chat, flow = a_bug(world, mode="merge")
+    world.sensitive = ["yes"]  # and the next one says no
+    really, went = world.store.ended, []
+
+    def ended(attempt, state, *given, **more):
+        done = really(attempt, state, *given, **more)
+        if done["role"] == "reviewer" and not went:
+            went.append(attempt)
+            world.store.flow_back(flow, "fix", "just then")
+        return done
+
+    world.store.ended = ended
+    before = world.main()
+    world.goes_on()
+    assert went
+    waits_for_the_owner(world, chat, before)
+
+
 def test_merge_it_asks_when_the_review_step_was_skipped(merge_it):
     world = merge_it
     chat, flow = a_bug(world, mode="merge")
@@ -631,9 +651,10 @@ def test_the_choice_can_change_to_prove_it_while_the_review_is_still_going(merge
 def test_the_choice_is_too_late_once_the_merge_has_begun(merge_it):
     world = merge_it
     chat, flow = a_bug(world, mode="merge")
-    really, refused = world.works.merging._must_be_on, []
+    really, refused, seen = world.works.merging._must_be_on, [], []
 
     def pressed_as_it_lands(task):
+        seen[:] = [shown(world, chat)["fix"]["merging"]]
         with pytest.raises(AeError, match="merge has begun") as error:
             world.store.flow_mode(flow, "prove", "too late")
         refused.append(error)
@@ -643,6 +664,7 @@ def test_the_choice_is_too_late_once_the_merge_has_begun(merge_it):
     world.goes_on()
     fix_of(world, chat)
     assert refused and world.work.task["state"] == "done"
+    assert seen == [True]  # the page is told, so that it offers the other no more
     with pytest.raises(AeError, match="finished"):
         world.store.flow_mode(flow, "prove", "far too late")
 
