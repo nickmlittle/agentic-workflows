@@ -1053,6 +1053,7 @@ body[data-view="chat"] .chat.counted { display: grid; grid-template: "head head"
 .fold pre.diff span.jump { display: block; }
 .fold .open { display: inline-flex; align-items: center; gap: 4px; }
 .fold .open > .chev { margin-left: 0; }
+.fold [aria-expanded="true"] .chev { rotate: 180deg; }
 .fold .inside { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); padding-bottom: var(--space-sm); }
 @media (min-width: 900px) and (max-width: 1199px) {
   body[data-view="chat"] .chat.counted { grid-template-columns: minmax(0, 1fr) 300px; }

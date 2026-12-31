@@ -11,6 +11,7 @@ const NAMES = { found: 'Findings', files: 'Changed files', tests: 'Tests', repor
 const MARKS = { done: 'M2 6.5l2.6 2.6L10 3.5', kept: 'M2.5 6h7', todo: 'M6 2.2a3.8 3.8 0 1 0 .01 0z', bad: 'M6 2v5M6 9.6v.01', none: 'M6 6h.01' };
 const SAID = { done: 'Done: ', kept: 'Left: ', todo: 'Not done: ', none: '' };
 const open = new Set(); // what's unfolded
+const SIGNS = { plus: '+', minus: '-', '': ' ', jump: '' }; // added and removed aren't told by colour alone
 
 const had = new Map(); // task -> what's different in its files, and after how much work that was asked
 
@@ -76,7 +77,7 @@ export function fileList(key, told, draw) {
   return h('ul', { class: 'filelist' }, told.files.map((f) => h('li', {}, fold(`${key}${f.path}`,
     [h('code', {}, f.path), ' ', h('span', { class: 'muted' }, f.how === 'deleted' ? `deleted, −${f.removed}` : f.binary ? '' : `+${f.added} −${f.removed}`)], 'Changes', draw,
     f.binary ? h('p', { class: 'muted' }, 'This isn\'t text, so its changes can\'t be shown.')
-      : [h('pre', { class: 'diff' }, work.diffOf(f.text || '').map((each) => h('span', { class: each.k }, `${each.text}\n`))), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')]))),
+      : [h('pre', { class: 'diff' }, work.diffOf(f.text || '').map((each) => h('span', { class: each.k }, `${SIGNS[each.k] ?? ''}${each.text}\n`))), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')]))),
   told.more > 0 && h('li', { class: 'muted' }, `And ${told.more} more, too many to show here.`));
 }
 

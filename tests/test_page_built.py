@@ -181,7 +181,7 @@ def test_the_changed_files_of_work_being_built_open_from_the_builders_chat(phone
         "await hit(panel().querySelector('button.shut2')); out.push(panel());", phone=phone)
     assert words == ("1 file" if phone else "1 file +31 −6")
     assert "Its changes so far" in listed and "shop/orders.py" in listed and "+31 −6" in listed
-    assert "note = order.note" in lines and after is None
+    assert "+note = order.note" in lines and after is None  # the sign, not the colour alone
 
 
 def test_a_failed_test_reads_as_failed_and_says_what_it_printed():
