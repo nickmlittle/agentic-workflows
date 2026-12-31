@@ -128,7 +128,7 @@ export function card(w, ctx) {
       const { choices, words, said } = press;
       const { decision } = await api.post('answer', { decision: w.decision, ...(choices && { choices }), ...(words && { words }), undoable: true });
       const written = words && its.boxes.find((one) => one.id === press.id);
-      told.set(decision.pressed, [said, w.title || w.question, written && [written.draftKey, drafts[written.draftKey] || words]]);
+      told.set(decision.pressed, [ctx.said?.(press.id) || said, w.title || w.question, written && [written.draftKey, drafts[written.draftKey] || words]]);
       if (written) draft(written.draftKey, '');
     }));
     sending.delete(w.decision);
@@ -140,7 +140,8 @@ export function card(w, ctx) {
   const folded = Boolean(ctx.phone && here && !panel) && w.kind === 'question' && its.presses.length > 0;
   const short = folded && says.consequences(w);
   const means = w.kind !== 'permission' && w.kind !== 'held' && (short ? short.words : w.about.means);
-  const rest = its.presses.filter((one) => one.detail && (!short || short.rest.some((other) => other.id === one.id))).map((one) => h('p', { class: 'muted' }, `${one.label}: `, one.detail));
+  // `bare` is where the buttons are renamed, so what's told by their old names isn't.
+  const rest = ctx.bare ? [] : its.presses.filter((one) => one.detail && (!short || short.rest.some((other) => other.id === one.id))).map((one) => h('p', { class: 'muted' }, `${one.label}: `, one.detail));
   const pick = w.kind !== 'tickets' && !w.many && w.options.find((one) => w.pick.includes(one.id));
   const reason = folded && pick ? says.reasonUnderWhy(w, short.rest) : '';
   const advised = pick && its.presses.length > 0 && [h('b', {}, `Recommended: ${pick.label}`), !reason && w.pick_why && `, ${w.pick_why}`];

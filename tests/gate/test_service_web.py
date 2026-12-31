@@ -266,6 +266,8 @@ EVERY_REQUEST = [
     ("POST", "review_with", {"task": "{task}", "tool": "claude", "stage": "s2"}),
     ("POST", "pause", {"task": "{task}"}),
     ("POST", "resume", {"stream": "s"}),
+    ("POST", "start_ticket", {"project": "{project}", "ticket": "{ticket}", "once": "s1"}),
+    ("POST", "cancel_start", {"entry": "{started}"}),
     ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),
     ("POST", "start_chat", {"project": "{project}", "words": "Why twice?", "once": "c2"}),
     ("POST", "start_flow", {"project": "{project}", "kind": "bug", "words": "It loses time.", "mode": "prove", "once": "f1"}),
@@ -322,6 +324,11 @@ def request_of(request, served, chat, monkeypatch):
     served.store.flow_skip(given["{flow}"], "investigate", "first")  # so that there's a step to go back to
     if request.param[1] == "flow_sign_example":
         given["{example}"] = at_its_example(served, project)
+    if request.param[1] in ("start_ticket", "cancel_start"):  # one that nothing is proposed for yet
+        found = next(one for one in served.store.state()["projects"] if one["id"] == project)
+        given["{ticket}"] = tickets_of(found).new(tickets.Draft("The latch sticks")).id
+    if request.param[1] == "cancel_start":
+        given["{started}"] = served.store.ask_start(project, given["{ticket}"], "The latch sticks", "st")["id"]
     if request.param[1] == "flow_choose":
         given["{asked}"], given["{reading}"] = at_its_question(served, project)
     if request.param[1] in ("flow_face", "flow_agree"):

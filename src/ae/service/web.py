@@ -117,6 +117,8 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "review_with": ({"task": TEXT, "tool": TEXT, "stage": TEXT}, {}),
     "pause": ({}, {"task": TEXT, "stream": TEXT, "now": SWITCH}),
     "resume": ({}, {"task": TEXT, "stream": TEXT}),
+    "start_ticket": ({"project": TEXT, "ticket": TEXT, "once": TEXT}, {}),
+    "cancel_start": ({"entry": TEXT}, {}),
     "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT, "stream": TEXT}),
     "start_chat": ({"project": TEXT, "words": TEXT, "once": TEXT}, {}),
     "start_flow": ({"project": TEXT, "kind": TEXT, "words": TEXT, "mode": TEXT, "once": TEXT}, {}),
@@ -245,6 +247,7 @@ class Requests:
         for one in answer["pressed"]:  # how long it can still be taken back, by ae's own clock
             ago = at - datetime.fromisoformat(one["press"].replace("Z", "+00:00"))
             one["left"] = max(0.0, UNDO_WITHIN - ago.total_seconds())
+        answer["starts"] = self.store.starts()
         answer["running"] = self.runner.running()  # not on record, so the page asks again while all work is held
         self._look_at_the_epics()
         return answer
@@ -606,6 +609,22 @@ class Requests:
 
     def resume(self, task: str = "", stream: str = "") -> dict:
         self.runner.resume(task, stream)
+        return {}
+
+    def start_ticket(self, project: str, ticket: str, once: str) -> dict:
+        from ae.service import starting
+
+        made = starting.ask(self.store, project, ticket, once)
+        self._tell(self.runner.said, made["conversation"])
+        return {"entry": made}
+
+    def cancel_start(self, entry: str) -> dict:
+        had = False
+        try:
+            self.runner.take_back(entry)
+        except AeError:
+            had = True
+        self.store.cancel_start(entry, had)
         return {}
 
     def new_chat(self, project: str, once: str, title: str = "", stream: str | None = None) -> dict:
