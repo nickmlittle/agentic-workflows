@@ -82,7 +82,7 @@ def test_the_longest_lines_fit_in_80_columns_on_windows():
         (tool("a", says=long, label="Claude Code"), tool("b", usable=False, label="Copilot CLI")),
         (
             terminal("windows terminal", says="found · some steps by hand"),
-            terminal("vscode", says="found · adds the ae extension"),
+            terminal("another one", says="found · adds the ae extension"),
             terminal("cmux", False, says="not available on Windows", help="No."),
         ),
         Program("git", False, "found, but it doesn't run"),

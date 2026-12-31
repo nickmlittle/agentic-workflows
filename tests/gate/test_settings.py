@@ -67,7 +67,7 @@ def test_defaults_before_setup(home):
 def test_settings_come_back_as_saved(home):
     settings = Settings(
         tool="copilot",
-        terminal="vscode",
+        terminal="cmux",
         projects_folder="~/Código",
         agents_at_once=2,
         tools={"copilot": ToolSettings(risky=Choice("big", "max"), permissions="auto")},

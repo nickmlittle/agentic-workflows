@@ -22,7 +22,7 @@ Run only what you need:
 | --- | --- |
 | Every pull request, and main after each merge | `Checks` and `Windows`: the set, on Linux and on Windows, and the privacy check. Two machines share it on Linux and six on Windows, where what's marked `night_on_windows` waits for the night. For documents only, just the privacy check |
 | It touches installing | The real installer on Windows too, and an update and going back with it |
-| Each night, unless that commit had one in which every test ran | `Everything`: every test on Linux, Windows and Macs, on the oldest and the newest Python, the tests marked `timing` five times over, the installers and the real VS Code |
+| Each night, unless that commit had one in which every test ran | `Everything`: every test on Linux, Windows and Macs, on the oldest and the newest Python, the tests marked `timing` five times over, and the installers |
 | A tag such as `v1.2` | `Everything` on exactly that commit, and an upgrade from the release before |
 | By hand | `gh workflow run everything.yml --ref <branch>`, only if the ticket asks for more than the set |
 
@@ -124,7 +124,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `projects.py` | The questions about a project, asked the first time it's used and by `ae setup <project>`. Get a project's settings with `settings_for`. The panel changes them as `Answers`, which keep whether work stays apart from the branch: settings without a `local_main` say it may be pushed. |
 | `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. Ask `why_not_pick_up` before giving one its last conversation. |
 | `terminals/input_box.py` | What's half-typed in an AI tool's input box, by what its terminal shows. For a terminal that would type over it, such as cmux. A new tool's box has to be one it can read, or its messages wait forever: add its screens to `tests/test_input_box.py`. |
-| `vscode_extension/` | The VS Code extension, in plain JavaScript. `terminals/vscode.py` packs it, installs it and talks to it. |
+| `terminals/vscode_gone.py` | What's left of VS Code support: the installers run it to take the old extension out, and it stands in where settings or an agent's record still say VS Code. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
 | `skill/` | The `ae-lead` skill, and copying it to an AI tool's folder. It may only name `ae` commands that exist, and no AI tool or terminal. |
 | `briefing.py` | The first message for each role: what the skill can't know, such as the ticket and the owner's settings. |
@@ -154,8 +154,6 @@ A start with `reads` is for an agent that only reads. The tool itself has to hol
 A tool's `report` says what each event means. If a question to the owner can be on screen before the event that says so, report `MAY_COME` when the step begins and `NONE` when it ends. Messages wait in between, as typing one could answer the question.
 
 Report something after the start once the message an agent was opened with has gone in. Messages wait until then too: Claude Code clears its input as it takes that one in, and a message typed just before would be lost.
-
-The VS Code tests run the real extension in a stand-in for VS Code, which needs [Node.js](https://nodejs.org). After changing it, also run `uv run python scripts/try_vscode.py`, which tries it in the real VS Code, in a profile of its own.
 
 An AI tool in `sessions/` subclasses `SessionContract` and `ProgramContract` from `tests/session_contract.py`, with a stand-in in `tests/standin_sessions.py` that speaks its protocol. The first has it in the test's own process, the second as a program. Both tools have to pass the same tests, so what one can't do isn't in the interface. After changing one, or the version of `claude-agent-sdk`, also run `uv run --no-project python scripts/try_sessions.py`. It has a short real conversation with each, which takes a little of your allowance.
 

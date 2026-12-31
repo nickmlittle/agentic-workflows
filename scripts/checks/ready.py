@@ -23,7 +23,7 @@ ALWAYS = {"checks", "windows"}
 OWN_NAMES = ("Ready to merge", "Ready, but not for main", "Main is fine")  # into another branch, and after merging
 
 # The steps that only fetch things. `tests/gate/test_workflows.py` checks that they do nothing else.
-GETTING_READY = {"Get the code", "Get uv", "Get what the tests need", "Get VS Code"}
+GETTING_READY = {"Get the code", "Get uv", "Get what the tests need"}
 GITHUBS_OWN = {"Set up job", "Complete job"}
 BEFORE_SORTING = {"Set up job", "Get the code"}
 

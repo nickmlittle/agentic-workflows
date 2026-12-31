@@ -329,19 +329,17 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 
 **Ask the lead for something new**, in a sentence. It reads up, comes back with a question, and has a prototype made: a page you open with a double-click and can really use. Say what's wrong with it in your own words, and you get the next version, with the earlier ones still there. Nothing is built until you say yes to one version: what's still loose, what it does and doesn't do, and a few examples of when it's right. When it's finished, you get a page with pictures of it beside the version you agreed to, and what's the same, different, missing or not checked. Start with "idea:" to have a thought written down for later instead.
 
-**An agent that has stopped**, such as when you closed VS Code or its tab, goes on where it was: run the same `ae open` or `ae task` again, or pick it on its project's page. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
+**An agent that has stopped**, such as when you closed its tab, goes on where it was: run the same `ae open` or `ae task` again, or pick it on its project's page. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
 
 **Agents at once**, in Setup, is how many developers and designers each project may have open, 3 at first. On the page the number is for [pieces of work](#how-a-piece-of-work-goes-on), over all projects. `ae open` refuses one more, also when it's one that had stopped, and says who is open. One counts until it's closed or finished, even when it's done. Leads, reviewers and quick tasks don't count.
 
 After a long break, the AI tool itself may ask whether to go on with the whole conversation or a summary. The agent then shows as `needs you`, and waits for your answer.
 
-If `ae` can't tell whether an agent is still open, it won't open it again. That can happen when VS Code has crashed and left the agent running: `ae` then says which process to end.
+If `ae` can't tell whether an agent is still open, it won't open it again. That can happen with an agent that was opened in VS Code, which `ae` no longer works with: close its tab there, then run `ae close` with its name.
 
 Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, after `ae setup`.
 
-**With VS Code**, agents open in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
-
-To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
+**VS Code** isn't supported any more. An update takes `ae`'s extension out of it. If it was your terminal, choose another in `ae setup`, or use `ae app`. To go back to an `ae` that had it, run `ae setup` there to add the extension again.
 
 **With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. It needs cmux 2.0 or later. Just before `ae` types a message, it looks at what the agent's terminal shows. The message waits while you have something half-typed there, or while a question or a menu is open. If you begin to type at the very moment it does, the message can still be added to yours.
 

@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import time
@@ -140,3 +141,14 @@ def test_windows_line_endings_are_made_plain():
 def test_a_missing_program_is_named():
     with pytest.raises(AeError, match="no-such-program"):
         process.run(["no-such-program"])
+
+
+@pytest.mark.unheld
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows doesn't say it in words")
+def test_when_a_process_began_is_the_same_in_every_time_zone(monkeypatch):
+    began = set()
+    for zone in ("UTC0", "XXX-9"):
+        monkeypatch.setenv("TZ", zone)
+        began.add(process.began(os.getpid()))
+
+    assert len(began) == 1 and began != {""}
