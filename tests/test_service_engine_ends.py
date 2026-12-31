@@ -23,6 +23,7 @@ def never_hears_the_owner(bench, session):
     session.ends()
 
 
+@pytest.mark.usefixtures("asks_first")
 @pytest.mark.slow
 @pytest.mark.parametrize("stage", ["build", "first review", "fix", "changes 1", "repair 1"])
 @pytest.mark.parametrize("ends", [

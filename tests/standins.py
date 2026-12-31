@@ -220,6 +220,8 @@ class MemoryStore(tickets.Store):
         for name in ("title", "text", "type", "priority", "touches"):
             if getattr(changes, name) is not None:
                 setattr(found, name, getattr(changes, name))
+        if (level := changes.new_level(found)) is not None:
+            found.level, found.why = level
 
     def link(self, ticket, parent="", blocked_by=()):
         found = self.show(ticket)

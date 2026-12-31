@@ -132,6 +132,7 @@ def test_a_step_that_runs_tests_is_marked_as_that(approved):  # noqa: F811
 # The merge
 
 
+@pytest.mark.usefixtures("asks_first")
 @needs_node
 def test_the_steps_of_a_merge_on_the_laptop_and_after_ae_was_started_again(approved):  # noqa: F811
     approved.goes_on()
@@ -161,6 +162,7 @@ def on_github(bench, origin, github, monkeypatch):  # noqa: F811
     return bench
 
 
+@pytest.mark.usefixtures("asks_first")
 @needs_node
 def test_the_steps_of_a_merge_on_github_count_its_checks(on_github, github):  # noqa: F811
     seen = []

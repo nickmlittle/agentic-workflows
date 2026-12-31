@@ -429,7 +429,6 @@ def test_only_the_packages_a_set_up_made_stay_in_a_projects_image(tmp_path):
 
 @pytest.mark.git
 @pytest.mark.skipif(os.name == "nt", reason="pictures are only taken on a Mac")
-@pytest.mark.git
 @pytest.mark.parametrize("limit", ["MOST_PACKED", "MOST_FILES"])
 def test_no_more_is_read_than_can_be_sent_in(repo, commit, monkeypatch, limit):
     (repo / "data").mkdir()
@@ -461,6 +460,8 @@ def test_no_more_is_read_than_can_be_sent_in(repo, commit, monkeypatch, limit):
         assert len(read) <= 3 and sum(read) <= (21 if limit == "MOST_PACKED" else 24)  # of five: up to one too many
 
 
+@pytest.mark.git
+@pytest.mark.skipif(os.name == "nt", reason="pictures are only taken on a Mac")
 def test_what_is_tried_at_the_merge_is_what_the_commit_has(repo, commit):
     sha = commit(repo, "page.html", "<p>Beans")
     (repo / "page.html").write_text("<p>Peas", encoding="utf-8")

@@ -19,7 +19,7 @@ LAPTOP = {
     "values": {"tool": "claude", "projects_folder": "~/Projects", "agents_at_once": "3", "claude.everyday.model": "mine", "claude.everyday.effort": "auto",
                "claude.reviews.model": "auto", "claude.reviews.effort": "high", "claude.risky.model": "auto", "claude.risky.effort": "high",
                "claude.permissions": "ask", "codex.everyday.model": "auto", "codex.everyday.effort": "auto", "codex.reviews.model": "auto",
-               "codex.reviews.effort": "auto"},
+               "codex.reviews.effort": "auto", "codex.risky.model": "auto", "codex.risky.effort": "high"},
 }
 SHOP = {
     "mark": "p1", "answered": True, "branches": ["main", "next"], "may_leave": True, "on_github": True, "has_gh": True, "origin": "someone/shop", "gone": "",
@@ -54,7 +54,7 @@ def test_each_setting_of_this_laptop_and_its_tools_is_there():
     assert "ae setup" in got[4] and "More than 6 counts as 6" in got[4]
     assert {one for one in LAPTOP["values"] if "." in one and "permissions" not in one} | {"claude.permissionsask", "claude.permissionsauto", "toolclaude", "toolcodex"} == set(got[5])
     assert "mine" in got[6]  # one that was put in the file by hand isn't lost by looking
-    assert got[6].index("Only for agents in a terminal") < got[6].index("Risky work") < got[6].index("Permissions")
+    assert got[6].index("Risky work") < got[6].index("Only for agents in a terminal") < got[6].index("Permissions")
     assert "Nothing changed." in got[7]
 
 
