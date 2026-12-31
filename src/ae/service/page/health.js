@@ -2,6 +2,7 @@
 // keeps anyway, and says what's worth saying: see `ae.rules.health`. Here it only gets words.
 
 import * as api from './api.js';
+import { ask as asks, hundredths, limitOf, PARTS, roughly, SAYS, WRONG_LIMIT } from './health-rules.js';
 import { $, button, fresher, h, opens, redraw, spin, ui, when } from './kit.js';
 import { many } from './rules.js';
 import { long } from './work-rules.js';
@@ -45,23 +46,17 @@ function drawLine({ runs, limit }) {
     svg('polyline', { points: runs.map((one, i) => `${x(i)},${y(one.seconds)}`).join(' ') }), svg('circle', { cx: x(runs.length - 1), cy: y(runs.at(-1).seconds), r: 4 }), ...runs.map(over));
 }
 
-const SAYS = {
-  slower: (one) => [h('b', {}, `The tests take longer: ${long(one.now)} now, and ${long(one.was)} before. `), one.busy ? 'Other tests ran on this laptop at the same time as most of the last five runs, so it may be that, and not these tests.' : 'That\'s the last five runs. ae can\'t tell why from what it keeps.'],
-  limit: (one, all) => [h('b', {}, `The tests take ${long(one.now)}, and you want ${long(all.limit)} at most. `), 'That\'s the middle of the last five runs.'],
-  share: () => [h('b', {}, 'Tests take more time than building. '), 'That\'s so in all of the last 10 pieces of work together, and in most of them.'],
-};
-const ASKS = { slower: (one) => `they take ${long(one.now)} now, and took ${long(one.was)} before`, limit: (one, all) => `they take ${long(one.now)}, and I want ${long(all.limit)} at most`, share: () => 'they take more of the time than building does' };
 function drawSays(all, off) {
   if (!all.says.length) return null;
-  const ask = async () => { if (await page.send(`Look into this project's tests: ${all.says.map((one) => ASKS[one.what](one, all)).join('. Also, ')}. Find out which are slow and why, and propose a ticket that makes them quicker, without checking less.`)) { ui.panel = ''; page.changed(); } };
-  return h('section', { class: 'sec' }, all.says.map((one) => h('p', { class: 'prose' }, SAYS[one.what](one, all))), h('div', { class: 'do' }, button('Have the lead look into it', ask, 'solid', { disabled: off, 'data-f': 'askhealth' })));
+  const ask = async () => { if (await page.send(asks(all))) { ui.panel = ''; page.changed(); } };
+  return h('section', { class: 'sec' }, all.says.map((one) => { const [strong, rest] = SAYS[one.what](one, all); return h('p', { class: 'prose' }, h('b', {}, strong), rest); }), h('div', { class: 'do' }, button('Have the lead look into it', ask, 'solid', { disabled: off, 'data-f': 'askhealth' })));
 }
 
 function drawLimit(project, all, off) {
   const wrong = h('p', { role: 'alert' }), box = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', 'data-f': 'testlimit', oninput: () => { typed.set(project, box.value); } });
   box.value = typed.get(project) ?? (all.limit || '');
   const set = async (seconds) => { const was = typed.get(project); if (!await page.tell('test_limit', { project, seconds })) return; if (typed.get(project) === was) typed.delete(project); await look(project); page.say(seconds ? `The limit is ${long(seconds)}.` : 'There\'s no limit any more.'); };
-  return h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); const secs = box.value.trim(); if (/^[1-9][0-9]{0,4}$/.test(secs) && secs <= 86400) set(Number(secs)); else wrong.textContent = 'Give it in whole seconds, such as 60. A day is the most.'; } },
+  return h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); const secs = box.value.trim(); if (limitOf(secs)) set(limitOf(secs)); else wrong.textContent = WRONG_LIMIT; } },
     h('label', {}, 'Your limit for a run, in seconds', box), h('button', { type: 'submit', class: 'solid', disabled: off }, all.limit ? 'Change it' : 'Set it'), all.limit && button('No limit', () => set(0), 'plain', { disabled: off, 'data-f': 'nolimit' }), wrong);
 }
 function drawTests(project, all, off) {
@@ -72,15 +67,6 @@ function drawTests(project, all, off) {
   drawLimit(project, all, off));
 }
 
-/** "45 s", "24 min", "9 h 5 min": a piece of work can have waited all night. */
-const roughly = (secs) => { const mins = Math.round(secs / 60); return secs < 59.5 ? `${Math.round(secs)} s` : mins < 90 ? `${mins} min` : `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}`; };
-/** Of a hundred, so that they add up to it: what's left after rounding down goes to those that lost most by that. */
-function hundredths(parts, whole) {
-  const exact = parts.map((one) => one / whole * 100), found = exact.map(Math.floor), left = 100 - found.reduce((sum, one) => sum + one, 0);
-  exact.map((one, i) => [one - found[i], i]).sort((a, b) => b[0] - a[0]).slice(0, left).forEach(([, i]) => { found[i] += 1; });
-  return found;
-}
-const PARTS = [['building', 'Building'], ['reviews', 'Reviews'], ['tests', 'Tests'], ['owner', 'Waiting for you'], ['waiting', 'Other waiting'], ['rest', 'All else']];
 function drawShare({ share, pieces }) {
   const whole = Object.values(share).reduce((sum, one) => sum + one, 0);
   if (!pieces || !whole) return sec('Where the time goes', h('p', { class: 'muted' }, 'Nothing was merged here yet that ae kept all the times of.'));
