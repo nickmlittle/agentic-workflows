@@ -1,0 +1,181 @@
+"""A project's Health on the new screens (ticket 360), as the real page runs it (in Node, with the stand-ins of
+`test_page_copy`).
+
+The four "right when" lines of the ticket are the first tests. What ae works out and clears is in `test_health.py` and
+`test_worktrees.py`.
+"""
+
+import json
+import subprocess
+
+import pytest
+from test_page_copy import BROWSER
+from test_page_health import TREES, told
+from test_page_new import SETUP
+from test_page_now import NEW
+from test_page_rules import NODE, NODE_MAY_TAKE
+
+pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
+
+PAGE = r"""
+let health = given.health, trees = given.trees, cleared = { gone: [], stuck: [], notes: [] }; const looks = [], treelooks = [];
+const asked = (path) => new URL(path, 'http://ae').searchParams.get('project');
+answers.state = () => ({ ...none(), rev, problem: '', projects: [
+    { id: 'p', rev: 1, name: 'harbor-shop', folders: [{ path: '/ours/shop', repository: true, there: true }], settings: '' },
+    { id: 'q', rev: 1, name: 'tide-tables', folders: [], settings: '' }],
+  conversations: [{ id: 'talk', rev: 1, project: 'p', seen: 99, made: '2026-01-01' }] });
+answers.health = (path) => { looks.push(asked(path)); return health; };
+answers.worktrees = (path) => { treelooks.push(asked(path)); return trees; };
+answers.test_limit = () => ({});
+answers.clear = () => cleared;
+answers.say = () => ({ id: 'said' });
+// What ae refuses comes back with why.
+const plain = globalThis.fetch;
+globalThis.fetch = async (path, more) => {
+  const got = await plain(path, more), said = await got.json();
+  return said?.refused ? { ok: false, status: 400, json: async () => ({ error: said.refused }) } : got;
+};
+const el = (id) => document.getElementById(id), main = () => el('main'), side = () => el('side'), sheet = () => el('more');
+const goes = async (hash) => { const was = `http://ae/new/index.html${location.hash}`; location.hash = hash; for (const run of heard.hashchange) run({ oldURL: was }); await settle(); receipt?.(); await settle(); };
+const buttons = (box) => box.querySelectorAll('button');
+const named = (box, words) => buttons(box).find((one) => one.textContent.startsWith(words));
+const press = async (box, words) => { const one = named(box, words); if (!one) throw new Error(`no ${words} in ${box.textContent}`); await one.onclick({}); await settle(); };
+const sent = (name) => posted.filter(([one]) => one === name).map(([, body]) => body);
+const boxes = () => main().querySelectorAll('input').filter((one) => one.attrs.type === 'checkbox');
+const limitbox = () => main().querySelector('input[data-f="testlimit"]');
+const gives = async (words) => { const box = limitbox(); box.value = words; box.oninput(); main().querySelector('form').onsubmit({ preventDefault() {} }); await settle(); };
+const dots = async (name) => { const one = buttons(side()).find((b) => b.getAttribute('data-f') === `menu:${name}`); await one.onclick({}); await settle(); };
+"""
+
+
+def shows(scenario, at="#health/p", health=None, trees=None, phone=False):
+    given = {"health": health if health is not None else told(), "trees": trees if trees is not None else TREES}
+    names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
+                    {"stored": {}, "at": at, "phone": phone, "given": given}.items())
+    code = f"{BROWSER}{names}{SETUP}{PAGE}\nconst out = [];\nawait import({(NEW.parent / 'mode.js').as_uri()!r}); await import({(NEW / 'page.js').as_uri()!r}); await settle(); await settle();\n" \
+           f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
+    done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
+                          encoding="utf-8", timeout=NODE_MAY_TAKE)
+    assert done.returncode == 0 and done.stdout, done.stderr
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_a_projects_menu_opens_its_health_on_laptop_and_phone_with_its_name(phone):
+    got = shows("""
+        await dots('p');
+        const menu = phone ? sheet().querySelector('.sheet') : side().querySelector('.menu');
+        out.push(Boolean(side().querySelector('.menu')), Boolean(sheet().querySelector('.sheet')), menu.textContent);
+        const item = menu.querySelectorAll('button').concat(menu.querySelectorAll('a')).find((one) => one.textContent.startsWith('Health'));
+        if (item.onclick) item.onclick({}); else await goes(item.getAttribute('href'));
+        const was = 'http://ae/new/index.html#now'; if (item.onclick) for (const run of heard.hashchange) run({ oldURL: was }); await settle();
+        out.push(location.hash, main().querySelector('h1').textContent, sheet().querySelector('.sheet') === null, side().querySelector('.menu') === null);
+    """, at="#chats" if phone else "#now", phone=phone)
+    assert got[:2] == ([False, True] if phone else [True, False])
+    assert all(one in got[2] for one in ("New stream", "Settings", "Health", "Backlog"))
+    assert got[3] == "#health/p" and "harbor-shop" in got[4] and "Health" in got[4]
+    assert got[5:] == [True, True]
+
+
+def test_a_run_limit_can_be_set_before_the_first_run():
+    nothing = {**told(()), "pieces": 0}
+    got = shows("""
+        out.push(main().textContent, limitbox() !== null);
+        for (const wrong of ['', '0', '1.5', 'soon', '99999']) await gives(wrong);
+        out.push(sent('test_limit'), main().textContent.includes('whole seconds'));
+        health = { ...health, limit: 60 }; await gives('60'); out.push(sent('test_limit'), limitbox().value, el('tell').textContent);
+        health = { ...health, limit: null }; await press(main(), 'No limit'); out.push(sent('test_limit').at(-1).seconds, limitbox().value);
+    """, health=nothing)
+    assert "hasn't run them to the end here yet" in got[0] and "Nothing was merged here yet" in got[0] and got[1] is True
+    assert got[2:4] == [[], True]
+    assert got[4:] == [[{"project": "p", "seconds": 60}], "60", "The limit is 1 min.", 0, ""]
+
+
+def test_clearing_worktrees_asks_twice_and_never_removes_one_with_unmerged_work():
+    got = shows("""
+        out.push(boxes().map((one) => 'checked' in one.attrs));
+        await press(main(), 'Clear the 1 ticked');
+        out.push(sent('clear'), main().querySelector('.sure2').textContent, boxes().every((one) => 'disabled' in one.attrs), document.activeElement.textContent);
+        await press(main(), 'Never mind'); out.push(sent('clear'), main().querySelector('.sure2'));
+        await press(main(), 'Clear the 1 ticked'); cleared = { gone: [{ name: 'shop-fix' }], stuck: [], notes: [] };
+        await press(main(), 'Delete it'); out.push(sent('clear'), main().textContent);
+    """)
+    assert got[0] == [True, False]  # the unmerged one has no box at all
+    assert got[1] == []
+    assert "Delete this folder for good?" in got[2] and "shop-fix" in got[2] and "also what git ignores" in got[2]
+    assert "Its branch goes too, for merged ones also on GitHub." in got[2] and "shop-search" not in got[2]
+    assert got[3:5] == [True, "Never mind"]
+    assert got[5] == [] and got[6] is None
+    assert got[7] == [{"project": "p", "ids": ["fix"]}] and "Cleared shop-fix." in got[8]
+
+
+def test_if_health_cannot_be_read_it_says_so_and_can_be_tried_again():
+    got = shows("""
+        out.push(main().textContent, looks.length);
+        health = given.good; await press(main(), 'Try again'); out.push(main().textContent.includes('is the middle of'), looks.length);
+    """.replace("given.good", json.dumps(told())), health={"refused": "ae's records are busy."})
+    assert "It couldn't be worked out. ae's records are busy." in got[0]
+    assert got[2] is True and got[3] == got[1] + 1
+
+
+def test_the_numbers_the_chart_in_words_and_where_the_time_goes():
+    got = shows("out.push(main().textContent, main().querySelectorAll('polyline').length);", health=told(limit=60))
+    for words in ("50 s is the middle of the last 3 runs, and the average is 1 min.",
+                  "First 40 s, last 1 min 30 s, fastest 40 s, slowest 1 min 30 s. The dashed line is your limit, 1 min.",
+                  "Building3%20 min", "Waiting for you91%9 h 5 min", "Each run",
+                  "These can't be cleared here", "It isn't merged: 2 commits of it are not on main.", "ae couldn't look at these"):
+        assert words in got[0], words
+    assert "undefined" not in got[0] and "NaN" not in got[0] and got[1] == 1
+
+
+def test_slow_tests_show_on_the_project_and_the_lead_can_be_asked_without_touching_a_draft():
+    got = shows("""
+        out.push(side().textContent.includes('slow tests'), main().textContent);
+        await press(main(), 'Have the lead look into it'); out.push(sent('say'), location.hash);
+    """, health=told(says=[{"what": "slower", "was": 40, "now": 90, "busy": False}]))
+    assert got[0] is True
+    assert "The tests take longer: 1 min 30 s now, and 40 s before." in got[1]
+    (said,) = got[2]
+    assert said["conversation"] == "talk" and "propose a ticket" in said["text"] and got[3] == "#chat/talk"
+
+
+def test_health_is_asked_for_each_project_with_a_repo_and_again_when_opened():
+    got = shows("""
+        out.push([...looks]); await goes('#health/q'); out.push(looks.slice(-1), main().querySelector('h1').textContent);
+    """, at="#now")
+    assert got[0] == ["p"] and got[1] == ["q"] and "tide-tables" in got[2]
+
+
+@pytest.mark.parametrize("start", ["#now", "#chats", "#settings/projects/p"])
+def test_back_returns_where_you_came_from(start):
+    got = shows("""
+        await goes('#health/p'); const back = main().querySelector('.back'); out.push(back !== null);
+        back.onclick({}); out.push(location.hash);
+    """, at=start, phone=True)
+    assert got == [True, start]
+
+
+def test_health_links_back_to_chats_when_it_was_opened_by_its_address():
+    assert shows("main().querySelector('.back').onclick({}); out.push(location.hash);", phone=True) == ["#chats"]
+
+
+def test_health_opens_from_settings_and_back_again():
+    got = shows("""
+        const link = named(el('setscroll'), 'Health: tests, time and old folders'); link.onclick({}); out.push(location.hash);
+    """, at="#settings/projects/p")
+    assert got == ["#health/p"]
+
+
+def test_a_chat_goes_back_to_where_it_was_opened_from():
+    got = shows("""
+        await goes('#chat/talk'); out.push(el('chat').querySelector('.back').getAttribute('href'));
+    """, at="#now", phone=True)
+    assert got == ["#now"]
+
+
+def test_an_outside_press_shuts_the_phones_sheet():
+    got = shows("""
+        await dots('p'); const scrim = sheet().querySelector('.scrim'); scrim.onclick({}); await settle();
+        out.push(sheet().querySelector('.sheet'));
+    """, at="#chats", phone=True)
+    assert got == [None]

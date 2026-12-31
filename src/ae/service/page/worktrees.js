@@ -2,6 +2,7 @@
 // see `ae.service.clearing`. It looks at each again before it clears one, so what's shown here can be old.
 
 import * as api from './api.js';
+import { about, facts, sizeOf } from './health-rules.js';
 import { $, button, h, spin, ui } from './kit.js';
 import { many } from './rules.js';
 import { sec } from './work.js';
@@ -39,21 +40,6 @@ export function need(project) { if (!told.has(project) && !asking.has(project) &
 export const clear = () => { told.clear(); asking.clear(); ticked.clear(); };
 export const sigOf = (project) => [told.get(project), asking.has(project), [...ticked.get(project) || []], busy.get(project), came.get(project)];
 
-/** For one row, or all of them. ae stops measuring after a while. */
-const sizeOf = (bytes, whole) => (whole ? big(bytes) : bytes < 1e6 ? 'too big to measure quickly' : `at least ${big(bytes)}`);
-export const big = (bytes) => { const mb = bytes / 1e6; return mb < 1 ? 'under 1 MB' : mb < 999.5 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`; };
-const DAY = 86400;
-export function ago(secs, now = Date.now() / 1000) {
-  const days = Math.floor(Math.max(0, now - secs) / DAY);
-  return days < 2 ? (days ? 'yesterday' : 'today') : days < 14 ? `${days} days ago` : days < 60 ? `${Math.floor(days / 7)} weeks ago` : `${Math.floor(days / 30)} months ago`;
-}
-/** What it is, and what goes with it. */
-function about(one) {
-  const branch = !one.branch_goes ? (one.branch ? ' Its branch stays.' : '') : one.origin_goes ? ' Its branch goes too, here and on GitHub.' : one.origin_stays ? ' Its branch here goes too. The one on GitHub stays.' : ' Its branch goes too.';
-  const agents = one.agents ? ` ${one.agents === 1 ? 'An agent that\'s done is' : `${one.agents} agents that are done are`} still open there, and closed with it.` : '';
-  return `${one.kind === 'merged' ? `Merged${one.pull ? `, with #${one.pull}` : ''}.` : 'Nothing in it yet.'}${branch}${agents}`;
-}
-
 async function clearThem(project, ids) {
   busy.set(project, ids.length); came.delete(project); page.changed();
   const done = await page.tell('clear', { project, ids });
@@ -66,10 +52,10 @@ async function clearThem(project, ids) {
 }
 
 function drawRow(one, on, off, kept) {
-  const facts = h('div', { class: 'rest' }, h('p', { class: 'muted' }, `Last changed ${ago(one.changed)} · ${sizeOf(one.size, one.whole)}${one.branch && !one.name.endsWith(one.branch.replaceAll('/', '-')) ? ` · on ${one.branch}` : ''}`), h('p', { id: `about-${one.id}` }, one.why || about(one)));
-  if (one.why) return h('li', { class: 'stays' }, h('b', {}, one.name), facts);
+  const rest = h('div', { class: 'rest' }, h('p', { class: 'muted' }, facts(one)), h('p', { id: `about-${one.id}` }, one.why || about(one)));
+  if (one.why) return h('li', { class: 'stays' }, h('b', {}, one.name), rest);
   const box = h('input', { type: 'checkbox', checked: on.has(one.id), disabled: off, 'data-f': `tree${one.id}`, 'aria-describedby': `about-${one.id}`, onchange: () => { if (box.checked) { on.add(one.id); kept.delete(one.name); } else { on.delete(one.id); kept.add(one.name); } page.changed(); } });
-  return h('li', { class: on.has(one.id) ? '' : 'off' }, h('label', {}, box, h('span', { class: 'box', 'aria-hidden': 'true' }, on.has(one.id) ? '[x]' : '[ ]'), h('span', { class: 'what' }, h('b', {}, one.name))), facts);
+  return h('li', { class: on.has(one.id) ? '' : 'off' }, h('label', {}, box, h('span', { class: 'box', 'aria-hidden': 'true' }, on.has(one.id) ? '[x]' : '[ ]'), h('span', { class: 'what' }, h('b', {}, one.name))), rest);
 }
 
 export function draw(project) {
