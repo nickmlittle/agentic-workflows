@@ -11,23 +11,23 @@ window.work = {
   "title": "Approve and answer everything on the new screens",
   "version": "v4",
   "page": "../335-approvals/v4.html",
-  "finished": "7b8063f",
+  "finished": "e935833",
   "examples": [
     {
       "says": "With eight things waiting, you can answer all eight without going to Today's page.",
       "mark": "",
       "how": "a test with eight things waiting; by hand, the four that wait on the practice page's busy day, and a merge from a builder's chat",
-      "note": "The practice page has no day with eight waiting, so by hand it was four."
+      "note": "The practice page has no day with eight waiting, so by hand it was four. The reviewer marked it the same. Changed since: a long question in some lead chats on a laptop couldn't be opened, which is fixed."
     },
     {
       "says": "Answering one removes its line at once, nothing else jumps, and Undo brings it back.",
-      "mark": "",
+      "mark": "same",
       "how": "a test; by hand, where each row's place was measured before and after. The rows under the answered one move up by its height, the rest stay",
       "note": ""
     },
     {
       "says": "A merge shows the commit and any \"Nobody checked\" right by the button.",
-      "mark": "",
+      "mark": "same",
       "how": "a test; looked at on a laptop and a phone width",
       "note": ""
     },
@@ -35,21 +35,25 @@ window.work = {
       "says": "\"Talk about it\" opens that chat at that question.",
       "mark": "",
       "how": "a test; by hand with a merge",
-      "note": ""
+      "note": "The reviewer marked it the same, and found that in a chat with a plan beside it the question could then not be opened again. Fixed since, and nobody has checked it."
     },
     {
       "says": "If an answer doesn't get through, the line stays and says so.",
       "mark": "",
       "how": "a test; by hand, with the browser cut off from ae",
-      "note": ""
+      "note": "The reviewer marked it different: \"Try it again\" on checks that didn't pass didn't mark its line when it failed. Fixed since, and nobody has checked it."
     }
   ],
   "others": [
     "A design's card has no picture of the design on it. \"Try it on the whole screen\" is there.",
-    "A design's card is headed by the work's question and has no line saying when the lead asked.",
+    "A design's card has no line saying when the lead asked.",
     "Who builds and who reviews stand under their names, not beside them.",
+    "On a phone, the box for a long question under a chat has no second line saying how much there is to read.",
+    "While ae isn't running, \"I want something else first\" isn't dimmed. Its box can't be sent then.",
     "Added: a yes to switching work on whose checks didn't pass is listed on Now, so it can be tried again there.",
-    "Added: after another AI tool is chosen on a work card, the card stays open on the new question."
+    "Added: after another AI tool is chosen on a work card, the card stays open on the new question.",
+    "Found by the reviewer and fixed since, not checked again: builders' and leads' chats couldn't answer every long question on a laptop; a design's card didn't say that it's being built for another ticket; keys typed in a tried screen also moved Now; \"Use it as it is\" lacked its warning.",
+    "Found by the reviewer and fixed: a work card said both that the merge waits for your yes and that it goes by itself. It now says what the drawing says. Codex checked this one and found the sentence fixed, but says that other lines on the new screens still suggest that a merge waits for you: the ticket has them."
   ],
   "pictures": [
     {
@@ -101,7 +105,7 @@ window.work = {
       "finished": "done-finished.png"
     },
     {
-      "state": "ae can't be reached",
+      "state": "ae isn't running",
       "size": "1440 by 900",
       "signedOff": "down-signed-off.png",
       "finished": "down-finished.png"
@@ -109,7 +113,8 @@ window.work = {
   ],
   "noPictures": "None is missing. The finished ones are from ae's practice page, so names, texts and commits differ from the drawing's.",
   "unchecked": [
-    "A real phone, Safari and Firefox. Only Chrome was used, headless, in dark mode.",
+    "A real phone, Safari, Firefox and a screen reader. Only Chrome was used, headless, in dark mode.",
+    "A tried screen that's actually running, which the practice page can't do.",
     "A real project with GitHub. The merge tried by hand was on the made-up project on this laptop."
   ],
   "open": [
