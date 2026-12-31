@@ -9,6 +9,8 @@ export function route(hash) {
   try {
     if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }), ...(at && { at: decodeURIComponent(at) }) };
     if (view === 'now' && id) return { view, id: decodeURIComponent(id) };
+    // `#settings`, `#settings/tools`, `#settings/projects/<id>`.
+    if (view === 'settings') return { view, id: id === 'tools' || id === 'projects' ? id : 'general', project: plan ? decodeURIComponent(plan) : '' };
   } catch { return { view: 'now', id: '' }; }
   return { view: view === 'chats' || view === 'decided' || view === 'new' ? view : 'now', id: '' };
 }

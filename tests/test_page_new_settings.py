@@ -1,0 +1,299 @@
+"""Settings on the new screens (ticket 346), as the real page runs them (in Node, with the stand-ins of `test_page_copy`).
+
+The four examples of the sign-off are the first tests. What ae does with a save is in `tests/gate/test_settings_page.py`.
+"""
+
+import json
+import subprocess
+
+import pytest
+from test_page_copy import BROWSER
+from test_page_new import SETUP
+from test_page_now import NEW
+from test_page_rules import NODE, NODE_MAY_TAKE
+from test_page_settings import LAPTOP, NASTY, SHOP
+
+pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
+
+PAGE = r"""
+// The stand-in makes whatever is asked for by id. A browser doesn't, so what this screen makes itself must be made.
+const byId = document.getElementById.bind(document);
+document.getElementById = (id) => (['sethead', 'setscroll', 'setbar'].includes(id) ? document.querySelector(`#${id}`) : byId(id));
+let laptop = given.laptop, shops = given.shops; const reads = [];
+const asked = (path) => new URL(path, 'http://ae').searchParams.get('project');
+answers.state = () => ({ ...none(), rev, problem: '', ...given.state,
+  projects: Object.keys(shops).map((id) => ({ id, rev: 1, name: id === 'p' ? 'shop' : id, folders: [], settings: id === 'p' ? 'shop' : id })) });
+answers.settings = () => { reads.push('laptop'); return laptop; };
+answers.project_settings = (path) => { reads.push(asked(path)); return shops[asked(path)]; };
+answers.save_settings = () => { const { changed } = posted.at(-1)[1]; laptop = { ...laptop, mark: 'm2', values: { ...laptop.values, ...changed } }; return { saved: true, now: laptop }; };
+answers.save_project = () => { const { project, changed } = posted.at(-1)[1]; const was = shops[project]; shops[project] = { ...was, mark: 'p2', answered: true, values: { ...was.values, ...changed } }; return { saved: true, now: shops[project] }; };
+const saves = () => posted.filter(([name]) => name.startsWith('save_'));
+const el = (id) => document.getElementById(id), view = () => el('setscroll'), bar = () => el('setbar'), head = () => el('sethead');
+const field = (f) => view().querySelector(`[data-f="${f}"]`), byF = (f) => document.querySelector(`[data-f="${f}"]`);
+const types = async (f, words) => { const box = field(f); box.value = words; box.oninput(); await settle(); };
+const takes = async (f, value) => { const box = field(f); if (value !== undefined) box.value = value; box.onchange(); await settle(); };
+const goes = async (hash) => { const was = `http://ae/new/index.html${location.hash}`; location.hash = hash; for (const run of heard.hashchange) run({ oldURL: was }); await settle(); receipt?.(); await settle(); };
+const hit = async (f) => { const one = byF(f); if (!one) throw new Error(`no ${f} in ${document.body.textContent}${view().textContent}${bar().textContent}`); await one.onclick({}); await settle(); };
+const save = () => hit('savesettings');
+"""
+
+
+def shows(scenario, at="#settings", laptop=LAPTOP, shops=None, state=None, phone=False, before=""):
+    given = {"laptop": laptop, "shops": shops if shops is not None else {"p": SHOP}, "state": state or {}}
+    names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
+                    {"stored": {}, "at": at, "phone": phone, "given": given}.items())
+    code = f"{BROWSER}{names}{SETUP}{PAGE}{before}\nconst out = [];\nawait import({(NEW.parent / 'mode.js').as_uri()!r}); await import({(NEW / 'page.js').as_uri()!r}); await settle(); await settle();\n" \
+           f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
+    done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
+                          encoding="utf-8", timeout=NODE_MAY_TAKE)
+    assert done.returncode == 0 and done.stdout, done.stderr
+    return json.loads(done.stdout)
+
+
+# The sign-off's examples.
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_on_a_laptop_or_phone_you_can_change_any_setting_shown_without_going_to_the_old_page(phone):
+    got = shows("""
+        const names = () => view().querySelectorAll('input').concat(view().querySelectorAll('select')).map((one) => one.getAttribute('data-f'));
+        out.push(names());
+        await goes('#settings/tools'); out.push(names());
+        await goes('#settings/projects/p'); out.push(names());
+        out.push(view().querySelectorAll('a').concat(bar().querySelectorAll('a')).map((one) => one.getAttribute('href')));
+        // One on each tab, saved from here.
+        await types('pcheck_command', 'make test'); await goes('#settings/tools'); await takes('laptopclaude.everyday.effort', 'high');
+        await goes('#settings'); await types('laptopagents_at_once', '5'); await save(); out.push(saves().map(([name, body]) => [name, body.changed]));
+    """, phone=phone, shops={"p": {**SHOP, "values": {**SHOP["values"], "tickets": "github", "page_command": "", "page_address": "", "page_files": "", "page_setup": ""}}})
+    general, tools, project = (set(one) for one in got[:3])
+    assert general == {"modedark", "modelight", "modesystem", "laptopagents_at_once", "laptopprojects_folder",
+                       "laptoplook_at_screensnone", "laptoplook_at_screensscreenshots", "laptoplook_at_screenssteer"}
+    assert tools == {"laptopreviewerscodex,claude", "laptopreviewersclaude,codex", "laptopreview_outnext", "laptopreview_outwait",
+                     "laptoptoolclaude", "laptoptoolcodex", "laptopcodex.everyday.effort", "laptopcodex.risky.effort", "laptopcodex.reviews.effort",
+                     *(f"laptopclaude.{work}.{part}" for work in ("everyday", "risky", "reviews") for part in ("model", "effort"))}
+    assert project == {"pcheck_command", "pstaysyes", "pstaysno", "pmain", "pticketsfiles", "pticketsgithub", "ptickets_repo",
+                       "pinstall_dependencies", "ppage_command", "ppage_address", "ppage_files", "ppage_setup"}
+    assert got[3] == []
+    assert got[4] == [["save_project", {"check_command": "make test"}], ["save_settings", {"claude.everyday.effort": "high", "agents_at_once": "5"}]] \
+        or sorted(got[4]) == sorted([["save_project", {"check_command": "make test"}], ["save_settings", {"claude.everyday.effort": "high", "agents_at_once": "5"}]])
+
+
+def test_you_change_who_reviews_save_and_reload_and_its_still_changed():
+    got = shows("""
+        await takes('laptopreviewersclaude,codex'); await save(); out.push(saves(), bar().textContent, laptop);
+    """, at="#settings/tools")
+    assert got[0] == [["save_settings", {"mark": "m1", "changed": {"reviewers": "claude,codex"}}]]
+    assert got[1].startswith("Saved.") and "It counts from the next review." in got[1] and "Reviews by: Codex → Claude Code" in got[1]
+    # A reload is a new page over what ae kept.
+    got = shows("out.push('checked' in field('laptopreviewersclaude,codex').attrs, 'checked' in field('laptopreviewerscodex,claude').attrs, bar().textContent);",
+                at="#settings/tools", laptop=got[2])
+    assert got == [True, False, ""]
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_an_unsaved_change_shows_as_unsaved_on_a_phone_too_and_doesnt_count(phone):
+    got = shows("""
+        out.push(bar().textContent);
+        await types('laptopagents_at_once', '5'); out.push(bar().textContent, head().textContent, view().textContent, el('side').textContent, el('tabs').textContent, saves());
+        await goes('#now'); out.push(el('side').textContent, el('tabs').textContent);
+        await hit('tab:more'); out.push(el('more').textContent);
+        await goes('#settings'); out.push(String(field('laptopagents_at_once').value));
+        await hit('putback'); out.push(String(field('laptopagents_at_once').value), bar().textContent, el('side').textContent, el('tabs').textContent, saves());
+    """, phone=phone)
+    empty, said, tabs, form, side, phone_bar, sent, side_away, bar_away, more, kept, back, after, side_after, bar_after, sent_after = got
+    assert empty == "" and "Not saved yet" in said and "Agents at once: 3 → 5" in said
+    assert "not saved" in tabs and "not saved" in form and "Settingsnot saved" in side and "Settings not saved" in phone_bar and sent == []
+    assert "Settingsnot saved" in side_away and "Settings not saved" in bar_away and "Settingsnot saved" in more
+    assert kept == "5" and back == "3" and after == "" and "not saved" not in side_after + bar_after and sent_after == []
+
+
+@pytest.mark.parametrize("folder", ["Projects", "./code"])
+def test_a_projects_folder_that_isnt_a_full_path_is_refused_and_it_says_why(folder):
+    got = shows(f"""
+        answers.save_settings = () => ({{ wrong: {{ projects_folder: 'Give the whole path, or start it with ~.' }} }});
+        await types('laptopprojects_folder', {folder!r}); await save();
+        const box = field('laptopprojects_folder');
+        out.push(box.attrs['aria-invalid'], String(box.value), view().textContent, document.activeElement === box, bar().textContent);
+    """)
+    assert got[:2] == ["true", folder] and "Give the whole path, or start it with ~." in got[2] and got[3] is True
+    assert "Not saved. Put right" in got[4] and "Saved." not in got[4]
+
+
+# The rest of v3.
+
+
+def test_auto_says_what_you_get_and_codex_has_no_model_to_choose():
+    got = shows("""
+        out.push(view().querySelectorAll('select').map((one) => [one.getAttribute('data-f'), one.querySelectorAll('option')[0].textContent]), view().textContent);
+    """, at="#settings/tools")
+    reads = dict(got[0])
+    assert reads["laptopclaude.everyday.model"] == "auto (sonnet)" and reads["laptopclaude.everyday.effort"] == "auto (medium)"
+    assert reads["laptopclaude.risky.model"] == "auto (opus)" and reads["laptopclaude.risky.effort"] == "auto (high)"
+    assert reads["laptopclaude.reviews.model"] == "auto (by level)" and reads["laptopcodex.everyday.effort"] == "auto (its own)"
+    assert "laptopcodex.everyday.model" not in reads and "ae can't list Codex's models" in got[1]
+    assert got[1].count("A mistake there could expose secrets") == 1
+
+
+def test_a_model_put_in_the_file_by_hand_is_not_lost_from_sight():
+    values = {**LAPTOP["values"], "codex.everyday.model": "mine"}
+    got = shows("out.push(field('laptopcodex.everyday.model').textContent);", at="#settings/tools", laptop={**LAPTOP, "values": values})
+    assert "mine" in got[0]
+
+
+def test_without_codex_claude_code_reviews_and_codex_cannot_be_chosen():
+    tools = [LAPTOP["tools"][0], {**LAPTOP["tools"][1], "there": False, "install": "See its site."}]
+    got = shows("""
+        const off = (f) => 'disabled' in field(f).attrs;
+        out.push(off('laptopreviewerscodex,claude'), 'checked' in field('laptopreviewersclaude,codex').attrs, off('laptopreview_outnext'), off('laptoptoolcodex'), view().textContent);
+    """, at="#settings/tools", laptop={**LAPTOP, "tools": tools})
+    assert got[:4] == [True, True, True, True] and "there is no one to wait for" in got[4]
+
+
+def test_the_projects_say_how_each_stands_by_what_is_saved():
+    on = {"id": "sw", "rev": 1, "conversation": "talk", "project": "p", "kind": "switch", "state": "answered", "choices": ["yes"],
+          "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "github", "into": "main"}}
+    shops = {"p": SHOP, "off": SHOP, "new": {**SHOP, "answered": False}, "bare": {"why_not": "It has no folder."}}
+    got = shows("""
+        const lines = () => view().querySelectorAll('small').map((one) => one.textContent);
+        out.push(lines(), view().textContent); await takes('pstaysno'); out.push(lines()[0]);
+    """, at="#settings/projects/p", shops=shops, state={"switches": [on]})
+    assert got[0] == ["work on, goes to GitHub", "work off, stays on this laptop", "no answers yet", "no folder"]
+    assert "goes by your yes from then" in got[1] and got[2] == "work on, goes to GitHub"
+
+
+def test_saving_a_project_sends_only_what_was_changed_so_what_is_off_the_page_is_kept():
+    shop = {**SHOP, "values": {**SHOP["values"], "copy_env_files": "yes", "lead_may_merge_small_fixes": "yes"}}
+    got = shows("""
+        await types('pcheck_command', 'make test'); await save(); out.push(saves(), view().textContent);
+    """, at="#settings/projects/p", shops={"p": shop})
+    assert got[0] == [["save_project", {"project": "p", "agreed": [], "mark": "p1", "changed": {"check_command": "make test"}}]]
+    assert ".env" not in got[1] and "small fixes" not in got[1]
+
+
+def test_what_has_to_be_asked_first_is_asked_and_a_no_saves_nothing():
+    got = shows("""
+        await takes('pstaysno');
+        const usual = answers.save_project, question = 'Let its work go to GitHub?\\nIt can\\'t be taken back.';
+        answers.save_project = () => (posted.at(-1)[1].agreed.length ? usual() : { asks: [question] });
+        await save(); out.push(bar().textContent); await hit('goback'); out.push(bar().textContent, saves().length);
+        await save(); await hit('agree'); out.push(saves().at(-1)[1].agreed, bar().textContent);
+    """, at="#settings/projects/p")
+    assert "shop: Let its work go to GitHub?" in got[0] and "taken back" in got[0]
+    assert "Not saved yet" in got[1] and got[2] == 1
+    assert len(got[3]) == 1 and got[4].startswith("Saved.")
+
+
+def test_when_the_file_changed_elsewhere_nothing_is_saved_until_it_was_read_again():
+    got = shows("""
+        await types('laptopagents_at_once', '5'); const usual = answers.save_settings;
+        answers.save_settings = () => ({ elsewhere: 'These were changed elsewhere.' }); await save();
+        out.push(bar().textContent, 'disabled' in byF('savesettings').attrs);
+        laptop = { ...laptop, mark: 'm9' }; answers.save_settings = usual; await hit('readlaptop'); await save(); out.push(saves().at(-1)[1]);
+    """)
+    assert "changed elsewhere" in got[0] and got[1] is True
+    assert got[2] == {"mark": "m9", "changed": {"agents_at_once": "5"}}
+
+
+def test_without_ae_nothing_is_lost_and_nothing_can_be_saved():
+    got = shows("""
+        await types('laptopagents_at_once', '5'); await stops(); out.push(bar().textContent, 'disabled' in byF('savesettings').attrs, String(field('laptopagents_at_once').value));
+    """)
+    assert "ae isn't running" in got[0] and got[1:] == [True, "5"]
+
+
+def test_on_a_phone_the_projects_are_a_list_that_opens_one():
+    got = shows("""
+        out.push(view().querySelectorAll('input').length, view().textContent); await hit('setp'); await goes(location.hash);
+        out.push(head().textContent, view().querySelectorAll('input').length > 0);
+    """, at="#settings/projects", phone=True)
+    assert got[0] == 0 and "shop" in got[1] and "shop" in got[2] and got[3] is True
+
+
+def test_no_projects_yet():
+    got = shows("out.push(view().textContent);", at="#settings/projects", shops={})
+    assert got[0] == "There are no projects yet."
+
+
+def test_an_open_lead_is_named_once_the_leads_tool_is_changed():
+    state = {"conversations": [{"id": "talk", "project": "p", "rev": 1, "stream": None, "attempt": None, "title": "", "made": "1", "away": False}],
+             "sessions": [{"id": "s", "rev": 1, "conversation": "talk", "tool": "claude", "state": "ready", "why": ""}]}
+    got = shows("await takes('laptoptoolcodex'); await save(); out.push(bar().textContent);", at="#settings/tools", state=state)
+    assert "keeps what it began with: shop" in got[0] and "/fresh" in got[0] and "ae setup" in got[0]
+
+
+def test_what_is_in_the_files_is_text():
+    shop = {**SHOP, "values": {**SHOP["values"], "main": NASTY}, "branches": [NASTY]}
+    got = shows(f"await types('pcheck_command', {NASTY!r}); await save(); out.push(bar().textContent, bar().querySelectorAll('img').length + view().querySelectorAll('img').length);",
+                at="#settings/projects/p", shops={"p": shop})
+    assert NASTY in got[0] and got[1] == 0
+
+
+def test_settings_are_reached_from_the_new_screens():
+    got = shows("""
+        const href = (f) => byF(f)?.getAttribute('href') || '';
+        out.push(href('settings'));
+        await hit('menu:projects'); out.push(href('today'), byF('today').textContent);
+        await hit('menu:p'); out.push(href('settings:p'));
+        await hit('tab:more'); out.push(href('moresettings'));
+    """, at="#now", phone=True)
+    assert got[:2] == ["#settings", "../index.html"] and got[2] == "Backlog and the rest"
+    assert got[3:] == ["#settings/projects/p", "#settings"]
+
+
+# What the review found.
+
+
+def test_work_that_was_switched_on_before_the_page_was_opened_shows_as_on():
+    """ae tells of those in `switches`: `decisions` has only what's still open."""
+    on = {"id": "sw", "rev": 1, "conversation": "talk", "project": "p", "kind": "switch", "state": "answered", "choices": ["yes"],
+          "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "laptop", "into": "main"}}
+    got = shows("out.push(view().textContent);", at="#settings/projects/p", state={"switches": [on], "decisions": []})
+    assert "work on, stays on this laptop" in got[0] and "goes by your yes from then" in got[0]
+
+
+def test_a_save_that_also_changes_what_isnt_on_the_screen_still_says_saved():
+    shop = {**SHOP, "values": {**SHOP["values"], "stays": "no", "lead_may_merge_small_fixes": "yes"}}
+    got = shows("""
+        answers.save_project = () => ({ saved: true, now: { ...shops.p, mark: 'p2', values: { ...shops.p.values, stays: 'yes', lead_may_merge_small_fixes: 'no' } } });
+        await takes('pstaysyes'); await save(); out.push(bar().textContent);
+    """, at="#settings/projects/p", shops={"p": shop})
+    assert got[0].startswith("Saved.") and "The lead merges small fixes: yes → no" in got[0] and "Not saved" not in got[0]
+
+
+def test_a_read_that_comes_back_late_does_not_move_what_a_change_was_made_on():
+    got = shows("""
+        let then; const usual = answers.settings;
+        answers.settings = async () => { await new Promise((done) => { then = done; }); return { ...laptop, mark: 'late' }; };
+        await goes('#settings/tools'); await goes('#settings'); await types('laptopagents_at_once', '5');
+        answers.settings = usual; then(); await settle(); await save(); out.push(saves()[0][1].mark);
+    """)
+    assert got == ["m1"]
+
+
+def test_saving_the_laptop_from_a_project_reads_the_project_again():
+    got = shows("""
+        await takes('laptopreviewersclaude,codex'); await goes('#settings/projects/p'); await save(); out.push(view().textContent);
+    """, at="#settings/tools")
+    assert "Looking at it" not in got[0] and "Command that checks it" in got[0]
+
+
+def test_what_was_saved_stays_on_screen_when_the_page_goes_to_a_wrong_field():
+    got = shows("""
+        await types('pcheck_command', 'make test'); await goes('#settings'); await types('laptopagents_at_once', '0'); await goes('#settings/projects/p');
+        answers.save_settings = () => ({ wrong: { agents_at_once: 'Give a whole number, 1 or more.' } });
+        await save(); await goes(location.hash); out.push(location.hash, bar().textContent);
+    """, at="#settings/projects/p")
+    assert got[0] == "#settings" and "Saved." in got[1] and "make → make test" in got[1] and "Not saved. Put right" in got[1]
+
+
+def test_opened_while_ae_is_not_running_it_says_so():
+    got = shows("out.push(view().textContent);", before="answers.state = () => { throw new Error('gone'); };")
+    assert got == ["ae isn't running."]
+
+
+def test_after_no_go_back_the_keyboard_is_on_save():
+    got = shows("""
+        await takes('pstaysno'); answers.save_project = () => ({ asks: ['Let it?'] });
+        await save(); await hit('goback'); out.push(document.activeElement.getAttribute('data-f'));
+    """, at="#settings/projects/p")
+    assert got == ["savesettings"]
