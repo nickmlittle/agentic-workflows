@@ -8,30 +8,38 @@
 <script>
 // Fill in this block and nothing below it. The page counts the marks itself.
 window.work = {
-  title: "",       // what was built, in a few words
-  version: "",     // the version that was signed off: "v3"
-  page: "",        // the way to that version from this file: "../14-refund/v3.html"
-  finished: "",    // the commit that was reviewed and is in the pictures
+  title: "Can it be built",
+  version: "v1",
+  page: "../306-flows/v1.html",
+  finished: "1d387b9",
 
-  // The "it's right when..." examples, word for word and in the same order.
-  // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
-  // how: "a test", or what was tried by hand. note: what's different, or that the
-  // signed-off version itself doesn't do this yet, so that its picture doesn't confuse.
   examples: [
-    { says: "", mark: "", how: "", note: "" },
+    { says: "Both endings work.", mark: "", how: "a test", note: "" },
+    { says: "No flow has an approval step.", mark: "", how: "a test", note: "" },
+    { says: "A change returns to Design or Example and unsigns.", mark: "", how: "a test", note: "" },
+    { says: "No build plan while a question is open.", mark: "", how: "a test", note: "" },
   ],
 
-  // Anything else that isn't as signed off, one line each.
-  others: [],
+  others: [
+    "The drawing's approval step is left out, as decided: it goes straight to the build plan, so there's no “Go on to your approval” button.",
+    "The question isn't in a box: its choices stand at the foot of the pane, as other steps' presses do.",
+    "While a question is open the box says it's to the Lead, not the Developer: typed words answer nothing, only the press does.",
+    "“Nothing that changes your design.” is in ordinary type, not the large lead line.",
+    "The talk has one line more, “The developer checked it can be built”, before the developer's words.",
+  ],
 
-  // The same state in a window of the same size. Pictures go beside this file.
   pictures: [
-    // { state: "empty", size: "390 by 844", signedOff: "empty-signed-off.png", finished: "empty-finished.png" },
+    { state: "being checked", size: "1280 by 800", signedOff: "checking-desk-signed-off.png", finished: "checking-desk-finished.png" },
+    { state: "being checked", size: "390 by 844", signedOff: "checking-phone-signed-off.png", finished: "checking-phone-finished.png" },
+    { state: "one thing would change the design", size: "1280 by 800", signedOff: "question-desk-signed-off.png", finished: "question-desk-finished.png" },
+    { state: "one thing would change the design", size: "390 by 844", signedOff: "question-phone-signed-off.png", finished: "question-phone-finished.png" },
+    { state: "nothing changes it", size: "1280 by 800", signedOff: "clear-desk-signed-off.png", finished: "clear-desk-finished.png" },
+    { state: "nothing changes it", size: "390 by 844", signedOff: "clear-phone-signed-off.png", finished: "clear-phone-finished.png" },
   ],
-  noPictures: "",  // if any is missing, why
+  noPictures: "",
 
-  unchecked: [],   // what nobody has checked, one line each
-  open: [],        // how to open the running app, one step or address each
+  unchecked: ["No real AI tool was asked whether anything can be built.", "A back end only feature's example wasn't looked at on screen; tests cover it."],
+  open: ["The pictures were made from the real service and page with made-up data, with no agent running."],
 };
 </script>
 
