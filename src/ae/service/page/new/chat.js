@@ -278,7 +278,8 @@ function header(it) {
   const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || says.namesApart(it.conversations, [...ctx.kept.streams.values()]).get(conv.id) || conv.title || 'New chat';
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
   const from = backlog.back(id); // a chat that was opened from a ticket goes back to it
-  const back = h('a', { class: 'back', href: from || '#chats', 'data-f': 'back', 'aria-label': from ? 'Back to the backlog' : 'Chats' }, '‹');
+  const came = from || ctx.backFrom('chat', '#chats');
+  const back = h('a', { class: 'back', href: came, 'data-f': 'back', 'aria-label': from ? 'Back to the backlog' : came === '#chats' ? 'Chats' : 'Back', onclick: ctx.wentBack }, '‹');
   const up = it.home && { href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' };
   // The open chat says it in its talk.
   const label = (one, n) => [one.id !== id && atWork(one.id) && [working(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'];

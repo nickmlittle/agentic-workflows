@@ -11,6 +11,7 @@ import { alreadyThere } from './covered.js';
 import * as decided from './decided.js';
 import * as designs from './design.js';
 import { waitsToSign } from './flow-rules.js';
+import * as health from './health.js';
 import { arrivals, chevron, moving } from './moves.js';
 import * as says from './now-rules.js';
 import * as settings from './settings.js';
@@ -26,6 +27,8 @@ const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions
 // `shown` is the line that's open beside Now. `lost` are those whose answer didn't get through.
 const ui = { down: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set(), apart: new Set() };
 const scrolled = new Map(); // how far each opened one was read
+const came = new Map(); // view -> where it was opened from, and the address it was opened at
+let goingBack = false; // an arrow of a screen was pressed
 let settling = null; // the timer of the newest opened line's half second
 let now = null, rev = 0, round = 0, loaded = false;
 let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
@@ -47,6 +50,7 @@ async function load() {
   merge(state); rev = state.rev;
   alreadyThere(kept.plans.values()); // before the wait, so that nothing is drawn first
   now = await askNow() || now;
+  health.forget();
   loaded = true;
   fetchTools(); // not waited for, as only a question about work needs them
 }
@@ -66,7 +70,7 @@ async function listen() {
       const changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== rev) {
-        rev = changes.rev; merge(changes); chat.merge(changes); now = await askNow() || now; draw();
+        rev = changes.rev; merge(changes); chat.merge(changes); health.follow(changes); now = await askNow() || now; draw();
         // A tool may have come or gone since the page was opened.
         if (changes.decisions.some((one) => ['work', 'switch', 'held'].includes(one.kind) && one.state === 'open')) fetchTools();
       }
@@ -189,26 +193,42 @@ function addForm() {
 
 const toDots = (key) => $('side').querySelector(`[data-f="${CSS.escape(`menu:${key}`)}"]`)?.focus();
 
+/** On a phone a project's menu comes up from the foot of the screen, and the others open in place. */
+const asSheet = (key) => key !== 'projects' && matchMedia('(max-width: 899px)').matches;
+
 /** A heading of the list with its "…" button, and what that opens beneath it. */
 function headed(key, heading, label, items) {
   const open = ui.menu === key;
   return h('div', { class: 'menubox' },
     h('div', { class: 'headed' }, heading,
-      h('button', { type: 'button', class: 'dots', 'data-f': `menu:${key}`, title: label, 'aria-expanded': String(open), onclick: () => { ui.menu = open ? '' : key; draw(); } },
+      h('button', { type: 'button', class: 'dots', 'data-f': `menu:${key}`, title: label, 'aria-expanded': String(open), onclick: () => { ui.menu = open ? '' : key; draw(); if (ui.menu && asSheet(key)) $('more').querySelector('.sheet')?.firstElementChild?.focus(); } },
         icon('more'), h('span', { class: 'unseen' }, label))),
-    open && h('ul', { class: 'menu' }, items.map((one) => h('li', {}, one))));
+    open && !asSheet(key) && h('ul', { class: 'menu' }, items.map((one) => h('li', {}, one))));
 }
 
 function shutMenu() {
   ui.menu = '';
   redraw($('side'), side());
+  redraw($('more'), more());
 }
 
-function projectItems(p) {
+function projectItems(p, sheet = false) {
+  const words = (name, mark, tail) => [sheet && icon(mark), h('span', { class: sheet ? null : 'name' }, name), tail && h(sheet ? 'small' : 'span', { class: sheet ? null : 'tail' }, tail)];
   return [
-    press(`newstream:${p.id}`, () => newStream(p.id), 'row', 'New stream'),
-    link(says.settingsOf(p.id), `settings:${p.id}`, 'row', 'Settings'),
-    link(backlog.address(p.id), `backlog:${p.id}`, 'row', 'Backlog'),
+    press(`newstream:${p.id}`, () => newStream(p.id), 'row', words('New stream', 'plus')),
+    link(says.settingsOf(p.id), `settings:${p.id}`, 'row', words('Settings', 'gear')),
+    link(health.address(p.id), `health:${p.id}`, 'row', words('Health', 'pulse', health.slow(p.id) && 'slow tests')),
+    link(backlog.address(p.id), `backlog:${p.id}`, 'row', words('Backlog', 'backlog')),
+  ];
+}
+
+/** The menu of a project, as a phone has it. */
+function projectSheet() {
+  const p = ui.menu && asSheet(ui.menu) && kept.projects.get(ui.menu);
+  if (!p) return null;
+  return [
+    press('scrim', () => { const key = ui.menu; shutMenu(); toDots(key); }, 'scrim', h('span', { class: 'unseen' }, 'Close')),
+    h('div', { class: 'sheet', role: 'dialog', 'aria-label': `${p.name} menu` }, projectItems(p, true)),
   ];
 }
 
@@ -228,7 +248,28 @@ const context = {
   get ready() { return loaded; },
   tools: fetchTools,
   forCards: (here, more) => ({ kept, now, tell, draw, here, tools, down: Boolean(ui.down), building: context.building, ...more }),
+  backFrom,
+  wentBack,
 };
+health.begin(context);
+
+/** Where the arrow of a screen goes: where it was opened from, or `usual` when it was opened by its address. */
+function backFrom(view, usual) {
+  const had = came.get(view);
+  return had && (view !== 'settings' || had.at === location.hash || !route(location.hash).project) ? had.from : usual;
+}
+function wentBack() { goingBack = true; }
+/** Called at each move. Going back to a screen isn't opening it, so it keeps where it was opened from: the browser
+ *  keeps that with each place in its history, and an arrow of ours says that it's going back. */
+function remember(before, after) {
+  const from = route(before).view, to = route(after).view, returned = goingBack;
+  goingBack = false;
+  if (from === to) return;
+  const stored = history.state?.from;
+  if (stored) came.set(to, { from: stored, at: after });
+  else if (!returned) came.set(to, { from: before || '#now', at: after });
+  if (came.has(to)) history.replaceState({ from: came.get(to).from }, '');
+}
 
 /** What a question beside Now needs besides: where to talk it over, and what's next once it's answered. */
 const forPanel = () => context.forCards('', {
@@ -258,6 +299,7 @@ function open() {
 /* ---- small parts ---- */
 
 const SHAPES = {
+  gear: 'M12 9a3 3 0 1 0 .01 0zM12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2', pulse: 'M3 12h4l3-7 4 14 3-7h4',
   plus: 'M12 5v14M5 12h14', now: 'M4 11l8-7 8 7v9H4z', chats: 'M5 5h14v10H10l-5 4z', backlog: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
 };
@@ -326,6 +368,8 @@ function side() {
         ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name === (one.chat.title || 'New chat') ? chatName(one.chat) : one.name, 'planning')),
         ...quick.filter((c) => c.project === p.id).map((c) => chatRow(c)),
       ];
+      const onHealth = view === 'health' && at.project === p.id;
+      if (onHealth || health.slow(p.id)) inside.push(h('li', {}, h('a', { class: `row${onHealth ? ' on' : ''}`, href: health.address(p.id), 'data-f': `sidehealth:${p.id}`, 'aria-current': onHealth ? 'page' : null }, h('span', { class: 'name' }, 'Health'), !onHealth && h('span', { class: 'tail' }, 'slow tests'))));
       const here = view === 'backlog' && at.project === p.id;
       if (here) inside.unshift(h('li', {}, h('a', { class: 'row on', href: backlog.address(p.id), 'data-f': 'sidebacklog', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Backlog'))));
       // Listed also with nothing in it, as its menu is how a stream is begun there.
@@ -577,6 +621,7 @@ function main() {
   if (!now) return h('p', { class: 'trouble' }, ui.down ? 'ae isn\'t running.' : '');
   if (route(location.hash).view === 'new') return []; // `starter.js` has its own part of the page
   if (route(location.hash).view === 'backlog') return backlog.screen(context, route(location.hash));
+  if (route(location.hash).view === 'health') return health.screen(route(location.hash).project, () => { wentBack(); location.hash = backFrom('health', '#chats'); });
   if (route(location.hash).view === 'decided') {
     return [ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'), ui.hint && h('p', { class: 'trouble' }, ui.hint),
       decided.screen({ now, kept, tell, down: Boolean(ui.down), start })];
@@ -605,7 +650,7 @@ function tabs() {
       tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
       // With no project there's no backlog, and today's page is where one begins.
       link(its ? backlog.address(its) : says.today(), 'tab:backlog', view === 'backlog' && !ui.more ? 'on' : '', icon('backlog'), h('span', {}, 'Backlog')),
-      tab('more', 'More', ui.more, () => { ui.more = !ui.more; asking.stir(); draw(); }, settings.unsaved())),
+      tab('more', 'More', ui.more, () => { ui.more = !ui.more; ui.menu = ''; asking.stir(); draw(); }, settings.unsaved())),
     press('fab', () => go('new'), 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
   ];
 }
@@ -623,12 +668,15 @@ const sheet = () => ui.more && [
     link(says.today(), 'moretoday', '', 'Backlog and the rest')),
 ];
 
+const more = () => { const at = route(location.hash); return backlog.picking() && at.view === 'backlog' ? backlog.picker(context, at, needsDot) : projectSheet() || sheet(); };
+
 function draw() {
   asking.fresh();
   const at = route(location.hash);
   document.body.dataset.view = at.view;
   ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : at.project, ui.project);
   const after = backlog.keeping(at);
+  health.need(Boolean(ui.down));
   redraw($('side'), side());
   const had = drawPanel(); // before the list, which shows which line is open
   redraw($('main'), ['chat', 'settings'].includes(route(location.hash).view) ? [] : main());
@@ -637,7 +685,7 @@ function draw() {
   starter.draw(context);
   settings.draw(context);
   redraw($('tabs'), tabs());
-  redraw($('more'), backlog.picking() && at.view === 'backlog' ? backlog.picker(context, at, needsDot) : sheet());
+  redraw($('more'), more());
   after();
   asking.drawn();
   document.title = now && says.answerable(now).length ? `(${says.answerable(now).length}) ae` : 'ae';
@@ -656,7 +704,8 @@ matchMedia('(max-width: 899px)').addEventListener?.('change', () => draw());
 
 // From one screen to another inside this page. What was seen on Now is said as it's left.
 addEventListener('hashchange', async (e) => {
-  const from = route(new URL(e.oldURL).hash).view, to = route(location.hash).view;
+  const before = new URL(e.oldURL).hash, from = route(before).view, to = route(location.hash).view;
+  remember(before, location.hash);
   ui.more = false;
   ui.menu = ui.hint = '';
   designs.close();
@@ -673,6 +722,7 @@ addEventListener('hashchange', async (e) => {
     if (to !== 'new') await told;
   }
   if (to === 'now' && now && !ui.down) try { now = await askNow() || now; } catch { /* the loop says so */ }
+  if (to === 'health' && (from !== 'health' || route(before).project !== route(location.hash).project)) health.open(route(location.hash).project);
   draw();
   open();
   if (ui.toBox && to === 'chat') {
@@ -693,11 +743,11 @@ addEventListener('click', (e) => {
 });
 // A press anywhere else shuts an open menu. Drawn a moment later, as a link that's taken out of the page isn't followed.
 addEventListener('click', (e) => {
-  if (ui.menu && !e.composedPath().some((el) => el.classList?.contains('menu') || el.classList?.contains('dots'))) setTimeout(shutMenu);
+  if (ui.menu && !e.composedPath().some((el) => el.classList?.contains('menu') || el.classList?.contains('dots') || el.classList?.contains('sheet'))) setTimeout(shutMenu);
 });
 // And so does leaving it with Tab.
 addEventListener('keyup', (e) => {
-  if (e.key === 'Tab' && ui.menu && !document.activeElement?.closest('.menubox')?.querySelector('.menu')) shutMenu();
+  if (e.key === 'Tab' && ui.menu && !document.activeElement?.closest('.menubox')?.querySelector('.menu') && !document.activeElement?.closest('.sheet')) shutMenu();
 });
 // Up and down, or J and K, go from line to line, and Esc from what's opened back to its line.
 addEventListener('keydown', (e) => {
