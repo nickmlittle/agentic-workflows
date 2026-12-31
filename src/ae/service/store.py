@@ -2212,14 +2212,18 @@ class Store:
             return yes["id"]
 
     def leaves_build(self, flow: str) -> bool:
-        """Whether every ticket is over, so that the flow is about to go on to Your check."""
+        """Whether every ticket is over, so that the flow is about to go on to Your check. Work that's open on a ticket
+        that was taken out of the plan holds nothing up."""
         with self._reading():
             made_of = self.build_of(flow)
-            if not made_of or any(one["state"] in (workflow.PROPOSED, workflow.GOING) and not workflow.is_design(one)
-                                  for one in made_of["tasks"]):
+            if not made_of:
+                return False
+            planned = {one["ticket"] for one in made_of["tickets"]}
+            if any(one["state"] in (workflow.PROPOSED, workflow.GOING) and not workflow.is_design(one)
+                   and one["ticket"] in planned for one in made_of["tasks"]):
                 return False
             over = made_of["over"] | {one["ticket"] for one in made_of["tasks"] if one["state"] == workflow.DONE}
-            return all(one["ticket"] in over for one in made_of["tickets"])
+            return planned <= over
 
     def wrong_at_check(self, flow: str, reading: str, once: str) -> Row | None:
         """What the owner marked "Not right", for which tickets are made. None if this press did that already."""
@@ -2243,8 +2247,8 @@ class Store:
             return self._feature_of(self._one("task", task))
 
     def _feature_of(self, task: Row) -> str | None:
-        if task["flow"]:
-            return task["flow"] if self._one("flow", task["flow"])["kind"] == "feature" else None
+        if task["flow"] and self._one("flow", task["flow"])["kind"] == "feature":
+            return task["flow"]
         if not task["stream"]:
             return None
         epic = self._one("stream", task["stream"])["epic"]
@@ -2287,7 +2291,9 @@ class Store:
             return {
                 "flow": found, "conversation": chat["id"], "project": self._one("project", chat["project"]), "epic": made["epic"],
                 "tickets": tickets, "waiting": [one for one in tickets if one["ticket"] not in has | over], "over": over, "tasks": tasks,
-                "open": [(one, open_[one["ticket"]]) for one in tickets if one["ticket"] in open_], "yes": yes["id"],
+                "open": [(one, open_[one["ticket"]]) for one in tickets  # not another flow's, such as a bug fix's
+                         if one["ticket"] in open_ and open_[one["ticket"]]["flow"] in (None, flow)],
+                "yes": yes["id"],
                 "drawn": any(workflow.is_design(one) for one in tasks),
                 "outcome": next(one["write_up"] for one in found["steps"] if one["block"] == "interview"),
             }
@@ -2917,13 +2923,9 @@ class Store:
 
     def _follow_built(self, flow: str) -> bool:
         """A feature leaves Build once every ticket of its plan is over, with no work of it left open."""
+        if not self.leaves_build(flow):
+            return False
         made_of = self.build_of(flow)
-        if not made_of or any(one["state"] in (workflow.PROPOSED, workflow.GOING) and not workflow.is_design(one)
-                              for one in made_of["tasks"]):
-            return False
-        over = made_of["over"] | {one["ticket"] for one in made_of["tasks"] if one["state"] == workflow.DONE}
-        if not all(one["ticket"] in over for one in made_of["tickets"]):
-            return False
         self.move_flow(flow, lambda run: flows.advance(run, {"all_merged": True}))
         dropped = any(one["status"] == streams.DROPPED and one["ticket"] in {its["ticket"] for its in made_of["tickets"]}
                       for one in self._all("stream_ticket", "project = ?", made_of["project"]["id"]))
@@ -4471,7 +4473,8 @@ class Store:
         the owner set to "merge it"."""
         task = work.task
         if not task["flow"]:
-            return self._feature_says(work)
+            waits = self._feature_waits(work)
+            return {"flow_waits": waits} if waits else {}
         flow = self._with_steps(self._one("flow", task["flow"]))
         run, own, says = flows.run_of(flow), flow["kind"] == "bug" and not workflow.is_design(task), {}
         if own and not run.signed and flow["screens"]:
@@ -4499,23 +4502,26 @@ class Store:
             waits = fixing.why_not_built(run, flow["signed"], task["agreed"])
         if not waits and flow["kind"] == "feature" and not workflow.is_design(task):
             waits = self._why_agreed_anew(flow, task)
+        elif not waits:
+            waits = self._feature_waits(work)  # its ticket can be part of a feature, as a bug fix's
         if waits:
             says["flow_waits"] = waits
         return says
 
-    def _feature_says(self, work: workflow.Work) -> Row:
-        """The same for work from another chat on a ticket of a new feature, which goes by that feature's plan."""
+    def _feature_waits(self, work: workflow.Work) -> str:
+        """Why work that isn't of a new feature's flow waits, if it's on a ticket of one: it goes by that feature's plan."""
         id = work.stage and not workflow.is_design(work.task) and self._feature_of(work.task)
         if not id:
-            return {}
+            return ""
         flow = self._with_steps(self._one("flow", id))
         run, yes = flows.run_of(flow), flow["started"]
         if not run.at or run.at == "check":
-            return {}
+            return ""
         waits = workflow.flow_waits(run, bool(flow["paused"]), workflow.flow_role(work, False))
-        if not waits and work.task["ticket"] in yes["outcome"].get("made", {}).get("tickets", {}).values():
+        # ae takes over what another chat proposed for one of its tickets, but not what's another flow's.
+        if not waits and not work.task["flow"] and work.task["ticket"] in yes["outcome"].get("made", {}).get("tickets", {}).values():
             waits = "It waits to be briefed from the feature's reviewed plan."
-        return {"flow_waits": waits} if waits else {}
+        return waits
 
     def _why_agreed_anew(self, flow: Row, task: Row) -> str:
         """Why a feature's work waits: building began from another plan or sign-off. Or to be agreed again: a screen was found that the feature needs, and this isn't agreed

@@ -55,12 +55,14 @@ def wrong(store: Store, flow: str, reading: str, once: str) -> None:
         if not found:
             return
         tracker, epic = tickets_of(found["project"]), found["epic"]
-        there = {(one.title, one.parent): one.id for one in tracker.open_tickets()}  # after a press that stopped halfway
+        # Those that a press which stopped halfway made already.
+        there = {(one.title, one.text.strip(), one.parent): one.id for one in tracker.open_tickets()}
         why = []
         for item in found["items"]:
             title = f"Not right: {' '.join(item.split())}"[:LONGEST_TITLE]
-            number = there.get((title, epic)) or tracker.new(tickets.Draft(
-                title, f"At your check, this wasn't right:\n\n{item}", "bug", status="ready", parent=epic)).id
+            text = f"At your check, this wasn't right:\n\n{item}"
+            number = there.get((title, text.strip(), epic)) or tracker.new(
+                tickets.Draft(title, text, "bug", status="ready", parent=epic)).id
             why.append(f"You marked this “Not right”, and it's ticket {number}: {item}")
         store.plan_again(flow, why, press=once)
 

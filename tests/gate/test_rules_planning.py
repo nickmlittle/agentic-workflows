@@ -3,7 +3,7 @@
 import pytest
 
 from ae.errors import AeError
-from ae.rules import decisions, planning
+from ae.rules import decisions, fixing, planning
 
 
 def plan(**given):
@@ -243,3 +243,20 @@ def test_a_revised_plan_keeps_what_the_writer_leaves_out_and_adds_nothing_for_wh
               {"ticket": "2", "title": "Keep them all", "text": "A bigger table.", "files": ["a.py"], "after": []}]
     found = planning.revised(report, given, done={"9"})
     assert [(one["ticket"], one["title"], one["after"]) for one in found] == [("2", "Keep them all", []), ("3", "Sell one", ["1"])]
+
+
+def test_a_ticket_left_out_of_a_revised_plan_is_still_waited_for():
+    given = {"2": {"title": "Keep them", "text": "A table.", "files": ["a.py"], "level": "everyday", "after": []},
+             "3": {"title": "Sell one", "text": "At the till.", "files": ["b.py"], "level": "everyday", "after": ["2"]}}
+    report = [{"ticket": "3", "title": "Sell one", "text": "At the till.", "files": ["b.py"], "after": []}]
+    found = planning.revised(report, given, done=set())
+    assert [(one["ticket"], one["after"]) for one in found] == [("2", []), ("3", ["1"])]
+
+
+def test_work_from_before_marks_were_kept_is_briefed_again_for_another_example():
+    ticket = {"title": "Keep them", "text": "A table."}
+    signed = {"goes_in": "3 paid orders.", "comes_out": "A file.", "failure": "It tries again."}
+    what = fixing.ticket_brief(ticket, 1, ["Keep them"], "Gift cards.", [], signed)
+    agreed = {"what": what, fixing.STARTED_BY: {"flow": "f", "what": what, "public": "Keep them\n\nA table."}}
+    assert fixing.is_briefed(agreed, ticket, None, signed)
+    assert not fixing.is_briefed(agreed, ticket, None, {**signed, "comes_out": "A file for each warehouse."})

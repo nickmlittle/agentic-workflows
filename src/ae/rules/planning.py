@@ -215,9 +215,8 @@ def revised(report: list[Row], given: Mapping[str, Row], done: Set[str]) -> list
                      "after": [str(place[each]) for each in one.get("after", ()) if each in place]})
         place[str(at)] = len(kept)
     for number in sorted(set(given) - had, key=lambda one: (len(one), one)):
-        one = given[number]
-        after = [str(at) for at, other in enumerate(kept, 1) if other["ticket"] in one["after"]]
-        kept.append({**one, "ticket": number, "after": after, "kept": True})
+        kept.append({**given[number], "ticket": number, "after": [], "kept": True})
+    kept = _linked(kept, given)
     titles: set[str] = set()
     for one in kept:  # two of a name would be taken for one ticket
         title, again = " ".join(one["title"].split()), 2
@@ -226,6 +225,35 @@ def revised(report: list[Row], given: Mapping[str, Row], done: Set[str]) -> list
         titles.add(title.casefold())
         one["title"] = title
     return kept
+
+
+def _linked(tickets: list[Row], given: Mapping[str, Row]) -> list[Row]:
+    """The same tickets, each after what it waits for. What the writer left out is waited for, and waits, as it did: the
+    link isn't theirs to drop. `after` has places in the list, from 1."""
+    at = {one["ticket"]: place for place, one in enumerate(tickets) if one["ticket"]}
+    waits = [{int(each) - 1 for each in one["after"]} for one in tickets]
+
+    def reaches(one: int, other: int) -> bool:
+        return one == other or any(reaches(each, other) for each in waits[one])
+
+    for place, one in enumerate(tickets):
+        for number in given.get(one["ticket"], {}).get("after", ()):
+            first = at.get(number)
+            # Unless the writer turned the two round, as then neither would ever start.
+            if first is not None and (one.get("kept") or tickets[first].get("kept")) and not reaches(first, place):
+                waits[place].add(first)
+    order: list[int] = []
+
+    def put(place: int) -> None:
+        if place not in order:
+            for each in sorted(waits[place]):
+                put(each)
+            order.append(place)
+
+    for place in range(len(tickets)):
+        put(place)
+    numbered = {place: str(number) for number, place in enumerate(order, 1)}
+    return [{**tickets[place], "after": sorted((numbered[each] for each in waits[place]), key=int)} for place in order]
 
 
 def resumed(before: Mapping[str, Any], done: list[Row], again: Mapping[str, Any]) -> Row:

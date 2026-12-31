@@ -3632,3 +3632,50 @@ def test_what_wasnt_right_at_your_check_becomes_tickets_and_is_planned_and_built
     assert "Spend it at checkout" in made.text and at_of(world.store, chat) == "plan"
     plans_again(world, chat, flow, revision(world, chat), CLEAR, TRIED)
     assert at_of(world.store, chat) == "build" and len(of_the_flow(world)) == 4
+
+
+def test_a_bug_fix_for_a_ticket_of_the_feature_waits_with_it_and_stays_the_bugs(world, git):
+    chat, flow = building(world)
+    revises(world, None)
+    number = adds_a_ticket(world, chat)
+    project = world.store.project_of(chat)
+    streams.look(world.store, project["id"], tickets_of(project))
+    bug = world.store.start_flow(project["id"], "bug", "The email never comes.", "merge", "bug")["id"]
+    fix = world.store.flow_of(bug)["id"]
+    world.store.flow_skip(fix, "investigate", "fix it")
+    agreed = {**simulated_work.AGREED, "what": "The email comes."}
+    task = world.store.propose(bug, ticket=number, title="Email the code", agreed=agreed, agents=AGENTS, epic=epic_of(world, chat))
+    world.works.wake()
+    world.goes_on()
+    world.answer("work", "yes")
+    world.goes_on()
+    assert at_of(world.store, chat) == "plan" and not world.store.work(task["id"]).attempts
+    plans_again(world, chat, flow, revision(world, chat), CLEAR)
+    now = world.store.work(task["id"]).task
+    assert at_of(world.store, chat) == "build" and now["flow"] == fix and now["agreed"]["what"] == "The email comes."
+    assert world.store.work(task["id"]).attempts
+
+
+def test_a_ticket_taken_out_with_its_work_open_doesnt_hold_the_feature(world, git):
+    chat, flow = building(world)
+    _, second = made_for(world, chat)
+    tracker_of(world, chat).edit(second.id, tickets.Changes(no_parent=True))
+    short = revision(world, chat)
+    revises(world, {**short, "tickets": short["tickets"][:1]}, CLEAR, TRIED)
+    merges(world)
+    while world.open_questions():
+        approves_one(world)
+        world.goes_on()
+    assert at_of(world.store, chat) == "check"
+
+
+def test_a_ticket_thats_only_called_the_same_isnt_taken_for_what_wasnt_right(world, git):
+    chat, flow, _ = at_your_check(world)
+    reading = flow_shown(world.store, chat)["steps"][-1]["reading"]["id"]
+    item = TRIED["items"][0]
+    tracker_of(world, chat).new(tickets.Draft(f"Not right: {item}", "Something else.", "bug", status="ready",
+                                              parent=epic_of(world, chat)))
+    world.store.flow_tried(flow, reading, "0", "not")
+    revises(world, None)
+    reviewed.wrong(world.store, flow, reading, "make it")
+    assert any(item in one.text for one in made_for(world, chat))

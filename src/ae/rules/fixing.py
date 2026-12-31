@@ -194,6 +194,11 @@ def shown(work: workflow.Work) -> dict[str, Any]:
     }
 
 
+def _shown(example: Mapping[str, str]) -> str:
+    """A worked example as a brief has it."""
+    return "\n".join(f"{words[0].upper()}{words[1:]}: {example.get(part, '')}" for part, words in flows.EXAMPLE_PARTS.items())
+
+
 def ticket_brief(
     ticket: Mapping[str, Any], number: int, titles: Sequence[str], outcome: str, agreed: Sequence[str],
     example: Mapping[str, str] | None,
@@ -201,8 +206,7 @@ def ticket_brief(
     """What the builder of one ticket of a new feature is asked to do. `example` is what a back end only feature's owner
     signed off; a design goes to the builder by itself."""
     listed = "\n".join(f"{place}. {title}" for place, title in enumerate(titles, 1))
-    shown = example and "\n".join(
-        f"{words[0].upper()}{words[1:]}: {example.get(part, '')}" for part, words in flows.EXAMPLE_PARTS.items())
+    shown = example and _shown(example)
     said = "\n".join(f"- {one}" for one in agreed)
     return "\n\n".join(filter(None, [
         ticket["text"],
@@ -231,8 +235,10 @@ def is_briefed(
     start = agreed.get(STARTED_BY)
     if not start:
         return False
-    if "of" not in start:  # from before that was kept
-        return start["public"] == f"{ticket['title']}\n\n{ticket['text']}"
+    if "of" not in start:  # from before that was kept, so it's by what it was asked
+        return (start["public"] == f"{ticket['title']}\n\n{ticket['text']}"
+                and (not example or f"{_shown(example)}\n\n" in start["what"])
+                and (not signed or is_signed(signed, agreed)))
     return start["of"] == brief_key(ticket, signed, example)
 
 
