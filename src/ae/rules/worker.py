@@ -159,7 +159,7 @@ REPORTS = {
                      "The one thing that would help most to hear from the owner, if anything would. Leave it out if nothing",
                      "properties": {
                          "ask": {"type": "string", "description": "The question"},
-                         "choices": {"type": "array", "items": TEXT, "description": "Two to four answers to choose from, each in a few words"},
+                         "choices": {"type": "array", "items": TEXT, "description": "Two to four answers to choose from, each a few words that make sense without the question"},
                          "pick": {"type": "string", "description": "The one of them that you'd take for likeliest, word for word"}}},
         "sensitive": {"type": "string", "enum": ["yes", "no", "unsaid"], "description":
                       "Whether a change for this would touch money, data, security or sign-in. `unsaid` if you can't tell"},

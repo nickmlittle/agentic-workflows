@@ -367,6 +367,8 @@ function item(it, one) {
     return h('div', { class: 'act' }, h('button', { type: 'button', class: 'quiet', 'data-f': `asked:${one.id}`, 'aria-expanded': String(shown), onclick: toggle(one.id) }, 'What it was told'), shown && h('pre', {}, one.text));
   }
   if (one.k === 'fresh') return h('p', { class: 'quietline' }, 'A new lead starts here.');
+  // What a developer of a flow's step says is kept with the line that says what came of it.
+  if (one.k === 'flow' && one.said) return [h('p', { class: 'quietline' }, one.text), h('div', { class: 'reply' }, h('p', { class: 'who' }, 'Developer'), prose(one.said))];
   return h('p', { class: 'quietline' }, one.text || (one.how === 'interrupted' ? 'You stopped it.' : one.how === 'ae stopped' ? 'Cut off when ae stopped.' : 'It stopped before it had answered.'));
 }
 
@@ -382,7 +384,9 @@ function talkOf(it) {
     reviewOf(it) && h('p', { class: 'quietline' }, h('b', {}, reviewOf(it).line)),
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
-      h('span', { class: 'quietline' }, 'Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')))),
+      // A developer who reads for a flow's step has it as soon as they begin, so it can't be taken back then.
+      h('span', { class: 'quietline' }, entry.data.developer ? 'Waiting for the lead. The developer has it.'
+        : ['Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')]))),
     reads && h('p', { class: 'quietline' }, working(), reads),
     it.working && !ctx.down && h('p', { class: 'quietline' }, working(), 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
 }
@@ -418,8 +422,9 @@ async function send() {
 function foot() {
   const it = look();
   if (!it) return;
-  const to = it.task ? 'Builder' : 'Lead';
-  parts.box.placeholder = canSend(it) ? 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
+  const reader = flowSays.box(it.flow);
+  const to = it.task ? 'Builder' : reader?.to || 'Lead';
+  parts.box.placeholder = canSend(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
   redraw(parts.foot, h('span', {}, to), press('send', send, 'send', h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')));
   parts.foot.querySelector('button').disabled = !canSend(it) || !parts.box.value.trim();
 }

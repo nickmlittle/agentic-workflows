@@ -101,7 +101,7 @@ def _read(flow: Row, step: Row) -> dict[str, Any] | None:
     if not last:
         return None
     report = last["report"] or {}
-    return {"state": last["state"], "why": last["why"], "found": report.get("found"), **{
+    return {"id": last["id"], "state": last["state"], "why": last["why"], "found": report.get("found"), **{
         name: report.get(name) for name in ("summary", "items", "question", "sensitive", "changes_screen")}}
 
 

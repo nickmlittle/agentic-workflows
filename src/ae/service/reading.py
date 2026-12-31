@@ -123,7 +123,7 @@ class _Reading:
         state, how, why, report, until = workflow.FAILED, "", "", None, 0.0
         main = None
         try:
-            given = self._store.read_of(self.flow)
+            given = self._store.read_of(self.id)
             project = self._store.project_of(given["conversation"])
             main = _main(project)
             if self._readings._tool(self.tool).find() is None:

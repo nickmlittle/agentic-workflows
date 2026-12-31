@@ -347,6 +347,8 @@ class Store:
                 return found  # sent again
             if found["state"] != "waiting":
                 raise AeError("The lead has that message already.")
+            if found["data"].get("developer"):
+                raise AeError("The developer has that message already.")
             return self._put("entry", entry, state="cut off", data={"how": TAKEN_BACK})
 
     def see(self, conversation: str, place: int) -> None:
@@ -1838,9 +1840,11 @@ class Store:
                 return None
             found = self._with_steps(self._one("flow", flow))
             step = next(one for one in found["steps"] if one["block"] == found["at"])
-            return self._add("reading", flow=flow, block=step["block"], since=step["changed"],
-                             heard=list(self._owners_messages(found)), tool=tool, state=workflow.GOING, how="", why="",
-                             report=None, made=_now())
+            said = self._owners_messages(found)
+            for one in said:  # it can't be taken back from here on
+                self._put("entry", one, data={**self._one("entry", one)["data"], "developer": True})
+            return self._add("reading", flow=flow, block=step["block"], since=step["changed"], heard=list(said),
+                             tool=tool, state=workflow.GOING, how="", why="", report=None, made=_now())
 
     def end_reading(self, reading: str, state: str, how: str = "", why: str = "", report: Row | None = None) -> None:
         with self._change():
@@ -1863,25 +1867,25 @@ class Store:
             step = next(one for one in found["steps"] if one["block"] == its["block"])
             return found["at"] == its["block"] and step["changed"] == its["since"]
 
-    def flow_read_again(self, flow: str, block: str) -> Row:
-        """The owner's Try again, at a step that's stuck. From an old page, or pressed twice, it does nothing."""
+    def flow_read_again(self, flow: str, reading: str) -> Row:
+        """The owner's Try again, under the reading that failed. From an old page, or pressed twice, it does nothing."""
         with self._change():
             found = self._with_steps(self._one("flow", flow))
             for step in found["steps"]:
-                if step["block"] == block == found["at"] and step["state"] == "stuck":
+                if step["block"] == found["at"] and step["state"] == "stuck" and [
+                        one["id"] for one in self.readings(flow, step)][-1:] == [reading]:
                     self._read_anew(step)
             return self._with_steps(self._one("flow", flow))
 
-    def read_of(self, flow: str) -> Row:
-        """What a developer is given to read for the step the flow is at."""
+    def read_of(self, reading: str) -> Row:
+        """What the developer of a reading is given: the messages that are on its record, and no newer ones."""
         with self._reading():
-            found = self._with_steps(self._one("flow", flow))
-            step = next(one for one in found["steps"] if one["block"] == found["at"])
-            said = self._owners_messages(found)
-            before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", flow, step["block"]) if one["report"]]
+            its = self._one("reading", reading)
+            found = self._one("flow", its["flow"])
+            before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", its["flow"], its["block"]) if one["report"]]
             return {
-                "kind": found["kind"], "block": step["block"], "conversation": found["conversation"],
-                "words": list(said.values()), "before": before[-1] if before else None,
+                "kind": found["kind"], "block": its["block"], "conversation": found["conversation"],
+                "words": [self._one("entry", one)["text"] for one in its["heard"]], "before": before[-1] if before else None,
             }
 
     def _owners_messages(self, flow: Row) -> dict[str, str]:
@@ -1898,14 +1902,19 @@ class Store:
     def _stick(self, flow: Row, step: Row, last: Row) -> None:
         """Its `changed` stays, as that's what says which readings are of this time at the step."""
         self._put("flow_step", step["id"], state="stuck")
-        self._note_read(flow, step, "The developer couldn't make it happen" if last["report"] else "The developer couldn't finish looking")
+        report = last["report"]
+        if not report:
+            return self._note_read(flow, step, "The developer couldn't finish looking")
+        said = "\n\n".join(filter(None, (report["summary"], report["question"]["ask"])))
+        self._note_read(flow, step, "The developer couldn't make it happen", said=said)
 
     def _read_anew(self, step: Row) -> None:
         self._put("flow_step", step["id"], state="now", changed=_now())
 
-    def _note_read(self, flow: Row, step: Row, words: str) -> None:
+    def _note_read(self, flow: Row, step: Row, words: str, **more: str) -> None:
+        """`more` can hold what the developer `said`, which the talk shows as theirs."""
         self._add_entry(flow["conversation"], "note", "ae", words,
-                        data={"how": FLOW_NOTE, "move": "read", "block": step["block"], "press": ""})
+                        data={"how": FLOW_NOTE, "move": "read", "block": step["block"], "press": "", **more})
 
     def take_as_its_chat(self, conversation: str, stream: str) -> None:
         """A quick chat that a new stream was planned in becomes its chat. One of another stream stays as it is."""

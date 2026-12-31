@@ -1539,7 +1539,7 @@ def test_an_unreadable_report_is_tried_again_and_then_shown_as_stuck(fix):
     world.goes_on()
     assert len(read(world)) == 3  # nothing goes on by itself from there
     a_developer(world, FOUND)
-    world.store.flow_read_again(flow, "investigate")
+    world.store.flow_read_again(flow, first_step(world, chat)[2]["id"])
     world.works.wake()
     world.goes_on()
     assert first_step(world, chat)[:2] == ("fix", "done") and len(read(world)) == 4
@@ -1646,3 +1646,67 @@ def test_a_usage_limit_is_waited_out_and_is_no_try(fix):
     world.now += 200
     world.goes_on()
     assert first_step(world, chat)[:2] == ("fix", "done")
+
+
+def reading_now(world):
+    """A developer that's at it, and doesn't finish until the test has it report."""
+    held = []
+
+    def does(session, text):
+        world.asked.append((session, text))
+        held.append(session)
+
+    world.tools.does = does
+    world.works.go_on()
+    world.until(lambda: held, "the developer")
+    return held[0]
+
+
+def test_what_a_developer_has_been_given_cant_be_taken_back(fix):
+    world, chat, _ = fix
+    (first,) = [one for one in world.store.waiting(chat) if one["kind"] == "message"]
+    session = reading_now(world)
+    with pytest.raises(AeError, match="developer has that message"):
+        world.store.take_back(first["id"])
+    later = world.store.say(chat, "Only at night.", "")
+    world.store.take_back(later["id"])  # it wasn't given that one
+    session.uses("report", **FOUND)
+    session.says("Done.")
+    world.goes_on()
+    assert first_step(world, chat)[:2] == ("fix", "done") and len(read(world)) == 1
+    assert "Only at night." not in session.got[0]
+
+
+def test_what_was_found_before_the_owner_corrected_it_is_not_taken(fix):
+    world, chat, _ = fix
+    session = reading_now(world)
+    world.store.say(chat, "No, it's the latch.", "")
+    a_developer(world, {**FOUND, "summary": "The latch is bent."})
+    session.uses("report", **FOUND)
+    session.says("Done.")
+    world.goes_on()
+    assert len(read(world)) == 2 and "No, it's the latch." in read(world)[1].got[0]
+    assert first_step(world, chat)[:2] == ("fix", "done")
+    write_up = world.store.flow_of(chat)["steps"][0]["write_up"]
+    assert "latch" in write_up and "hinge" not in write_up
+
+
+def test_try_again_from_an_old_page_starts_nothing(fix):
+    world, chat, flow = fix
+    world.tools.does = lambda session, text: session.ends(sessions.SIGNED_OUT, "Not signed in.")
+    world.goes_on()
+    old = first_step(world, chat)[2]["id"]
+    world.store.flow_read_again(flow, old)
+    world.works.wake()
+    world.goes_on()
+    assert first_step(world, chat)[1] == "stuck" and first_step(world, chat)[2]["id"] != old
+    world.store.flow_read_again(flow, old)
+    assert first_step(world, chat)[1] == "stuck"
+
+
+def test_what_the_developer_says_when_its_not_found_is_kept_for_the_talk(fix):
+    world, chat, _ = fix
+    a_developer(world, NOT_FOUND)
+    world.goes_on()
+    (note,) = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"]
+    assert note["data"]["said"] == f"{NOT_FOUND['summary']}\n\n{NOT_FOUND['question']['ask']}"

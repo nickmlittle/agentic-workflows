@@ -89,7 +89,7 @@ def test_the_write_up_stands_beside_the_talk():
     assert "The tile address is missing." in seen
 
 
-def page(scenario, shown, phone=False):
+def page(scenario, shown, phone=False, first=""):
     given = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
                     {"stored": {}, "at": "#chat/c", "phone": phone, "the_flow": shown}.items())
     code = f"""{BROWSER}{given}{SETUP}
@@ -100,7 +100,7 @@ Object.defineProperty(El.prototype, 'classList', {{ get() {{ const el = this; re
 const before = answers.now;
 answers.now = () => ({{ ...before(), flows: [the_flow] }});
 answers.conversation = () => ({{ entries: [{{ id: 'e', conversation: 'c', place: 1, kind: 'note', by: 'owner', data: {{ how: 'flow' }}, state: 'done', made: '2026-12-31T12:00:00Z', text: 'You skipped Investigate, 31 Dec' }}], decisions: [], earlier: 0, more: false }});
-const out = [];
+{first}const out = [];
 await import({(NEW / 'page.js').as_uri()!r}); await settle();
 const chat = () => document.getElementById('chat');
 const text = () => chat().textContent;
@@ -180,7 +180,7 @@ def looked(state="stuck", at="investigate", write_up="", **reading):
     """A bug flow at its first step, with what a developer of ae's has read so far."""
     shown = flow(at=at, states=(state, "todo", "todo", "todo") if at == "investigate" else ("done", "now", "todo", "todo"))
     shown["steps"][0].update(write_up=write_up, reading={
-        "state": "done", "why": "", "found": False, "summary": "It didn't happen here.", "items": ["Opened the map ten times"],
+        "id": "r1", "state": "done", "why": "", "found": False, "summary": "It didn't happen here.", "items": ["Opened the map ten times"],
         "question": {"ask": "When is it grey?", "choices": ["In the day", "At night"], "pick": "At night"},
         "sensitive": "no", "changes_screen": "no", **reading} if reading.get("state") != "none" else None)
     return shown
@@ -201,7 +201,7 @@ def test_while_its_read_the_first_step_says_that_its_being_looked_into():
 def test_what_wasnt_found_shows_what_was_tried_and_asks_with_the_likeliest_first_marked():
     pane = js("r.pane(f, 0)", f=looked())
     assert (pane["title"], pane["tag"], pane["text"]) == ("What's known", "Not found yet", "It didn't happen here.")
-    assert pane["tried"] == ["Opened the map ten times"] and pane["ask"] == "When is it grey?"
+    assert pane["tried"] == ["Opened the map ten times"] and "ask" not in pane and "summary" not in pane
     assert [(one["does"], one["words"], one.get("go", False)) for one in pane["acts"]] == [
         ("say", "In the day", False), ("say", "At night", True), ("skip", "Fix from what you said", False)]
 
@@ -228,13 +228,13 @@ def test_its_choices_try_again_and_fix_from_what_you_said_are_the_owners_presses
         await pressed('At night'); out.push(posted.filter(([name]) => name === 'say').map(([, body]) => body));
         await pressed('Fix from what you said'); out.push(posted.filter(([name]) => name === 'flow_skip').map(([, body]) => body));
     """, looked())
-    assert "Tried" in seen and "Opened the map ten times" in seen and "When is it grey?" in seen
+    assert "Tried" in seen and "Opened the map ten times" in seen
     assert [(one["conversation"], one["text"], bool(one["once"])) for one in said] == [("c", "At night", True)]
     assert [(one["flow"], one["block"]) for one in skipped] == [("f", "investigate")]
     sent, = page("""
         await pressed('Try again'); out.push(posted.filter(([name]) => name === 'flow_read_again').map(([, body]) => body));
     """, looked(found=None, why="It crashed.", question=None, items=None))
-    assert sent == [{"flow": "f", "block": "investigate"}]
+    assert sent == [{"flow": "f", "reading": "r1"}]
 
 
 @needs_node
@@ -245,3 +245,34 @@ def test_while_the_developer_looks_the_talk_says_so_as_drawn_and_the_pick_is_the
     assert "The developer is making it happen" in busy
     quiet, main = page("out.push(text()); out.push(button('At night').className);", looked())
     assert "making it happen" not in quiet and main == "btn go"
+
+
+SAID = {"id": "n", "conversation": "c", "place": 2, "kind": "note", "by": "ae", "state": "done", "made": "2026-12-31T12:01:00Z",
+        "text": "The developer couldn't make it happen",
+        "data": {"how": "flow", "move": "read", "press": "", "said": "It didn't happen here.\n\nWhen is it grey?"}}
+HAD = {"id": "w", "conversation": "c", "place": 3, "kind": "message", "by": "owner", "state": "waiting", "made": "2026-12-31T12:02:00Z",
+       "text": "Only at night", "data": {"developer": True}}
+
+
+def with_entries(*entries):
+    return f"answers.conversation = () => ({{ entries: {json.dumps(entries)}, decisions: [], earlier: 0, more: false }});\n"
+
+
+@needs_node
+def test_the_developers_own_words_and_question_stand_in_the_talk():
+    seen, = page("out.push(chat().querySelectorAll('.reply').map((one) => one.textContent).join('|'));", looked(), first=with_entries(SAID))
+    assert seen.startswith("Developer") and "It didn't happen here." in seen and "When is it grey?" in seen
+
+
+@needs_node
+def test_at_investigate_the_box_says_developer_as_drawn():
+    foot = "out.push(chat().querySelectorAll('.to span')[0].textContent, chat().querySelectorAll('textarea')[0].placeholder);"
+    assert page(foot, looked()) == ["Developer", "Say what you saw"]
+    assert page(foot, looked(state="now")) == ["Developer", "Say something"]
+    assert page(foot, looked(at="fix", found=True, write_up="The style was renamed."))[0] == "Lead"
+
+
+@needs_node
+def test_a_message_that_the_developer_has_offers_no_take_back():
+    seen, = page("out.push(text());", looked(), first=with_entries(HAD))
+    assert "Only at night" in seen and "The developer has it." in seen and "Take back" not in seen

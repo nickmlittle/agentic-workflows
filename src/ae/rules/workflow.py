@@ -122,7 +122,8 @@ def next_reading(run: flows.Run, paused: bool, readings: Sequence[Row], more: bo
     if last["state"] == GOING:
         return ""
     if last["state"] == DONE:
-        return MOVE if last["report"]["found"] else STICK
+        # What the owner wrote since it began can change the answer, so it's read again with that.
+        return BEGIN if more else MOVE if last["report"]["found"] else STICK
     # A limit passes and a restart is nobody's fault. Signed out, only the owner can put right.
     failed = sum(one["state"] == FAILED for one in readings)
     return STICK if last["state"] == FAILED and (last["how"] == SIGNED_OUT or failed >= TRIES) else BEGIN

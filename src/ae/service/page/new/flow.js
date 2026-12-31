@@ -32,7 +32,7 @@ export const pause = (flow, ctx) => flow.at && move(ctx, flow.paused ? 'flow_res
 /** A press under the write-up: an answer to the developer's question is something the owner says in the chat. */
 function answer(flow, act, ctx) {
   if (act.does === 'say') return move(ctx, 'say', { conversation: flow.conversation, text: act.words, once: crypto.randomUUID() });
-  if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, block: act.block });
+  if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
   return move(ctx, 'flow_skip', { flow: flow.flow, block: act.block, once: crypto.randomUUID() });
 }
 
@@ -64,15 +64,13 @@ export function top(flow, ctx, draw, narrow) {
 }
 
 export function writeup(flow, ctx) {
-  const { title, tag, text, written, lead, cause, summary, tried, ask, acts } = says.pane(flow, of(flow).see);
+  const { title, tag, text, written, lead, cause, tried, acts } = says.pane(flow, of(flow).see);
   const body = [
     cause && [h('h3', {}, 'What was wrong'), prose(cause), h('h3', {}, title)],
     written ? prose(text) : h('p', { class: lead ? 'lead-line' : 'muted' }, text),
-    summary && prose(summary),
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
-    ask && h('p', {}, ask),
-    acts.length > 0 && !ctx.down && h('div', { class: 'acts' }, acts.map((act) =>
-      h('button', { type: 'button', class: act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words))),
   ].flat().filter(Boolean);
-  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body)];
+  const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) =>
+    h('button', { type: 'button', class: act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words)));
+  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body), buttons].filter(Boolean);
 }
