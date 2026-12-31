@@ -627,7 +627,7 @@ def test_the_example_reads_as_drawn_and_waits_for_the_owner():
     assert (pane["title"], pane["tag"], buttons(pane)) == ("Worked example", "Waits for you", ["Sign off the example"])
     assert pane["parts"][0]["terms"] == [["Goes in", "3 paid orders."], ["Comes out", "A file at 02:00."],
                                         ["A failure", "It tries again each hour."]]
-    assert "Nothing goes on until you sign it off." in pane["parts"][1]["text"]
+    assert "Nothing goes on until you sign it off." in pane["parts"][1]["none"]
     assert page("out.push(Boolean(button('The example')));", signing(example=EXAMPLE), phone=True) == [True]
 
 
@@ -635,7 +635,7 @@ def test_the_example_reads_as_drawn_and_waits_for_the_owner():
 def test_an_example_missing_one_part_offers_no_sign_off():
     pane = js("r.pane(f, 1)", f=signing(example={"goes_in": "3 paid orders.", "comes_out": "A file."}))
     assert "Sign off the example" not in buttons(pane) and buttons(pane) == ["Write the example"]
-    assert any("a failure" in one.get("text", "") for one in pane["parts"])
+    assert any("a failure" in one.get("none", "") for one in pane["parts"])
     none = js("r.pane(f, 1)", f=signing())
     assert buttons(none) == ["Write the example"] and none["tag"] == "Not written yet"
 
@@ -663,7 +663,7 @@ def test_the_screens_of_a_feature_are_signed_off_as_drawn():
     pane = js("r.pane(f, 1)", f=signing(face="front", drawn=DRAWN))
     assert (pane["title"], pane["tag"]) == ("The screens", "Version 1, waits for you")
     assert buttons(pane) == ["Sign off the design", "Open it to try"]
-    assert any("Each round is a new version" in one.get("text", "") for one in pane["parts"])
+    assert any("Each round is a new version" in one.get("none", "") for one in pane["parts"])
     making = js("r.pane(f, 1)", f=signing(face="front", drawn=DRAWN, making=True))
     assert making["tag"] == "The designer is changing it" and buttons(making) == ["Open it to try"]
     past = js("r.pane(f, 1)", f=signing(at="buildable", face="front", drawn=DRAWN, signed=True))

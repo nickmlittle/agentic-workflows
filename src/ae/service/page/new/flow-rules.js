@@ -192,7 +192,7 @@ function screens(flow, step) {
   const { set, making, signed } = flow.design || {}, now = flow.at === step.block; // none before it's marked
   const its = set && drawn(set, `Version ${set.version}`, now && !making);
   const parts = [its ? its.part : { text: undrawn(step, making) }];
-  if (now && set) parts.push({ text: 'Say what to change in the talk. Each round is a new version; the earlier ones are kept.' });
+  if (now && set) parts.push({ none: 'Say what to change in the talk. Each round is a new version; the earlier ones are kept.' });
   // What they signed off while it was taken to need no screen is still what goes in and comes out.
   if (flow.turned && flow.example) parts.push({ terms: shownExample(flow) });
   const tag = making ? (set ? 'The designer is changing it' : 'Being made')
@@ -205,8 +205,8 @@ function example(flow, step) {
   const now = flow.at === step.block, whole = wholeExample(flow), terms = shownExample(flow);
   const missing = PARTS.filter(([part]) => !flow.example?.[part]).map(([, words]) => words.toLowerCase());
   const parts = terms.length ? [{ terms }] : [{ text: 'Nothing yet. The lead writes one example: what goes in, what comes out, and one failure.' }];
-  if (now && whole) parts.push({ text: 'Say what\'s wrong in the talk. Nothing goes on until you sign it off.' });
-  else if (now && terms.length) parts.push({ text: `Still missing: ${missing.join(', ')}. It can't be signed off without all three.` });
+  if (now && whole) parts.push({ none: 'Say what\'s wrong in the talk. Nothing goes on until you sign it off.' });
+  else if (now && terms.length) parts.push({ none: `Still missing: ${missing.join(', ')}. It can't be signed off without all three.` });
   const acts = !now ? [] : whole ? [{ does: 'sign_example', words: 'Sign off the example', yes: true, ...flow.example }]
     : [{ does: 'say', words: 'Write the example' }];
   const tag = now ? (whole ? 'Waits for you' : 'Not written yet') : flow.example_signed ? 'You signed it off' : '';
