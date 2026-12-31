@@ -195,7 +195,7 @@ def test_work_waiting_its_turn_or_getting_ready_opens_without_going_to_todays_pa
 
 def test_when_ae_is_not_running_it_says_so_and_keeps_what_you_typed():
     words, typed, off = whole(
-        "const box = () => screen().querySelector('textarea'); box().value = 'Keep the old label'; box().oninput?.({ target: box() });"
+        "const box = () => screen().querySelector('textarea'); box().value = 'Keep the old label'; box().hears_input();"
         "answers.state = () => { throw new Error('gone'); }; await stops(); await passes(5000);"
         "out.push(screen().textContent, box().value,"
         " screen().querySelectorAll('button').find((one) => one.textContent.includes('Send')).disabled);", "#chat/c1",
@@ -230,3 +230,40 @@ def test_the_box_of_a_stopped_builder_asks_for_words_as_drawn():
         "task.held = 'You stopped it.'; attempts = [{ id: 'a1', task: 't1', role: 'builder', state: 'stopped', stage: 's1', number: 1,"
         " tool: 'claude' }]; chats = [{ id: 'c1', rev: 1, project: 'p', attempt: 'a1', seen: 0, made: '2026-12-31T12:00:00Z' }];")
     assert asks == "Say something"
+
+
+# What the review found.
+
+MOVES = ("location.replace = (to) => { const from = location.hash; location.hash = to;"
+         " heard.hashchange?.forEach((run) => run({ oldURL: `http://ae/${from}` })); };"
+         "const moveTo = async (to) => { location.replace(to); await settle(); };"
+         "const box = () => screen().querySelector('textarea');")
+BUILDER = ("attempts = [{ id: 'a1', task: 't1', role: 'builder', state: 'stopped', stage: 's1', number: 1, tool: 'claude' }];"
+           "chats = [{ id: 'c1', rev: 1, project: 'p', attempt: 'a1', seen: 0, made: '2026-12-31T12:00:00Z' }];")
+
+
+def test_what_was_typed_goes_along_to_the_new_tries_chat_after_carry_on():
+    at, words = whole(
+        MOVES + "box().value = 'Keep the old label'; box().hears_input(); await click('Carry on');"
+        "task.held = ''; attempts.push({ ...attempts[0], id: 'a2', number: 2, state: 'going' });"
+        "chats.push({ ...chats[0], id: 'c2', attempt: 'a2', made: '2026-12-31T13:00:00Z' });"
+        "hears.then({ ...none(), rev: ++rev, tasks: [task], attempts, conversations: chats }); await settle();"
+        "out.push(location.hash, box().value);", "#chat/c1", "task.held = 'You stopped it.';" + BUILDER)
+    assert (at, words) == ("#chat/c2", "Keep the old label")
+
+
+def test_leaving_the_work_takes_back_end_this_work():
+    armed, = whole(MOVES + "await click('End this work'); await moveTo('#now'); await moveTo('#work/t1'); out.push(Boolean(button('End it')));",
+                   "#work/t1")
+    assert armed is False
+
+
+@pytest.mark.parametrize("state", ["dropped", "done"])
+def test_the_chat_of_ended_or_merged_work_has_no_box(state):
+    hidden, = whole("out.push(screen().querySelector('div.box').hidden);", "#chat/c1", f"task.state = '{state}';" + BUILDER)
+    assert hidden is True
+
+
+def test_the_steps_of_work_that_no_builder_has_begun_are_all_still_empty():
+    class_of, = whole("out.push(screen().querySelector('div.steps').className);", "#work/t1", "task.state = 'proposed';")
+    assert "unbegun" in class_of.split()

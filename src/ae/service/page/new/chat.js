@@ -17,6 +17,7 @@ import { answerable, need, today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
 import * as stands from './standing.js';
+import { builderChat } from './work.js';
 import { isLong } from './sheet.js';
 
 const MOST = 100; // entries fetched at a time
@@ -179,7 +180,7 @@ export async function show(conversation, context, plan = '', at = '') {
   }
   if (changed) {
     build();
-    parts.box.value = drafts[id] || '';
+    parts.box.value = drafts[keyOf(id)] || '';
     grow();
   }
   draw();
@@ -211,7 +212,7 @@ const paned = (it) => says.hasPane(it) && (!narrow.matches || sheet);
 
 function build() {
   const box = h('textarea', { rows: '1', 'data-f': 'box', 'aria-label': 'Message' });
-  box.addEventListener('input', () => { draft(id, box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
+  box.addEventListener('input', () => { draft(keyOf(id), box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
   box.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(max-width: 899px)').matches) return;
     e.preventDefault();
@@ -281,9 +282,18 @@ function look() {
   };
 }
 
+/** What's typed to a builder is kept with the piece of work, as each try of it has a chat of its own. */
+function keyOf(conversation) {
+  const attempt = ctx.kept.attempts.get(ctx.kept.conversations.get(conversation)?.attempt);
+  return attempt?.role === 'builder' ? `task:${attempt.task}` : conversation;
+}
+/** A later try of the work has this builder's place. */
+const superseded = (it) => it.attempt?.role === 'builder' && [...ctx.kept.attempts.values()].some((one) => one.task === it.attempt.task && one.role === 'builder' && one.number > it.attempt.number);
+const closed = (it) => Boolean(it.task) && ['ended', 'merged'].includes(stands.stateOf(works.get(it.task.id), context()));
+
 /** Nobody is at the builder's work, so what's typed to it is kept until somebody is. */
 const idle = (it) => Boolean(it.task) && stands.IDLE.includes(stands.stateOf(works.get(it.task.id), context()));
-const canSend = (it) => !ctx.down && !says.finished(it.attempt) && !idle(it) && (!it.trouble || it.trouble.how === 'limit');
+const canSend = (it) => !ctx.down && !says.finished(it.attempt) && !superseded(it) && !closed(it) && !idle(it) && (!it.trouble || it.trouble.how === 'limit');
 
 /* ---- the header ---- */
 
@@ -476,8 +486,8 @@ async function takeBack(entry) {
   const at = id;
   if (!await ctx.tell(() => api.post('take_back', { entry: entry.id }))) return;
   talks.get(at)?.entries.delete(entry.id);
-  const words = [entry.text, drafts[at]].filter(Boolean).join('\n');
-  draft(at, words);
+  const words = [entry.text, drafts[keyOf(at)]].filter(Boolean).join('\n');
+  draft(keyOf(at), words);
   if (at === id) { parts.box.value = words; grow(); }
   draw();
 }
@@ -499,7 +509,7 @@ async function send() {
   if (!sent) return;
   once.delete(at);
   if (ref && backlog.about(at)?.ticket === ref.ticket) draft(`about:${at}`, '');
-  if (drafts[at]?.trim() === typed) draft(at, '');
+  if (drafts[keyOf(at)]?.trim() === typed) draft(keyOf(at), '');
   if (at === id && parts.box.value.trim() === typed) { parts.box.value = ''; grow(); parts.talk.scrollTop = parts.talk.scrollHeight; }
   draw();
 }
@@ -507,6 +517,7 @@ async function send() {
 function foot() {
   const it = look();
   if (!it) return;
+  parts.box.closest('div.box').hidden = closed(it);
   const reader = flowSays.box(it.flow);
   const to = it.task ? 'Builder' : reader?.to || 'Lead';
   parts.box.placeholder = canSend(it) || ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
@@ -633,6 +644,14 @@ export function draw() {
     document.getElementById('chat').classList.remove('paged', 'sided');
     document.getElementById('chat').className = 'chat';
     return;
+  }
+  // Carry on gives the work to a new try, which talks in a chat of its own. That one opens here.
+  if (it.attempt && it.task && stands.follows(it.task.id)) {
+    const next = builderChat(ctx.kept, it.task.id);
+    if (next && ctx.kept.attempts.get(next.attempt).number > it.attempt.number) {
+      stands.arrived();
+      queueMicrotask(() => location.replace(says.talk(next.id)));
+    }
   }
   const stuck = parts.talk.scrollHeight - parts.talk.scrollTop - parts.talk.clientHeight < 40;
   if (onPage === null && shotOf(it)) onPage = true; // fetched before, so it opens on it at once

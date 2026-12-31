@@ -19,7 +19,7 @@ import { hasDraft } from './sheet.js';
 import * as starter from './starter.js';
 import * as stopping from './stop.js';
 import * as piecework from './work.js';
-import { never } from './standing.js';
+import { arrived, never } from './standing.js';
 
 const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets', 'decisions'].map((name) => [name, new Map()]));
 // What builders say and run comes apart from the lead's, and is the same to look at.
@@ -725,6 +725,9 @@ addEventListener('hashchange', async (e) => {
   remember(before, location.hash);
   ui.more = false;
   ui.menu = ui.hint = '';
+  // "End this work?" is asked anew of whoever comes back to it.
+  never();
+  arrived();
   designs.close();
   asking.stir();
   if (from === 'now' && to === 'now') { draw(); return; } // a line was opened or shut: the list stays where it is

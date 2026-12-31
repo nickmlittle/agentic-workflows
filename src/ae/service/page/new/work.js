@@ -102,7 +102,7 @@ export function draw() {
     h('h1', { tabindex: '-1', class: 'placed' }, stream && [h('span', { class: 'sep in' }, stream.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, '\u00a0›\u00a0')], h('span', {}, task ? task.title : one === null ? 'ae couldn\'t show this work' : '')),
     h('span', { class: 'gap' }),
     one && h('span', { class: 'tools' }, stands.tools(one, context())));
-  const steps = h('div', { class: 'steps' });
+  const steps = h('div', { class: one && !one.attempts.length ? 'steps unbegun' : 'steps' });
   if (one) chat.stepsInto(steps, task.id);
   const waits = (ctx.now?.waits || []).filter((w) => w.task === id && !w.quiet);
   const answered = [...ctx.now?.pressed || [], ...ctx.now?.settled || []];

@@ -10,6 +10,9 @@ import { standing } from './standing-rules.js';
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 let ending = ''; // the piece of work that they're asked about a second time
 let tried = ''; // and the one that was just tried again at its limit
+let followed = ''; // the one whose next try's chat is to open in place of this one, once it has begun
+export const follows = (task) => followed === task;
+export const arrived = () => { followed = ''; };
 
 const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
 const focus = (selector) => document.querySelector(selector)?.focus({ preventScroll: true });
@@ -34,7 +37,8 @@ async function act(ctx, task, doing, said, next) {
   if (next) focus(next);
 }
 
-const onIt = (ctx, task, name, said, next) => () => act(ctx, task, () => api.post(name, { task }), said, next);
+/** Does something that may give the work to a new try, whose chat is another. */
+const onIt = (ctx, task, name, said, next) => () => { if (name === 'carry_on' || name === 'resume') followed = task; return act(ctx, task, () => api.post(name, { task }), said, next); };
 
 /** The line above the box. `chatless` says that there's no builder's chat, so no header of one has Stop. `talk` opens
  *  the lead's chat about it, where that's offered. */
@@ -97,8 +101,8 @@ export function banners(one, ctx) {
   const note = free && `On this laptop, ae can't hold ${free.label} inside its folder.`;
   return [down, h('div', { class: 'banner2' },
     h('p', {}, h('b', {}, `${name}'s usage limit is reached${until && ` until ${until}`}. `), `The ${stage?.plan.role || 'builder'} goes on by itself then, from where it was. `, note),
-    h('button', { type: 'button', class: 'btn', 'data-f': 'trynow', disabled: ctx.down, onclick: async () => { tried = ''; if (await ctx.tell(() => api.post('carry_on', { task }))) { tried = task; await ctx.refresh(task); ctx.draw(); } } }, 'Try now'),
-    other && h('button', { type: 'button', class: 'btn', 'data-f': 'takeover', disabled: ctx.down, onclick: () => act(ctx, task, () => api.post('answer', { decision: wait.decision, choices: [other.id] }), `${NAMES[other.id.slice(4)] || other.id.slice(4)} takes over.`, '.chathead h1') }, `Have ${NAMES[other.id.slice(4)] || other.id.slice(4)} take over`),
+    h('button', { type: 'button', class: 'btn', 'data-f': 'trynow', disabled: ctx.down, onclick: async () => { tried = ''; followed = task; if (await ctx.tell(() => api.post('carry_on', { task }))) { tried = task; await ctx.refresh(task); ctx.draw(); } } }, 'Try now'),
+    other && h('button', { type: 'button', class: 'btn', 'data-f': 'takeover', disabled: ctx.down, onclick: () => { followed = task; return act(ctx, task, () => api.post('answer', { decision: wait.decision, choices: [other.id] }), `${NAMES[other.id.slice(4)] || other.id.slice(4)} takes over.`, '.chathead h1'); } }, `Have ${NAMES[other.id.slice(4)] || other.id.slice(4)} take over`),
     tried === task && h('p', { class: 'quietline', role: 'status' }, `Tried just now: still no usage${until && `, until ${until}`}.`))];
 }
 

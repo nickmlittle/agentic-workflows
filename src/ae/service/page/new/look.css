@@ -1003,3 +1003,7 @@ body[data-view="health"] #main { display: flex; flex-direction: column; height: 
 @media (max-width: 899px) { .chathead h1.placed .sep, .chathead .tools > .muted { display: none; } }
 /* While ae isn't running these can't be pressed, and look it. */
 .stands .btn:disabled, .stands .btn.go:disabled, .sure2 .btn:disabled, .banner2 .btn:disabled { background: none; border-color: var(--line); color: var(--quiet); opacity: 1; }
+/* Nothing is written to work that's over. */
+.below .box[hidden] { display: none; }
+/* No builder has begun, so no step has. */
+.steps.unbegun li.current .seg { background: var(--raised); border-color: var(--edge); }
