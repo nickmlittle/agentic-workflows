@@ -4,6 +4,7 @@
 import * as api from '../api.js';
 import { clock, h, homeless, prose, redraw, when } from '../kit.js';
 import * as work from '../work-rules.js';
+import { fileList, shut } from './built.js';
 import * as asking from './ask.js';
 import { talk as leadChat } from './backlog.js';
 import * as chat from './chat.js';
@@ -13,7 +14,6 @@ import * as stands from './standing.js';
 
 let id = '', ctx = null;
 let changed = null; // what's different in the files of a merged one, once it has been asked for
-const open = new Set();
 
 /** The chat of whoever builds or draws it, if one has begun. */
 export function builderChat(kept, task, more = []) {
@@ -22,7 +22,7 @@ export function builderChat(kept, task, more = []) {
 }
 
 export function show(task, context) {
-  if (task !== id) { changed = null; open.clear(); asking.stir(); }
+  if (task !== id) { changed = null; shut(); asking.stir(); }
   id = task;
   ctx = context;
   chat.watch(task, context);
@@ -35,10 +35,6 @@ export function leave() {
   chat.watch('');
 }
 
-const fold = (key, head, words, ...inside) => h('div', { class: 'fold' },
-  h('button', { type: 'button', 'data-f': key, 'aria-expanded': String(open.has(key)), onclick: () => { if (!open.delete(key)) open.add(key); draw(); } }, h('span', { class: 'fname' }, head), h('span', { class: 'open' }, words)),
-  open.has(key) && h('div', { class: 'inside' }, inside));
-
 /** The files of a merged one, each of which opens its changes. */
 function files() {
   if (changed === null) {
@@ -46,14 +42,7 @@ function files() {
     changed = {};
     api.get('files', { task }).then((told) => { if (task === id) { changed = told; draw(); } }, () => { if (task === id) { changed = { problem: 'ae couldn\'t look at what changed.' }; draw(); } });
   }
-  const { files: list, problem, more } = changed;
-  if (problem) return h('p', { class: 'muted' }, problem);
-  if (!list) return h('p', { class: 'muted' }, 'Looking at what changed.');
-  return h('ul', { class: 'filelist' }, list.map((f) => h('li', {}, fold(`file:${f.path}`,
-    [h('code', {}, f.path), ' ', h('span', { class: 'muted' }, f.how === 'deleted' ? `deleted, −${f.removed}` : f.binary ? '' : `+${f.added} −${f.removed}`)], 'Changes',
-    f.binary ? h('p', { class: 'muted' }, 'This isn\'t text, so its changes can\'t be shown.')
-      : [h('pre', { class: 'diff' }, work.diffOf(f.text || '').map((each) => h('span', { class: each.k }, `${each.text}\n`))), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')]))),
-  more > 0 && h('li', { class: 'muted' }, `And ${more} more, too many to show here.`));
+  return fileList('file:', changed.files || changed.problem ? changed : null, draw);
 }
 
 const cap = (words) => (words ? words[0].toUpperCase() + words.slice(1) : '');
