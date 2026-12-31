@@ -50,7 +50,7 @@ class Fixes:
             if kept["ticket"]:
                 return  # pressed twice
             made_of, draft = self._store.fix_of(flow), kept["draft"]
-            if not made_of or not draft:
+            if not made_of or made_of["flow"]["at"] != "fix" or not draft:
                 raise AeError("No ticket waits to be made there any more.")
             if draft["text"] != text:
                 raise AeError("The ticket has changed since this page showed it.", "Read it again.")

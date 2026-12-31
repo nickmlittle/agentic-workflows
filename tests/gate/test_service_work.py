@@ -1939,11 +1939,29 @@ def test_on_github_tickets_nothing_is_sent_before_the_owner_pressed_on_the_very_
         world.works.file_fix(flow, draft["text"])
     assert not world.tickets.open_tickets()
     draft = shown(world, chat)["fix"]["draft"]
+    world.store.flow_skip(flow, "fix", "skip it")
+    assert not shown(world, chat)["fix"]  # skipped, so there's no ticket to press for
+    with pytest.raises(AeError, match="No ticket waits"):
+        world.works.file_fix(flow, draft["text"])
+    world.store.flow_back(flow, "fix", "back to it")
+    world.works.wake()
+    world.goes_on()
+    draft = shown(world, chat)["fix"]["draft"]
     world.works.file_fix(flow, draft["text"])
     world.works.file_fix(flow, draft["text"])  # a double press makes one
     world.goes_on()
     (ticket,) = world.tickets.open_tickets()
     assert ticket.text.strip() == draft["text"].strip() and world.question("merge")
+
+
+def test_only_a_bug_flow_is_moved_by_how_its_work_goes(bug):
+    world, chat, flow = bug
+    world.goes_on()
+    world.answer("merge", "yes")
+    world.goes_on()
+    # A feature has a check of the owner's too, which merged work must not tick off.
+    world.store._db.execute("UPDATE flow SET kind = 'feature', at = 'check' WHERE id = ?", (flow,))
+    assert not world.works.fixes.one(flow) and world.store.flow_of(chat)["at"] == "check"
 
 
 def test_the_lead_of_a_bug_flow_proposes_no_work_of_its_own(store):

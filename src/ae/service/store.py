@@ -1932,7 +1932,7 @@ class Store:
         with self._change():
             found = self._with_steps(self._one("flow", flow))
             task = self._fix_of(flow)
-            if not task or found["paused"] or found["at"] not in fixing.FOLLOWED:
+            if found["kind"] != "bug" or not task or found["paused"] or found["at"] not in fixing.FOLLOWED:
                 return False
             work, back = self._work(task["id"]), self._went_back(found)
             run = flows.run_of(found)

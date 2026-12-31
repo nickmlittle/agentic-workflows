@@ -95,9 +95,10 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _fix(flow: Row, shown: Row | None) -> dict[str, Any] | None:
     """A bug flow's fix, or the ticket that waits for the owner's press before there is one."""
-    if not shown and not flow["draft"]:
+    draft = flow["draft"] if flow["at"] == "fix" else None  # or the owner skipped it
+    if not shown and not draft:
         return None
-    return {**(shown or {}), "draft": flow["draft"]}
+    return {**(shown or {}), "draft": draft}
 
 
 def _read(flow: Row, step: Row) -> dict[str, Any] | None:
