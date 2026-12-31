@@ -3,7 +3,8 @@
 
 import * as api from '../api.js';
 import * as backlog from './backlog.js';
-import { clock, draft, drafts, h, homeless, prose, redraw, when } from '../kit.js';
+import * as built from './built.js';
+import { clock, draft, drafts, h, homeless, patch, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
 import { many } from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
@@ -34,6 +35,7 @@ let tried = null, trying = false; // the review that was just tried again, with 
 let onPage = null; // a phone's "Page" tab, of a builder's chat. null until it's known whether there's a picture to open on
 // The long question that was picked to be read beside the talk, and whether a phone has it in the talk's place.
 let reading = '', onRead = false;
+let counted = ''; // which of a builder's counts is open beside the talk
 
 /** The newest picture ae took of the page that a builder is making, if there's one. */
 const shotOf = (it) => (it?.task && works.get(it.task.id)?.pictures?.at(-1)) || null;
@@ -69,7 +71,7 @@ export function watch(task, context) {
 /** What the line and the buttons of a piece of work go by. */
 export const context = () => ({ kept: ctx.kept, now: ctx.now, down: ctx.down, tell: ctx.tell, draw: ctx.draw, refresh: fetchWork, tools: ctx.forCards('').tools });
 /** After ae was away, what was said meanwhile is fetched again. */
-export function forget() { talks.clear(); works.clear(); gone = ''; }
+export function forget() { talks.clear(); works.clear(); built.forget(); gone = ''; }
 
 /* ---- the steps of a builder's work ---- */
 
@@ -101,12 +103,15 @@ export function stepsInto(box, task, trouble) {
   const until = trouble?.how === 'limit' && trouble.until ? clock(trouble.until * 1000) : '';
   const shown = one ? says.steps(one, { down: ctx.down, question, until, clock: when }) : null;
   const skipped = shown?.list.filter((step) => step.how === 'skipped') || [];
+  // What a screen reader hears before a step's name, as its bar says it to the eye.
+  const stands = (step) => ({ done: 'Done: ', unsure: 'Done: ', waiting: 'Not started: ', skipped: 'Left out: ', going: 'Now: ' })[step.how] || '';
   // Done or dropped work is at no step.
   const still = shown && !shown.list.some((step) => step.current);
   redraw(box, shown && [
     h('ol', { 'aria-label': 'Steps', class: still ? 'still' : '' }, shown.list.map((step) => h('li', { class: `${step.how}${step.current ? ' current' : ''}`, 'aria-current': step.current ? 'step' : null },
       h('span', { class: 'seg', 'aria-hidden': 'true' }),
-      h('span', { class: 'label' }, h('b', {}, step.name), ' ', h('span', { class: `words ${step.cls}` }, step.words || (['done', 'waiting'].includes(step.how) ? h('span', { class: 'unseen' }, step.how === 'done' ? 'done' : 'not started') : '')))))),
+      h('span', { class: 'unseen' }, stands(step)),
+      h('span', { class: 'label' }, h('b', {}, step.name), ' ', h('span', { class: `words ${step.cls}` }, step.words || ''))))),
     // A phone has room for one step's words under the bar. With one, the skipped ones are named by themselves, and
     // without one, every step is listed with how it went.
     still && h('div', { class: 'went', 'aria-hidden': 'true' }, shown.list.map((step) => h('p', {},
@@ -168,7 +173,7 @@ function point(at) {
 export async function show(conversation, context, plan = '', at = '') {
   ctx = context;
   const changed = conversation !== id;
-  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = reading = ''; onRead = false; asking.stir(); }
+  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = reading = counted = ''; onRead = false; built.shut(); asking.stir(); }
   id = conversation;
   wanted = plan;
   if (at) reading = at; // a long one is opened beside the talk, and a phone shows the talk where it's asked
@@ -218,14 +223,14 @@ function build() {
     e.preventDefault();
     if (!e.repeat) send();
   });
-  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), banner: h('div', {}), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), about: h('div', {}), kept: h('div', {}), box, foot: h('div', { class: 'to' }) };
+  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), counts: h('div', { class: 'countsrow' }), banner: h('div', { class: 'banners' }), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), about: h('div', {}), kept: h('div', {}), box, foot: h('div', { class: 'to' }) };
   // A phone's plan takes the talk's place, so what's asked goes elsewhere there.
   if (!narrow) {
     narrow = matchMedia('(max-width: 899px)');
     narrow.addEventListener?.('change', draw);
     addEventListener('resize', () => sheet && draw()); // the header above a phone's plan may wrap anew
   }
-  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.banner, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, parts.kept, h('div', { class: 'box' }, parts.about, box, parts.foot)), parts.writeup);
+  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.counts, parts.banner, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, parts.kept, h('div', { class: 'box' }, parts.about, box, parts.foot)), parts.writeup);
 }
 function grow() {
   parts.box.style.height = 'auto';
@@ -332,12 +337,13 @@ function header(it) {
     // As drawn for a phone: the name and how many wait, then where it's from and what can be done, then the tabs.
     const waiting = ctx.now ? answerable(ctx.now).length : 0;
     const asks = says.planCount(it.planAsks, it.pinned);
-    const shot = shotOf(it), viewing = sheet || onRead || (onPage && shot);
+    const shot = shotOf(it), viewing = sheet || onRead || counted || (onPage && shot);
     // The tab of this chat goes back to its talk from the plan or the page.
     const toTalk = (e) => {
       if (!viewing) return;
       e.preventDefault();
       sheet = onPage = onRead = false;
+      counted = '';
       asking.stir();
       draw();
       if (shot) parts.talk.scrollTop = parts.talk.scrollHeight;
@@ -346,7 +352,7 @@ function header(it) {
     const readTab = it.long.length > 0 && !says.hasPane(it) && h('button', { type: 'button', 'data-f': 'toanswer', 'aria-current': onRead ? 'page' : null, onclick: () => { onRead = true; onPage = false; asking.stir(); draw(); } }, 'To answer');
     const opener = says.hasPane(it) && planOpen('planopen', asks > 0 && h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, asks ? `Plan, ${many(asks, 'question')}` : 'Plan'));
     if (opener && sheet) opener.setAttribute('aria-current', 'page');
-    const pageTab = shot && h('button', { type: 'button', 'data-f': 'page', 'aria-current': onPage ? 'page' : null, onclick: () => { onPage = true; asking.stir(); draw(); } }, 'Page');
+    const pageTab = shot && h('button', { type: 'button', 'data-f': 'page', 'aria-current': onPage ? 'page' : null, onclick: () => { onPage = true; counted = ''; asking.stir(); draw(); } }, 'Page');
     return [
       h('div', { class: 'headrow' }, back, h('h1', {}, name),
         waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`)),
@@ -588,7 +594,7 @@ function opened(it) {
   return narrow.matches && !onRead ? null : one;
 }
 
-const openIt = (w) => () => { reading = w.decision; onRead = true; onPage = false; asking.stir(); draw(); };
+const openIt = (w) => () => { reading = w.decision; onRead = true; onPage = false; counted = ''; asking.stir(); draw(); };
 
 /** A few words of it under the talk, with the way to where it's read and answered: on a laptop only a line, as that's
  *  beside the talk. */
@@ -609,16 +615,46 @@ function answering(it, w) {
   return [h('header', {}, h('h2', {}, 'To answer'), h('span', {}, back)), asking.card(w, ctx.forCards(id, { panel: true }))];
 }
 
+/* ---- a builder's counts, under its steps ---- */
+
+function shutCounts() {
+  const was = counted;
+  counted = '';
+  asking.stir();
+  draw();
+  document.querySelector(`[data-f="count:${was}"]`)?.focus({ preventScroll: true });
+}
+
+/** Draws the row of counts, and says what's open of it: what's to be shown beside the talk, or null. */
+function drawCounts(it) {
+  const one = it.attempt?.role === 'builder' && it.task && works.get(it.task.id);
+  if (!one) { counted = ''; redraw(parts.counts); return null; }
+  const files = built.filesOf(one, it.entries, ctx.down, draw);
+  const pick = (name) => { counted = name; if (name) { onPage = onRead = false; } asking.stir(); draw(); };
+  const row = built.row(one, files, { narrow: narrow.matches, down: ctx.down, shown: counted, pick });
+  redraw(parts.counts, row);
+  if (counted && !row?.querySelector(`[data-f="count:${counted}"]`)) counted = '';
+  return counted ? built.panel(counted, one, { files, down: ctx.down, entries: it.entries, draw, shut: shutCounts }) : null;
+}
+
 /* ---- a flow ---- */
 
 /** Says whether a phone's write-up is in the talk's place. With a plan to show, that keeps its own pane. A long
  *  question that's open, `long`, has the place before either. */
-function drawFlow(it, long) {
+function drawFlow(it, long, panel) {
   const flow = it.flow, box = document.getElementById('chat');
   const steps = Boolean(flow) && !says.hasPane(it), written = steps || Boolean(long);
   const on = narrow.matches && (Boolean(long) || (steps && flows.onPane(flow)));
   box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', steps && !long && flows.soFar(flow) && 'sofar', steps && !long && flows.wide(flow) && 'wide', on && 'on-pane'].filter(Boolean).join(' ');
   redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && steps) : []);
+  box.classList.toggle('counted', Boolean(panel));
+  if (panel) {
+    // Only what changed is drawn again, so that what's being read stays where it was.
+    const had = parts.writeup.querySelector('.panel');
+    if (had?.dataset.id === panel.dataset.id) patch(had, panel);
+    else redraw(parts.writeup, panel);
+    return narrow.matches;
+  }
   // What was read of a long one stays where it was.
   const read = parts.writeup.querySelector('.read'), at = read?.dataset.id === long?.decision && read?.scrollTop;
   redraw(parts.writeup, long ? answering(it, long) : steps ? flows.writeup(flow, ctx) : []);
@@ -635,6 +671,7 @@ export function draw() {
     // A finished worker's chat is only known once it has been fetched.
     redraw(parts.head, h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'), h('h1', {}, ctx.now && (gone === id || talks.get(id)?.there) ? 'This chat isn\'t here' : ''));
     redraw(parts.steps);
+    redraw(parts.counts);
     redraw(parts.pictured);
     redraw(parts.banner);
     redraw(parts.kept);
@@ -659,8 +696,9 @@ export function draw() {
   drawSteps(it);
   redraw(parts.banner, it.task && works.get(it.task.id) ? stands.banners(works.get(it.task.id), context()) : stands.banners(null, context()));
   const pictured = drawPicture(it);
-  const long = opened(it);
-  const covering = drawFlow(it, long);
+  const panel = drawCounts(it);
+  const long = panel ? null : opened(it);
+  const covering = drawFlow(it, long, panel);
   redraw(parts.talk, talkOf(it));
   // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
   const talked = talkedIn(it), atSide = !long && paned(it);
@@ -686,6 +724,7 @@ export function draw() {
 
 /** The phone's plan or page is in the talk's place. */
 export function shutPlan() {
+  if (counted) { shutCounts(); return true; }
   if (!sheet && !onPage && !onRead) return false;
   sheet = onPage = onRead = false; asking.stir(); draw();
   return true;

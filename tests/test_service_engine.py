@@ -201,6 +201,21 @@ def test_what_a_builder_is_doing_shows_as_it_comes(approved, git):
     assert not [one for one in approved.work.evidence if one["kind"] == "look"]  # it's only for showing
 
 
+def test_during_a_fix_the_page_gets_everything_the_work_changed_so_far(approved):
+    """The counts of a builder's chat (363) are of the whole work, not of the step it's at, committed or not."""
+    def builds(session, stage):
+        folder = session.start.folder
+        if stage == "build":
+            approved.commit(folder, "gate.txt", "one\n")
+            return approved.reports(session, BUILT)
+        (folder / "new one.txt").write_text("fixing\n")
+
+    approved.builds = builds
+    approved.until(lambda: (approved.works.go_on(), (approved.folder / "new one.txt").exists())[1], "the fix")
+    told = approved.works.files(approved.task)
+    assert told["to"] == "" and [one["path"] for one in told["files"]] == ["gate.txt", "new one.txt"]
+
+
 def test_what_changed_since_a_yes_that_was_not_used(approved, repo, commit):  # noqa: F811
     approved.goes_on()
     said_yes_to = approved.question("merge")["about"]["sha"]

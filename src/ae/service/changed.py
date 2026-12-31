@@ -66,6 +66,11 @@ def so_far(main: Path, folder: Path, since: str) -> dict[str, Any]:
     raise AeError("The files keep changing, so ae can't show them right now.", "Try again in a moment.")
 
 
+def all_so_far(main: Path, folder: Path, newest: str) -> dict[str, Any]:
+    """Everything the work in this worktree has changed, committed or not, without what came in from main."""
+    return so_far(main, folder, _git(folder, "merge-base", newest, "HEAD"))
+
+
 def _with_loose(folder: Path, since: str, head: str, names: Sequence[str]) -> list[dict[str, Any]] | None:
     """git puts these files into a place of its own, away from the repo. None if one changed meanwhile."""
     _, shared = _git_folders(folder) or (None, None)

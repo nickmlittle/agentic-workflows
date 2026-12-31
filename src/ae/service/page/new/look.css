@@ -235,7 +235,7 @@ details:not([open]) > summary .open, details[open] > summary .shut { display: no
 .covered details > :not(summary) { margin-top: var(--space-xs); }
 pre.diff { font-family: var(--mono); }
 pre.diff span.plus, pre.diff span.minus { display: inline; min-width: 0; height: auto; margin: 0; padding: 0; border-radius: 0; color: var(--ink-strong); text-align: start; white-space: pre-wrap; }
-pre.diff span.plus { background: color-mix(in srgb, var(--needs) 16%, transparent); }
+pre.diff span.plus { background: var(--selected); }
 pre.diff span.minus { background: color-mix(in srgb, var(--bad) 16%, transparent); }
 pre.diff span.jump { color: var(--quiet); }
 /* What stands by the buttons, and a box for the owner's own words. */
@@ -430,7 +430,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .side { display: none; }
   #main { margin-left: 0; padding: 0 var(--space-lg) 104px; }
   header { flex-direction: column; align-items: flex-start; padding: var(--space-md) 0 var(--space-lg); }
-  header h1 { font-size: 28px; line-height: 34px; }
+  header h1 { font-size: var(--fs-headline); line-height: 30px; }
   .nowhead { flex-direction: row; align-items: center; }
   .receipt { flex-basis: 100%; height: 44px; }
   .receipt button { min-width: 44px; min-height: 44px; }
@@ -468,7 +468,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .fab { position: fixed; z-index: 4; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: center; width: 58px; height: 58px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-float); color: var(--ink-strong); }
   .scrim { display: block; position: fixed; z-index: 5; inset: 0; width: 100%; background: var(--scrim); }
   .sheet { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: stretch; padding: var(--space-sm) var(--space-lg) calc(var(--space-lg) + env(safe-area-inset-bottom)); background: var(--overlay); border-radius: var(--r-card) var(--r-card) 0 0; box-shadow: var(--shadow-float); }
-  .sheet > * { display: flex; align-items: center; min-height: 48px; font-size: 16px; }
+  .sheet > * { display: flex; align-items: center; min-height: 48px; font-size: var(--fs-title); }
   .sheet > .underlined { text-decoration: none; }
   .answered button, .do > .why, .column > .todays, .column > button.underlined { min-height: 44px; min-width: 44px; }
   .plan summary { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
@@ -478,7 +478,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   /* "Chats" is the list, on the whole screen. */
   body[data-view="chats"] #main { display: none; }
   body[data-view="chats"] .side { display: flex; position: static; width: auto; min-height: 100vh; border: 0; background: var(--page); padding: var(--space-md) var(--space-lg) 104px; }
-  body[data-view="chats"] .first { display: block; font-size: 28px; line-height: 34px; font-weight: var(--fw-find); color: var(--ink-strong); }
+  body[data-view="chats"] .first { display: block; font-size: var(--fs-headline); line-height: 30px; font-weight: var(--fw-find); color: var(--ink-strong); }
   body[data-view="chats"] .top, body[data-view="chats"] .foot button.underlined, body[data-view="chats"] .foot .held { display: none; }
   body[data-view="chats"] .row, body[data-view="chats"] .foot > * { min-height: 44px; display: flex; align-items: center; }
   body[data-view="chats"] .foot ul { display: block; }
@@ -502,7 +502,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .plan .shut { display: inline-block; }
   .back { display: flex; align-items: center; justify-content: center; flex: none; width: 44px; min-height: 44px; margin-left: -12px; font-size: 28px; }
   .chathead { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 0; padding: 0 var(--space-lg); }
-  .chathead h1 { flex: 1; max-width: none; font-size: var(--fs-title); line-height: 22px; }
+  .chathead h1 { flex: 1; max-width: none; font-size: var(--fs-large); line-height: 24px; }
   .chathead .back { justify-content: flex-start; margin-left: 0; width: 44px; margin-right: -16px; font-size: 22px; }
   /* A row each: the name, where it's from with what can be done, and the tabs. */
   .headrow { display: flex; flex: 1 0 100%; min-width: 0; align-items: center; gap: var(--space-sm); min-height: 44px; }
@@ -733,7 +733,7 @@ body[data-view="settings"] .settings { display: flex; flex-direction: column; ma
   body[data-view="settings"] .settings { margin-left: 0; }
   .sethead { flex-wrap: wrap; gap: 0 var(--space-sm); padding: 0 var(--space-lg); }
   .sethead .back { display: flex; width: 44px; margin-left: -12px; }
-  .sethead h1 { font-size: 17px; line-height: 44px; }
+  .sethead h1 { font-size: var(--fs-large); line-height: 44px; }
   .sethead .chattabs { flex-basis: 100%; padding-bottom: var(--space-sm); }
   .sethead .chattabs button { min-height: 44px; }
   .settings .scroll { padding: 0 var(--space-lg) var(--space-2xl); }
@@ -743,7 +743,7 @@ body[data-view="settings"] .settings { display: flex; flex-direction: column; ma
   .settings .grid > .col, .settings .grid > .none { display: none; }
   .settings .grid > .name { grid-column: 1 / -1; margin-top: var(--space-sm); }
   .settings .plist { position: static; padding-top: var(--space-sm); }
-  .settings .plist .row { min-height: 48px; font-size: 16px; }
+  .settings .plist .row { min-height: 48px; font-size: var(--fs-title); }
   .settings .plist .fwd { color: var(--quiet); }
   .settings .savebar { padding: var(--space-sm) var(--space-lg) calc(var(--space-md) + env(safe-area-inset-bottom)); }
   .settings .savebar .in { flex-direction: column; align-items: stretch; gap: var(--space-sm); }
@@ -869,7 +869,7 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
 @media (max-width: 899px) {
   body[data-view="backlog"] #main { display: block; height: auto; padding: 0 var(--space-lg) 104px; }
   .backhead { flex-wrap: wrap; gap: 0 var(--space-sm); margin: 0; padding: var(--space-md) 0 var(--space-sm); border: 0; }
-  .backhead h1 { font-size: 28px; line-height: 34px; }
+  .backhead h1 { font-size: var(--fs-large); line-height: 34px; }
   .backhead h1 .of { display: none; }
   .backhead .talklead { min-height: 44px; }
   .pickproject { display: inline-flex; align-items: center; gap: var(--space-xs); order: 3; flex-basis: 100%; min-height: 44px; font-size: var(--fs-title); color: var(--ink); }
@@ -1007,3 +1007,50 @@ body[data-view="health"] #main { display: flex; flex-direction: column; height: 
 .below .box[hidden] { display: none; }
 /* No builder has begun, so no step has. */
 .steps.unbegun li.current .seg { background: var(--raised); border-color: var(--edge); }
+
+/* ---- While it builds: counts that open beside the talk, between the steps and the talk (363). ---- */
+.countsrow:empty, .banners:empty { display: none; }
+.counts { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); padding: var(--space-xs) var(--space-xl); border-bottom: 1px solid var(--line); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.count { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 var(--space-sm); margin-inline: calc(var(--space-sm) * -1) 0; border-radius: var(--r); color: var(--ink); }
+.count:hover, .count[aria-expanded="true"] { background: var(--selected); }
+.count .bad, .tickmark.bad { color: var(--bad); }
+.count > .chev { margin-left: 0; }
+.minibar { width: 48px; height: 3px; background: var(--line-strong); }
+.minibar i, .progress i { display: block; height: 100%; background: var(--ink-strong); }
+.progress { height: 6px; background: var(--line); }
+body[data-view="chat"] .chat.counted { display: grid; grid-template: "head head" auto "steps steps" auto "counts counts" auto "banner banner" auto "talk pane" minmax(0, 1fr) "below pane" auto / minmax(0, 1fr) 372px; }
+.counted > .chathead { grid-area: head; }
+.counted > .steps { grid-area: steps; }
+.counted > .countsrow { grid-area: counts; }
+.counted > .banners { grid-area: banner; }
+.counted > .pictured, .counted > .flowtop { display: none; }
+.counted > .talk { grid-area: talk; }
+.counted > .below { grid-area: below; }
+.counted > .writeup { grid-area: pane; display: block; min-width: 0; min-height: 0; overflow-y: auto; border-inline-start: 1px solid var(--line); }
+.panel { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); align-content: start; padding: var(--space-md) var(--space-lg) var(--space-lg); overflow-wrap: anywhere; }
+.writeup > .panel.read { overflow: visible; padding: var(--space-md) var(--space-lg) var(--space-lg); }
+.panel .shut2 { position: absolute; top: var(--space-xs); right: var(--space-lg); min-height: 32px; }
+.panel h2 { padding-right: 56px; color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.panel b { color: var(--ink-strong); font-weight: var(--fw-find); }
+.panel code { font-family: var(--mono); font-size: .92em; }
+.found2, .checks { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); list-style: none; }
+.checks li { display: flex; align-items: center; gap: var(--space-sm); }
+.panel .left { padding-left: var(--space-lg); list-style: disc; }
+.found2 > li { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: var(--space-sm); align-items: baseline; padding: var(--space-sm) 0; border-top: 1px solid var(--line); }
+.found2 .tickmark { align-self: start; margin-top: 4px; }
+.found2 .weight { grid-column: 1 / -1; color: var(--quiet); font-size: var(--fs-small); }
+.found2 .weight.must { color: var(--ink-strong); font-weight: var(--fw-find); }
+.came2 { color: var(--ink); }
+.fold pre.diff span.jump { display: block; }
+.fold .inside { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); padding-bottom: var(--space-sm); }
+@media (min-width: 900px) and (max-width: 1199px) {
+  body[data-view="chat"] .chat.counted { grid-template-columns: minmax(0, 1fr) 300px; }
+}
+@media (max-width: 899px) {
+  .counts { padding-inline: var(--space-lg); flex-wrap: nowrap; overflow-x: auto; gap: var(--space-sm); }
+  .count { flex: none; white-space: nowrap; margin: 0; padding: 0 6px; gap: 4px; min-height: 44px; }
+  body[data-view="chat"] .chat.counted { display: flex; }
+  .counted > .talk, .counted > .below { display: none; }
+  .counted > .writeup { display: block; flex: 1; border: 0; }
+  .panel .shut2, .panel .fold > button { min-height: 44px; }
+}
