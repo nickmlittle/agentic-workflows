@@ -86,7 +86,8 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
         found.append({
             "flow": flow["id"], "conversation": flow["conversation"], "project": projects[flow["conversation"]],
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face, "face_why": run.face_why,
-            "agreed": flow["agreed"] or [], "still_open": flow["still_open"],
+            "agreed": flow["agreed"] or [], "still_open": flow["still_open"], "turned": flow["turned"],
+            "example": flow["example"], "example_signed": run.face == "back" and run.signed,
             "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
             "fix": _fix(flow, records["fixes"].get(flow["id"])),
             "design": _design(flow, run),
@@ -98,8 +99,9 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _design(flow: Row, run: flows.Run) -> dict[str, Any] | None:
-    """What a bug flow's page says of designing its fix first. None for other flows."""
-    if run.kind != "bug":
+    """What a flow's page says of its design: a bug's fix that's designed first, or a front end feature's. None for
+    other flows."""
+    if run.kind != "bug" and (run.kind, run.face) != ("feature", "front"):
         return None
     signed = flow["signed"]
     return {

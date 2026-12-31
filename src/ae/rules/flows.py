@@ -38,7 +38,8 @@ class Run:
     face: str  # "" until known, then "front" or "back"
     face_why: str
     states: Mapping[str, str]  # block: "done", "now", "skipped", "stuck" or "todo"
-    signed: bool = False  # whether the owner's sign-off of its design counts, as the design is now
+    signed: bool = False  # whether the owner's sign-off of its design or example counts, as that is now
+    turned: bool = False  # a feature marked back end only that was found to need a screen, so it stays front end
 
 
 FLOWS: dict[str, tuple[Block, ...]] = {
@@ -90,6 +91,9 @@ _EXAMPLE = ("Example", "What goes in, what comes out, and one failure. Moves on 
 UNMARKED = "the lead hasn't marked it front end or back end yet, with why"
 FACES = ("front", "back")
 
+# What a worked example has, all of which takes to sign it off, each as it's called to the owner.
+EXAMPLE_PARTS = {"goes_in": "what goes in", "comes_out": "what comes out", "failure": "a failure"}
+
 # The work each step allows. Anything not listed allows none.
 _ALLOWS: dict[str, dict[str, tuple[str, ...]]] = {
     "bug": {"fix": ("build",), "review": ("review",), "check": ("review", "merge")},
@@ -133,7 +137,8 @@ def run_of(kept: Mapping[str, Any]) -> Run:
     """A run from how it's kept: its own values, where each of its steps stands, and `signed`, the sign-off that counts.
     Without that, nothing counts as signed."""
     states = {one["block"]: one["state"] for one in kept["steps"]}
-    return Run(kept["kind"], kept["at"], kept["mode"], kept["face"], kept["face_why"], states, bool(kept.get("signed")))
+    return Run(kept["kind"], kept["at"], kept["mode"], kept["face"], kept["face_why"], states, bool(kept.get("signed")),
+               bool(kept.get("turned")))
 
 
 def designs_first(run: Run) -> bool:
@@ -142,8 +147,19 @@ def designs_first(run: Run) -> bool:
     return run.kind == "bug" and run.face == "front" and run.at in ("fix", "review", "check")
 
 
+def signs_first(run: Run) -> bool:
+    """Whether it's a feature at its design or past it, where nothing goes on without the owner's sign-off: of a design,
+    or for back end only of a worked example."""
+    names = [block.name for block in FLOWS["feature"]]
+    return run.kind == "feature" and run.at in names[names.index("design"):]
+
+
 def _unsigned(run: Run) -> bool:
-    return designs_first(run) and not run.signed
+    return (designs_first(run) or signs_first(run)) and not run.signed
+
+
+def _to_sign(run: Run) -> str:
+    return "example" if run.face == "back" else "design"
 
 
 def why_not_leave(run: Run, facts: Mapping[str, bool]) -> str:
@@ -152,7 +168,7 @@ def why_not_leave(run: Run, facts: Mapping[str, bool]) -> str:
         return "The flow is finished."
     block = _current(run)
     if _unsigned(run):
-        return f"{block.title} isn't finished: the design isn't signed off yet."
+        return f"{block.title} isn't finished: the {_to_sign(run)} isn't signed off yet."
     if _unmarked(run):
         return f"{block.title} isn't finished: {UNMARKED}."
     missing = [check.replace("_", " ") for check in block.needs if not facts.get(check)]
@@ -188,8 +204,10 @@ def skip(run: Run, facts: Mapping[str, bool]) -> Run:
     if not run.at:
         raise AeError("The flow is finished.")
     block = _current(run)
-    if block.signs or _unsigned(run):
+    if block.signs or designs_first(run) and not run.signed:
         raise AeError(f"{block.title} is where you sign it off, so it can't be skipped.")
+    if _unsigned(run):
+        raise AeError(f"{block.title} can't be skipped: the {_to_sign(run)} isn't signed off yet.")
     if _unmarked(run):
         raise AeError(f"{block.title} can't be skipped: {UNMARKED}.")
     if block.name == "check" and facts.get("sensitive"):
@@ -204,9 +222,30 @@ def mark(run: Run, face: str, why: str) -> Run:
         raise AeError("Only a new feature that isn't finished is marked front end or back end.")
     if face not in FACES or not why.strip():
         raise AeError("Mark it front or back, and say why.")
+    if face == "back" and run.turned:
+        raise AeError("It can't be made back end only: it was found to need a screen change.")
     if face != run.face and run.at not in ("interview", "design"):
         run = back(run, "design")
     return replace(run, face=face, face_why=why.strip())
+
+
+def needs_screen(run: Run, by: str = "developer") -> Run:
+    """Someone who read, built or reviewed a feature that's marked back end only found that it needs a screen. It's front
+    end from then on, and goes back to Design if it had come past it. No sign-off from before counts, and it can't be
+    marked back end again. Anything else stays as it is."""
+    if run.kind != "feature" or run.face != "back" or not run.at:
+        return run
+    if signs_first(run) and run.at != "design":
+        run = back(run, "design")
+    return replace(run, face="front", face_why=f"A {by} found that it needs a screen change.", turned=True, signed=False)
+
+
+def why_not_sign_example(run: Run, example: Mapping[str, str]) -> str:
+    """Empty when the owner may sign this worked example off. All three of its parts have to be there."""
+    if run.kind != "feature" or run.at != "design" or run.face != "back":
+        return "There's no example to sign off where the flow is."
+    missing = [words for part, words in EXAMPLE_PARTS.items() if not str(example.get(part) or "").strip()]
+    return f"The example can't be signed off: it's missing {', '.join(missing)}." if missing else ""
 
 
 def merged_unchecked(run: Run) -> Run:
@@ -227,6 +266,11 @@ def why_not_do(run: Run, action: str, own: bool = False) -> str:
             return ""  # also after the sign-off, which a change then undoes
         if not run.signed and action in ("build", "review", "merge"):
             return "The design isn't signed off yet."
+    if signs_first(run):
+        if action == "design" and run.face == "back":
+            return "It's marked back end only, so there's no screen to design."
+        if action != "design" and not run.signed:
+            return f"The {_to_sign(run)} isn't signed off yet."
     allowed = _ALLOWS[run.kind].get(run.at, ())
     if run.kind == "bug" and run.mode == "merge" and run.at == "review":
         allowed += ("merge",)  # there's no check to wait for

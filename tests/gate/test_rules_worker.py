@@ -438,3 +438,16 @@ def test_a_reader_changes_nothing():
     assert worker.never("reader") == worker.never("designer")
     told = worker.told("reader", False)
     assert "Change nothing" in told and "commit" in told
+
+
+@pytest.mark.parametrize("role", ["builder", "reviewer"])
+def test_back_end_work_of_a_feature_has_to_say_whether_it_needs_a_screen(role):
+    asked = worker.form(role, back_end=True)
+    assert asked["properties"]["needs_screen"]["type"] == "boolean" and "needs_screen" in asked["required"]
+    assert "needs_screen" not in worker.form(role)["properties"]
+    assert "needs_screen" not in worker.form(role, fix=True)["properties"]
+    given = {"summary": "A way to send it again is needed.", "unchecked": [], "finished": True, "findings": []}
+    found, wrong = worker.read(role, given, back_end=True)
+    assert not found and any("needs_screen is missing" in one for one in wrong)
+    found, wrong = worker.read(role, {**given, "needs_screen": True}, back_end=True)
+    assert not wrong and found["needs_screen"] is True

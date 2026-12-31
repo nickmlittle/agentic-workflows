@@ -17,9 +17,10 @@ def _all(run: flows.Run) -> dict[str, bool]:
 
 
 def _new(kind: str, **how: str) -> flows.Run:
-    """A feature is marked front end, which its interview needs before it's left."""
+    """A feature is marked front end, which its interview needs before it's left, and counts as signed off, which its
+    design needs."""
     run = flows.new(kind, **how)
-    return flows.mark(run, "front", "A new page.") if kind == "feature" else run
+    return replace(flows.mark(run, "front", "A new page."), signed=True) if kind == "feature" else run
 
 
 def _at(kind: str, name: str, **how: str) -> flows.Run:
@@ -219,7 +220,7 @@ def test_an_interview_is_not_left_without_a_front_or_back_end_mark_and_its_reaso
 def test_a_mark_changed_after_the_interview_goes_back_to_design() -> None:
     interview = flows.mark(flows.new("feature"), "front", "A new page.")
     assert flows.mark(interview, "back", "No page.").at == "interview"
-    built = flows.advance(interview, {"agreed": True})
+    built = replace(flows.advance(interview, {"agreed": True}), signed=True)
     while built.at != "build":
         built = flows.advance(built, _all(built))
     changed = flows.mark(built, "back", "No page.")
@@ -231,3 +232,84 @@ def test_a_mark_changed_after_the_interview_goes_back_to_design() -> None:
 def test_only_a_feature_is_marked_with_front_or_back_and_a_reason(kind: str, face: str, why: str) -> None:
     with pytest.raises(AeError):
         flows.mark(flows.new(kind), face, why)
+
+
+# A feature's design, or for back end only its example, is signed off before anything after it. See also the service.
+
+PAST_DESIGN = ("buildable", "plan", "review", "build", "check")
+
+
+@pytest.mark.parametrize("face", ["front", "back"])
+def test_front_end_work_cant_reach_can_it_be_built_without_the_press(face: str) -> None:
+    """Right when, in the ticket's words. Saying that the check is met isn't the press."""
+    run = replace(_at("feature", "design"), face=face, signed=False)
+    named = "example" if face == "back" else "design"
+    assert f"{named} isn't signed off" in flows.why_not_leave(run, {"signed": True})
+    with pytest.raises(AeError, match="sign"):
+        flows.advance(run, {"signed": True})
+    with pytest.raises(AeError, match="sign"):
+        flows.skip(run, {})
+    assert flows.advance(replace(run, signed=True), {"signed": True}).at == "buildable"
+
+
+@pytest.mark.parametrize("at", PAST_DESIGN)
+def test_past_design_nothing_is_done_or_left_once_the_sign_off_no_longer_counts(at: str) -> None:
+    run = replace(_at("feature", at), signed=False)
+    assert _may(run) == set()
+    assert "signed off" in flows.why_not_leave(run, _all(run))
+    with pytest.raises(AeError, match="signed off"):
+        flows.skip(run, {})
+
+
+@pytest.mark.parametrize("at", PAST_DESIGN)
+def test_back_end_work_that_needs_a_screen_goes_back_to_design_as_front_end(at: str) -> None:
+    run = replace(_at("feature", at), face="back", face_why="Nobody sees it.")
+    turned = flows.needs_screen(run)
+    assert (turned.at, turned.face, turned.turned) == ("design", "front", True)
+    assert "screen" in turned.face_why
+    assert [turned.states[one] for one in ("interview", "design", "buildable", "build")] == ["done", "now", "todo", "todo"]
+
+
+def test_and_it_cant_be_marked_back_end_again() -> None:
+    turned = flows.needs_screen(replace(_at("feature", "build"), face="back"))
+    with pytest.raises(AeError, match="screen"):
+        flows.mark(turned, "back", "No page after all.")
+    assert flows.mark(turned, "front", "A button.").face_why == "A button."
+
+
+def test_at_the_example_it_stays_there_as_front_end() -> None:
+    run = replace(_at("feature", "design"), face="back")
+    turned = flows.needs_screen(run)
+    assert (turned.at, turned.face, turned.turned) == ("design", "front", True)
+
+
+@pytest.mark.parametrize("run", [
+    _at("bug", "fix"), _at("feature", "build"), flows.new("feature"),
+    replace(flows.new("walk"), face="back"),
+])
+def test_only_a_back_end_feature_is_turned(run: flows.Run) -> None:
+    assert flows.needs_screen(run) == run
+
+
+def test_back_end_work_has_no_screen_to_design() -> None:
+    run = replace(_at("feature", "design"), face="back", signed=False)
+    assert "back end only" in flows.why_not_do(run, "design")
+
+
+EXAMPLE = {"goes_in": "3 paid orders.", "comes_out": "A file at 02:00.", "failure": "It tries again each hour."}
+
+
+@pytest.mark.parametrize(("part", "named"), [("goes_in", "what goes in"), ("comes_out", "what comes out"), ("failure", "a failure")])
+def test_an_example_missing_one_part_cant_be_signed(part: str, named: str) -> None:
+    run = replace(_at("feature", "design"), face="back", signed=False)
+    assert flows.why_not_sign_example(run, EXAMPLE) == ""
+    for missing in ({**EXAMPLE, part: ""}, {**EXAMPLE, part: "  "}, {name: text for name, text in EXAMPLE.items() if name != part}):
+        assert named in flows.why_not_sign_example(run, missing)
+
+
+@pytest.mark.parametrize("run", [
+    replace(_at("feature", "design"), face="front"), replace(_at("feature", "build"), face="back"),
+    replace(flows.new("feature"), face="back"), _at("bug", "fix"),
+])
+def test_an_example_is_signed_only_at_the_example(run: flows.Run) -> None:
+    assert flows.why_not_sign_example(run, EXAMPLE)

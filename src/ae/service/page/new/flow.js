@@ -21,7 +21,7 @@ export const soFar = (flow) => flow.kind === 'feature' && flow.steps[of(flow).se
 
 export const onPane = (flow) => of(flow).tab === 'pane';
 
-const tabWords = (shown) => (shown.tag === 'Skipped' ? shown.tag : shown.title);
+const tabWords = (shown) => (shown.tag === 'Skipped' ? shown.tag : shown.tab || shown.title);
 
 /** The owner's press on a step. One at a time, so that two quick ones aren't two moves. */
 async function move(ctx, name, body) {
@@ -42,6 +42,10 @@ function answer(flow, act, ctx) {
   if (act.does === 'mode') return move(ctx, 'flow_mode', { flow: flow.flow, mode: act.mode, once: crypto.randomUUID() });
   if (act.does === 'design') return move(ctx, 'flow_design', { flow: flow.flow, first: act.first, seen: act.seen, once: crypto.randomUUID() });
   if (act.does === 'sign') return move(ctx, 'flow_sign', { flow: flow.flow, set: act.set, key: act.key, once: crypto.randomUUID() });
+  if (act.does === 'sign_example') {
+    const { goes_in, comes_out, failure } = act;
+    return move(ctx, 'flow_sign_example', { flow: flow.flow, goes_in, comes_out, failure, once: crypto.randomUUID() });
+  }
   if (act.does === 'try') return tryIt(ctx.kept.design_sets.get(act.set), act.key);
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
   if (act.does === 'agree') return move(ctx, 'flow_agree', { flow: flow.flow, once: crypto.randomUUID() });
@@ -88,8 +92,9 @@ export function top(flow, ctx, draw, narrow) {
 
 export function writeup(flow, ctx) {
   const { title, tag, text, written, lead, cause, tried, parts = [], acts, left } = says.pane(flow, of(flow).see);
-  const part = ({ head, text: words, list, none, pre, link, mark }) => {
-    const shown = pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null;
+  const part = ({ head, text: words, list, none, pre, link, mark, terms }) => {
+    const pairs = terms?.length > 0 && h('dl', { class: 'example' }, terms.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
+    const shown = pairs || (pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null);
     const all = shown && [head && h('h3', {}, head), shown, link && !ctx.down &&
       h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}`, onclick: () => answer(flow, link, ctx) }, link.words))];
     return mark && all ? h('div', { class: 'ends' }, all.filter(Boolean)) : all;
