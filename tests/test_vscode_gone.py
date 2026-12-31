@@ -50,6 +50,13 @@ def opened(name="shop-1", status=agents.WORKING, window=None):
                               window=window, status=status, run="1"))
 
 
+def ended():
+    """The number of a process that has ended."""
+    one = subprocess.Popen([sys.executable, "-c", ""])
+    one.wait()
+    return one.pid
+
+
 def removed():
     said = []
     vscode_gone.remove(said.append)
@@ -136,18 +143,25 @@ def test_an_agent_that_may_still_run_in_vs_code_is_not_opened_over(own):
 @pytest.mark.parametrize("began", ["", "another time"])
 def test_an_agent_from_vs_code_that_has_ended_counts_as_stopped(own, began):
     """Also when another program has its number by now, as after the laptop restarts."""
-    pid = os.getpid()
-    if not began:
-        ended = subprocess.Popen([sys.executable, "-c", ""])
-        ended.wait()
-        pid = ended.pid
+    pid = os.getpid() if began else ended()
     opened(window=f"w/t/{pid}/{began}")
 
     assert agents.refresh(agents.get("shop-1")).status == agents.STOPPED
 
 
-def test_an_agent_from_vs_code_can_be_closed_and_then_opened_again(own):
+def test_an_agent_that_still_runs_in_vs_code_is_not_taken_for_closed(own):
+    """Or its worktree could be tidied away under it."""
     opened()
+
+    with pytest.raises(AeError, match="can't|no longer works with") as refused:
+        agents.close("shop-1")
+
+    assert str(os.getpid()) in refused.value.next_step
+    assert agents.get("shop-1").status == agents.WORKING
+
+
+def test_once_its_tab_is_closed_it_can_be_closed_and_opened_again(own):
+    opened(window=f"w/t/{ended()}/")
 
     agents.close("shop-1")
 

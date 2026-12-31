@@ -56,10 +56,11 @@ class VSCodeGone(Terminal):
             return False  # it has ended
         # It still runs there. So ae doesn't open another in its place until the owner closes it.
         raise AeError("It was opened in VS Code, which ae no longer works with.",
-                      "Close its tab there, then run `ae close` with its name.")
+                      f"Close its tab there (process {pid}), then run `ae close` with its name.")
 
     def close(self, window: str) -> None:
-        """Only the record is closed: the owner closes the tab."""
+        """Only for one that has ended: ae can't end it, so it refuses while it runs."""
+        self.is_open(window)
 
 
 def remove(say: Callable[[str], None]) -> None:
