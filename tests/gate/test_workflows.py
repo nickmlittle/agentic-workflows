@@ -269,9 +269,16 @@ def test_a_night_can_come_late_or_be_started_by_hand_and_says_that_it_was_one():
     assert "\n    if: ${{ !cancelled() && needs.due.outputs.due != 'no' }}\n" in jobs(FOLDER / "nightly.yml")["everything"]
 
 
-def test_main_shows_after_each_merge_how_the_last_night_went():
+def test_how_the_last_night_went_is_said_once_each_morning_and_not_after_each_merge():
     text = (FOLDER / "last-night.yml").read_text(encoding="utf-8")
-    assert "\non:\n  push:\n    branches: [main]\n" in text and "run: python3 scripts/checks/night.py\n" in text
+    on = text.split("\non:\n")[1].split("\n\n")[0]
+    assert re.findall(r"^  (\w+):", on, re.M) == ["schedule", "workflow_dispatch"]
+    assert "run: python3 scripts/checks/night.py\n" in text
+    # Once, and after the night's last time with hours to spare, as GitHub starts late.
+    ((minute, hour),) = re.findall(r'- cron: "(\d+) (\d+) \* \* \*"', on)
+    nights = re.findall(r'- cron: "(\d+) (\d+) ', (FOLDER / "nightly.yml").read_text(encoding="utf-8"))
+    last = max(int(h) * 60 + int(m) for m, h in nights if int(h) < 12)
+    assert last + 5 * 60 <= int(hour) * 60 + int(minute) < 12 * 60
 
 
 def test_a_release_has_everything_on_its_own_commit():
