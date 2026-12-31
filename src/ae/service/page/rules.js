@@ -121,6 +121,9 @@ export function opened(decisions, project) {
 /** What ae kept shut at this step, by its name, in a folder that the owner opened. */
 export const keptShut = (step) => (step.state === 'failed' && step.kept) || '';
 /** How the one try of its checks went: going, passed, failed or anyway. */
+/** How the first picture of the project's app went. Empty where the yes has no app. As `ae.rules.decisions` has it. */
+export const seeing = ({ about, outcome }) => (about.page_command ? outcome.see?.state || 'going' : '');
+
 export function tried({ about, outcome }) {
   if (!about.setup && !about.checks) return 'passed';
   const how = outcome.try || {};

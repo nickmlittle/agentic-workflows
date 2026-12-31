@@ -64,14 +64,14 @@ class Preferences:
         offered = [{**{name: one[name] for name in ("name", "label", "there", "install", "models", "efforts")},
                     "terminal": _terminal(one["name"]) is not None} for one in self._offers()]
         values = {"tool": now.tool if now.tool in sessions.NAMES else USUAL, "projects_folder": now.projects_folder,
-                  "agents_at_once": str(now.agents_at_once), "look_at_screens": now.look_at_screens,
+                  "agents_at_once": str(now.agents_at_once),
                   "reviewers": now.reviewers, "review_out": now.review_out}
         for one in offered:
             values.update(_values(one["name"], _of(now, one["name"]), one["terminal"]))
         return {"mark": mark, "values": values, "tools": offered, "most": going.MOST,
                 "folder_note": setup.folder_note(now.projects_folder),
-                # With none chosen, ae doesn't even ask what there is.
-                "screens_note": "" if now.look_at_screens == looking.NONE else looking.why_not()}
+                # Only said where no picture can be taken at all, which no setting changes.
+                "screens_note": why if (why := looking.why_not()) in (looking.NOT_HERE, looking.NO_DOCKER) else ""}
 
     def save_laptop(self, changed: Given, mark: str) -> dict[str, Any]:
         from ae.service.leads import USUAL
@@ -218,7 +218,7 @@ def _changed(now: Settings, field: str, value: str, offered: dict[str, dict[str,
         if not (value.isascii() and value.isdigit() and len(value) < 4 and int(value)):
             raise Wrong("Give a whole number, 1 or more.")
         return replace(now, agents_at_once=int(value))
-    if field in ("look_at_screens", "reviewers", "review_out"):
+    if field in ("reviewers", "review_out"):
         if value not in ALLOWED[field]:
             raise Wrong("Choose one of these.")
         return replace(now, **{field: value})
@@ -261,6 +261,9 @@ def _answered(
     if not set(changed) <= set(was):
         raise AeError("There's no such setting.")
     given = {**was, **{field: value.strip() for field, value in changed.items()}}
+    # The repo for tickets isn't typed: it's where the code came from.
+    if "tickets" in changed and "tickets_repo" not in changed:
+        given["tickets_repo"] = (given["tickets_repo"] or projects.origin(repo.folder) or "") if given["tickets"] == "github" else ""
     wrong = {field: "Say yes or no." for field in ("stays", *SWITCHES) if given[field] not in (YES, NO)}
     stays = given["stays"] == YES
     if not stays and not _may_leave(repo, before):

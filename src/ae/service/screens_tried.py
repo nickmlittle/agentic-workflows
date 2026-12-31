@@ -16,7 +16,7 @@ from typing import Any
 
 from ae import settings
 from ae.errors import AeError
-from ae.service import designs, looking
+from ae.service import app_of, designs, looking
 from ae.service.store import Store
 
 SIDES = ("built", "chosen")
@@ -108,25 +108,25 @@ class Screens:
             one.close()
         return {"screen": word, "url": _url(screen.picture)}
 
-    def _project(self, task: str) -> tuple[str, settings.ProjectSettings]:
+    def _project(self, task: str) -> tuple[settings.ProjectSettings, Path | None]:
         work = self.store.work(task)
-        named = self.store.project_of(work.task["conversation"])["settings"]
-        return named, (settings.load_project(named) if named else None) or settings.ProjectSettings()
+        project = self.store.project_of(work.task["conversation"])
+        return app_of.app(self.store, project, work.task["agreed"].get("repo", ""))
 
     def _image(self, task: str, side: str) -> str:
         """A design is a single file, so it needs none of the project's."""
         if side != "built":
             return looking.IMAGE
-        named, here = self._project(task)
-        return looking.project_image(named, here.page_setup)
+        here, main = self._project(task)
+        return looking.project_image(main.name if main else "", here.page_setup)
 
     def _built(self, task: str, sha: str) -> tuple[bytes, str, str, str]:
         work = self.store.work(task)
-        named, here = self._project(task)
+        here, folder = self._project(task)
         files = looking.declared(here.page_files)
         if not (here.page_command and here.page_address and files):
             raise AeError(looking.NO_PAGE)
-        main = [settings.load_settings().projects_path / named] if named else []
+        main = [folder] if folder else []
         packed = looking.pack_of_commit(Path(work.task["worktree"]), sha, files, main)
         return packed, here.page_command, here.page_address, looking.path_of(here.page_address)
 
@@ -139,9 +139,6 @@ class Screens:
 
 
 def _why_not(image: str = looking.IMAGE) -> str:
-    """As the owner has it set now."""
-    if settings.load_settings().look_at_screens == looking.NONE:
-        return looking.NOT_ALLOWED
     return looking.why_not(image=image)
 
 

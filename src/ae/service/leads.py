@@ -22,7 +22,7 @@ from typing import Any, Callable, NamedTuple, Sequence
 from ae import agents, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, flows, going, lead, plainly, reading, rip, secrets
-from ae.service import Runner, held, looking, making, opened, planning, pythons, shown, streams
+from ae.service import Runner, app_of, held, looking, making, opened, planning, pythons, shown, streams
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
 from ae.service.notes import Notes
@@ -629,7 +629,7 @@ class Lead:
                 one for one in self._store.untold(self._conversation)
                 if one["id"] not in passed and one["id"] not in self._in_hand and _is_finished(one) and one["ask"] not in self._asks
                 and not (one["kind"] == decisions.SWITCH and one["choices"] == [decisions.YES]
-                         and decisions.tried(one) == decisions.TRYING)  # it's told with what came of it
+                         and decisions.TRYING in (decisions.tried(one), decisions.seeing(one)))  # it's told with what came of it
             ]
 
     # Starting and ending.
@@ -690,20 +690,16 @@ class Lead:
             session.stop()
 
     def _screen_tools(self, project: Row) -> tuple[sessions.Tool, ...]:
-        """Its `look`, at the project's page as its main folder has it. Nothing while the owner has chosen none, or the
-        project doesn't say how its page is started."""
+        """Its `look`, at the project's page as its main folder has it. Nothing while the project doesn't say how its
+        page is started."""
         self._close_screen()
-        chosen = settings.load_settings()
-        if chosen.look_at_screens == looking.NONE or not project["settings"]:
-            return ()
-        here = settings.load_project(project["settings"]) or settings.ProjectSettings()
+        here, main = app_of.app(self._store, project)
         files = looking.declared(here.page_files)
-        if not (here.page_command and here.page_address and files):
+        if not (main and here.page_command and here.page_address and files):
             return ()
         self._looks = looking.Looks(
-            chosen.look_at_screens, chosen.projects_path / project["settings"], settings.data_dir(), "", "lead",
-            here.page_command, here.page_address, files=files,
-            image=looking.project_image(project["settings"], here.page_setup))
+            looking.STEER, main, settings.data_dir(), "", "lead", here.page_command, here.page_address, files=files,
+            image=looking.project_image(main.name, here.page_setup))
         return (sessions.Tool("look", self._looks.about(), self._looks.takes(), partial(self._looks, None)),)
 
     def _close_screen(self) -> None:

@@ -80,7 +80,7 @@ def doctor() -> None:
     typer.echo(f"  {settings_path()}{done}")
     note = laptop_setup.folder_note(settings.projects_folder)
     typer.echo(f"  Projects folder: {settings.projects_folder}{note and f'   ({note})'}")
-    if settings.look_at_screens != "none":
+    if laptop.system == "macOS":
         from ae.service import looking  # the service is slow to load, and a hook never needs it
 
         typer.echo("\nLooking at screens")
@@ -111,7 +111,7 @@ def screens_set_up() -> None:
     if failed := looking.set_up(wanted, say=typer.echo):
         typer.echo("\nNot all of it could be made:\n" + "\n".join(f"- {one}" for one in failed))
         raise typer.Exit(1)
-    typer.echo("\nMade. Now choose how agents look at a screen, in the page's settings.")
+    typer.echo("\nMade.")
 
 
 def _list(title: str, looks: tuple[Look, ...], chosen: str) -> None:
