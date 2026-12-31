@@ -547,7 +547,7 @@ function drawFlow(it, long) {
   const flow = it.flow, box = document.getElementById('chat');
   const steps = Boolean(flow) && !says.hasPane(it), written = steps || Boolean(long);
   const on = narrow.matches && (Boolean(long) || (steps && flows.onPane(flow)));
-  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', on && 'on-pane'].filter(Boolean).join(' ');
+  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', steps && !long && flows.soFar(flow) && 'sofar', on && 'on-pane'].filter(Boolean).join(' ');
   redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && steps) : []);
   // What was read of a long one stays where it was.
   const read = parts.writeup.querySelector('.read'), at = read?.dataset.id === long?.decision && read?.scrollTop;

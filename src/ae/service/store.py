@@ -1730,10 +1730,10 @@ class Store:
         values = {name: list(said[name]) for name in ("agreed", "still_open") if name in said}
         face, why = said.get("face", ""), said.get("face_why", "")
         if face or why:
-            if not any(note["move"] == "face" for note in self._flow_notes(found)):
+            if face == run.face or not any(note["move"] == "face" for note in self._flow_notes(found)):
                 after = flows.mark(run, face, why)
                 values |= {"face": after.face, "face_why": after.face_why}
-            elif face != run.face:
+            else:
                 raise AeError("The owner changed the mark, so it stays as they have it.")
         self._put_if_new("flow", found, **values)
 
@@ -1838,16 +1838,18 @@ class Store:
                  "undo": f"You undid going back to {title}"}[move]
         data = {"how": FLOW_NOTE, "move": move, "block": block, "press": press}
         if move == "back":  # all that an undo needs
-            data |= {"at": before["at"], "after": dict(run.states),
+            data |= {"at": before["at"], "face": before["face"], "after": dict(run.states),
                      "before": [[one["block"], one["state"], one["changed"], one["press"]] for one in before["steps"]]}
         self._add_entry(before["conversation"], "note", "owner", words, data=data)
 
     def _last_back(self, flow: Row) -> Row | None:
-        """The going back that can still be undone: the last move, with every step where it left it."""
+        """The going back that can still be undone: the last move, with every step where it left it, and the front or back
+        end mark as it was. A sign-off before that was for that mark."""
         notes = self._flow_notes(flow)
         last = notes[-1] if notes else None
         there = {one["block"]: one["state"] for one in flow["steps"]}
-        return last if last and last["move"] == "back" and last["after"] == there else None
+        same = last and last["move"] == "back" and last["after"] == there and last.get("face", flow["face"]) == flow["face"]
+        return last if same else None
 
     def flow_mode(self, flow: str, mode: str, once: str) -> Row:
         """The owner changes their mind between "prove it to me" and "merge it", which they can until the merge begins."""

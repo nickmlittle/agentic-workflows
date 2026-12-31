@@ -570,3 +570,25 @@ def test_after_the_interview_the_header_says_which_end_it_is_and_opens_the_inter
         await pressed('Front end'); out.push(text());
     """, feature(at="design"))
     assert before is True and "So far" in after and "Change to back end only" in after
+
+
+@needs_node
+def test_a_skipped_interview_still_shows_the_mark_and_lets_it_be_changed():
+    skipped = feature(at="design")
+    skipped["steps"][0]["state"] = "skipped"
+    pane = js("r.pane(f, 0)", f=skipped)
+    assert pane["tag"] == "Skipped" and pane["parts"][2]["link"]["face"] == "back" and pane["acts"] == []
+
+
+@needs_node
+def test_the_interview_has_the_narrow_column_that_is_drawn_for_it():
+    interviewing, later = [page("out.push(chat().className);", one)[0] for one in (feature(), feature(at="design"))]
+    assert "sofar" in interviewing.split() and "sofar" not in later.split()
+
+
+@needs_node
+def test_changing_the_mark_after_the_interview_shows_the_step_it_went_back_to():
+    seen, = page("""
+        await pressed('Front end'); await pressed('Change to back end only'); out.push(chat().className);
+    """, feature(at="design"))
+    assert "sofar" not in seen.split()

@@ -1308,3 +1308,24 @@ def test_the_interviews_lists_and_mark_are_taken_at_no_other_step(served, chat):
     talk = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
     with pytest.raises(AeError, match="interview"):
         served.store.flow_step_by_lead(talk, "Investigate", "", False, {"face": "front", "face_why": "A button."})
+
+
+def test_the_lead_says_why_for_the_mark_that_the_owner_chose(served, chat):
+    talk, shown = interview(served, chat)
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A button."})
+    api(served, "flow_face", {"flow": shown()["flow"], "face": "back", "once": "c1"})
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "back", "face_why": "Only a nightly file."})
+    assert (shown()["face"], shown()["face_why"]) == ("back", "Only a nightly file.")
+
+
+def test_there_is_no_undo_of_going_back_once_the_mark_has_changed_since(served, chat):
+    talk, shown = interview(served, chat)
+    flow = shown()["flow"]
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A button."})
+    api(served, "flow_agree", {"flow": flow, "once": "a"})
+    served.store.move_flow(flow, lambda run: flows.advance(run, {"signed": True}))
+    api(served, "flow_back", {"flow": flow, "block": "interview", "once": "b"})
+    assert shown()["undo"] == "interview"
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "back", "face_why": "No screen."})
+    assert shown()["undo"] == ""  # or a design that isn't signed for this mark would count as done
+    assert api(served, "flow_back", {"flow": flow, "block": "interview", "once": "u", "undo": True})[0] == 400

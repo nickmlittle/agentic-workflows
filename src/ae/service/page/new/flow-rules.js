@@ -179,15 +179,16 @@ function interview(flow, step) {
   ];
   const acts = now && flow.face ? [{ does: 'agree', words: back ? 'Start the example' : 'Start the design', go: flow.still_open?.length === 0 }] : [];
   const left = acts.length && unsettled ? `${unsettled === 1 ? 'One thing is' : `${unsettled} things are`} still open. You can go on anyway.` : '';
-  return { title: 'So far', tag: 'The lead adds as you talk', text: step.write_up || 'Nothing yet. This fills in as you talk.',
+  return { title: 'So far', tag: step.state === 'skipped' ? 'Skipped' : 'The lead adds as you talk', text: step.write_up || 'Nothing yet. This fills in as you talk.',
     lead: Boolean(step.write_up), written: false, parts, acts, left };
 }
 
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */
 export function pane(flow, see) {
   const step = flow.steps[see];
-  if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
+  // Also when it was skipped, as this is where the mark is changed.
   if (flow.kind === 'feature' && step.block === 'interview') return interview(flow, step);
+  if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return reading(step, empty);
   if (flow.at === 'fix' && step.block === 'fix' && unsigned(flow)) return drawing(flow, step);

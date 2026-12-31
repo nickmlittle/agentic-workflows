@@ -579,6 +579,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .writeup > footer { display: flex; flex-wrap: wrap; gap: var(--space-sm); padding: 12px 24px; border-top: 1px solid var(--line); }
 .reply > .who { font-size: var(--fs-small); color: var(--quiet); }
 body[data-view="chat"] .chat.flowed.written { display: grid; grid-template: "head head" auto "top top" auto "talk pane" minmax(0, 1fr) "below pane" auto / minmax(0, 1fr) minmax(0, 1.35fr); }
+body[data-view="chat"] .chat.flowed.written.sofar { grid-template-columns: minmax(0, 1fr) 372px; }
 .written > .chathead { grid-area: head; }
 .written > .flowtop { grid-area: top; }
 .written > .talk { grid-area: talk; }
@@ -595,6 +596,7 @@ body[data-view="chat"] .chat.written.answering { display: grid; grid-template: "
 
 @media (min-width: 900px) and (max-width: 1199px) {
   .flowsteps li > button > span { white-space: normal; }
+  body[data-view="chat"] .chat.flowed.written.sofar { grid-template-columns: minmax(0, 1fr) 300px; }
 }
 
 @media (max-width: 899px) {

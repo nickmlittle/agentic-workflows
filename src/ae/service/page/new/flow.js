@@ -16,6 +16,9 @@ function of(flow) {
   return look;
 }
 
+/** Whether what's beside the talk is an interview's "So far", which is drawn narrower than a write-up. */
+export const soFar = (flow) => flow.kind === 'feature' && flow.steps[of(flow).see].block === 'interview';
+
 export const onPane = (flow) => of(flow).tab === 'pane';
 
 const tabWords = (shown) => (shown.tag === 'Skipped' ? shown.tag : shown.title);
@@ -42,7 +45,11 @@ function answer(flow, act, ctx) {
   if (act.does === 'try') return tryIt(ctx.kept.design_sets.get(act.set), act.key);
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
   if (act.does === 'agree') return move(ctx, 'flow_agree', { flow: flow.flow, once: crypto.randomUUID() });
-  if (act.does === 'face') return move(ctx, 'flow_face', { flow: flow.flow, face: act.face, once: crypto.randomUUID() });
+  if (act.does === 'face') {
+    // After the interview that goes back to what's signed off, and that's where they are taken.
+    if (flow.at !== 'interview') of(flow).see = flow.steps.findIndex((one) => one.block === 'design');
+    return move(ctx, 'flow_face', { flow: flow.flow, face: act.face, once: crypto.randomUUID() });
+  }
   return move(ctx, 'flow_skip', { flow: flow.flow, block: act.block, once: crypto.randomUUID() });
 }
 
