@@ -126,6 +126,8 @@ DIFFERS = {"type": "array", "items": TEXT, "description":
 CHANGES_SCREEN = {"type": "string", "enum": ["yes", "no", "unsaid"], "description":
                   "Whether the change alters how a screen looks or works for whoever uses it. Putting a screen back to how it "
                   "was meant to be doesn't count: that's `no`. `unsaid` if you can't tell"}
+SENSITIVE = {"type": "string", "enum": ["yes", "no", "unsaid"], "description":
+             "Whether the change touches money, data, security or sign-in. `unsaid` if you can't tell"}
 TO_TRY = {"type": "array", "items": TEXT, "description":
           "What the owner should do, step by step, to see for themselves that the bug is gone, each in one plain sentence. "
           "They read it before they let it merge"}
@@ -630,7 +632,7 @@ def form(role: str, from_design: bool = False, fix: bool = False) -> dict[str, A
     if fix and role == BUILDER:
         more["to_try"] = TO_TRY
     if fix and role == REVIEWER:
-        more["changes_screen"] = CHANGES_SCREEN
+        more["changes_screen"], more["sensitive"] = CHANGES_SCREEN, SENSITIVE
     if role == BUILDER:
         more["finished"] = {"type": "boolean", "description": FINISHED_ALL_THE_SAME}
     return {"type": "object", "properties": {**REPORTS[role], **more}, "required": list(dict.fromkeys([*NEEDED[role], *more]))}

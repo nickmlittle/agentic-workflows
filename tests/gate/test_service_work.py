@@ -1716,12 +1716,12 @@ def test_what_the_developer_says_when_its_not_found_is_kept_for_the_talk(fix):
 # A quick bug fix, from the finding to the merge. ae makes the work itself, follows its stages, and asks before it lands.
 
 
-def a_bug(world, *found, words="The gate squeaks.", on=True):
+def a_bug(world, *found, words="The gate squeaks.", on=True, mode="prove", **agreed):
     """A Quick bug fix whose developer finds the cause, with builders and reviewers that do as `Bench` does."""
     project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
-    chat = world.store.start_flow(project, "bug", words, "prove", "fix it")["id"]
+    chat = world.store.start_flow(project, "bug", words, mode, "fix it")["id"]
     if on:
-        switched_on(world.store, chat, {**simulated_work.AGREED})
+        switched_on(world.store, chat, {**simulated_work.AGREED, **agreed})
     left = list(found or (FOUND,))
 
     def does(session, text):

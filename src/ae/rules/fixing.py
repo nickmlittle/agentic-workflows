@@ -82,6 +82,25 @@ def ticket(title: str, words: Sequence[str], found: str, sensitive: str) -> dict
             "level": workflow.RISKY if risky else workflow.EVERYDAY, "why": SENSITIVE_WHY if risky else ""}
 
 
+def why_asks(run: flows.Run, finding: Mapping[str, Any], reviews: Sequence[Mapping[str, Any]]) -> str:
+    """Why a fix that's set to "merge it" asks all the same. Empty only if the finding and every review say plainly that
+    it touches no money, data, security or sign-in and changes no screen, and no step was skipped. What else has to be so
+    before anything merges by itself goes for it too: see `workflow.why_not_by_itself`."""
+    skipped = [block.title for block in flows.blocks(run) if block.name != "check" and run.states[block.name] == "skipped"]
+    if skipped:
+        return f"{skipped[0]} was skipped."
+    if run.face == "front":
+        return "It changes how a screen looks or works."
+    if not reviews:
+        return "Nobody has reviewed it."
+    said = (finding, *reviews)
+    if any(one.get("sensitive") != "no" for one in said):
+        return "It may touch money, data, security or sign-in."
+    if any(one.get("changes_screen") != "no" for one in said):
+        return "It may change how a screen looks or works."
+    return ""
+
+
 def facts(work: workflow.Work) -> dict[str, bool]:
     """What the work's stages show of the checks that the flow's steps need."""
     if work.task["state"] == workflow.DONE:
@@ -97,12 +116,19 @@ def facts(work: workflow.Work) -> dict[str, bool]:
 
 def moves(run: flows.Run, work: workflow.Work, went_back: int, signed: Mapping[str, Any] | None = None) -> flows.Run:
     """The run, as far on as the work says. It stays at Fix while the work's brief is from before the owner went back, or
-    isn't the design that they `signed`."""
+    isn't the design that they `signed`. One that's set to "merge it" stays at Review while it merges by itself, and goes
+    to Your check only if they're asked."""
     if run.at == "fix" and (work.task["agreed"].get(BRIEFED, 0) != went_back or why_not_built(run, signed, work.task["agreed"])):
         return run
     known = facts(work)
     while run.at in FOLLOWED and not flows.why_not_leave(run, known):
-        run = flows.advance(run, known)
+        merging = run.mode == "merge"
+        if merging and run.at == "review" and work.task["state"] != workflow.DONE and workflow.will_merge_by_itself(work):
+            break
+        if merging and run.at == "check" and workflow.merged_by_itself(work):
+            run = flows.merged_unchecked(run)
+        else:
+            run = flows.advance(run, known)
     return run
 
 
@@ -129,4 +155,6 @@ def shown(work: workflow.Work) -> dict[str, Any]:
             for one in (workflow.differs(work) if work.task["agreed"].get("design") else ()))),
         "waits": STOPPED if work.task["state"] == workflow.DROPPED else work.task.get("flow_waits") or work.task["held"],
         "merge": merge,
+        "asked_why": work.task.get("asked_why", ""),
+        "merging": workflow.merge_has_begun(work),
     }
