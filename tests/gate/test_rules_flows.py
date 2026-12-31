@@ -140,3 +140,16 @@ def test_a_refusal_says_where_the_flow_is() -> None:
 def test_an_unknown_action_is_refused() -> None:
     with pytest.raises(AeError):
         flows.why_not_do(flows.new("bug"), "release")
+
+
+@pytest.mark.parametrize("kind, at, facts", [
+    ("bug", "review", {"reviewed": True, "tests_passed": False}),
+    ("feature", "review", {"plan_reviewed": True}),  # "Start building" hasn't been pressed
+])
+def test_one_check_alone_doesnt_move_it_on(kind: str, at: str, facts: dict[str, bool]) -> None:
+    with pytest.raises(AeError):
+        flows.advance(_at(kind, at), facts)
+
+
+def test_plan_review_waits_for_the_owner() -> None:
+    assert flows.FLOWS["feature"][4].stops

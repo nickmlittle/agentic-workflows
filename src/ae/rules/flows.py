@@ -61,7 +61,7 @@ FLOWS: dict[str, tuple[Block, ...]] = {
               "You hear only what would change the design."),
         Block("plan", "developer", "superpowers:writing-plans", False, ("planned",), False,
               "Build plan", "The developer writes the tickets from your approved design, their order and the files."),
-        Block("review", "reviewer", "", False, ("plan_reviewed",), False,
+        Block("review", "reviewer", "", True, ("plan_reviewed", "start_pressed"), False,
               "Plan review",
               "Someone new, who hasn't seen the talk, reads the plan. "
               "You're only asked if it changes what you approved."),
