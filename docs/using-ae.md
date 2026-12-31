@@ -193,7 +193,7 @@ To give `ae` your project's direction, put a sentence or two under a heading `##
 
 **The page can alert you on your desktop** when something changes while you're elsewhere. Press `alerts: off` at the top once, and allow notifications when the browser asks. They come from the page, so keep it open. It can be behind other windows. A press on an alert goes to what it's about.
 
-- **On to begin with:** something needs you, work is ready to merge or has merged, something failed or got stuck, the tests on main broke, and the lead has answered. Each stage that begins or ends is off. Press `alerts: on` to switch each kind, or all of them.
+- **On to begin with:** something needs you, work is ready to merge or has merged, something failed or got stuck, the tests on main broke, and the lead has answered. Each step that begins or ends is off. Press `alerts: on` to switch each kind, or all of them.
 - **The tests on main** are looked at when `ae` is about to merge something by itself. So that alert comes then, and not at the moment they break.
 - **What happens at once is one alert,** and what you're looking at gives none.
 - **An alert has the project's name, the title of the work and what happened,** and nothing that a file or an agent says. It can show on a locked screen, as your computer's own settings say.

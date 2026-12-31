@@ -186,3 +186,14 @@ export function steps(one, more = {}) {
 
 /** Where what's already loaded begins: what was said before it is asked for by this. */
 export const firstPlace = (entries) => Math.min(...entries.map((one) => one.place));
+
+/* ---- the lead's commands ---- */
+
+/** Each with what the list says of it, and the words that it sends to the lead. `/fresh` sends none: it starts a new one. */
+export const COMMANDS = [
+  ['/where', 'Where things stand', 'Where do things stand?'],
+  ['/more', 'The rest of the last answer', 'Give me the rest of your last answer.'],
+  ['/refine', 'Refine the backlog', 'Let\'s refine the backlog.'],
+  ['/fresh', 'Start a new lead. Everything said stays on this page', ''],
+];
+export const noCommand = (typed) => `There's no ${typed.split(/\s/)[0]}. There's ${COMMANDS.map(([name]) => name).join(', ')}.`;

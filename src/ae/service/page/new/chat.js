@@ -13,7 +13,7 @@ import { tryIt } from './design.js';
 import * as flows from './flow.js';
 import * as flowSays from './flow-rules.js';
 import * as setup from './setup.js';
-import { bring, working } from './moves.js';
+import { bring, chevron, working } from './moves.js';
 import { answerable, need, today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
@@ -36,6 +36,8 @@ let onPage = null; // a phone's "Page" tab, of a builder's chat. null until it's
 // The long question that was picked to be read beside the talk, and whether a phone has it in the talk's place.
 let reading = '', onRead = false;
 let counted = ''; // which of a builder's counts is open beside the talk
+// The list of commands: whether the button opened it, whether Escape shut it, and the marked one.
+const list = { slash: false, shut: false, mark: 0 };
 
 /** The newest picture ae took of the page that a builder is making, if there's one. */
 const shotOf = (it) => (it?.task && works.get(it.task.id)?.pictures?.at(-1)) || null;
@@ -173,6 +175,7 @@ function point(at) {
 export async function show(conversation, context, plan = '', at = '') {
   ctx = context;
   const changed = conversation !== id;
+  if (changed) Object.assign(list, { slash: false, shut: false, mark: 0 });
   if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = reading = counted = ''; onRead = false; built.shut(); asking.stir(); }
   id = conversation;
   wanted = plan;
@@ -217,20 +220,25 @@ const paned = (it) => says.hasPane(it) && (!narrow.matches || sheet);
 
 function build() {
   const box = h('textarea', { rows: '1', 'data-f': 'box', 'aria-label': 'Message' });
-  box.addEventListener('input', () => { draft(keyOf(id), box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
+  box.addEventListener('input', () => { Object.assign(list, { slash: false, shut: false, mark: 0 }); draft(keyOf(id), box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
   box.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(max-width: 899px)').matches) return;
+    if (e.isComposing) return;
+    const some = offered().length, move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (some && move) { e.preventDefault(); list.mark = (marked(some) + move + some) % some; return foot(); }
+    if (some && e.key === 'Escape') { e.preventDefault(); Object.assign(list, { slash: false, shut: true }); return foot(); }
+    if (e.key !== 'Enter' || e.shiftKey || (!some && matchMedia('(max-width: 899px)').matches)) return;
     e.preventDefault();
     if (!e.repeat) send();
   });
-  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), counts: h('div', { class: 'countsrow' }), banner: h('div', { class: 'banners' }), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), about: h('div', {}), kept: h('div', {}), box, foot: h('div', { class: 'to' }) };
+  box.addEventListener('blur', () => { if (document.activeElement !== box && offered().length) { Object.assign(list, { slash: false, shut: true }); foot(); } });
+  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), counts: h('div', { class: 'countsrow' }), banner: h('div', { class: 'banners' }), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), about: h('div', {}), kept: h('div', {}), commands: h('div', {}), box, foot: h('div', { class: 'to' }) };
   // A phone's plan takes the talk's place, so what's asked goes elsewhere there.
   if (!narrow) {
     narrow = matchMedia('(max-width: 899px)');
     narrow.addEventListener?.('change', draw);
     addEventListener('resize', () => sheet && draw()); // the header above a phone's plan may wrap anew
   }
-  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.counts, parts.banner, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, parts.kept, h('div', { class: 'box' }, parts.about, box, parts.foot)), parts.writeup);
+  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.counts, parts.banner, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, parts.kept, parts.commands, h('div', { class: 'box' }, parts.about, box, parts.foot)), parts.writeup);
 }
 function grow() {
   parts.box.style.height = 'auto';
@@ -442,7 +450,11 @@ function item(it, one) {
     const shown = open.has(one.id);
     return h('div', { class: 'act' }, h('button', { type: 'button', class: 'quiet', 'data-f': `asked:${one.id}`, 'aria-expanded': String(shown), onclick: toggle(one.id) }, 'What it was told'), shown && h('pre', {}, one.text));
   }
-  if (one.k === 'fresh') return h('p', { class: 'quietline' }, 'A new lead starts here.');
+  if (one.k === 'fresh') {
+    const shown = open.has(one.id);
+    return [h('p', { class: 'quietline' }, 'A new lead starts here. Everything said so far stays on this page.'),
+      one.told && h('div', { class: 'act' }, h('button', { type: 'button', class: 'quiet', 'data-f': `told:${one.id}`, 'aria-expanded': String(shown), onclick: toggle(one.id) }, 'What it was told', chevron(shown)), shown && h('pre', {}, one.told))];
+  }
   // What a developer of a flow's step says is kept with the line that says what came of it.
   if (one.k === 'flow' && one.said) return [h('p', { class: 'quietline' }, one.text), h('div', { class: 'reply' }, h('p', { class: 'who' }, one.who || 'Developer'), prose(one.said))];
   return h('p', { class: 'quietline' }, one.text || (one.how === 'interrupted' ? 'You stopped it.' : one.how === 'ae stopped' ? 'Cut off when ae stopped.' : 'It stopped before it had answered.'));
@@ -500,9 +512,64 @@ async function takeBack(entry) {
 
 /* ---- the box ---- */
 
+/** Only the project's lead takes commands: not a builder, and not a developer who reads for a flow. */
+const commanded = (it) => Boolean(it) && !it.task && !flowSays.box(it.flow)?.to;
+/** The commands that are listed now. */
+function offered() {
+  if (!commanded(look())) return [];
+  if (list.slash) return says.COMMANDS;
+  const names = !list.shut && rules.commandsFor(parts.box.value, says.COMMANDS.map(([name]) => name));
+  return names ? says.COMMANDS.filter(([name]) => names.includes(name)) : [];
+}
+const marked = (some) => Math.min(list.mark, some - 1);
+
+/** Asks the lead what one of them stands for. What was typed to get it goes, and a half-typed message stays. */
+async function run([name, , words]) {
+  const it = look(), at = id, typed = parts.box.value.startsWith('/') ? parts.box.value : '';
+  const used = () => {
+    Object.assign(list, { slash: false, shut: false, mark: 0 });
+    if (typed && drafts[keyOf(at)] === typed) draft(keyOf(at), '');
+    if (typed && at === id && parts.box.value === typed) { parts.box.value = ''; grow(); }
+  };
+  if (!it || sending) return;
+  if (name === '/fresh' ? ctx.down : !canSend(it)) {
+    list.slash = false;
+    ctx.hint(`It stays here. Nothing can be sent until ${ctx.down ? 'ae is' : 'the lead is'} back.`);
+    return draw();
+  }
+  if (name === '/fresh' && it.working) { used(); ctx.hint('Once it\'s finished, or after you stop it.'); return draw(); }
+  sending = true;
+  const done = await ctx.tell(() => (name === '/fresh' ? api.post('fresh', { conversation: at }) : api.post('say', { conversation: at, text: words, once: crypto.randomUUID() })));
+  sending = false;
+  if (done) { used(); parts.talk.scrollTop = parts.talk.scrollHeight; }
+  draw();
+}
+
+function openList() {
+  if (parts.box.value.startsWith('/')) { parts.box.value = ''; draft(keyOf(id), ''); grow(); }
+  Object.assign(list, { slash: !offered().length, shut: false, mark: 0 });
+  ctx.hint('');
+  parts.box.focus();
+  draw();
+}
+
+function drawCommands(some) {
+  const at = marked(some.length);
+  redraw(parts.commands, some.length > 0 && h('ul', { class: 'menu commands', id: 'commandlist', role: 'listbox', 'aria-label': 'Commands', onmousedown: (e) => e.preventDefault() }, some.map((one, i) => h('li', { id: `command${i}`, role: 'option', 'aria-selected': String(i === at), onclick: () => run(one) }, h('b', {}, one[0]), h('span', {}, one[1])))));
+  parts.box.setAttribute('aria-expanded', String(some.length > 0));
+  parts.box.setAttribute('aria-autocomplete', 'list');
+  if (some.length) { parts.box.setAttribute('aria-controls', 'commandlist'); parts.box.setAttribute('aria-activedescendant', `command${at}`); } else { parts.box.removeAttribute('aria-controls'); parts.box.removeAttribute('aria-activedescendant'); }
+}
+
 let sending = false;
 async function send() {
-  const it = look(), typed = parts.box.value.trim(), at = id;
+  const it = look(), typed = parts.box.value.trim(), at = id, some = offered();
+  if (commanded(it) && (list.slash || typed.startsWith('/'))) {
+    const one = some.length ? some[marked(some.length)] : says.COMMANDS.find(([name]) => name === typed.toLowerCase());
+    if (one) return run(one);
+    ctx.hint(says.noCommand(typed));
+    return draw();
+  }
   if (!it || !typed || sending || !canSend(it)) return;
   if (says.refusesYes(typed, [...it.waits, ...it.planAsks, ...it.pinned])) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
   const ref = backlog.about(at);
@@ -532,8 +599,12 @@ function foot() {
     h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));
   const kept = ctx.down ? 'What you type is kept. It can be sent once ae is back.' : idle(it) && parts.box.value.trim() && !says.finished(it.attempt) ? 'Kept here. It can be sent once the builder is at work.' : '';
   redraw(parts.kept, kept && h('p', { class: 'quietline', role: 'status' }, kept));
-  redraw(parts.foot, h('span', {}, to), press('send', send, 'send', h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')));
-  parts.foot.querySelector('button').disabled = !canSend(it) || !parts.box.value.trim();
+  const some = offered();
+  drawCommands(some);
+  const slash = commanded(it) && h('button', { type: 'button', class: 'slash', 'data-f': 'slash', 'aria-label': 'Commands', 'aria-expanded': String(some.length > 0), onmousedown: (e) => e.preventDefault(), onclick: openList }, '/');
+  redraw(parts.foot, h('div', { class: 'who' }, slash, h('span', {}, to)), press('send', send, 'send', h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')));
+  // A command that's typed out can be pressed also while nothing else can be sent: it says why.
+  parts.foot.querySelector('button.send').disabled = !parts.box.value.trim() || !(canSend(it) || (commanded(it) && parts.box.value.startsWith('/') && !ctx.down));
 }
 
 /* ---- the plan, and how the building goes ---- */
