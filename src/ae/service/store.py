@@ -2015,7 +2015,9 @@ class Store:
                  "asked": self._asked_of(flow), "planned": _reviewed_plan(flow),
                  "screens": screens, "seen": [*screens, *(one["id"] for one in newest)]}
         sign = flow["example"] if flow["face"] == "back" else signed and {name: signed[name] for name in ("design", "key", "sha")}
-        found["approval"] = planning.approval(flow["plan"]["content"], signed and sign) if flow["plan"] else ""
+        kept = flow["plan"]
+        found["approval"] = planning.approval(kept["content"], signed and sign) if kept else ""
+        found["shown"] = planning.approval(kept["content"], signed and sign, kept["outcome_changed"]) if kept else ""
         yes = self._started(flow)
         # Whether what that press approved is still what's there. Until it is, nothing more of it is made or built.
         found["started"] = yes and {**yes, "same": yes["about"]["approval"] == found["approval"]}
@@ -2036,7 +2038,7 @@ class Store:
             run = flows.run_of(found)
             step = next((one for one in found["steps"] if one["block"] == "review"), None)
             _refuse(flows.why_not_start_building(run, _reviewed(found, step)))
-            if seen != found["approval"]:
+            if seen != found["shown"]:
                 raise AeError("The plan or what you signed off changed since this page showed it.", "Look again, and press once more.")
             kept, chat = found["plan"], found["conversation"]
             if started:
@@ -3266,6 +3268,8 @@ class Store:
             if not covering:
                 return False, ""
             yes, plan = covering  # the first that had it, so that what they stopped since stays stopped
+            if yes["about"].get("flow") not in (None, work.task["flow"]):
+                return False, ""  # "Start building" starts only its own flow's work, which waits if the plan changes
             said = {"entry": yes["id"], "words": yes["question"], "said": yes["answered"], "plan": plan}
             try:
                 self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])

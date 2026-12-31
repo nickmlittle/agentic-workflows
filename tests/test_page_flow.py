@@ -904,6 +904,12 @@ answers.conversation = () => ({ entries: [{ id: 'e', conversation: 'c', place: 1
 
 
 @needs_node
+def test_what_the_tracker_gets_as_the_outcome_is_shown_with_the_button():
+    pane = js("r.pane(f, 4)", f=planned(outcome="The orders go out overnight."))
+    assert pane["parts"][0] == {"head": "Outcome", "text": "The orders go out overnight."}
+
+
+@needs_node
 def test_where_building_can_start_what_changes_the_approval_is_shown_also_unreviewed():
     skipped = planned(at="build", reviewed=False, asks=["The outcome would change: it sends them out."])
     skipped["steps"][4]["state"], skipped["started"] = "skipped", None

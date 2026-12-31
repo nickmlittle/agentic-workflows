@@ -3144,6 +3144,33 @@ def test_a_press_from_a_page_that_showed_another_plan_is_refused(world, git):
     assert world.store.plan_in(chat) is None and at_of(world.store, chat) == "review"
 
 
+def test_a_warning_the_review_added_since_the_page_was_shown_makes_its_button_stale(world, git):
+    chat, flow = ready_to_start(world)
+    old = shows(world, flow)
+    a_developer(world, PLAN, {**CLEAR, "outcome_changed": "This also deletes the old exports."})
+    world.store.flow_back(flow, "plan", "plan it again")  # the same tickets come of it
+    world.works.wake()
+    world.goes_on()
+    with pytest.raises(AeError, match="changed since"):
+        world.store.flow_start(flow, "a stale page", old)
+    presses_start(world, flow, "now that it's shown")
+    assert at_of(world.store, chat) == "build"
+
+
+def test_a_plain_chat_starts_nothing_on_a_features_start_building(world, git):
+    chat, flow = ready_to_start(world)
+    project = world.store.project_of(chat)
+    decision = world.store.flow_start(flow, "start", shows(world, flow))  # the tickets are made, and no work of them yet
+    planning.start(world.store, tickets_of(project), decision["id"])
+    (ticket, *_) = world.store.state()["stream_tickets"]
+    plain = world.store.new_chat(project["id"], once="plain")["id"]
+    desk = Desk(world.store, project, plain, works=world.works, make=lambda decision: None)
+    {one.name: one for one in desk.tools()}["propose_work"].does(
+        {"ticket": ticket["ticket"], "what": "It's kept.", "right": ["It's kept."]})
+    (task,) = world.store.tasks()
+    assert task["state"] == rules.PROPOSED and [one["kind"] for one in world.open_questions()] == ["work"]
+
+
 def test_another_plan_let_through_by_skipping_its_review_builds_nothing(world, git):
     chat, flow = ready_to_start(world)
     builds_each(world)

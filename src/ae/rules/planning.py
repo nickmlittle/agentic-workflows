@@ -126,12 +126,12 @@ def started(content: Mapping[str, Any], title: str, chat: str, now: str) -> Row:
     return change(content, outcome, chat, now)[0]
 
 
-def approval(content: Mapping[str, Any], signed: Any) -> str:
+def approval(content: Mapping[str, Any], signed: Any, warned: str = "") -> str:
     """A mark of what "Start building" approves: what's to be built by the plan, and what the owner signed off. A new
-    rough time changes nothing."""
+    rough time changes nothing. With what a review `warned` of, it's the mark of what a page shows beside the press."""
     built = [[one.get(name) or None for name in ("title", "text", "files", "after", "level", "spike", *MARKS)]
              for one in content["tickets"]]
-    return hashlib.sha256(json.dumps([content["outcome"], built, signed], sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([content["outcome"], built, signed, warned], sort_keys=True).encode()).hexdigest()
 
 
 def changes_approved(content: Mapping[str, Any], outcome_changed: str) -> list[str]:

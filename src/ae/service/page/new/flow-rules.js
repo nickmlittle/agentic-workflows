@@ -316,6 +316,8 @@ function planned(flow, step) {
   const list = plan.tickets.map((one) => ({ head: `${one.number}. ${one.title}`, text: [one.text, [
     one.files.join(', '), one.after.length ? `after ${one.after.join(', ')}` : '', one.level === 'risky' ? 'risky' : '',
     one.spike ? 'spike' : '', ...one.marks].filter(Boolean).join(' · ')].filter(Boolean).join('\n\n') }));
+  // The tracker gets it with the tickets, so it's read before the press.
+  const outcome = plan.outcome ? [{ head: 'Outcome', text: plan.outcome }] : [];
   const changed = done && plan.findings.length ? [{ head: 'Changed after the review', list: plan.findings }] : [];
   const ready = now && (reviewing ? plan.reviewed : step.block === 'build'), other = flow.started && !flow.started.same;
   const asks = (plan.reviewed || ready) && plan.asks.length ? [{ head: 'This changes what you approved', list: plan.asks },
@@ -323,7 +325,7 @@ function planned(flow, step) {
   const tag = !done ? (plan.fixing ? 'Being fixed' : 'Being reviewed')
     : plan.reviewed ? (asks.length ? 'Waits for you' : 'Reviewed') : 'Written';
   return doc(tag, `${count} ${count === 1 ? 'ticket' : 'tickets'}, in this order. ${hoursWords(plan.hours)[0].toUpperCase()}${hoursWords(plan.hours).slice(1)}.`,
-    { lead: true, parts: [...asks, ...list, ...changed, ...(ready && other ? [{ none: EARLIER }] : [])], acts: ready && !other ? [starts(flow)] : [] });
+    { lead: true, parts: [...asks, ...outcome, ...list, ...changed, ...(ready && other ? [{ none: EARLIER }] : [])], acts: ready && !other ? [starts(flow)] : [] });
 }
 
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */

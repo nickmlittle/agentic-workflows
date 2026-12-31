@@ -110,7 +110,7 @@ def _plan(flow: Row, run: flows.Run) -> dict[str, Any] | None:
     # Gone back to, Plan review is to be done again.
     step = next(one for one in flow["steps"] if one["block"] == "review")
     reviewed = bool(kept["reviewed"]) and (run.at != "review" or kept["reviewed"] == step["changed"])
-    return {"seen": flow["approval"], "hours": content["hours"], "tickets": planning.build_tickets(content), "reviewed": reviewed,
+    return {"seen": flow["shown"], "outcome": content["outcome"], "hours": content["hours"], "tickets": planning.build_tickets(content), "reviewed": reviewed,
             "findings": kept["findings"],
             "fixing": not kept["reviewed"] and bool(kept["findings"]), "asks": planning.changes_approved(content, kept["outcome_changed"])}
 
