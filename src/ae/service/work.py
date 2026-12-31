@@ -29,6 +29,7 @@ from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
 from ae.service.fixing import Fixes
+from ae.service.pictures import Takes
 from ae.service.reading import Readings
 from ae.service.store import Store, _now
 from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
@@ -132,6 +133,7 @@ class Works:
         self._tried, self._happened = tried, happened
         self.trials = Trials(store, self.merging, self._have_been_tried, tries)
         self.readings = Readings(store, tool, clock, self.merging._git_of, self.wake)
+        self.takes = Takes(store, self.wake)
         self.fixes = Fixes(store, tool)
         if runs:
             self._thread.start()
@@ -219,6 +221,7 @@ class Works:
         self.wake()
         if now and not task and not stream:
             self.readings.stop_all()
+            self.takes.stop_all()
         if now:
             _at_once(self._cut_off, [one.task for one in self._all_lanes() if self.store.why_paused(one.task)])
 
@@ -251,7 +254,8 @@ class Works:
             if any(lane.thread or lane.beside or lane.in_step for lane in lanes):
                 return True
             agents = [lane.agent for lane in lanes if lane.agent]
-        return self.trials.running() or bool(self.readings.going()) or any(agent.asks() != OPEN for agent in agents)
+        return (self.trials.running() or bool(self.readings.going()) or bool(self.takes.going())
+                or any(agent.asks() != OPEN for agent in agents))
 
     def _must_be_on(self, task: str) -> None:
         if workflow.is_off(self.store.work(task)):
@@ -394,6 +398,7 @@ class Works:
                 lane.halt.set()
         self.trials.closing()
         self.readings.closing()
+        self.takes.closing()
         self.merging.stop.set()
         for lane in lanes:
             beside = lane.beside  # once, as it can be over any moment
@@ -411,6 +416,7 @@ class Works:
         _at_once(lambda lane: self._stop_agent(lane, AE_STOPPED), [one for one in self._all_lanes() if one.agent or one.beside])
         self.trials.join()
         self.readings.join()
+        self.takes.join()
         for lane in self._all_lanes():
             if lane.waits:
                 self.store.over(lane.waits[1], AE_STOPPED)
@@ -437,6 +443,7 @@ class Works:
                 continue
             try:
                 self.readings.look()
+                self.takes.look()
                 if self.fixes.look():
                     woken = {ALL}
                 for task in self._to_see_to() if ALL in woken else woken:
@@ -499,6 +506,7 @@ class Works:
         """Do all that can be done now, one thing of each at a time."""
         self._due()
         self.readings.look()
+        self.takes.look()
         self.fixes.look()
         while any([self._one_thing(self._lane(task)) for task in self._to_see_to()]):
             pass

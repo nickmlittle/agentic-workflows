@@ -1,0 +1,610 @@
+"""The pictures of a walkthrough: what goes into the run, what holds the app and the browser, and what's left after."""
+
+import io
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from outside import commit  # noqa: F401
+from session_contract import soon
+
+from ae import settings
+from ae.errors import AeError
+from ae.rules import now, worker, workflow
+from ae.service import looking, pictures
+from ae.service.store import Store
+
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
+
+posix = pytest.mark.skipif(os.name == "nt", reason="ae takes no pictures on Windows without Docker")
+
+
+@pytest.fixture
+def shop(tmp_path, git, commit):
+    """A project: code and made-up data that git tracks, and the owner's own data, which it doesn't."""
+    main = tmp_path / "shop"
+    (main / "web").mkdir(parents=True)
+    (main / "data").mkdir()
+    git("init", "-q", "-b", "main", cwd=main)
+    commit(main, "server.py", "print('the app')\n")
+    commit(main, "web/page.html", "<h1>Shop</h1>\n")
+    commit(main, ".gitignore", "data/\n.env\n")
+    (main / "data" / "stock.json").write_text('{"lantern": 6}', encoding="utf-8")
+    (main / ".env").write_text("KEY=not-for-the-run\n", encoding="utf-8")
+    (main / "web" / "credentials.json").write_text("{}", encoding="utf-8")
+    return main.resolve()
+
+
+def database(path, *rows):
+    """A live database, with a connection that's still open: what's newest is in its -wal file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode = WAL")
+    db.execute("PRAGMA wal_autocheckpoint = 0")
+    db.execute("CREATE TABLE stock (name TEXT, left INTEGER)")
+    db.executemany("INSERT INTO stock VALUES (?, ?)", rows)
+    db.commit()
+    return db
+
+
+def names(folder):
+    return sorted(one.relative_to(folder).as_posix() for one in folder.rglob("*") if one.is_file() or one.is_symlink())
+
+
+def stock(path):
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute("SELECT * FROM stock ORDER BY name").fetchall()
+
+
+def test_before_the_apps_real_data_it_gets_only_what_git_tracks_and_no_data_file(shop, tmp_path, git):
+    (shop / "seed.db").write_bytes(b"made up")
+    git("add", "-f", "seed.db", cwd=shop)
+    pictures.practice_copy(shop, ["server.py", "web", "data"], ["seed.db"], tmp_path / "run", real=False)
+    assert names(tmp_path / "run") == ["server.py", "web/page.html"]
+
+
+@posix
+def test_the_practice_copy_of_a_live_database_has_what_is_newest_and_changing_it_leaves_the_real_one(shop, tmp_path):
+    with closing(database(shop / "data" / "shop.db", ("mug", 3))):
+        real = {name: (shop / "data" / name).read_bytes() for name in ("shop.db", "shop.db-wal")}
+        pictures.practice_copy(shop, ["server.py", "web"], ["data"], tmp_path / "run", real=True)
+        copy = tmp_path / "run" / "data" / "shop.db"
+        assert stock(copy) == [("mug", 3)]
+        assert names(tmp_path / "run" / "data") == ["shop.db", "stock.json"]  # no -wal of the real one beside it
+        with closing(sqlite3.connect(copy)) as db:
+            db.execute("UPDATE stock SET left = 0")
+            db.commit()
+        assert {name: (shop / "data" / name).read_bytes() for name in real} == real
+
+
+@posix
+def test_a_database_that_git_does_not_track_is_copied_that_way_also_when_it_is_named_as_a_file_of_the_page(shop, tmp_path):
+    with closing(database(shop / "data" / "shop.db", ("mug", 3))):
+        pictures.practice_copy(shop, ["server.py", "data"], [], tmp_path / "run", real=True)
+        assert stock(tmp_path / "run" / "data" / "shop.db") == [("mug", 3)]
+
+
+@posix
+def test_no_secret_named_file_and_no_link_is_copied_into_the_run(shop, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "notes.txt").write_text("the owner's", encoding="utf-8")
+    (shop / "data" / "a-link.txt").symlink_to(outside / "notes.txt")
+    (shop / "data" / "a-folder").symlink_to(outside)
+    (shop / "data" / ".env").write_text("KEY=1", encoding="utf-8")
+    os.link(outside / "notes.txt", shop / "data" / "second-name.txt")
+    pictures.practice_copy(shop, ["server.py", "web"], ["data"], tmp_path / "run", real=True)
+    assert names(tmp_path / "run") == ["data/stock.json", "server.py", "web/page.html"]
+    with pytest.raises(AeError, match=".env"):  # named for the page, it still never goes
+        pictures.practice_copy(shop, ["server.py", ".env"], [], tmp_path / "again", real=True)
+    assert not (tmp_path / "again" / ".env").exists()
+
+
+@posix
+def test_a_closed_database_that_cannot_be_opened_read_only_stops_the_run(shop, tmp_path):
+    database(shop / "data" / "shop.db", ("mug", 3)).close()
+    for end in ("-wal", "-shm"):
+        (shop / "data" / f"shop.db{end}").unlink(missing_ok=True)
+    (shop / "data").chmod(0o500)  # so that SQLite can't make them anew, as Apple's won't
+    try:
+        with pytest.raises(AeError, match="open the app once and try again"):
+            pictures.practice_copy(shop, ["server.py"], ["data/shop.db"], tmp_path / "run", real=True)
+    finally:
+        (shop / "data").chmod(0o700)
+
+
+def test_a_data_file_that_is_named_and_not_there_stops_the_run(shop, tmp_path):
+    with pytest.raises(AeError, match="data/shop.db"):
+        pictures.practice_copy(shop, ["server.py"], ["data/shop.db"], tmp_path / "run", real=True)
+
+
+# On a Mac without Docker: a made-up app for real, in the Mac's sandbox, pictured by a real headless browser.
+
+# Where Playwright keeps browsers for whoever runs the tests. Each test has a home of its own, which has none.
+BROWSERS = pwd and Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library" / "Caches" / "ms-playwright"
+
+# A shop on one page. It has an element only where what its name says is so, so that a click tells.
+APP = r'''
+import os, socket, sqlite3, subprocess, sys, http.server
+address, port = sys.argv[-2], int(sys.argv[-1])
+CHILD, BIND, SHUT, SERVERS = %r, %r, %r, %r
+
+def reads(path):
+    try:
+        open(path, "rb").read(1)
+        return True
+    except OSError:
+        return False
+
+def reaches(where):
+    try:
+        socket.create_connection(where, timeout=2).close()
+        return True
+    except PermissionError:
+        return False
+    except OSError:
+        return True
+
+def stock():
+    if not os.path.exists("data/shop.db"):
+        return "none"
+    db = sqlite3.connect("data/shop.db")
+    left = db.execute("SELECT left FROM stock").fetchone()[0]
+    db.execute("UPDATE stock SET left = 0")
+    db.commit()
+    return left
+
+LEFT = stock()
+HELD = not any(map(reads, SHUT)) and not any(map(reaches, SERVERS))
+PAGE = """<!doctype html><meta name="viewport" content="width=device-width"><h1>Shop</h1>%%s
+<button id="sell" onclick="document.body.insertAdjacentHTML('beforeend', '<button id=sold>Sold</button>')">Sell</button>
+<script>if (innerWidth === 390 && 'ontouchstart' in window) document.body.insertAdjacentHTML('beforeend', '<p id=phone></p>')</script>"""
+
+class Shop(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        said = ('<p id="stock-%%s"></p>' %% LEFT) + ('<p id="held"></p>' if HELD else "")
+        body = (PAGE %% said).encode()
+        self.send_response(404 if self.path == "/gone" else 200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *words):
+        pass
+
+if CHILD:  # one that takes a session of its own, and outlives the one that started it
+    subprocess.Popen(["/bin/sh", "-c", "/bin/sleep %%s &" %% CHILD], start_new_session=True)
+where = {"": address, "always": "0.0.0.0", "without-data": address if LEFT != "none" else "0.0.0.0",
+         "with-data": "0.0.0.0" if LEFT != "none" else address}[BIND]
+http.server.ThreadingHTTPServer((where, port), Shop).serve_forever()
+'''
+
+
+@pytest.fixture
+def made_up(tmp_path, git, commit, monkeypatch, home):
+    """A made-up app that's ready to be pictured. `app(...)` says how it misbehaves."""
+    if sys.platform != "darwin" or not list(BROWSERS.glob("chromium_headless_shell-*")):
+        pytest.skip("a Mac with chrome-headless-shell")
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
+    main = tmp_path / "shop"
+    (main / "data").mkdir(parents=True)
+    git("init", "-q", "-b", "main", cwd=main)
+    (main / ".env").write_text("KEY=not-for-the-run\n", encoding="utf-8")
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_made_up").write_text("made up", encoding="utf-8")
+    live = database(main / "data" / "shop.db", ("mug", 3))
+    there = socket.socket()
+    there.bind(("127.0.0.1", 0))
+    there.listen()
+
+    for place in ("node_modules/made-up-lib", ".venv/lib"):  # what was fetched for it, with a secret file in there
+        (main / place).mkdir(parents=True)
+        (main / place / ".env").write_text("KEY=not-for-the-run\n", encoding="utf-8")
+
+    def app(child="", bind="", **more):
+        shut = [str(main / ".env"), str(main / "data" / "shop.db"), str(home / ".ssh" / "id_made_up"),
+                "node_modules/made-up-lib/.env", str(main / ".venv" / "lib" / ".env")]
+        servers = [there.getsockname(), ("192.0.2.1", 80)]
+        commit(main, "server.py", APP % (child, bind, shut, servers))
+        return pictures.App(main.resolve(), f"python3 server.py {app.token}", "http://127.0.0.1:8000/", ["server.py"],
+                            ["data/shop.db"], "{address} {port}", **more)
+
+    app.data, app.token = tmp_path / "ae", f"made-up-{uuid4().hex}"
+    yield app
+    there.close()
+    live.close()
+
+
+def screen(name="Shop", path="/", *clicks):
+    return {"name": name, "path": path, "clicks": list(clicks)}
+
+
+def size(picture):
+    assert picture.startswith(b"\x89PNG")
+    return int.from_bytes(picture[16:20], "big"), int.from_bytes(picture[20:24], "big")
+
+
+def running(words):
+    return subprocess.run(["/usr/bin/pgrep", "-f", words], capture_output=True).returncode == 0
+
+
+@pytest.mark.unheld
+def test_a_made_up_apps_screens_show_at_phone_size_after_the_clicks_with_a_copy_of_its_data(made_up):
+    app = made_up()
+    real = app.main / "data" / "shop.db"
+    was = real.read_bytes(), Path(f"{real}-wal").read_bytes()
+    shots = pictures.take(app, [screen("Sold", "/", "#phone", "#stock-3", "#sell", "#sold"),
+                                screen("Wrong", "/", "#no-such-thing"), screen("Gone", "/gone")], made_up.data, docker=False)
+    assert [shot.why for shot in shots][0] == ""
+    assert size(shots[0].picture) == (1170, 2532)
+    assert "#no-such-thing" in shots[1].why and not shots[1].picture
+    assert "404" in shots[2].why and not shots[2].picture
+    assert (real.read_bytes(), Path(f"{real}-wal").read_bytes()) == was
+    assert not list((made_up.data / "walk-runs").glob("*/"))  # nothing of the run is left
+
+
+@pytest.mark.unheld
+def test_a_pictured_app_reads_no_secret_file_and_not_the_real_data_and_reaches_no_other_server(made_up):
+    assert pictures.take(made_up(), [screen("Held", "/", "#held")], made_up.data, docker=False)[0].why == ""
+
+
+@pytest.mark.unheld
+@pytest.mark.parametrize("bind", ["always", "without-data", "with-data"])
+def test_an_app_that_listens_beyond_this_mac_is_stopped_and_gets_no_picture(made_up, bind):
+    child = f"{600 + os.getpid() % 100}.{len(bind)}"
+    with pytest.raises(AeError, match="listens beyond this Mac"):
+        pictures.take(made_up(child=child, bind=bind), [screen()], made_up.data, docker=False)
+    assert not running(f"sleep {child}") and not running(made_up.token)
+
+
+@pytest.mark.unheld
+def test_what_the_app_started_is_stopped_also_a_child_with_a_session_of_its_own(made_up):
+    child = f"{700 + os.getpid() % 100}.5"
+    assert pictures.take(made_up(child=child), [screen()], made_up.data, docker=False)[0].picture
+    assert not running(f"sleep {child}") and not running(made_up.token)
+
+
+@pytest.mark.unheld
+@pytest.mark.parametrize("answer", [None, (1, ""), (0, "not a number")], ids=["no answer", "an error", "nonsense"])
+def test_where_ae_cannot_list_what_runs_it_still_stops_what_it_started_and_looks_again_later(made_up, monkeypatch, answer):
+    app = made_up()
+    until = pictures._Until(threading.Event(), time.monotonic() + 60)
+    run = pictures._Started(app, app.main, made_up.data.resolve(), until, real=True).__enter__()
+
+    real = subprocess.run
+
+    def fails(words, *more, **how):
+        if words[0] != "/bin/ps":
+            return real(words, *more, **how)
+        if answer is None:
+            raise subprocess.TimeoutExpired("ps", 1)
+        return subprocess.CompletedProcess(words, answer[0], answer[1], "")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(subprocess, "run", fails)
+        with pytest.raises(AeError, match="couldn't be sure"):
+            run.__exit__(None, None, None)
+    soon(lambda: not running(made_up.token))
+    assert not run.folder.exists() and list((made_up.data / "walk-runs").glob(f"{run.folder.name}.mark"))
+    pictures.sweep(made_up.data)
+    assert [one.name for one in (made_up.data / "walk-runs").iterdir()] == ["none.mark"]
+
+
+@pytest.mark.unheld
+def test_an_app_that_begins_to_listen_while_ae_looks_is_still_its_own(made_up, monkeypatch):
+    """A shell may start the app as a process of its own, which can come about between ae's two looks: here it's only
+    there once ae has asked who listens."""
+    sandboxed, on_port, there = pictures._sandboxed, pictures._on_port, []
+
+    def asked(port):
+        soon(lambda: on_port(port))
+        there.append(True)
+        return on_port(port)
+
+    monkeypatch.setattr(pictures, "_on_port", asked)
+    monkeypatch.setattr(pictures, "_sandboxed", lambda mark, other: sandboxed(mark, other) if there else [])
+    assert pictures.take(made_up(), [screen()], made_up.data, docker=False)[0].picture
+
+
+@pytest.mark.unheld
+def test_what_was_running_as_ae_was_killed_is_stopped_and_its_copy_deleted_when_ae_starts_again(made_up):
+    app, child = made_up(child=f"{800 + os.getpid() % 100}.5"), f"{800 + os.getpid() % 100}.5"
+    until = pictures._Until(threading.Event(), time.monotonic() + 60)
+    run = pictures._Started(app, app.main, made_up.data.resolve(), until, real=True).__enter__()  # and never left
+    assert running(made_up.token) and running(f"sleep {child}") and (run.folder / "app" / "data" / "shop.db").is_file()
+    pictures.sweep(made_up.data)
+    run._app_process.wait(10)
+    soon(lambda: not running(made_up.token) and not running(f"sleep {child}"))
+    assert [one.name for one in (made_up.data / "walk-runs").iterdir()] == ["none.mark"]
+
+
+@pytest.mark.unheld
+def test_an_app_that_does_not_start_says_what_it_said(made_up, commit):
+    app = made_up()
+    commit(app.main, "server.py", "import sys\nprint('MAIL_FROM is missing')\nsys.exit(1)\n")
+    with pytest.raises(AeError, match="without your data(.|\n)*MAIL_FROM is missing"):
+        pictures.take(app, [screen()], made_up.data, docker=False)
+
+
+# Where there is Docker, or where there's no Mac. No Docker and no browser run for these.
+
+
+@pytest.fixture
+def docker(monkeypatch, shop):
+    """A Mac with Docker, where the container is a stand-in. It keeps what each was started with."""
+    asked = SimpleNamespace(screens=[], why="", problems={})
+
+    class Screen:
+        def __init__(self, packed, command, address, width, height, path, steps, **more):
+            asked.screens.append((width, height, path, [step["click"] for step in steps], more["phone"]))
+            if path in asked.problems:
+                raise asked.problems[path]
+            self.picture = looking.PNG + path.encode()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(looking, "why_not", lambda image: asked.why)
+    monkeypatch.setattr(looking, "Screen", Screen)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    asked.app = pictures.App(shop, "python3 server.py", "http://127.0.0.1:8000/", ["server.py", "web"])
+    return asked
+
+
+@posix
+def test_with_docker_each_screen_is_a_phones_in_the_shut_container_and_one_that_fails_says_why(docker, tmp_path):
+    docker.problems["/cart"] = looking.Stopped("Step 1 couldn't be done: it isn't there\nCall log:\n  - waiting", 0)
+    shots = pictures.take(docker.app, [screen("Shop", "/", "#open"), screen("Cart", "/cart")], tmp_path / "ae", docker=True)
+    assert docker.screens == [(390, 844, "/", ["#open"], True), (390, 844, "/cart", [], True)]
+    assert [(shot.picture.startswith(looking.PNG), shot.why) for shot in shots] == [
+        (True, ""), (False, "Step 1 couldn't be done: it isn't there")]
+
+
+@posix
+def test_docker_is_given_a_practice_copy_with_the_databases_newest_rows(docker, shop, tmp_path, monkeypatch):
+    live = database(shop / "data" / "shop.db", ("mug", 3))
+    sent, screen_of = [], looking.Screen
+
+    def kept(packed, *given, **more):
+        sent.append(packed)
+        return screen_of(packed, *given, **more)
+
+    monkeypatch.setattr(looking, "Screen", kept)
+    app = pictures.App(shop, "python3 server.py", "http://127.0.0.1:8000/", ["server.py"], ["data/shop.db"])
+    pictures.take(app, [screen()], tmp_path / "ae", docker=True)
+    live.close()
+    with tarfile.open(fileobj=io.BytesIO(sent[0])) as inside:
+        assert sorted(inside.getnames()) == ["data/shop.db", "server.py"]
+        (tmp_path / "sent.db").write_bytes(inside.extractfile("data/shop.db").read())
+    assert stock(tmp_path / "sent.db") == [("mug", 3)]
+    assert not list((tmp_path / "ae" / "walk-runs").iterdir())
+
+
+@posix
+def test_a_file_that_the_page_needs_and_that_cannot_be_copied_is_named_before_anything_starts(docker, shop, tmp_path):
+    app = pictures.App(shop, "python3 server.py", "http://127.0.0.1:8000/", ["server.py", "config.json", "web"])
+    with pytest.raises(AeError, match="config.json"):
+        pictures.take(app, [screen()], tmp_path / "ae", docker=True)
+    assert not docker.screens and not list((tmp_path / "ae" / "walk-runs").iterdir())
+
+
+@posix
+@pytest.mark.parametrize(("said", "shown"), [
+    (looking.NOT_RUNNING, looking.NOT_RUNNING), (looking.NO_DOCKER, looking.NOT_RUNNING), (looking.NO_IMAGE, looking.NO_IMAGE)])
+def test_where_docker_is_installed_and_cannot_be_used_it_says_so_and_never_takes_the_looser_way(docker, tmp_path, said, shown):
+    docker.why = said
+    with pytest.raises(AeError) as refused:
+        pictures.take(docker.app, [screen()], tmp_path / "ae", docker=True)
+    assert str(refused.value) == shown and not docker.screens and not (tmp_path / "ae").exists()
+
+
+@pytest.mark.parametrize("system", ["linux", "win32"])
+def test_without_a_mac_it_says_that_it_takes_no_pictures(monkeypatch, tmp_path, system):
+    monkeypatch.setattr(sys, "platform", system)
+    app = pictures.App(tmp_path, "node server.js", "http://127.0.0.1:8000/", ["server.js"])
+    with pytest.raises(AeError, match="takes no pictures"):
+        pictures.take(app, [screen()], tmp_path / "ae", docker=False)
+
+
+@posix
+@pytest.mark.parametrize(("listen", "found", "said"), [
+    ("", True, "how its app takes the address and port"), ("--host {address}", True, "address and port"),
+    ("--port {port}", False, "playwright install --only-shell chromium")])
+def test_without_docker_it_says_what_is_missing_before_anything_is_copied(monkeypatch, tmp_path, listen, found, said):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(pictures, "browser", lambda: tmp_path / "chrome" if found else None)
+    app = pictures.App(tmp_path, "node server.js", "http://127.0.0.1:8000/", ["server.js"], listen=listen)
+    with pytest.raises(AeError, match=said):
+        pictures.take(app, [screen()], tmp_path / "ae", docker=False)
+    assert not (tmp_path / "ae").exists()
+
+
+# The walkthrough: ae has the screens named, takes the pictures itself, and shows them.
+
+SCREENS = [{"name": "Recipes", "path": "/", "clicks": []}, {"name": "A step", "path": "/cook", "clicks": ["#start"]}]
+NAMED = {"found": True, "summary": "Two screens of cooking.", "items": [], "screens": SCREENS,
+         "question": {"ask": "", "choices": [], "pick": ""}, "sensitive": "unsaid", "changes_screen": "unsaid"}
+
+
+@pytest.fixture
+def walk(tmp_path, shop, monkeypatch):
+    """A project with its app set up, a walkthrough in it, and stand-ins for the browser. `taken` keeps each take."""
+    settings.save_settings(settings.Settings(projects_folder=str(tmp_path)))
+    settings.save_project("shop", settings.ProjectSettings(
+        page_command="python3 server.py", page_address="http://127.0.0.1:8000/", page_files="server.py, web",
+        page_listen="{address} {port}", page_data="data"))
+    made = SimpleNamespace(taken=[], holds=threading.Event(), problem=None, shots=None)
+    made.holds.set()
+
+    def take(app, screens, data, stop=None, docker=None):
+        made.taken.append((app, list(screens)))
+        while not made.holds.wait(0.01):
+            if stop.is_set():
+                raise AeError(pictures.STOPPED)
+        if made.problem:
+            raise AeError(made.problem)
+        return made.shots or [pictures.Shot(looking.PNG + one["name"].encode()) for one in screens]
+
+    monkeypatch.setattr(pictures, "take", take)
+    made.path = tmp_path / "ae.db"
+
+    def opened():
+        made.store = Store(made.path)
+        made.takes = pictures.Takes(made.store, lambda: None)
+
+    def goes_on():
+        made.store.next_reading(made.flow)  # as the work does, which may find that the step is stuck
+        made.takes.look()
+        for one in made.takes.going():
+            one.join(30)
+
+    made.opened, made.goes_on = opened, goes_on
+    opened()
+    project = made.store.make_project("Shop", [str(shop)], settings="shop")["project"]["id"]
+    made.chat = made.store.start_flow(project, "walk", "Cooking, from the list to the last step", "prove", "once")["id"]
+    made.flow = made.store.flow_of(made.chat)["id"]
+    yield made
+    made.takes.closing()
+    made.takes.join()
+    made.store.close()
+
+
+def names_the_screens(walk, **report):
+    reading = walk.store.begin_reading(walk.flow, "claude")
+    walk.store.end_reading(reading["id"], workflow.DONE, report={**NAMED, **report})
+
+
+def shown(walk):
+    (flow,) = now.answer(walk.store.records_of_now())["flows"]
+    return flow
+
+
+def test_a_walkthrough_has_a_developer_name_the_screens_first(walk):
+    assert (shown(walk)["at"], walk.store.next_reading(walk.flow)) == ("walk", workflow.BEGIN)
+    reading = walk.store.begin_reading(walk.flow, "claude")
+    given = walk.store.read_of(reading["id"])
+    assert (given["gives"], given["words"]) == ("screens", ["Cooking, from the list to the last step"])
+    walk.goes_on()
+    assert shown(walk)["walk"] is None and not walk.taken
+
+
+def test_once_the_screens_are_named_ae_takes_their_pictures_and_they_show(walk, shop):
+    names_the_screens(walk)
+    assert (shown(walk)["walk"]["state"], walk.taken) == ("wanted", [])
+    walk.goes_on()
+    ((app, screens),) = walk.taken
+    assert (app.main, app.command, list(app.files), list(app.data), app.listen) == (
+        shop, "python3 server.py", ["server.py", "web"], ["data"], "{address} {port}")
+    assert [(one["path"], one["clicks"]) for one in screens] == [("/", []), ("/cook", ["#start"])]
+    taken = shown(walk)["walk"]
+    assert (taken["state"], [(one["name"], one["why"]) for one in taken["screens"]]) == (
+        "done", [("Recipes", ""), ("A step", "")])
+    assert looking.kept(settings.data_dir(), taken["task"], taken["screens"][1]["picture"]) == looking.PNG + b"A step"
+    assert walk.store.next_reading(walk.flow) == "" and shown(walk)["at"] == "walk"  # it waits for the owner
+    walk.goes_on()
+    assert len(walk.taken) == 1
+
+
+def test_why_there_is_no_picture_shows_and_take_again_takes_them_again(walk):
+    names_the_screens(walk)
+    walk.problem = "The app didn't start: nothing answered at its address."
+    walk.goes_on()
+    failed = shown(walk)["walk"]
+    assert (failed["state"], failed["why"]) == ("failed", walk.problem)
+    walk.problem = None
+    walk.store.flow_retake(walk.flow, failed["id"])
+    walk.store.flow_retake(walk.flow, failed["id"])  # pressed twice, or from an old page
+    walk.goes_on()
+    assert len(walk.taken) == 2 and shown(walk)["walk"]["state"] == "done"
+    walk.shots = [pictures.Shot(why="Nothing on the screen matches."), pictures.Shot(looking.PNG)]
+    walk.store.flow_retake(walk.flow, shown(walk)["walk"]["id"])
+    walk.goes_on()
+    assert [bool(one["picture"]) for one in shown(walk)["walk"]["screens"]] == [False, True]
+    assert shown(walk)["walk"]["screens"][0]["why"] == "Nothing on the screen matches."
+
+
+def test_what_the_developer_reports_is_read_as_screens_to_picture_or_refused():
+    report = {"summary": "Two screens.", "screens": SCREENS}
+    found, wrong = worker.read(worker.READER, report, gives="screens")
+    assert not wrong and found["found"] and found["screens"] == SCREENS
+    assert worker.read(worker.READER, {**report, "screens": []}, gives="screens")[0]["found"] is False
+    for bad in ({"path": "//elsewhere.example/"}, {"path": "settings"}, {"name": ""}, {"clicks": [""]}):
+        assert worker.read(worker.READER, {**report, "screens": [{**SCREENS[0], **bad}]}, gives="screens")[1]
+    assert worker.read(worker.READER, {**report, "screens": SCREENS * 5}, gives="screens")[1]
+
+
+def test_a_developer_who_cannot_name_a_screen_says_so_and_no_picture_is_taken(walk):
+    names_the_screens(walk, found=False, screens=[], summary="This project has no app with screens.")
+    walk.goes_on()
+    step = shown(walk)["steps"][0]
+    assert (step["state"], shown(walk)["walk"], walk.taken) == ("stuck", None, [])
+
+
+def test_after_a_restart_the_pictures_are_taken_once(walk):
+    names_the_screens(walk)
+    walk.holds.clear()
+    walk.takes.look()
+    soon(lambda: walk.taken)
+    walk.store.close()  # as if ae were killed: the take is still on record as going
+    walk.holds.set()
+    for one in walk.takes.going():
+        one.join(30)
+    walk.opened()
+    assert shown(walk)["walk"]["state"] == "going"
+    walk.goes_on()
+    walk.goes_on()
+    assert len(walk.taken) == 2 and shown(walk)["walk"]["state"] == "done"
+
+
+def test_a_paused_walkthrough_takes_no_picture_until_it_goes_on(walk):
+    names_the_screens(walk)
+    walk.store.flow_pause(walk.flow)
+    walk.goes_on()
+    assert not walk.taken and shown(walk)["walk"]["state"] == "wanted"
+    walk.store.flow_resume(walk.flow)
+    walk.goes_on()
+    assert len(walk.taken) == 1
+
+
+def test_going_back_to_a_walkthrough_that_was_skipped_before_its_pictures_were_taken_begins_anew(walk):
+    names_the_screens(walk)
+    walk.store.flow_skip(walk.flow, "walk", "enough")
+    walk.store.flow_back(walk.flow, "walk", "back")
+    walk.goes_on()
+    assert not walk.taken and shown(walk)["walk"] is None
+    assert walk.store.next_reading(walk.flow) == workflow.BEGIN
+
+
+def test_going_on_past_the_walkthrough_stops_the_take_that_runs(walk):
+    names_the_screens(walk)
+    walk.holds.clear()
+    walk.takes.look()
+    soon(lambda: walk.taken)
+    walk.store.flow_skip(walk.flow, "walk", "enough")
+    walk.takes.look()
+    for one in walk.takes.going():
+        one.join(5)
+    assert not walk.takes.going() and shown(walk)["at"] == "pick"
+
+
+def test_ae_ending_stops_the_take_that_runs(walk):
+    names_the_screens(walk)
+    walk.holds.clear()
+    walk.takes.look()
+    soon(lambda: walk.taken)
+    walk.takes.closing()
+    walk.takes.join()
+    assert not walk.takes.going()

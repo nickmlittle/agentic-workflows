@@ -182,6 +182,9 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "", asked: str = "", pl
         f"Use the skill {block.skill} for it." if block.skill else "",
         "A developer of ae's reads the project for this step, and what it finds shows beside the talk. What the owner writes "
         "goes to it too. Don't look into it or fix it yourself." if (run.kind, run.at) == ("bug", "investigate") else "",
+        "A developer of ae's names the screens to look at, and ae takes their pictures, which show beside the talk. Don't "
+        "look through the app or take pictures of it yourself. Say in a line that they're coming, or that the owner can "
+        "say what bothers them." if (run.kind, run.at) == ("walk", "walk") else "",
         "A developer of ae's checks that what the owner signed off can be built, and what it finds shows beside the talk. "
         "Don't look into it yourself. If a question shows there, only the owner's press on a choice answers it: their "
         "words in the talk don't, so talk it over with them if they ask."

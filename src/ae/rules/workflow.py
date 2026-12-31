@@ -108,7 +108,10 @@ def flow_role(work: "Work", own: bool) -> str:
 
 # Steps of a flow that a developer reads for, by the flow's kind and the step: see `ae.service.reading`. A reading is
 # no piece of work: it takes no yes, changes nothing and has no stages.
-READS = (("bug", "investigate"), ("feature", "buildable"), ("feature", "plan"), ("feature", "review"), ("feature", "check"))
+READS = (("bug", "investigate"), ("feature", "buildable"), ("feature", "plan"), ("feature", "review"), ("feature", "check"),
+         ("walk", "walk"))
+# Where the developer names the screens to photograph, and ae takes the pictures: see `ae.service.pictures`.
+SHOOTS = (("walk", "walk"),)
 # Those of a feature's build plan. They're written and read from what was signed, so nothing of the talk goes to them.
 PLANS = (("feature", "plan"), ("feature", "review"))
 # Those where finding something means a question for the owner, which only their press answers.
@@ -129,6 +132,7 @@ def next_reading(run: flows.Run, paused: bool, readings: Sequence[Row], more: bo
     if (run.kind, run.at) not in READS or paused or reviewed:
         return ""
     plans, trial = (run.kind, run.at) in PLANS, (run.kind, run.at) in TRIALS
+    shoots = (run.kind, run.at) in SHOOTS
     more = more and not plans and not trial
     asks = (run.kind, run.at) in ASKS
     if run.states[run.at] == "stuck":
@@ -142,8 +146,8 @@ def next_reading(run: flows.Run, paused: bool, readings: Sequence[Row], more: bo
     if last["state"] == DONE:
         if plans:  # a review that found something gets one round of fixes
             return BEGIN if last["report"].get("findings") else MOVE
-        if trial:
-            return ""
+        if trial or shoots and last["report"]["found"]:
+            return ""  # what comes of it is the owner's to say
         # What the owner wrote since it began can change the answer, so it's read again with that.
         return BEGIN if more else MOVE if last["report"]["found"] != asks else STICK
     # A limit passes and a restart is nobody's fault. Signed out, only the owner can put right.

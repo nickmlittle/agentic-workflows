@@ -275,6 +275,28 @@ def test_the_containers_script_says_each_step_that_it_did(tmp_path, first, then,
     assert stopped.value.done == done
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the script runs in a Linux container")
+@pytest.mark.parametrize("phone", [True, False])
+def test_the_containers_script_makes_a_phone_of_the_page_where_it_is_asked_for_one(tmp_path, phone):
+    (tmp_path / "playwright").mkdir()
+    (tmp_path / "playwright" / "__init__.py").write_text("", encoding="utf-8")
+    notes = 'def new_page(self, viewport, **more):\n        print("made", sorted(more.items()), flush=True)'
+    browser = BROWSER.replace("def new_page(self, viewport):", notes)
+    (tmp_path / "playwright" / "sync_api.py").write_text(f"PNG = {PNG!r}\n{browser}", encoding="utf-8")
+    script = looking.SCRIPT
+    for there, here in (("/work", "work"), ("/ready", "ready"), ("/tmp/page.log", "page.log")):
+        script = script.replace(f'"{there}"', repr(str(tmp_path / here)))
+    packed = looking.one_file("made-up.txt", b"made up")
+    with socket.create_server(("127.0.0.1", 0)) as page:
+        asked = {"command": "true", "address": f"http://127.0.0.1:{page.getsockname()[1]}/", "path": "/", "width": 390,
+                 "height": 844, "steps": [], "size": len(packed), "frames": 0, "every": 0, "open": 0, "phone": phone}
+        said = subprocess.run([sys.executable, "-c", script], input=json.dumps(asked).encode() + b"\n" + packed,
+                              capture_output=True, timeout=60, env={**os.environ, "PYTHONPATH": str(tmp_path)},
+                              check=True).stdout.decode()
+    wanted = "[('device_scale_factor', 3), ('has_touch', True), ('is_mobile', True)]" if phone else "[]"
+    assert f"made {wanted}" in said
+
+
 @pytest.mark.parametrize("problem", [looking.Stopped("Its server answered 404", 1), looking.NoPicture("Nothing came", 1)])
 def test_a_step_that_took_effect_is_kept_also_where_no_picture_came(tmp_path, shut, monkeypatch, problem):
     screen = looking.Screen

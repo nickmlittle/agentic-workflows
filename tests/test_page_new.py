@@ -107,7 +107,7 @@ def test_new_offers_the_drawings_flows_and_those_that_can_be_started_open():
     assert kinds == ["Shape", "Improve", "Fix", "Steer"]
     assert offered == [
         ["New feature", "Talk it through, approve a design, then it's built.", True],
-        ["App walkthroughLater", "Point at what's wrong with your app, and pick what to change.", False],
+        ["App walkthrough", "Point at what's wrong with your app, and pick what to change.", True],
         ["Repo reviewLater", "Find old history the repo doesn't need, and pick what goes.", False],
         ["Quick bug fix", "Find why, fix it, try it.", True]]
     assert steer == "No flow here yet. Say it in your own words below."

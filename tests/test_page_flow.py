@@ -934,3 +934,53 @@ def test_a_try_that_didnt_report_offers_no_finish():
     shown = tried({}, state="failed")
     shown["steps"][6]["state"] = "stuck"
     assert buttons(js("r.pane(f, 6)", f=shown)) == ["Try again"]
+
+
+# A walkthrough's screenshots.
+
+
+def walking(taken=None, state="now", reading="done", why=""):
+    steps = [{"block": "walk", "title": "Walk through", "note": "n", "state": state, "signs": False, "write_up": "Two screens.",
+              "changed": "2026-12-31T12:00:00Z", "reading": reading and {
+                  "id": "r1", "state": reading, "why": why, "found": bool(taken), "summary": "No app with screens."}}]
+    return {"flow": "f", "conversation": "c", "project": "p", "kind": "walk", "mode": "prove", "at": "walk", "face": "",
+            "paused": False, "skippable": True, "undo": "", "steps": steps, "walk": taken}
+
+
+def take(state, why="", screens=(("Recipes", "a.png", ""), ("A step", "", "Nothing matches."))):
+    return {"id": "s1", "state": state, "why": why, "task": "walk-f",
+            "screens": [{"name": name, "picture": picture, "why": each} for name, picture, each in screens]}
+
+
+def pane(flow):
+    shown = js("r.pane(f, 0)", f=flow)
+    return shown["title"], shown["text"], [(one["does"], one["words"]) for one in shown["acts"]], shown.get("pictures")
+
+
+@needs_node
+def test_a_walkthrough_says_that_its_screens_are_being_chosen_and_then_pictured():
+    assert pane(walking(reading="going"))[1] == "The developer is choosing which screens to picture."
+    assert pane(walking(take("going")))[1] == "Taking pictures of 2 screens."
+    assert js("r.atWork(f)", f=walking(reading="going")) == "The developer is choosing the screens"
+
+
+@needs_node
+def test_the_pictures_show_with_take_again_and_a_failure_with_try_again():
+    title, text, acts, pictures = pane(walking(take("done")))
+    assert (title, text, acts) == ("Screenshots", "Two screens.", [("retake", "Take again")])
+    assert [one["name"] for one in pictures["screens"]] == ["Recipes", "A step"]
+    nothing = take("done", screens=(("Recipes", "", "Nothing matches."),))
+    assert pane(walking(nothing))[2] == [("retake", "Try again")]
+    title, text, acts, pictures = pane(walking(take("failed", "The app didn't start.")))
+    assert (text, acts, pictures) == ("No pictures. The app didn't start.", [("retake", "Try again")], None)
+
+
+@needs_node
+def test_a_walkthrough_whose_screens_couldnt_be_named_says_why_and_offers_to_try_again():
+    title, text, acts, _ = pane(walking(state="stuck"))
+    assert (text, acts) == ("No app with screens.", [("retry", "Try again")])
+
+
+@needs_node
+def test_the_box_is_to_the_lead_once_there_are_pictures():
+    assert js("r.box(f)", f=walking(take("done"))) is None

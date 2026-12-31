@@ -37,7 +37,8 @@ from ae.settings import (
 Given = dict[str, str]
 WORK = ("everyday", "risky", "reviews")
 SWITCHES = ("copy_env_files", "install_dependencies", "lead_may_merge_small_fixes")
-TEXTS = ("tickets", "tickets_repo", "check_command", "page_command", "page_address", "page_files", "page_setup")
+TEXTS = ("tickets", "tickets_repo", "check_command", "page_command", "page_address", "page_files", "page_setup",
+         "page_listen", "page_data")
 YES, NO = "yes", "no"
 ELSEWHERE = "These settings were changed elsewhere since this page read them, so nothing was saved."
 
@@ -286,6 +287,11 @@ def _answered(
         wrong["page_files"] = problem
     if not given["page_setup"].isprintable():
         wrong["page_setup"] = "Give it on one line."
+    listen = given["page_listen"]
+    if listen and not (listen.isprintable() and "{port}" in listen):
+        wrong["page_listen"] = "Give it on one line, with {port} where the port goes."
+    if problem := looking.files_problem(given["page_data"]):
+        wrong["page_data"] = problem
     if given["lead_may_merge_small_fixes"] == YES and "lead_may_merge_small_fixes" in changed and (stays or not has_gh):
         wrong.setdefault("lead_may_merge_small_fixes",
                          "While its work stays here, you approve every merge." if stays else "The lead can't merge without gh.")

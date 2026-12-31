@@ -753,7 +753,7 @@ def test_a_press_that_made_a_plain_chat_makes_no_flow_of_it(store):
     assert store.flow_of(made["id"]) is None
 
 
-@pytest.mark.parametrize("given", [{"kind": "walk"}, {"kind": "repo"}, {"mode": "now"}, {"words": "  "}])
+@pytest.mark.parametrize("given", [{"kind": "repo"}, {"mode": "now"}, {"words": "  "}])
 def test_a_flow_that_cant_be_started_leaves_nothing_behind(store, given):
     project = store.make_project("Garden")["project"]["id"]
     before = store.state()

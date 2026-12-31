@@ -92,7 +92,7 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "fix": _fix(flow, records["fixes"].get(flow["id"])),
             "design": _design(flow, run),
             "started": flow["started"] and {"same": flow["started"]["same"]},
-            "build": _build(flow, run, records), "check": _marked_to_try(flow, run),
+            "build": _build(flow, run, records), "check": _marked_to_try(flow, run), "walk": _walk(flow),
             "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
                        "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"], "reading": _read(flow, step)}
                       for one, step in zip(flows.blocks(run), _in_order(flow, run))],
@@ -174,6 +174,13 @@ def _fix(flow: Row, shown: Row | None) -> dict[str, Any] | None:
     if not shown and not draft:
         return None
     return {**(shown or {}), "draft": draft}
+
+
+def _walk(flow: Row) -> dict[str, Any] | None:
+    """A walkthrough's pictures, as they're now. `task` is what they're kept under: see `ae.service.pictures`."""
+    taken = flow.get("shoot")
+    return taken and {"id": taken["id"], "state": taken["state"], "why": taken["why"], "task": f"walk-{flow['id']}",
+                      "screens": [{name: one[name] for name in ("name", "picture", "why")} for one in taken["shots"]]}
 
 
 def _read(flow: Row, step: Row) -> dict[str, Any] | None:

@@ -615,6 +615,20 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
     (
         "ALTER TABLE flow ADD COLUMN given TEXT",
     ),
+    # Each take of a walkthrough's pictures: see `ae.service.pictures`. `since` is that of the step it was asked at.
+    (
+        """CREATE TABLE shoot (
+            id TEXT PRIMARY KEY,
+            flow TEXT NOT NULL REFERENCES flow (id),
+            since TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('wanted', 'going', 'done', 'failed')),
+            why TEXT NOT NULL,
+            shots TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE INDEX shoot_flow ON shoot (flow)""",
+    ),
 )
 
 

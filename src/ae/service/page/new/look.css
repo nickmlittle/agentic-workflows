@@ -778,6 +778,7 @@ body[data-view="settings"] .settings { display: flex; flex-direction: column; ma
 .tries li.now { font-weight: var(--fw-find); }
 .shot { margin: 0; max-width: 460px; border: 1px solid var(--line-strong); border-radius: var(--r); overflow: hidden; }
 .shot.small { max-width: 280px; }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-bottom: var(--space-md); } /* a walkthrough's, as tabs */
 .shot img { display: block; width: 100%; height: auto; }
 .talk .banner { display: grid; justify-items: start; gap: var(--space-sm); padding: var(--space-md) var(--space-lg); background: var(--mine); border-radius: var(--r); font-size: var(--fs-small); line-height: 18px; }
 @media (max-width: 899px) {

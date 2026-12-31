@@ -16,7 +16,7 @@ from typing import Any, Callable
 from ae import sessions, tickets, worktrees
 from ae.errors import AeError
 from ae.rules import going, rip, worker, workflow
-from ae.service import copies, reviewed, workers
+from ae.service import app_of, copies, looking, reviewed, workers
 from ae.service.desk import _usual_tool, usual_choice
 from ae.service.known import with_folders
 from ae.service.leads import LIMIT_AGAIN
@@ -170,6 +170,11 @@ class _Reading:
         gives = given["gives"]
         if gives == "revise":
             given["signed"] += f"\n\n{reviewed.told(self._store, self.flow)}"
+        if gives == "screens":
+            here, _ = app_of.app(self._store, self._store.project_of(given["conversation"]))
+            if here.page_address:
+                given["signed"] = (f"ae starts the app with `{here.page_command}`, and its front page is "
+                                   f"{looking.path_of(here.page_address)}.")
         choice = usual_choice(self.tool, workflow.REVIEWER if gives == "review" else workflow.BUILDER, tickets.EVERYDAY)
         asked = going.asked_to_read(
             given["kind"], gives if gives in ("fix", "revise") else given["block"], given["words"], given["before"], given["signed"],

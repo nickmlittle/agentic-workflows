@@ -27,6 +27,24 @@ export const wide = (flow) => Boolean(says.pane(flow, of(flow).see).columns);
 
 const tabWords = (shown) => (shown.tag === 'Skipped' ? shown.tag : shown.tab || shown.title);
 
+const urls = new Map(); // a picture's name, which says what's in it -> its data, once it's here
+
+/** A walkthrough's screens as tabs, with the picture of the one that's picked. */
+function pictured(flow, { task, screens }, ctx) {
+  const look = of(flow), at = Math.min(look.screen || 0, screens.length - 1), shown = screens[at];
+  if (shown.picture && !urls.has(shown.picture)) {
+    urls.set(shown.picture, null); // asked once
+    api.get('picture', { task, name: shown.picture }).then(({ url }) => { urls.set(shown.picture, url); ctx.draw(); }, () => urls.delete(shown.picture));
+  }
+  const url = urls.get(shown.picture);
+  const tabs = h('div', { class: 'screens', role: 'group', 'aria-label': 'Screens' }, screens.map((one, i) => h('button', { type: 'button', class: 'btn',
+    'data-f': `flow:screen:${i}`, 'aria-pressed': String(i === at), onclick: () => { look.screen = i; ctx.draw(); } }, one.name)));
+  const picture = shown.why ? h('p', { class: 'muted' }, shown.why)
+    : url ? h('figure', { class: 'shot small' }, h('img', { src: url, alt: shown.name }))
+      : h('p', { class: 'muted' }, url === '' ? 'ae doesn\'t have this picture any more.' : 'Getting the picture.');
+  return [tabs, picture];
+}
+
 /** The owner's press on a step. One at a time, so that two quick ones aren't two moves. */
 async function move(ctx, name, body) {
   if (busy) return;
@@ -42,6 +60,7 @@ function answer(flow, act, ctx) {
   if (act.does === 'say') return move(ctx, 'say', { conversation: flow.conversation, text: act.words, once: crypto.randomUUID() });
   if (act.does === 'choose') return move(ctx, 'flow_choose', { flow: flow.flow, reading: act.reading, choice: act.choice, once: crypto.randomUUID() });
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
+  if (act.does === 'retake') return move(ctx, 'flow_retake', { flow: flow.flow, shoot: act.shoot });
   if (act.does === 'merge') return move(ctx, 'answer', { decision: act.decision, choices: [act.choice] });
   if (act.does === 'wrong') return move(ctx, 'flow_back', { flow: flow.flow, block: 'investigate', once: crypto.randomUUID() });
   if (act.does === 'mode') return move(ctx, 'flow_mode', { flow: flow.flow, mode: act.mode, once: crypto.randomUUID() });
@@ -100,7 +119,7 @@ export function top(flow, ctx, draw, narrow) {
 }
 
 export function writeup(flow, ctx) {
-  const { title, tag, text, written, lead, cause, tried, parts = [], acts, left, columns, tries } = says.pane(flow, of(flow).see);
+  const { title, tag, text, written, lead, cause, tried, parts = [], acts, left, columns, tries, pictures } = says.pane(flow, of(flow).see);
   const part = ({ head, text: words, list, none, pre, link, mark, terms }) => {
     const pairs = terms?.length > 0 && h('dl', { class: 'example' }, terms.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
     const shown = pairs || (pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null);
@@ -130,6 +149,7 @@ export function writeup(flow, ctx) {
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
     columns && h('div', { class: 'columns' }, columns.map(column)),
     tries?.length > 0 && h('div', {}, tries.map(thing)),
+    pictures && pictured(flow, pictures, ctx),
     parts.map(part),
   ].flat(2).filter(Boolean);
   // A design that doesn't open can't be signed off: nobody has seen it.

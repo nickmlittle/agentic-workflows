@@ -242,13 +242,24 @@ _PLAN = {"summary": {"type": "string", "description": "The plan in a few plain s
          "outcome_changed": _OUTCOME, **_SHARED}
 GIVES = {
     "plan": _PLAN, "revise": _PLAN, "fix": _PLAN,
+    "screens": {
+        "summary": {"type": "string", "description": "Which screens these are, in a plain sentence. If there are none, why not"},
+        "screens": {"type": "array", "description": "The screens to photograph, at most 8, in the order a person meets them", "items": {
+            "type": "object", "required": ["name", "path", "clicks"], "properties": {
+                "name": {"type": "string", "description": "What the owner would call it, in a few words"},
+                "path": {"type": "string", "description": "Where it is on the app, from one `/` on, such as /settings"},
+                "clicks": {"type": "array", "items": TEXT, "description":
+                           "What to click from there to get to it, each a CSS selector that you read in the code, in order. "
+                           "Empty if the path is enough"}}}},
+    },
     "review": {"summary": {"type": "string", "description": "What you make of the plan, in a few plain sentences"},
                "findings": {"type": "array", "items": TEXT, "description":
                             "What would make the build go wrong or leave something out, one each, with what to do about "
                             "it. Empty if nothing would"},
                "outcome_changed": _OUTCOME, **_SHARED},
 }
-NEEDS = {"plan": ("summary", "hours", "tickets"), "revise": ("summary", "hours", "tickets"), "fix": ("summary", "hours", "tickets"), "review": ("summary", "findings")}
+NEEDS = {"plan": ("summary", "hours", "tickets"), "revise": ("summary", "hours", "tickets"), "fix": ("summary", "hours", "tickets"), "review": ("summary", "findings"),
+         "screens": ("summary", "screens")}
 NEEDED = {BUILDER: ("summary", "finished", "unchecked"), REVIEWER: ("summary", "findings", "unchecked"),
           DESIGNER: ("summary", "finished", "designs", "why", "unchecked"), READER: ("found", "summary")}
 
@@ -693,12 +704,16 @@ def read(
     if not wrong and not found["summary"]:
         wrong.append("summary is empty")
     if not wrong and role == READER:
-        if gives:
+        if gives == "screens":
+            found["found"], found["items"] = bool(found["screens"]), []
+            wrong += [one for one in [_why_not_screens(found["screens"])] if one]
+        elif gives:
             found["found"], found["items"] = False, []
             if gives != "review":
                 wrong += [one for one in [_why_not_planned(found, gives == "revise")] if one]
         found["question"] = found.get("question") or {"ask": "", "choices": [], "pick": ""}
-        found["sensitive"], found["changes_screen"] = found["sensitive"] or "unsaid", found["changes_screen"] or "unsaid"
+        for name in _SHARED:  # which not all of them are asked
+            found[name] = found.get(name) or "unsaid"
         question = found["question"]
         if not question.get("keeps"):
             question.pop("keeps", None)
@@ -734,6 +749,21 @@ def _why_not_planned(report: Mapping[str, Any], again: bool = False) -> str:
             return f"files of tickets {number} should be 1 to 40 paths, one each"
         if any(each not in [str(earlier) for earlier in range(1, number)] for each in one["after"]):
             return f"after of tickets {number} should be numbers of tickets before it"
+    return ""
+
+
+def _why_not_screens(screens: list[Mapping[str, Any]]) -> str:
+    """What's wrong with the screens to photograph."""
+    if len(screens) > 8:
+        return "screens should be at most 8"
+    for number, one in enumerate(screens, 1):
+        path = one["path"]
+        if not one["name"] or len(one["name"]) > 60:
+            return f"name of screens {number} should be up to 60 letters, and not empty"
+        if not path.startswith("/") or path.startswith("//") or not path.isprintable() or len(path) > 300:
+            return f"path of screens {number} should begin with one `/`: it's a path on the app"
+        if len(one["clicks"]) > 10 or any(not each or len(each) > 300 for each in one["clicks"]):
+            return f"clicks of screens {number} should be up to 10 selectors"
     return ""
 
 

@@ -205,6 +205,12 @@ def ticket_status(work: Work) -> str:
 
 # What each step that's read for asks of the developer.
 BRIEFS = {
+    ("walk", "walk"): (
+        "The owner wants to walk through this app and point at what bothers them. ae photographs screens of it at phone "
+        "size for that. Read the code, and say which screens to photograph, for the part that they name, or for the "
+        "whole app's main screens: for each its path, and what to click from there, by CSS selectors that are in the "
+        "code. Don't start the app, and don't suggest changes."
+    ),
     ("bug", "investigate"): (
         "The owner says that something goes wrong. Make it happen, or find in the code why it does, and say why. If you "
         "can't, say what you tried, and ask the one thing that would help most, with choices to pick from."
