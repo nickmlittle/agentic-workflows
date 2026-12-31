@@ -124,6 +124,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "flow_back": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {"undo": SWITCH}),
     "flow_pause": ({"flow": TEXT}, {}),
     "flow_read_again": ({"flow": TEXT, "reading": TEXT}, {}),
+    "flow_choose": ({"flow": TEXT, "reading": TEXT, "choice": TEXT, "once": TEXT}, {}),
     "flow_file": ({"flow": TEXT, "text": TEXT}, {}),
     "flow_design": ({"flow": TEXT, "first": SWITCH, "once": TEXT}, {"seen": TEXTS}),
     "flow_sign": ({"flow": TEXT, "set": TEXT, "key": TEXT, "once": TEXT}, {}),
@@ -630,6 +631,11 @@ class Requests:
 
     def flow_read_again(self, flow: str, reading: str) -> dict:
         return self._moved(self.store.flow_read_again(flow, reading))
+
+    def flow_choose(self, flow: str, reading: str, choice: str, once: str) -> dict:
+        made = self.store.flow_choose(flow, reading, choice, once)
+        self._tell(self.runner.said, made["conversation"])  # one that changes something is said in the talk too
+        return self._moved(made)
 
     def flow_file(self, flow: str, text: str) -> dict:
         self.runner.file_fix(flow, text)

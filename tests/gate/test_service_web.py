@@ -206,6 +206,19 @@ def at_its_example(served, project):
     return flow
 
 
+def at_its_question(served, project):
+    """A feature whose developer asks about what was signed: its flow and that reading."""
+    flow = at_its_example(served, project)
+    served.store.flow_sign_example(flow, dict.fromkeys(("goes_in", "comes_out", "failure"), "") | {
+        "goes_in": "An order.", "comes_out": "A file.", "failure": "It waits."}, "signed it")
+    reading = served.store.begin_reading(flow, "claude")["id"]
+    served.store.end_reading(reading, "done", report={
+        "found": True, "summary": "It costs a day.", "items": [], "sensitive": "no", "changes_screen": "no",
+        "question": {"ask": "Keep it?", "choices": ["Keep it", "Drop it"], "pick": "Keep it", "keeps": "Keep it"}})
+    served.store.next_reading(flow)
+    return flow, reading
+
+
 def to_sign_off(served, project, monkeypatch):
     """A Quick bug fix that waits for its design to be signed off, and the designs that there are. Its flow and their id."""
     bug = served.store.start_flow(project, "bug", "The map is small.", "prove", "drawn")["id"]
@@ -265,6 +278,7 @@ EVERY_REQUEST = [
     ("POST", "flow_design", {"flow": "{flow}", "first": True, "once": "fd"}),
     ("POST", "flow_sign", {"flow": "{signing}", "set": "{drawn}", "key": "A", "once": "fg"}),
     ("POST", "flow_sign_example", {"flow": "{example}", "goes_in": "An order.", "comes_out": "A file.", "failure": "It waits.", "once": "fx"}),
+    ("POST", "flow_choose", {"flow": "{asked}", "reading": "{reading}", "choice": "Keep it", "once": "fz"}),
     ("POST", "flow_mode", {"flow": "{flow}", "mode": "merge", "once": "fm"}),
     ("POST", "flow_face", {"flow": "{feature}", "face": "back", "once": "ff"}),
     ("POST", "flow_agree", {"flow": "{feature}", "once": "fa"}),
@@ -308,6 +322,8 @@ def request_of(request, served, chat, monkeypatch):
     served.store.flow_skip(given["{flow}"], "investigate", "first")  # so that there's a step to go back to
     if request.param[1] == "flow_sign_example":
         given["{example}"] = at_its_example(served, project)
+    if request.param[1] == "flow_choose":
+        given["{asked}"], given["{reading}"] = at_its_question(served, project)
     if request.param[1] in ("flow_face", "flow_agree"):
         talk = served.store.start_flow(project, "feature", "Gift cards.", "prove", "shaped")["id"]
         served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A page."})

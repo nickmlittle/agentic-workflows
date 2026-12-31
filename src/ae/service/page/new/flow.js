@@ -36,6 +36,7 @@ export const pause = (flow, ctx) => flow.at && move(ctx, flow.paused ? 'flow_res
 /** A press under the write-up: an answer to the developer's question is something the owner says in the chat. */
 function answer(flow, act, ctx) {
   if (act.does === 'say') return move(ctx, 'say', { conversation: flow.conversation, text: act.words, once: crypto.randomUUID() });
+  if (act.does === 'choose') return move(ctx, 'flow_choose', { flow: flow.flow, reading: act.reading, choice: act.choice, once: crypto.randomUUID() });
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
   if (act.does === 'merge') return move(ctx, 'answer', { decision: act.decision, choices: [act.choice] });
   if (act.does === 'wrong') return move(ctx, 'flow_back', { flow: flow.flow, block: 'investigate', once: crypto.randomUUID() });

@@ -118,6 +118,7 @@ LONGEST_NAME = 100
 LONGEST_ONCE = 100
 STARTED = ("bug", "feature")  # the flows that can be started so far
 FLOW_NOTE = "flow"  # a line in a chat's talk about a move of its flow. The page shows it as it is
+ASIDE = ("screen", "change")  # those of its moves after which what was signed off, or drawn, before counts no more
 MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
 SAID_OVER = 10  # seconds that Now still has what became of a pressed answer, for the pages to say it
@@ -1070,12 +1071,13 @@ class Store:
 
     def ask_for_change(
         self, conversation: str, *, name: str, start: int, said: str, what: str, count: int, changes: str, stays: str, unsure: str = "",
-        agent: Mapping[str, str] | None = None,
+        agent: Mapping[str, str] | None = None, words: Row | None = None,
     ) -> Row:
         """The next version of a set, by a designer again. It begins from version `start`, and all that there are stay.
 
         `said` is what the owner said for it: the name of their message, or their words if it has none. It takes no other
-        yes, as nothing is built. Without an `agent` it's the one that designed the newest."""
+        yes, as nothing is built. Without an `agent` it's the one that designed the newest. `words` is the owner's message
+        where their press asked for it, and not a lead that has read it."""
         with self._change():
             sets, tasks = self._versions(conversation, name), self._designers(conversation, name)
             if not sets and tasks:
@@ -1087,7 +1089,7 @@ class Store:
             if begins is None:
                 raise AeError(f"There's no version {start} of {name}. The newest is {newest['version']}.")
             _refuse(designs.why_not_changed(changes, stays, unsure))
-            words = self._owners_words(conversation, said, name)
+            words = words or self._owners_words(conversation, said, name)
             stages = workflow.design_plan(agent or last["workflow"][0])
             change = {
                 "version": newest["version"] + 1, "from": start, "changes": changes.strip(), "stays": stays.strip(), "unsure": unsure.strip(),
@@ -1900,7 +1902,11 @@ class Store:
         screen was found that a back end only feature needs, `screens`: the reviews that found a screen change, `seen`: what a press about the screen goes by, and `undo`: the step that going back to can
         still be undone. "" if none can."""
         screens = self._screens_found(flow)
-        turned = any(note["move"] == "screen" for note in self._flow_notes(flow))
+        notes = self._flow_notes(flow)
+        turned = any(note["move"] == "screen" for note in notes)
+        # What the owner last chose to change in a back end only feature's example, while it still stands as it did.
+        changes = [note for note in notes if note["move"] == "change" and "example" in note][-1:]
+        to_change = changes[0]["choice"] if changes and flow["face"] == "back" and flow["example"] == changes[0]["example"] else ""
         # A back end only feature signs off its example, word for word as it is now. Anything else, a design.
         if flow["kind"] == "feature" and flow["face"] == "back":
             signed = bool(flow["example"]) and flow["example_signed"] == flow["example"]
@@ -1909,7 +1915,8 @@ class Store:
         # What reviews found, and the last sign-off and designs: if any of these is new, a page from before is out of date.
         newest = [*self._all("flow_sign", "flow = ?", flow["id"])[-1:],
                   *self._all("design_set", "conversation = ?", flow["conversation"])[-1:]]
-        found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": signed, "turned": turned,
+        found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": signed, "turned": turned, "to_change": to_change,
+                 "asked": self._asked_of(flow),
                  "screens": screens, "seen": [*screens, *(one["id"] for one in newest)]}
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
@@ -1986,6 +1993,8 @@ class Store:
                 return found
             kept = found["example"] or {}
             _refuse(flows.why_not_sign_example(flows.run_of(found), kept))
+            if found["to_change"]:
+                raise AeError(f"You chose “{found['to_change']}”, so the example is to be written again first.")
             if any(shown.get(part, "") != kept.get(part, "") for part in flows.EXAMPLE_PARTS):
                 raise AeError("The example has changed since this page showed it.", "Read it again.")
             self._put("flow", flow, example_signed=kept)
@@ -1993,6 +2002,53 @@ class Store:
                             data={"how": FLOW_NOTE, "move": "sign", "block": "design", "press": once})
             self.move_flow(flow, lambda run: flows.advance(run, {"signed": True}), once)
             self._close_flows_questions(flow)
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_choose(self, flow: str, reading: str, choice: str, once: str) -> Row:
+        """The owner answers what a developer asked about what they signed off. The choice that keeps it goes on to the
+        build plan. Any other goes back to Design or Example, where that sign-off counts no more. `reading` is the one
+        whose question their page showed."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            step = next((one for one in found["steps"] if one["block"] == found["at"]), None)
+            last = self.readings(flow, step)[-1:]
+            if (found["kind"], found["at"]) not in workflow.ASKS or step["state"] != "stuck" or not last \
+                    or last[0]["id"] != reading or not (last[0]["report"] or {}).get("found"):
+                raise AeError("That question isn't open any more.", "Look at where the flow is now.")
+            report = last[0]["report"]
+            question = report["question"]
+            if choice not in question["choices"]:
+                raise AeError("That isn't one of its choices.")
+            note = {"how": FLOW_NOTE, "move": "choose", "block": found["at"], "press": once, "choice": choice}
+            if choice == question.get("keeps"):
+                self._put_if_new("flow_step", step, write_up=f"You chose: {choice}.\n\n{going.write_up(report)}")
+                self.move_flow(flow, lambda run: flows.advance(run, {"looked": True}), once)
+                self._add_entry(found["conversation"], "note", "owner", f"You chose: {choice}", data=note)
+                return self._with_steps(self._one("flow", flow))
+            signed = found["signed"]
+            if not signed and found["face"] == "front":
+                raise AeError("What you signed off has changed since, so it isn't signed off any more.", "Go back to Design.")
+            note |= {"move": "change", "block": "design",
+                     "aside": [one["id"] for one in self._all("flow_sign", "flow = ?", flow)],
+                     "sets": [one["id"] for one in self._all("design_set", "conversation = ?", found["conversation"])],
+                     "behind": [one["id"] for one in self._all("task", "flow = ?", flow)],
+                     **({"example": found["example"]} if found["face"] == "back" else {})}
+            self.move_flow(flow, lambda run: flows.back(run, "design"), once)
+            self._put_if_new("flow_step", self._one("flow_step", step["id"]), write_up="")
+            self._add_entry(found["conversation"], "note", "owner", f"You chose: {choice}", data=note)
+            self._close_flows_questions(flow)
+            if found["face"] == "back":
+                self._put("flow", flow, example_signed=None)
+                self.say(found["conversation"], f"I chose “{choice}”. Write the example again with that.", once)
+            else:
+                said = self.say(found["conversation"], f"I chose “{choice}”. A designer draws the next version with that.", once)
+                self.ask_for_change(
+                    found["conversation"], name=signed["name"], start=signed["version"], said=said["id"], words=said, count=1,
+                    what=fixing.changed_design_brief(question["ask"], report["summary"], choice),
+                    changes=" ".join(choice.split())[:designs.LONGEST["changes"]],
+                    stays=f"The rest, as you signed it off in version {signed['version']}.")
             return self._with_steps(self._one("flow", flow))
 
     def screen_needed(self, flow: str, by: str, said: str = "") -> bool:
@@ -2019,7 +2075,7 @@ class Store:
 
     def _behind_the_screen(self, flow: Row) -> tuple[set[str], set[str]]:
         """The designs and the work that were there when a screen was found that the work needs."""
-        notes = [note for note in self._flow_notes(flow) if note["move"] == "screen"]
+        notes = [note for note in self._flow_notes(flow) if note["move"] in ASIDE]
         return {one for note in notes for one in note["sets"]}, {one for note in notes for one in note["behind"]}
 
     def back_end_only(self, flow: str | None) -> bool:
@@ -2081,7 +2137,7 @@ class Store:
         """The owner's last sign-off in this flow, if nothing has happened to those designs since. A newer version, or one
         that's being made, unsigns it, as does dropping the idea, and a screen that was found since."""
         last = self._all("flow_sign", "flow = ?", flow["id"])[-1:]
-        aside = {one for note in self._flow_notes(flow) if note["move"] == "screen" for one in note["aside"]}
+        aside = {one for note in self._flow_notes(flow) if note["move"] in ASIDE for one in note["aside"]}
         if not last or last[0]["id"] in aside:
             return None
         name = self._one("design_set", last[0]["design"])["name"]
@@ -2181,8 +2237,11 @@ class Store:
             its = self._one("reading", reading)
             found = self._one("flow", its["flow"])
             before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", its["flow"], its["block"]) if one["report"]]
+            asks = (found["kind"], its["block"]) in workflow.ASKS
             return {
                 "kind": found["kind"], "block": its["block"], "conversation": found["conversation"],
+                "signed": self._signed_words(found) if asks else "",
+                "chosen": [note["choice"] for note in self._flow_notes(found) if note["move"] in ("choose", "change")],
                 "words": [self._one("entry", one)["text"] for one in its["heard"]], "before": before[-1] if before else None,
             }
 
@@ -2192,11 +2251,44 @@ class Store:
             "entry", "conversation = ? AND by = 'owner' AND kind = 'message'", flow["conversation"], order="place",
         ) if one["data"].get("how") != TAKEN_BACK}
 
+    def _asked_of(self, flow: Row) -> str:
+        """The question that a developer's reading left open for the owner, with why and its choices. "" if none is."""
+        if (flow["kind"], flow["at"]) not in workflow.ASKS:
+            return ""
+        step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], flow["at"])[0]
+        last = self.readings(flow["id"], step)[-1:] if step["state"] == "stuck" else []
+        report = (last[0]["report"] if last else None) or {}
+        if not report.get("found"):
+            return ""
+        return f"{report['summary']} {report['question']['ask']} The choices: {'; '.join(report['question']['choices'])}."
+
+    def _signed_words(self, flow: Row) -> str:
+        """What the owner signed off for a feature, for whoever reads whether it can be built."""
+        kept = self._with_steps(flow)
+        agreed = "\n".join(f"- {one}" for one in flow["agreed"] or [])
+        outcome = next((one["write_up"] for one in kept["steps"] if one["block"] == "interview"), "")
+        parts = [f"The outcome: {outcome}" if outcome else "", f"Agreed with them:\n{agreed}" if agreed else ""]
+        if flow["face"] == "back":
+            parts.append("The worked example that they signed off:\n" + "\n".join(
+                f"{words[0].upper()}{words[1:]}: {(flow['example'] or {}).get(part, '')}"
+                for part, words in flows.EXAMPLE_PARTS.items()))
+        elif signed := kept["signed"]:
+            files = "\n".join(f"- git show {signed['sha']}:{one}" for one in signed["files"])
+            parts.append(f"The screens that they signed off, option {signed['key']} of version {signed['version']}:\n{files}")
+        return "\n\n".join(filter(None, parts))
+
     def _read_found(self, flow: Row, step: Row, report: Row) -> None:
-        self._put_if_new("flow_step", step, write_up=going.write_up(report))
+        asks = (flow["kind"], step["block"]) in workflow.ASKS
+        signed = "example" if flow["face"] == "back" else "design"
+        written = going.write_up({**report, "summary": f"Nothing that changes your {signed}."} if asks else report)
+        self._put_if_new("flow_step", step, write_up=written)
         if report["changes_screen"] == "yes" and self.screen_needed(flow["id"], "developer", report["summary"]):
             return
-        self.move_flow(flow["id"], lambda run: flows.advance(run, {check: True for check in flows.FLOWS[run.kind][0].needs}))
+        needs = next(one.needs for one in flows.FLOWS[flow["kind"]] if one.name == step["block"])
+        self.move_flow(flow["id"], lambda run: flows.advance(run, dict.fromkeys(needs, True)))
+        if asks:
+            return self._note_read(flow, step, "The developer checked it can be built",
+                                   said=f"I found nothing that changes your {signed}.")
         self._note_read(flow, step, "The developer found the cause")
 
     def _stick(self, flow: Row, step: Row, last: Row) -> None:
@@ -2207,6 +2299,10 @@ class Store:
         self._put("flow_step", step["id"], state="stuck")
         if not report:
             return self._note_read(flow, step, "The developer couldn't finish looking")
+        if (flow["kind"], step["block"]) in workflow.ASKS:
+            signed = "example" if flow["face"] == "back" else "design"
+            return self._note_read(flow, step, "The developer checked it can be built",
+                                   said=f"One thing would change your {signed}. The rest I'll handle in the plan.")
         said = "\n\n".join(filter(None, (report["summary"], report["question"]["ask"])))
         self._note_read(flow, step, "The developer couldn't make it happen", said=said)
 

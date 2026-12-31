@@ -717,7 +717,7 @@ class Lead:
     def _flow(self) -> str:
         """Where the flow of its chat is, if the chat has one."""
         found = self._store.flow_of(self._conversation)
-        return lead.flow_told(flows.run_of(found), bool(found["paused"]), going.cause(found)) if found else ""
+        return lead.flow_told(flows.run_of(found), bool(found["paused"]), going.cause(found), found["asked"]) if found else ""
 
     def _flow_news(self) -> list[str]:
         """That, if it isn't what it was last told."""
