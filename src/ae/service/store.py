@@ -2202,8 +2202,15 @@ class Store:
 
     def end_reading(self, reading: str, state: str, how: str = "", why: str = "", report: Row | None = None) -> None:
         with self._change():
-            if self._one("reading", reading)["state"] == workflow.GOING:
-                self._put("reading", reading, state=state, how=how, why=why, report=report, ended=_now())
+            its = self._one("reading", reading)
+            if its["state"] != workflow.GOING:
+                return
+            self._put("reading", reading, state=state, how=how, why=why, report=report, ended=_now())
+            # What a review of a plan found is kept at once, so that its round of fixes is never lost to a Try again.
+            if its["block"] == "review" and (report or {}).get("findings"):
+                flow = self._one("flow", its["flow"])
+                if flow["plan"]:
+                    self._put("flow", flow["id"], plan={**flow["plan"], "findings": report["findings"], "reviewed": ""})
 
     def lose_readings(self) -> list[tuple[str, str]]:
         """Those that were going as ae was killed. None of that is a try. Gives each with its chat, for its copy."""
@@ -2257,13 +2264,11 @@ class Store:
             notes = [*looked[0]["items"], *([looked[0]["summary"]] if looked[0]["found"] else [])] if looked else []
             return "plan", [("A developer who looked whether it can be built said this, for the plan to deal with:\n"
                              + "\n".join(f"- {one}" for one in notes))] if notes else []
-        told = [f"The plan:\n{planning.listed(flow['plan']['content'])}"]
-        before = [one["report"] for one in self._all(
-            "reading", "flow = ? AND block = ? AND since = ?", flow["id"], reading["block"], reading["since"])
-            if one["report"] and one["id"] != reading["id"]]
-        if not before or not before[-1].get("findings"):
+        kept = flow["plan"]
+        told = [f"The plan:\n{planning.listed(kept['content'])}"]
+        if kept["reviewed"] or not kept["findings"]:
             return "review", told
-        return "fix", [*told, "What was found:\n" + "\n".join(f"- {one}" for one in before[-1]["findings"])]
+        return "fix", [*told, "What was found:\n" + "\n".join(f"- {one}" for one in kept["findings"])]
 
     def _owners_messages(self, flow: Row) -> dict[str, str]:
         """What they wrote in its chat, by the entry's id, in order. Not what they took back."""
@@ -2312,13 +2317,9 @@ class Store:
                                    said="The plan is written. Someone who hasn't seen our talk reads it next.")
         kept = flow["plan"]
         fixed = "tickets" in report
-        findings = kept["findings"]
-        if fixed:
-            findings = next(one["report"]["findings"] for one in reversed(self.readings(flow["id"], step))
-                            if one["report"] and one["report"].get("findings"))
         content = planning.built(report, kept["content"]["outcome"], flow["conversation"], _now()) if fixed else kept["content"]
         changed = report["outcome_changed"] or kept["outcome_changed"]
-        self._put("flow", flow["id"], plan={"content": content, "outcome_changed": changed, "findings": findings,
+        self._put("flow", flow["id"], plan={"content": content, "outcome_changed": changed, "findings": kept["findings"],
                                              "reviewed": step["changed"]})
         self._put_if_new("flow_step", step, write_up=report["summary"])
         said = "What was found is put right in the plan." if fixed else "Nothing is missing."

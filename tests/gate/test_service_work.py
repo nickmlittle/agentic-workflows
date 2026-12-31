@@ -2937,3 +2937,25 @@ def test_a_ticket_with_no_files_or_no_order_is_refused(change, said):
     found, wrong = worker.read(worker.READER, given, gives="plan")
     assert not found and said in " ".join(wrong)
     assert not worker.read(worker.READER, PLAN, gives="plan")[1]
+
+
+def test_the_build_plan_cant_be_skipped_as_theres_nothing_to_review_or_build_without_it(world, git):
+    chat, flow = to_be_planned(world, None)
+    assert not flow_shown(world.store, chat)["skippable"]
+    with pytest.raises(AeError, match="Build plan"):
+        world.store.flow_skip(flow, "plan", "skip it")
+    assert at_of(world.store, chat) == "plan"
+
+
+def test_try_again_after_a_failed_round_of_fixes_still_fixes_what_was_found(world, git):
+    fixed = {**PLAN, "tickets": [*PLAN["tickets"], THIRD]}
+    chat, flow = to_be_planned(world, PLAN, FOUND_ONE, None)
+    assert step_states(world.store, chat)["review"] == "stuck"
+    a_developer(world, fixed)
+    world.store.flow_read_again(flow, flow_shown(world.store, chat)["steps"][4]["reading"]["id"])
+    world.works.wake()
+    world.goes_on()
+    plan = flow_shown(world.store, chat)["plan"]
+    assert (plan["reviewed"], plan["findings"]) == (True, ["Guessing of codes has no ticket."])
+    assert [one["title"] for one in plan["tickets"]][-1] == "Stop guessing"
+    assert world.asked[-1][1].startswith(going.BRIEFS["feature", "fix"])

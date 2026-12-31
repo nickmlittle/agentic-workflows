@@ -274,7 +274,7 @@ function planned(flow, step) {
   const changed = done && plan.findings.length ? [{ head: 'Changed after the review', list: plan.findings }] : [];
   const asks = plan.reviewed && plan.asks.length ? [{ head: 'This changes what you approved', list: plan.asks },
     { none: 'Say what you think in the talk, or go back to an earlier step.' }] : [];
-  const tag = !done ? (read?.state === 'going' && plan.findings.length ? 'Being fixed' : 'Being reviewed')
+  const tag = !done ? (plan.fixing ? 'Being fixed' : 'Being reviewed')
     : plan.reviewed ? (asks.length ? 'Waits for you' : 'Reviewed') : 'Written';
   return doc(tag, `${count} ${count === 1 ? 'ticket' : 'tickets'}, in this order. ${hoursWords(plan.hours)[0].toUpperCase()}${hoursWords(plan.hours).slice(1)}.`,
     { lead: true, parts: [...asks, ...list, ...changed] });

@@ -800,6 +800,7 @@ def test_while_the_plan_is_written_or_read_the_page_says_so_and_the_box_goes_to_
     assert js("r.atWork(f)", f=writing) == "The developer is writing the build plan"
     assert js("r.box(f)", f=writing) is None
     assert js("r.pane(f, 4)", f=planned(reading=going, reviewed=False, findings=[]))["tag"] == "Being reviewed"
+    assert js("r.pane(f, 4)", f=planned(reading=going, reviewed=False, fixing=True))["tag"] == "Being fixed"
 
 
 @needs_node

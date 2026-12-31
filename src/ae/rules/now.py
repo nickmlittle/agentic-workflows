@@ -109,7 +109,8 @@ def _plan(flow: Row, run: flows.Run) -> dict[str, Any] | None:
     step = next(one for one in flow["steps"] if one["block"] == "review")
     reviewed = bool(kept["reviewed"]) and (run.at != "review" or kept["reviewed"] == step["changed"])
     return {"hours": content["hours"], "tickets": planning.build_tickets(content), "reviewed": reviewed,
-            "findings": kept["findings"], "asks": planning.changes_approved(content, kept["outcome_changed"])}
+            "findings": kept["findings"],
+            "fixing": not kept["reviewed"] and bool(kept["findings"]), "asks": planning.changes_approved(content, kept["outcome_changed"])}
 
 
 def _design(flow: Row, run: flows.Run) -> dict[str, Any] | None:
