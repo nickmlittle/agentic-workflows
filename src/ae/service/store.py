@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, commands, decisions, designs, going, planning, prototypes, rip, streams, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, flows, going, planning, prototypes, rip, streams, switch, workflow
 from ae.rules import now as now_rules
 from ae.service import schema
 
@@ -72,6 +72,8 @@ TOLD = {
         "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
+    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "rev"),
+    "flow_step": ("id", "flow", "block", "state", "changed", "press", "rev"),
 }
 LISTS = {
     "projects": "project",
@@ -109,6 +111,7 @@ TURN = "session = ? AND kind = 'turn' AND how = 'going'"
 YES_OR_NO = ({"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"})
 LONGEST_NAME = 100
 LONGEST_ONCE = 100
+STARTED = ("bug",)  # the flows that can be started so far
 MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
 SAID_OVER = 10  # seconds that Now still has what became of a pressed answer, for the pages to say it
@@ -1642,6 +1645,56 @@ class Store:
             self.say(made, words, once)
             return self._one("conversation", made)
 
+    # Flows. `ae.rules.flows` has their steps, and says which moves there are.
+
+    def start_flow(self, project: str, kind: str, words: str, mode: str, once: str) -> Row:
+        """A chat with its first message and its flow, saved together or not at all: see `start_chat`. `once` is the owner's
+        press, which is kept with the first step."""
+        run = flows.new(kind, mode=mode)
+        if kind not in STARTED:
+            raise AeError("Only a quick bug fix can be started so far.", "Say it in your own words instead.")
+        with self._change():
+            before = self._said_once("conversation", once)
+            made = self.start_chat(project, words, once)
+            if before is None:
+                flow = self._add("flow", conversation=made["id"], kind=kind, mode=mode, at=run.at, face=run.face,
+                                 face_why=run.face_why, made=_now())
+                for block, state in run.states.items():
+                    self._add("flow_step", flow=flow["id"], block=block, state=state, changed=flow["made"],
+                              press=once if block == run.at else "")
+            else:
+                its = self.flow_of(made["id"])
+                if not its or (its["kind"], its["mode"]) != (kind, mode):
+                    raise AeError("Another chat was made with that id.", "Try again.")
+            return made
+
+    def flow_of(self, conversation: str) -> Row | None:
+        """The chat's flow, with its steps in order. None if it has none."""
+        with self._reading():
+            found = self._all("flow", "conversation = ?", conversation)
+            return self._with_steps(found[0]) if found else None
+
+    def move_flow(self, flow: str, move: Callable[[flows.Run], flows.Run], press: str = "") -> Row:
+        """Move a flow by one of the rules, which is asked with what's on record at that moment, so that two moves can't
+        cross. `press` is the owner's press, or "" if ae moved it. A step is skipped only with a press, and a press that
+        a step already has moves nothing, so a page that didn't hear back can send it again."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if press and any(step["press"] == press for step in found["steps"]):
+                return found
+            after = move(flows.run_of(found))
+            for step in found["steps"]:
+                state = after.states[step["block"]]
+                if state != step["state"]:
+                    if state == "skipped" and not press:
+                        raise AeError("Only you can skip a step.")
+                    self._put("flow_step", step["id"], state=state, changed=_now(), press=press)
+            self._put_if_new("flow", found, at=after.at, face=after.face, face_why=after.face_why)
+            return self._with_steps(self._one("flow", flow))
+
+    def _with_steps(self, flow: Row) -> Row:
+        return {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"])}
+
     def take_as_its_chat(self, conversation: str, stream: str) -> None:
         """A quick chat that a new stream was planned in becomes its chat. One of another stream stays as it is."""
         with self._change():
@@ -2772,6 +2825,7 @@ class Store:
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
                 "pressed": self.pressed_answers(), "settled": self._settled(),
+                "flows": [self._with_steps(one) for one in self._all("flow")],
                 # The builder's latest chat of each piece of work, also of work that's over.
                 "built": {one["task"]: one["id"] for one in self._db.execute(
                     "SELECT attempt.task, conversation.id FROM conversation JOIN attempt ON conversation.attempt = attempt.id "

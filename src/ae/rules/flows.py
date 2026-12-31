@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from typing import Any
 
 from ae.errors import AeError
 
@@ -121,6 +122,12 @@ def new(kind: str, *, mode: str = "prove") -> Run:
         raise AeError(f"There's no mode called {mode}.", f"Use one of: {', '.join(MODES)}.")
     first, *rest = (block.name for block in FLOWS[kind])
     return Run(kind, first, mode, "", "", {first: "now", **dict.fromkeys(rest, "todo")})
+
+
+def run_of(kept: Mapping[str, Any]) -> Run:
+    """A run from how it's kept: its own values, and where each of its steps stands."""
+    states = {one["block"]: one["state"] for one in kept["steps"]}
+    return Run(kept["kind"], kept["at"], kept["mode"], kept["face"], kept["face_why"], states)
 
 
 def why_not_leave(run: Run, facts: Mapping[str, bool]) -> str:

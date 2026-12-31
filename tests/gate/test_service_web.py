@@ -215,6 +215,7 @@ EVERY_REQUEST = [
     ("POST", "resume", {"stream": "s"}),
     ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),
     ("POST", "start_chat", {"project": "{project}", "words": "Why twice?", "once": "c2"}),
+    ("POST", "start_flow", {"project": "{project}", "kind": "bug", "words": "It loses time.", "mode": "prove", "once": "f1"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
@@ -262,6 +263,22 @@ def test_every_request_is_in_the_list_above():
 
 
 # What a page needs.
+
+
+def test_a_fix_thats_started_is_told_to_the_lead_and_now_says_where_its_flow_is(served, chat):
+    project = served.store.project_of(chat)["id"]
+    body = {"project": project, "kind": "bug", "words": "The map is grey.", "mode": "merge", "once": "f1"}
+    status, made = api(served, "start_flow", body)
+    assert status == 200 and served.runner.told[-1] == ("said", made["id"])
+    [flow] = api(served, "now")[1]["flows"]
+    assert {name: flow[name] for name in ("conversation", "project", "kind", "mode", "at", "face")} == {
+        "conversation": made["id"], "project": project, "kind": "bug", "mode": "merge", "at": "investigate", "face": ""}
+    assert [(one["block"], one["title"], one["state"]) for one in flow["steps"]] == [
+        ("investigate", "Investigate", "now"), ("fix", "Fix", "todo"), ("review", "Review", "todo"),
+        ("check", "Your check", "todo")]
+    assert flow["steps"][0]["note"] == "A developer makes it happen and finds why."
+    status, refused = api(served, "start_flow", {**body, "kind": "feature", "once": "f2"})
+    assert status == 400 and len(api(served, "now")[1]["flows"]) == 1
 
 
 def test_the_front_page_is_the_new_one_where_the_page_has_it(served, page):

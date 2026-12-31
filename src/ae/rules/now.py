@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from ae.rules import streams, workflow
+from ae.rules import flows, streams, workflow
 from ae.rules.decisions import HELD, PLAN, QUESTION, TICKETS
 from ae.rules.going import PAUSE, STOPPED_BY_OWNER
 
@@ -70,7 +70,23 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "done": _done(tasks, since, records["built"]),
         "decided": _decided(records),
         "stopped": records["stopped"],  # all work, by the owner
+        "flows": _flows(records),
     }
+
+
+def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Where each flow is, by its chat, with its steps in order and in the flow's own words."""
+    projects = {one["id"]: one["project"] for one in records["conversations"]}
+    found = []
+    for flow in records["flows"]:
+        run = flows.run_of(flow)
+        found.append({
+            "flow": flow["id"], "conversation": flow["conversation"], "project": projects[flow["conversation"]],
+            "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face,
+            "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name]}
+                      for one in flows.blocks(run)],
+        })
+    return found
 
 
 def _opens(stream: Row, records: Mapping[str, Any]) -> dict[str, str | None]:
