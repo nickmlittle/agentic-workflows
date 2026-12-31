@@ -41,6 +41,7 @@ COUNTS, REPLACED, OPEN, CLOSED = "counts now", "replaced", "open", "withdrawn"
 THEN = "answered, for the work as it was then"  # whether it still is, only the work's records say
 KEEP = "keep"  # the choice that leaves what a question would replace as it is
 YES, ALWAYS, NO, DELETE = "yes", "always", "no", "delete"
+FEATURE = "feature"  # on a plain chat's plan of two or more tickets: it's started as a new feature
 OPENS = "opens"  # yes to a permission, and to all other reading in the folder that it names, for good
 OFF = "off"  # the owner's own button, and never a choice under a question
 

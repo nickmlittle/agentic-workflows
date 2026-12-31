@@ -5,6 +5,7 @@ import * as api from '../api.js';
 import { bullets, h, prose } from '../kit.js';
 import { tryIt, wrongWith } from './design.js';
 import * as says from './flow-rules.js';
+import { talk } from './now-rules.js';
 
 const looks = new Map(); // flow -> { at, see, tab }: the step that's looked at, and what a phone shows
 let busy = false;
@@ -20,6 +21,9 @@ function of(flow) {
 export const soFar = (flow) => flow.kind === 'feature' && flow.steps[of(flow).see].block === 'interview';
 
 export const onPane = (flow) => of(flow).tab === 'pane';
+
+/** Whether what's shown is how far each ticket is, which takes the whole width. */
+export const wide = (flow) => Boolean(says.pane(flow, of(flow).see).columns);
 
 const tabWords = (shown) => (shown.tag === 'Skipped' ? shown.tag : shown.tab || shown.title);
 
@@ -50,6 +54,9 @@ function answer(flow, act, ctx) {
   if (act.does === 'try') return tryIt(ctx.kept.design_sets.get(act.set), act.key);
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
   if (act.does === 'agree') return move(ctx, 'flow_agree', { flow: flow.flow, once: crypto.randomUUID() });
+  if (act.does === 'start') return move(ctx, 'flow_start', { flow: flow.flow, seen: act.seen, once: crypto.randomUUID() });
+  if (act.does === 'right') return move(ctx, 'flow_right', { flow: flow.flow, reading: act.reading, once: crypto.randomUUID() });
+  if (act.does === 'tried') return move(ctx, 'flow_tried', { flow: flow.flow, reading: act.reading, item: act.item, how: act.how });
   if (act.does === 'face') {
     // After the interview that goes back to what's signed off, and that's where they are taken.
     if (flow.at !== 'interview') of(flow).see = flow.steps.findIndex((one) => one.block === 'design');
@@ -92,7 +99,7 @@ export function top(flow, ctx, draw, narrow) {
 }
 
 export function writeup(flow, ctx) {
-  const { title, tag, text, written, lead, cause, tried, parts = [], acts, left } = says.pane(flow, of(flow).see);
+  const { title, tag, text, written, lead, cause, tried, parts = [], acts, left, columns, tries } = says.pane(flow, of(flow).see);
   const part = ({ head, text: words, list, none, pre, link, mark, terms }) => {
     const pairs = terms?.length > 0 && h('dl', { class: 'example' }, terms.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
     const shown = pairs || (pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null);
@@ -100,10 +107,28 @@ export function writeup(flow, ctx) {
       h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}`, onclick: () => answer(flow, link, ctx) }, link.words))];
     return mark && all ? h('div', { class: 'ends' }, all.filter(Boolean)) : all;
   };
+  // Under Build: a ticket's line, with how far it is. Its title opens the builder's chat.
+  const ticket = (one) => {
+    const along = one.along != null && h('span', { class: 'along', 'aria-hidden': 'true' }, h('i', {}));
+    if (along) along.firstChild.style.width = `${one.along}%`; // set here, as the page's policy allows no style in the markup
+    return h('li', { class: `tk${one.stuck ? ' stuck' : ''}` },
+      h('b', {}, one.chat ? h('a', { href: talk(one.chat), 'data-f': `tk:${one.number}` }, one.title) : one.title), h('p', {}, one.status), along);
+  };
+  const column = (one) => h('section', { class: 'col', 'aria-label': one.name },
+    h('h3', {}, h('span', {}, one.name), h('span', {}, String(one.items.length))),
+    one.items.length > 0 ? h('ul', {}, one.items.map(ticket)) : h('p', { class: 'muted' }, one.none));
+  // Under Your check: each thing to try, with what the owner says of it.
+  const mark = (one, how, words) => h('button', { type: 'button', class: 'btn', 'data-f': `flow:tried:${one.n}:${how}`, 'aria-pressed': String(one.mark === how),
+    onclick: () => answer(flow, { does: 'tried', reading: one.reading, item: one.n, how }, ctx) }, words);
+  const thing = (one) => h('div', { class: 'onetry' }, h('p', {}, one.text),
+    one.open && !ctx.down ? h('div', { class: 'acts' }, mark(one, 'works', 'Works'), mark(one, 'not', 'Not right'))
+      : h('span', { class: 'muted' }, one.mark === 'not' ? 'Not right' : one.mark === 'works' ? 'Worked' : ''));
   const body = [
     cause && [h('h3', {}, 'What was wrong'), prose(cause), parts.every((one) => one.aside) && h('h3', {}, title)],
     written ? prose(text) : text && h('p', { class: lead ? 'lead-line' : 'muted' }, text),
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
+    columns && h('div', { class: 'columns' }, columns.map(column)),
+    tries?.length > 0 && h('div', {}, tries.map(thing)),
     parts.map(part),
   ].flat(2).filter(Boolean);
   // A design that doesn't open can't be signed off: nobody has seen it.

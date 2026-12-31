@@ -16,7 +16,7 @@ from simulated_work import AGENTS, AGREED, switched_on
 
 from ae import service, settings, tickets
 from ae.errors import AeError
-from ae.rules import flows
+from ae.rules import flows, now
 from ae.rules.counting import Counting
 from ae.service import designs, looking, web
 from ae.service.desk import tickets_of
@@ -219,6 +219,34 @@ def at_its_question(served, project):
     return flow, reading
 
 
+def at_its_plan(served, project):
+    """A feature whose plan is written and reviewed, where work is on. Its flow."""
+    flow = at_its_example(served, project)
+    example = {"goes_in": "An order.", "comes_out": "A file.", "failure": "It waits."}
+    served.store.flow_sign_example(flow, example, "signed the example")
+    read = {"summary": "Fine.", "sensitive": "no", "changes_screen": "no", "outcome_changed": ""}
+    ticket = {"title": "Send it", "text": "At night.", "files": ["send.py"], "after": [], "level": "everyday", "spike": False}
+    for report in ({**read, "found": False, "items": []}, {**read, "hours": 1, "tickets": [ticket]}, {**read, "findings": []}):
+        reading = served.store.begin_reading(flow, "claude")["id"]
+        served.store.end_reading(reading, "done", report=report)
+        served.store.next_reading(flow)
+    chat = served.store.flow_row(flow)["conversation"]
+    switched_on(served.store, chat, AGREED)
+    return flow
+
+
+def at_its_check(served, project):
+    """A feature at Your check, with one thing to try. Its flow and that try."""
+    flow = at_its_plan(served, project)
+    while served.store.move_flow(flow, lambda run: run)["at"] != "check":
+        served.store.move_flow(flow, lambda run: flows.advance(run, {
+            "plan_reviewed": True, "start_pressed": True, "all_merged": True}))
+    reading = served.store.begin_reading(flow, "claude")["id"]
+    served.store.end_reading(reading, "done", report={
+        "found": False, "summary": "It works.", "items": ["Send one."], "sensitive": "no", "changes_screen": "no"})
+    return flow, reading
+
+
 def to_sign_off(served, project, monkeypatch):
     """A Quick bug fix that waits for its design to be signed off, and the designs that there are. Its flow and their id."""
     bug = served.store.start_flow(project, "bug", "The map is small.", "prove", "drawn")["id"]
@@ -281,6 +309,9 @@ EVERY_REQUEST = [
     ("POST", "flow_sign", {"flow": "{signing}", "set": "{drawn}", "key": "A", "once": "fg"}),
     ("POST", "flow_sign_example", {"flow": "{example}", "goes_in": "An order.", "comes_out": "A file.", "failure": "It waits.", "once": "fx"}),
     ("POST", "flow_choose", {"flow": "{asked}", "reading": "{reading}", "choice": "Keep it", "once": "fz"}),
+    ("POST", "flow_start", {"flow": "{planned}", "once": "go", "seen": "{shown}"}),
+    ("POST", "flow_tried", {"flow": "{checked}", "reading": "{tried}", "item": "0", "how": "works"}),
+    ("POST", "flow_right", {"flow": "{checked}", "reading": "{tried}", "once": "right"}),
     ("POST", "flow_mode", {"flow": "{flow}", "mode": "merge", "once": "fm"}),
     ("POST", "flow_face", {"flow": "{feature}", "face": "back", "once": "ff"}),
     ("POST", "flow_agree", {"flow": "{feature}", "once": "fa"}),
@@ -331,6 +362,12 @@ def request_of(request, served, chat, monkeypatch):
         given["{started}"] = served.store.ask_start(project, given["{ticket}"], "The latch sticks", "st")["id"]
     if request.param[1] == "flow_choose":
         given["{asked}"], given["{reading}"] = at_its_question(served, project)
+    if request.param[1] == "flow_start":
+        given["{planned}"] = at_its_plan(served, project)
+        (plan,) = [one["plan"] for one in now.answer(served.store.records_of_now())["flows"] if one["plan"]]
+        given["{shown}"] = plan["seen"]
+    if request.param[1] in ("flow_tried", "flow_right"):
+        given["{checked}"], given["{tried}"] = at_its_check(served, project)
     if request.param[1] in ("flow_face", "flow_agree"):
         talk = served.store.start_flow(project, "feature", "Gift cards.", "prove", "shaped")["id"]
         served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A page."})

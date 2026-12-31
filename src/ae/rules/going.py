@@ -228,6 +228,12 @@ BRIEFS = {
         "something of what was signed out: a ticket that's missing, wrong files, a wrong order, a level that's too low. "
         "Don't suggest improvements, and don't raise matters of taste."
     ),
+    ("feature", "check"): (
+        "What the owner signed off below is built and merged, and they're about to try it. Try it first, as far as you "
+        "can here, and read what was built against it. Change nothing. In `summary`, say in a few plain sentences what "
+        "works and what doesn't, or what you couldn't try. In `items`, give the few things that the owner should try, "
+        "each one line with what to do and what they should see. Give `found` as true if something doesn't work as signed."
+    ),
     ("feature", "fix"): (
         "Somebody else wrote the build plan below, and someone new to it found what's listed after it. Put each right, "
         "and give the whole plan again. There's no second review, so change nothing that wasn't found."
@@ -265,7 +271,12 @@ def pull_request(work: Work) -> str:
     """The text of the pull request and of its commit: what the owner agreed to, and where ae looked at it on a screen,
     what was clicked, seen and not checked. Not the brief of a quick bug fix, which the owner never agreed to send."""
     agreed = work.task["agreed"]
-    said = [fixing.IN_PUBLIC if fixing.BRIEFED in agreed else agreed["what"].strip(), "", "It's right when:", *(f"- {one}" for one in agreed["right"])]
+    what, start = agreed["what"].strip(), agreed.get(fixing.STARTED_BY)
+    if fixing.BRIEFED in agreed:
+        what = fixing.IN_PUBLIC
+    elif start and start["what"] == agreed["what"]:  # the brief holds what they signed off, so the ticket's text stands for it
+        what = start["public"]
+    said = [what, "", "It's right when:", *(f"- {one}" for one in agreed["right"])]
     if screens := workflow.on_screen(work, public=True):
         said += ["", "Looked at on a screen:", *screens]
     return "\n".join(said)

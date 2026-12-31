@@ -606,6 +606,10 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
     (
         "ALTER TABLE flow ADD COLUMN plan TEXT",
     ),
+    # What the owner said at Your check of each thing to try: see `Store.flow_tried`.
+    (
+        "ALTER TABLE flow ADD COLUMN tried TEXT",
+    ),
 )
 
 

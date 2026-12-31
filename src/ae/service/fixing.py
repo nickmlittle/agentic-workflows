@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import traceback
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
@@ -39,7 +40,7 @@ class Fixes:
         with self._lock:
             try:
                 moved = self._store.follow_flow(flow)
-                return self._make(flow) or self._draw_feature(flow) or moved
+                return self._make(flow) or self._draw_feature(flow) or self._build(flow) or moved
             except Exception:  # such as a full disk. It tries again when something happens
                 traceback.print_exc()
                 return False
@@ -109,6 +110,37 @@ class Fixes:
             why = f"ae can't start the design yet: {error} {error.next_step or ''}".strip()
         self._store.wait_design(flow, why)
         return not why or why != step["write_up"]
+
+    def _build(self, flow: str) -> bool:
+        """A feature's work, one piece for each ticket of the plan that the owner pressed "Start building" on. Whether
+        anything changed. One that was made stays, so after a stop halfway the rest are made."""
+        made_of = self._store.build_of(flow)
+        if not made_of:
+            return False
+        made, why = False, ""
+        try:
+            for one in made_of["waiting"]:
+                self._build_ticket(made_of, one)
+                made = True
+        except AeError as error:
+            why = f"ae can't start building yet: {error} {error.next_step or ''}".strip()
+        return self._store.wait_step(flow, "build", why) or made
+
+    def _build_ticket(self, made_of: dict[str, Any], one: dict[str, Any]) -> None:
+        flow, project = made_of["flow"], made_of["project"]
+        signed = flow["signed"] if flow["face"] == "front" else None
+        example = flow["example"] if flow["face"] == "back" else None
+        titles = [each["title"] for each in made_of["tickets"]]
+        what = fixing.ticket_brief(one, made_of["tickets"].index(one) + 1, titles, made_of["outcome"], flow["agreed"] or [], example)
+        repo = self._repo(project)
+        if signed:  # it's built where it was drawn
+            there = Path(self._store.repo_of_designs(signed["design"]))
+            repo = next((each for each in self._store.switched(project["id"]) if each in (there.name, str(there))), repo)
+        agreed, agents = self._desk(made_of).fix_piece(
+            what=what, right=fixing.ticket_right(one["title"], bool(signed), bool(example)), repo=repo,
+            level=one.get("level") or tickets.EVERYDAY, design=signed, without=made_of["drawn"] and not signed)
+        agreed[fixing.STARTED_BY] = {"flow": flow["id"], "what": agreed["what"], "public": f"{one['title']}\n\n{one['text']}"}
+        self._store.start_ticket(flow["id"], one["ticket"], one["title"], agreed, agents)
 
     def _designs_in(self, project: dict[str, Any]) -> str:
         """The repo that a feature's screens are drawn for. Nothing is built by it, so work needn't be on."""

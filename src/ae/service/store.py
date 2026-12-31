@@ -74,7 +74,7 @@ TOLD = {
         "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
-    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "plan", "rev"),
+    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "plan", "tried", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
     "flow_sign": ("id", "flow", "design", "version", "key", "sha", "files", "happened", "press", "made", "rev"),
@@ -108,7 +108,7 @@ UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped')
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
     "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
-    "draft", "files", "still_open", "example", "example_signed",
+    "draft", "files", "still_open", "example", "example_signed", "tried",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -682,6 +682,10 @@ class Store:
                     self.withdraw(other["id"], "What it would replace has been replaced.")
             if asked["kind"] == decisions.QUESTION and "changes" in (asked["about"] or {}):
                 self._change_agreed(answered)
+            if asked["kind"] == decisions.PLAN and choices == [decisions.FEATURE]:
+                # The new feature is there, or the answer isn't.
+                feature = self.start_flow(asked["project"], "feature", planning.as_words(asked["about"]), "prove", f"plan:{decision}")
+                answered = self._put("decision", decision, outcome={**answered["outcome"], "feature": feature["id"]})
             if asked["kind"] == decisions.SWITCH:
                 if before != self._switched(asked["project"]):  # the lead hears of the new one, and not of the old
                     self._nobody_waits_for(before.get(asked["about"]["repo"]))
@@ -911,7 +915,7 @@ class Store:
         see `workflow._asked`. What the words were about is settled by then, and designs of a later thought can't be it. But the
         ticket can have become one for designs in between."""
         if agreed.get("design"):
-            return rip.why_a_press(agreed, {})
+            return "" if self._on_start_building(agreed, said) else rip.why_a_press(agreed, {})
         its = self._drawn_for(project, ticket)
         if its:
             return rip.why_no_yes_for_them(its[0][1])
@@ -928,6 +932,15 @@ class Store:
             return ""
         why = rip.why_name_them(self._unbuilt(project), "beside its `ticket`")
         return why and f"{why}propose it without `yes`, with `design` for the version that they want."
+
+    def _on_start_building(self, agreed: Row, said: Row | None) -> bool:
+        """Whether ae made this work for "Start building", as that press had it, from the design that the owner signed
+        off. Words of theirs start none of it: only the yes to its plan, which is that press."""
+        start = agreed.get(fixing.STARTED_BY)
+        if not start or start["what"] != agreed["what"] or said and not said.get("plan"):
+            return False
+        signed = self._signed(self._one("flow", start["flow"]))
+        return bool(signed) and fixing.is_signed(signed, agreed)
 
     def make_on(
         self, conversation: str, name: str, about: Row, options: Sequence[Mapping[str, str]], yes: str
@@ -2001,8 +2014,146 @@ class Store:
         found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": signed, "turned": turned, "to_change": to_change,
                  "asked": self._asked_of(flow), "planned": _reviewed_plan(flow),
                  "screens": screens, "seen": [*screens, *(one["id"] for one in newest)]}
+        sign = flow["example"] if flow["face"] == "back" else signed and {name: signed[name] for name in ("design", "key", "sha")}
+        kept = flow["plan"]
+        found["approval"] = planning.approval(kept["content"], signed and sign) if kept else ""
+        found["shown"] = planning.approval(kept["content"], signed and sign, kept["outcome_changed"]) if kept else ""
+        yes = self._started(flow)
+        # Whether what that press approved is still what's there. Until it is, nothing more of it is made or built.
+        found["started"] = yes and {**yes, "same": yes["about"]["approval"] == found["approval"]}
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
+
+    # "Start building" on a feature's plan. It's the only thing that has its tickets made and anything of them built.
+
+    def flow_start(self, flow: str, once: str, seen: str) -> Row:
+        """The owner's press, with the mark of the plan and sign-off that their page showed. It keeps the reviewed plan as a stream's plan, with their yes to it, and gives that yes:
+        whoever calls has the stream and its tickets made of it, as of any yes to a plan. ae then makes the work: see
+        `build_of`. Pressed again for the plan that building began from, it goes on."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            started = found["started"]
+            if self._pressed(found, once):
+                return started
+            run = flows.run_of(found)
+            step = next((one for one in found["steps"] if one["block"] == "review"), None)
+            _refuse(flows.why_not_start_building(run, _reviewed(found, step)))
+            if seen != found["shown"]:
+                raise AeError("The plan or what you signed off changed since this page showed it.", "Look again, and press once more.")
+            kept, chat = found["plan"], found["conversation"]
+            if started:
+                if not started["same"]:
+                    raise AeError("Building began from an earlier plan or sign-off, and this one differs.",
+                                  "Changing a feature that's being built isn't possible yet.")
+            else:
+                project = self._one("conversation", chat)["project"]
+                if not self._switched(project):
+                    raise AeError("Work is switched off in this project, so nothing would be built.",
+                                  "Ask the lead to switch it on, then press again.")
+                content = planning.started(kept["content"], self._one("conversation", chat)["title"], chat, _now())
+                its = self._add("plan", project=project, conversation=chat, content=content, stream=None, made=_now())
+                asked = self.ask(chat, f"Start building: {content['outcome']}", kind=decisions.PLAN,
+                                 about={**planning.asked_about(content, None), "plan": its["id"], "flow": flow,
+                                        "approval": found["approval"]},
+                                 options=[{"id": decisions.YES, "label": "Start building"}])
+                started = self.answer(asked["id"], [decisions.YES])
+            if run.at == "review":
+                self.move_flow(flow, lambda run: flows.advance(run, {"plan_reviewed": True, "start_pressed": True}), once)
+            self._add_entry(chat, "note", "owner", "You started building",
+                            data={"how": FLOW_NOTE, "move": "start", "block": run.at, "press": once})
+            return started
+
+    def _started(self, flow: Row) -> Row | None:
+        """The yes that "Start building" gave for this flow. None before that press."""
+        yeses = self._all("decision", "conversation = ? AND kind = ? AND state = 'answered'", flow["conversation"], decisions.PLAN)
+        return next((one for one in yeses if one["about"].get("flow") == flow["id"] and one["choices"] == [decisions.YES]), None)
+
+    def build_of(self, flow: str) -> Row | None:
+        """All that ae makes a feature's work from: its `tickets` as made, and those of them that are still `waiting` for
+        work. None unless it's at Build, started, and its tickets are all made, or it's paused."""
+        with self._reading():
+            found = self._with_steps(self._one("flow", flow))
+            if found["kind"] != "feature" or found["at"] != "build" or found["paused"] or self.all_stopped():
+                return None
+            yes = found["started"]
+            made = (yes or {}).get("outcome", {}).get("made", {})
+            if made.get("state") != backlog.MADE or not yes["same"]:
+                return None
+            chat = self._one("conversation", found["conversation"])
+            tasks = self._all("task", "flow = ?", flow)
+            over = {one["ticket"] for one in self._all("stream_ticket", "project = ?", chat["project"]) if one["status"] in streams.OVER}
+            tickets = [{**one, "ticket": made["tickets"][one["id"]]} for one in yes["about"]["tickets"] if one["id"] in made["tickets"]]
+            has = {one["ticket"] for one in tasks}
+            return {
+                "flow": found, "conversation": chat["id"], "project": self._one("project", chat["project"]), "epic": made["epic"],
+                "tickets": tickets, "waiting": [one for one in tickets if one["ticket"] not in has | over], "over": over, "tasks": tasks,
+                "drawn": any(workflow.is_design(one) for one in tasks),
+                "outcome": next(one["write_up"] for one in found["steps"] if one["block"] == "interview"),
+            }
+
+    def start_ticket(self, flow: str, ticket: str, title: str, agreed: Row, agents: Mapping[str, Mapping[str, str]]) -> None:
+        """Make the work of one ticket of a feature's plan and start it on their "Start building", in one change. So it's
+        there once and started, or not at all."""
+        with self._change():
+            made_of = self.build_of(flow)
+            if not made_of or ticket not in {one["ticket"] for one in made_of["waiting"]}:
+                return
+            task = self.propose(made_of["conversation"], ticket=ticket, title=title, agreed=agreed, agents=agents,
+                                once=f"start:{flow}:{ticket}", epic=made_of["epic"])
+            started, why = self.start_agreed(task["id"])
+            if why or not started:
+                raise AeError(why or f"The yes to the plan doesn't cover ticket {ticket}.")
+
+    def wait_step(self, flow: str, block: str, why: str) -> bool:
+        """Why ae can't go on by itself at this step, which stands there. "" once it can. Whether that's news."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            step = next(one for one in found["steps"] if one["block"] == block)
+            self._put_if_new("flow_step", step, write_up=why)
+            return step["write_up"] != why
+
+    # A feature's Your check. Only the owner's presses say what works and that it's right.
+
+    def _last_trial(self, flow: Row) -> Row | None:
+        """The last try of this time at Your check, once one is over. Raises unless the flow is there."""
+        if flow["kind"] != "feature" or flow["at"] != "check":
+            raise AeError("That's for a new feature's Your check, which the flow isn't at.")
+        step = next(one for one in flow["steps"] if one["block"] == "check")
+        readings = self.readings(flow["id"], step)
+        return readings[-1] if readings and readings[-1]["state"] != workflow.GOING else None
+
+    def flow_tried(self, flow: str, reading: str, item: str, how: str) -> Row:
+        """"Works" or "Not right" on one of the things to try. `reading` is the try that the page showed them from."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            last = self._last_trial(found)
+            items = ((last or {}).get("report") or {}).get("items") or []
+            if not last or last["id"] != reading or item not in map(str, range(len(items))) or how not in ("works", "not"):
+                raise AeError("That isn't there to try any more.", "Look again, and press once more.")
+            marks = found["tried"]["marks"] if (found["tried"] or {}).get("reading") == reading else {}
+            self._put_if_new("flow", self._one("flow", flow), tried={"reading": reading, "marks": {**marks, item: how}})
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_right(self, flow: str, reading: str, once: str) -> Row:
+        """"It's right, finish": the owner's word that the feature works, on the try that the page showed them. Not while
+        something is marked "Not right"."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            last = self._last_trial(found)
+            if not last or last["state"] != workflow.DONE or not last.get("report"):
+                raise AeError("A developer is still to try it.", "Look again once that's done.")
+            if last["id"] != reading:
+                raise AeError("A newer try has taken the place of that try.", "Look again, and press once more.")
+            tried = found["tried"] or {}
+            if tried.get("reading") == last["id"] and "not" in tried["marks"].values():
+                raise AeError("You marked something “Not right”, so it isn't finished.")
+            self.move_flow(flow, lambda run: flows.advance(run, {"owner_says_it_works": True}), once)
+            self._add_entry(found["conversation"], "note", "owner", "You said it's right",
+                            data={"how": FLOW_NOTE, "move": "right", "block": "check", "press": once})
+            self._close_flows_questions(flow)
+            return self._with_steps(self._one("flow", flow))
 
     # A bug fix that changes how a screen looks or works is designed first, and the owner signs one version off. Only
     # their press does either: see `ae.rules.flows`.
@@ -2278,7 +2429,8 @@ class Store:
                 return None
             found = self._with_steps(self._one("flow", flow))
             step = next(one for one in found["steps"] if one["block"] == found["at"])
-            said = {} if (found["kind"], step["block"]) in workflow.PLANS else self._owners_messages(found)
+            key = (found["kind"], step["block"])
+            said = {} if key in workflow.PLANS + workflow.TRIALS else self._owners_messages(found)
             for one in said:  # it can't be taken back from here on
                 self._put("entry", one, data={**self._one("entry", one)["data"], "developer": True})
             return self._add("reading", flow=flow, block=step["block"], since=step["changed"], heard=list(said),
@@ -2295,6 +2447,12 @@ class Store:
                 flow = self._one("flow", its["flow"])
                 if flow["plan"]:
                     self._put("flow", flow["id"], plan={**flow["plan"], "findings": report["findings"], "reviewed": ""})
+            flow = self._one("flow", its["flow"])
+            if report and (flow["kind"], its["block"]) in workflow.TRIALS and flow["at"] == its["block"]:
+                step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], its["block"])[0]
+                if step["changed"] == its["since"]:
+                    self._put_if_new("flow_step", step, write_up=report["summary"])
+                    self._note_read(flow, step, "The developer tried it", said=report["summary"])
 
     def lose_readings(self) -> list[tuple[str, str]]:
         """Those that were going as ae was killed. None of that is a try. Gives each with its chat, for its copy."""
@@ -2330,12 +2488,15 @@ class Store:
             before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", its["flow"], its["block"]) if one["report"]]
             asks = (found["kind"], its["block"]) in workflow.ASKS
             plans = (found["kind"], its["block"]) in workflow.PLANS
-            gives, more = "", []
+            gives, more, merged = "", [], None
+            trial = (found["kind"], its["block"]) in workflow.TRIALS
             if plans:
                 gives, more = self._to_plan(found, its)
+            elif trial:
+                more, merged = self._to_try(found)
             return {
                 "kind": found["kind"], "block": its["block"], "conversation": found["conversation"], "gives": gives,
-                "signed": "\n\n".join([self._signed_words(found), *more]) if asks or plans else "",
+                "signed": "\n\n".join([self._signed_words(found), *more]) if asks or plans or trial else "", "merged": merged,
                 "chosen": [note["choice"] for note in self._flow_notes(found) if note["move"] in ("choose", "change")],
                 "words": [self._one("entry", one)["text"] for one in its["heard"]], "before": before[-1] if before else None,
             }
@@ -2353,6 +2514,15 @@ class Store:
         if kept["reviewed"] or not kept["findings"]:
             return "review", told
         return "fix", [*told, "What was found:\n" + "\n".join(f"- {one}" for one in kept["findings"])]
+
+    def _to_try(self, flow: Row) -> tuple[list[str], tuple[str, str, str] | None]:
+        """What a developer who tries a merged feature is told besides what was signed, and where it was merged: the
+        repo, the branch and where that is. None if nothing of it was built here."""
+        built = [one for one in self._all("task", "flow = ? AND state = ?", flow["id"], workflow.DONE) if not workflow.is_design(one)]
+        tickets = "\n".join(f"- {one['title']}" for one in built)
+        agreed = built[-1]["agreed"] if built else None
+        return ([f"The tickets that were built:\n{tickets}"] if built else []), (
+            (agreed["repo"], agreed["into"], agreed["lands"]) if agreed else None)
 
     def _owners_messages(self, flow: Row) -> dict[str, str]:
         """What they wrote in its chat, by the entry's id, in order. Not what they took back."""
@@ -2434,7 +2604,8 @@ class Store:
             return
         self._put("flow_step", step["id"], state="stuck")
         if not report:
-            words = {"plan": "The developer couldn't write the plan", "review": "The plan couldn't be reviewed"}
+            words = {"plan": "The developer couldn't write the plan", "review": "The plan couldn't be reviewed",
+                     "check": "The developer couldn't try it"}
             return self._note_read(flow, step, words.get(step["block"], "The developer couldn't finish looking"))
         if (flow["kind"], step["block"]) in workflow.ASKS:
             signed = "example" if flow["face"] == "back" else "design"
@@ -2464,7 +2635,7 @@ class Store:
         counts. Whether it moved."""
         with self._change():
             if self._one("flow", flow)["kind"] == "feature":
-                return self._follow_signed(flow)
+                return self._follow_signed(flow) or self._follow_built(flow)
             if not self._one("flow", flow)["paused"] and self.follow_screens(flow):
                 return True
             found = self._with_steps(self._one("flow", flow))
@@ -2499,6 +2670,22 @@ class Store:
         thing = "example" if run.face == "back" else "design"
         self._note_design(found, "unsigned", "ae", f"The {thing} changed, so it's to be signed off again", "")
         self._close_flows_questions(flow)
+        return True
+
+    def _follow_built(self, flow: str) -> bool:
+        """A feature leaves Build once every ticket of its plan is over, with no work of it left open."""
+        made_of = self.build_of(flow)
+        if not made_of or any(one["state"] in (workflow.PROPOSED, workflow.GOING) and not workflow.is_design(one)
+                              for one in made_of["tasks"]):
+            return False
+        over = made_of["over"] | {one["ticket"] for one in made_of["tasks"] if one["state"] == workflow.DONE}
+        if not all(one["ticket"] in over for one in made_of["tickets"]):
+            return False
+        self.move_flow(flow, lambda run: flows.advance(run, {"all_merged": True}))
+        dropped = any(one["status"] == streams.DROPPED and one["ticket"] in {its["ticket"] for its in made_of["tickets"]}
+                      for one in self._all("stream_ticket", "project = ?", made_of["project"]["id"]))
+        self._add_entry(made_of["conversation"], "note", "ae", "Every ticket is merged or dropped" if dropped else "Every ticket is merged",
+                        data={"how": FLOW_NOTE, "move": "followed", "block": "build", "press": ""})
         return True
 
     def design_of(self, flow: str) -> Row | None:
@@ -2954,7 +3141,8 @@ class Store:
         about = {**planning.asked_about(content, last and last["about"]), "plan": plan["id"]}
         stream = plan["stream"] and self._one("stream", plan["stream"])
         options = planning.agree_options(content, yes and yes["about"], bool(self._switched(plan["project"])),
-                                         bool(stream) and stream["state"] == streams.PAUSED)
+                                         bool(stream) and stream["state"] == streams.PAUSED,
+                                         bool(stream) and stream["state"] in (streams.UNDER_WAY, streams.PAUSED))
         same = needed and asked and all(asked[-1]["about"][name] == about[name] for name in about if name != "new") and [
             (one["label"], one["detail"]) for one in asked[-1]["options"]] == [(one["label"], one["detail"]) for one in options]
         if asked and not self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND made > ?",
@@ -2968,7 +3156,8 @@ class Store:
             return
         if stream and stream["status"] == going.IN_PROGRESS and stream["state"] == streams.PLANNED:
             about["elsewhere"] = True  # begun on another laptop, as far as its epic says
-        start = "Agree and start" if options[0]["label"].startswith("Agree and start") else "Agree"
+        start = next((words for words in ("Agree and start", "Start it as a new feature")
+                      if options[0]["label"].startswith(words)), "Agree")
         self.ask(plan["conversation"], f"{start}: {content['outcome']}", kind=decisions.PLAN, about=about, options=options)
 
     def plan_made(self, id: str, *, epic: str = "", tickets: Mapping[str, str] | None = None, stream: str | None = None,
@@ -3079,10 +3268,15 @@ class Store:
             if not covering:
                 return False, ""
             yes, plan = covering  # the first that had it, so that what they stopped since stays stopped
+            if yes["about"].get("flow") not in (None, work.task["flow"]):
+                return False, ""  # "Start building" starts only its own flow's work, which waits if the plan changes
             said = {"entry": yes["id"], "words": yes["question"], "said": yes["answered"], "plan": plan}
             try:
                 self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])
-                _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
+                agreed = work.task["agreed"]
+                if self._on_start_building(agreed, said):
+                    agreed = {name: value for name, value in agreed.items() if name != "design"}
+                _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(agreed, work.switch))
                 _refuse(workflow.why_not_about(work, decisions.WORK))
             except AeError as error:
                 return False, str(error)
@@ -4063,9 +4257,11 @@ class Store:
         return says
 
     def _why_agreed_anew(self, flow: Row, task: Row) -> str:
-        """Why a feature's work waits to be agreed again: a screen was found that the feature needs, and this isn't agreed
+        """Why a feature's work waits: building began from another plan or sign-off. Or to be agreed again: a screen was found that the feature needs, and this isn't agreed
         with the one that's signed off, or it's agreed from an older version of the design. New work goes for it too, or
         what waits could be proposed once more without it."""
+        if flow["started"] and not flow["started"]["same"]:
+            return "It waits: building began from an earlier plan or sign-off, and this one differs."
         signed, named = flow["signed"] if flow["face"] == "front" else None, task["agreed"].get("design")
         older = bool(signed and named) and named["name"] == signed["name"]
         if not (flow["turned"] or older) or signed and fixing.is_signed(signed, task["agreed"]):

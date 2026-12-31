@@ -5,13 +5,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from planning_tools import WINTER, Talk
+from planning_tools import WINTER, Talk, plain_plans_build  # noqa: F401
 from simulated_work import Tools
 
 from ae import sessions, settings
 from ae.rules import decisions
 from ae.service import advice
 from ae.service.desk import Desk
+
+pytestmark = pytest.mark.usefixtures("plain_plans_build")
 
 ASKED = {"question": "Let guests abroad buy without an account?", "means": "3 more tickets, about 3 hours.",
          "options": [{"label": "Add it", "detail": "3 tickets more."}, {"label": "Not now", "detail": "Guests abroad still sign in."}],

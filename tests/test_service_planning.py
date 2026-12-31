@@ -1,7 +1,7 @@
 """A lead plans a stream with the owner: what they're asked, and what ae makes of their yes."""
 
 import pytest
-from planning_tools import WINTER, Talk
+from planning_tools import WINTER, Talk, plain_plans_build  # noqa: F401
 from simulated_work import AGREED, a_moment_later, switched_on
 from team_tools import chat, office, on  # noqa: F401  # fixtures too
 
@@ -11,6 +11,9 @@ from ae.rules import decisions, streams
 from ae.service import planning
 from ae.service.desk import tickets_of
 from ae.service.streams import look
+
+
+pytestmark = pytest.mark.usefixtures("plain_plans_build")
 
 
 @pytest.fixture

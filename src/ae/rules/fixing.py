@@ -15,6 +15,10 @@ FOLLOWED = ("fix", "review", "check")
 # Kept in what's agreed: how often the owner had gone back in the flow when the work was last briefed.
 BRIEFED = "fix"
 
+# Kept in what's agreed for a feature's work that ae made for "Start building": its `flow`, `what` it was asked as that
+# press had it, and the `public` text of its ticket.
+STARTED_BY = "started"
+
 RIGHT = ("What the owner described no longer happens.", "A test fails without the fix and passes with it.")
 # The brief holds what the owner wrote in the chat, so a pull request says this in its place.
 IN_PUBLIC = "A quick bug fix."
@@ -186,3 +190,32 @@ def shown(work: workflow.Work) -> dict[str, Any]:
         "asked_why": work.task.get("asked_why", ""),
         "merging": workflow.merge_has_begun(work),
     }
+
+
+def ticket_brief(
+    ticket: Mapping[str, Any], number: int, titles: Sequence[str], outcome: str, agreed: Sequence[str],
+    example: Mapping[str, str] | None,
+) -> str:
+    """What the builder of one ticket of a new feature is asked to do. `example` is what a back end only feature's owner
+    signed off; a design goes to the builder by itself."""
+    listed = "\n".join(f"{place}. {title}" for place, title in enumerate(titles, 1))
+    shown = example and "\n".join(
+        f"{words[0].upper()}{words[1:]}: {example.get(part, '')}" for part, words in flows.EXAMPLE_PARTS.items())
+    said = "\n".join(f"- {one}" for one in agreed)
+    return "\n\n".join(filter(None, [
+        ticket["text"],
+        f"It's one ticket of a new feature. Build only this one, number {number} of the feature's tickets:\n{listed}",
+        f"The outcome of the whole feature: {outcome}" if outcome else "",
+        f"Agreed with the owner:\n{said}" if agreed else "",
+        f"The worked example that the owner signed off. Where this ticket touches it, it comes out as this has it:\n{shown}"
+        if shown else "",
+        "What you commit can be published, so don't copy what the owner agreed or their example into a commit message, "
+        "the code or a test: say it in your own words, with made-up names and figures.",
+    ]))
+
+
+def ticket_right(title: str, signed: bool, example: bool) -> list[str]:
+    return [f"What the ticket “{title}” says is done.",
+            *(["What it shows looks and works as the design that the owner signed off."] if signed else []),
+            *(["Where it touches the signed example, it comes out as that has it."] if example else []),
+            "A test shows it."]

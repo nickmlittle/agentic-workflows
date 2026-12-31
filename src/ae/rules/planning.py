@@ -14,12 +14,13 @@ A ticket may name the files that it changes, and which tickets earlier in the pl
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import AbstractSet as Set, Any, Mapping
 
 from ae.errors import AeError
-from ae.rules.decisions import KEEP, LONGEST_MEANS, NO, YES
+from ae.rules.decisions import FEATURE, KEEP, LONGEST_MEANS, NO, YES
 from ae.rules.going import both_touch
 
 Row = dict[str, Any]
@@ -101,6 +102,36 @@ def built(report: Mapping[str, Any], outcome: str, chat: str, now: str) -> Row:
     content, _ = change(new(), {**({"outcome": outcome} if outcome else {}), "hours": report["hours"], "tickets": tickets},
                         chat, now)
     return content
+
+
+def why_not_start_plain(about: Mapping[str, Any], under_way: bool) -> str:
+    """Why a plan that was made in a plain chat starts nothing: two or more tickets are built as a new feature, with its
+    design and its review. A stream that's under way goes on as it was."""
+    if about.get("flow") or under_way or len(about["tickets"]) < 2:
+        return ""
+    return "A plan with two or more tickets isn't built from a plain chat any more. Start it as a new feature."
+
+
+def as_words(about: Mapping[str, Any]) -> str:
+    """What the owner starts a new feature with, from a plain chat's plan."""
+    listed = {name: "\n".join(f"- {one[key]}" for one in about[name]) for name, key in (("agreed", "what"), ("tickets", "title"))}
+    return "\n\n".join(filter(None, [about["outcome"], about["agreed"] and f"Agreed so far:\n{listed['agreed']}",
+                                      f"The tickets we talked about:\n{listed['tickets']}"]))
+
+
+def started(content: Mapping[str, Any], title: str, chat: str, now: str) -> Row:
+    """A build plan as the stream's plan that "Start building" keeps. Nothing said at the interview goes in, as the
+    stream's plan is put in the project's tracker, which may be public."""
+    outcome = {} if content["outcome"] else {"outcome": " ".join(title.split())[:LONGEST_OUTCOME] or "A new feature"}
+    return change(content, outcome, chat, now)[0]
+
+
+def approval(content: Mapping[str, Any], signed: Any, warned: str = "") -> str:
+    """A mark of what "Start building" approves: what's to be built by the plan, and what the owner signed off. A new
+    rough time changes nothing. With what a review `warned` of, it's the mark of what a page shows beside the press."""
+    built = [[one.get(name) or None for name in ("title", "text", "files", "after", "level", "spike", *MARKS)]
+             for one in content["tickets"]]
+    return hashlib.sha256(json.dumps([content["outcome"], built, signed, warned], sort_keys=True).encode()).hexdigest()
 
 
 def changes_approved(content: Mapping[str, Any], outcome_changed: str) -> list[str]:
@@ -192,9 +223,17 @@ def _marked(tickets: list[Row], agreed: list[Row]) -> list[tuple[Row, str]]:
             if one.get(name) and not _in(one, [then for then in agreed if then.get(name)])]
 
 
-def agree_options(content: Mapping[str, Any], yes: Mapping[str, Any] | None, on: bool, paused: bool = False) -> list[Row]:
+def agree_options(
+    content: Mapping[str, Any], yes: Mapping[str, Any] | None, on: bool, paused: bool = False, under_way: bool = False,
+) -> list[Row]:
     """What the owner can press under a plan. The first says what really starts with it. `yes` is what they agreed to before,
-    `on` whether work can be built in the project, and `paused` whether its stream is."""
+    `on` whether work can be built in the project, and `paused` whether its stream is, and `under_way` whether it's that
+    or running."""
+    if why_not_start_plain(content, under_way):
+        return [{"id": FEATURE, "label": "Start it as a new feature",
+                 "detail": "It goes on in a chat of its own, with a design or an example, a plan and its review. Nothing starts "
+                           "from here."},
+                {"id": NO, "label": "Not now", "detail": "Nothing starts. The talk goes on, and the plan stays."}]
     seen = {one["id"] for one in (yes or {}).get("tickets", ())} | set(content.get("own", ()))
     fresh = [one for one in content["tickets"] if one["id"] not in seen]
     held = sum(bool(waiting(content, one)) for one in fresh)
