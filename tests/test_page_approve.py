@@ -356,13 +356,53 @@ def test_a_press_meant_for_stop_here_does_not_reach_end_it():
     assert got == []
 
 
-@pytest.mark.parametrize("away", ["heard.keydown.forEach((run) => run({ key: 'Escape', target: {}, preventDefault() {} }));",
-                                  "await goes('#now'); await opening('held');"])
-def test_escape_or_leaving_takes_back_stop_here(away):
+ESCAPE = ("const esc = { key: 'Escape', target: {}, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };"
+          "heard.keydown.forEach((run) => run(esc)); await settle();")
+
+
+def test_escape_takes_back_stop_here_and_leaves_the_card_open():
     held, stuck = a_held()
-    before, after = run(f"await opening('held'); await tap('held:drop'); out.push(Boolean(byF('held:endit'))); {away} await settle(); "
-                        "out.push(Boolean(byF('held:endit')));", [held], {"t": stuck})
-    assert before is True and after is False
+    before, at, asks, stop = run(f"""
+        await opening('held'); await tap('held:drop'); out.push(Boolean(byF('held:endit'))); {ESCAPE}
+        out.push(location.hash, Boolean(byF('held:endit')), byF('held:drop')?.textContent);
+    """, [held], {"t": stuck})
+    assert (before, at, asks, stop) == (True, "#now/held", False, "Stop here")
+
+
+def test_leaving_takes_back_stop_here():
+    held, stuck = a_held()
+    got, = run("await opening('held'); await tap('held:drop'); await goes('#now'); await opening('held'); "
+               "out.push(Boolean(byF('held:endit')));", [held], {"t": stuck})
+    assert got is False
+
+
+def test_escape_still_takes_it_back_after_a_press_on_end_it_that_came_too_soon():
+    held, stuck = a_held()
+    at, asks, sent = run(f"""
+        await opening('held'); await tap('held:drop'); const end = byF('held:endit');
+        document.elementFromPoint = () => end; await end.onclick({{ currentTarget: end }}); await settle(); {ESCAPE}
+        out.push(location.hash, Boolean(byF('held:endit')), answersSent());
+    """, [held], {"t": stuck})
+    assert (at, asks, sent) == ("#now/held", False, [])
+
+
+def test_another_choice_takes_back_stop_here_even_if_it_doesnt_get_through():
+    held, stuck = a_held()
+    got, = run("await opening('held'); await tap('held:drop'); lost = 1; await tap('held:again'); "
+               "out.push([Boolean(byF('held:drop')), Boolean(byF('held:endit'))]);", [held], {"t": stuck})
+    assert got == [True, False]
+
+
+def test_leaving_a_designers_stuck_version_says_that_the_earlier_ones_stay():
+    held, stuck = a_held()
+    held = {**held, "options": [{"id": "again", "label": "Try again", "detail": ""}, {
+        "id": "drop", "label": "Leave it", "detail": "Nothing comes of this version. The earlier ones stay as they are."}]}
+    stuck = json.loads(json.dumps(stuck).replace('"role": "builder"', '"role": "designer"'))
+    stuck["work"]["stages"] = [one for one in stuck["work"]["stages"] if one["plan"]["role"] == "designer"]
+    stuck["work"]["decisions"] = [{**one, "options": held["options"]} if one["id"] == "held" else one for one in stuck["work"]["decisions"]]
+    words, = run("await opening('held'); await tap('held:drop'); out.push(foot());", [held], {"t": stuck})
+    assert "End this work? Nothing comes of this version. The earlier ones stay as they are." in words
+    assert "Nothing is merged" not in words
 
 
 def test_a_merge_can_be_answered_with_something_else_first():

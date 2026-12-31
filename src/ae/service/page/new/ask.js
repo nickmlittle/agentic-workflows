@@ -131,6 +131,7 @@ export function card(w, ctx) {
   const answer = (make) => async (e) => {
     const it = born.get(w.decision), press = make();
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
+    if (ending === w.decision) ending = ''; // only now: a press that came too soon leaves the question open
     sending.add(w.decision);
     const order = ctx.sending?.(w);
     // `run` does what's asked for, where that isn't an answer that could be taken back.
@@ -174,7 +175,7 @@ export function card(w, ctx) {
   };
   const sure = twice && h('div', { class: 'sure2 endask', role: 'group', 'aria-label': 'End this work?' },
     h('p', {}, h('b', {}, 'End this work? '), twice.twice),
-    button('endit', 'btn', answer(() => { ending = ''; return twice; }), 'End it'));
+    button('endit', 'btn', answer(() => twice), 'End it'));
   const toggle = (one) => h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:${one.id}`, 'aria-expanded': String(one.open), onkeydown: held, onclick: () => { one.turn(!one.open); draw(); document.querySelector(`[data-f="${w.decision}:box:${one.id}"]`)?.focus(); } }, one.toggle);
   const written = (one) => {
     const area = h('textarea', { rows: '3', 'data-f': `${w.decision}:box:${one.id}`, oninput: () => {

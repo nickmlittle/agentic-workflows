@@ -10,7 +10,7 @@ import * as rules from '../rules.js';
 import { likeAnAnswer, many } from '../rules.js';
 import * as trying from '../trying.js';
 import {
-  cameOf, diffOf, firstLines, flat, halves, heldAsks, keyOf, mergeAsks, onlyOf, pictureOf, sum, toldBy, unheardIn, weightOf,
+  cameOf, diffOf, firstLines, flat, halves, heldAsks, isDesign, keyOf, mergeAsks, onlyOf, pictureOf, sum, toldBy, unheardIn, weightOf,
 } from '../work-rules.js';
 import { covered } from './covered.js';
 import * as setup from './setup.js';
@@ -273,7 +273,7 @@ function held(w, ctx) {
       its.note && h('p', { class: 'muted' }, its.note),
     ],
     // Ending the work can't be taken back, so it's asked a second time.
-    presses: its.options.map((one) => optionPress(w, one, one.id === 'drop' ? { twice: endWords(found.work.task) } : {})),
+    presses: its.options.map((one) => optionPress(w, one, one.id === 'drop' ? { twice: (isDesign(found.work) && one.detail) || endWords(found.work.task) } : {})),
     boxes: its.own ? [box(w, 'tell', { toggle: its.own.name, label: its.own.label, go: its.own.go, choice: its.own.id, said: its.own.id === 'again' ? 'You told it something' : 'You answered' })] : [],
     whole: true,
   };

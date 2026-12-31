@@ -772,6 +772,12 @@ addEventListener('click', (e) => {
 addEventListener('keyup', (e) => {
   if (e.key === 'Tab' && ui.menu && !document.activeElement?.closest('.menubox')?.querySelector('.menu') && !document.activeElement?.closest('.sheet')) shutMenu();
 });
+// Esc takes back "End this work?" first, so this stands before what closes a card with it.
+addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.key !== 'Escape' || ![never(), asking.never()].includes(true)) return;
+  e.preventDefault();
+  draw();
+});
 // Up and down, or J and K, go from line to line, and Esc from what's opened back to its line.
 addEventListener('keydown', (e) => {
   // What has the focus may have taken the key already, as a screen that's being tried does.
@@ -788,7 +794,6 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;
-  if (e.key === 'Escape' && [never(), asking.never()].includes(true)) { draw(); return; }
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
   if (e.key === 'Escape' && !ui.more && route(location.hash).view === 'settings') { if (!settings.shutAsk()) location.hash = '#now'; return; }
