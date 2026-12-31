@@ -9,8 +9,9 @@ from dataclasses import replace
 
 import pytest
 
+from ae import sessions
 from ae.errors import AeError
-from ae.rules import fixing, flows, workflow
+from ae.rules import fixing, flows, going, workflow
 from ae.service import merging
 from ae.settings import ProjectSettings, save_project
 from simulated_work import BUILT, switched_on
@@ -570,6 +571,32 @@ def test_a_review_that_said_sensitive_counts_also_if_they_went_back_before_ae_ha
     world.goes_on()
     assert went
     waits_for_the_owner(world, chat, before)
+
+
+@pytest.mark.parametrize("how", [sessions.LIMIT, sessions.INTERRUPTED, sessions.FAILED])
+def test_a_reviewers_sensitive_counts_also_if_its_turn_never_ends_well(merge_it, how):
+    world = merge_it
+    chat, _ = a_bug(world, mode="merge")
+    world.sensitive = ["yes"]  # and the next one says no
+    cut, reports = [], world.reports
+
+    def cut_off(session, report):
+        if cut or "sensitive" not in report:
+            return reports(session, report)
+        cut.append(how)
+        worked, told = session.uses("report", **report)
+        assert worked, told
+        session.ends(how, "No usage left.", world.now + 100 if how == sessions.LIMIT else 0)
+
+    world.reports = cut_off
+    before = world.main()
+    world.goes_on()
+    world.now += 200
+    world.goes_on()
+    assert cut
+    waits_for_the_owner(world, chat, before)
+    # What was kept of the review that was cut off isn't listed as something it said of its work.
+    assert "- reviewer:" not in [line.rstrip() for line in going.described(world.work).splitlines()]
 
 
 def test_merge_it_asks_when_the_review_step_was_skipped(merge_it):

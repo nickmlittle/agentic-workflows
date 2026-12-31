@@ -1090,7 +1090,8 @@ class Works:
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
         with self._new:
             lane.agent = agent
-        agent.begin(self._job(work, attempt, asked, copy, agent.ticks if going.can_tick(work) else None, makes, design))
+        ticks = agent.ticks if going.can_tick(work) else None
+        agent.begin(replace(self._job(work, attempt, asked, copy, ticks, makes, design), keeps=agent.keeps))
         return True
 
     def _job(
@@ -1373,6 +1374,9 @@ class Agent:
             raise AeError(f"ae can't read that: {'; '.join(wrong)}.", "Put that right, and call it again.")
         self._store.tick(self.attempt, number, state, came)
         return "ae has it. Go on."
+
+    def keeps(self, answers: Mapping[str, str]) -> None:
+        self._store.declared(self.attempt, answers)
 
     def asks(self) -> str:
         """OPEN while it waits for the owner, ANSWERED once it only waits to be told, or empty if it goes on.

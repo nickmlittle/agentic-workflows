@@ -2999,6 +2999,13 @@ class Store:
                 why = "You said something that it hadn't heard yet."
             return self._put("attempt", attempt, state=state, how=how, why=why, said=said or found["said"], ended=_now())
 
+    def declared(self, attempt: str, answers: Mapping[str, str]) -> Row:
+        """What a fix's reviewer says that it touches and changes, as soon as it's said, however the attempt ends.
+        It only ever makes ae ask: see `fixing.why_asks`."""
+        with self._change():
+            said = self._one("attempt", attempt)["said"] or {}
+            return self._put("attempt", attempt, said={**said, **answers})
+
     def saw(
         self, task: str, kind: str, sha: str, passed: bool, data: Row | None = None,
         attempt: str | None = None,

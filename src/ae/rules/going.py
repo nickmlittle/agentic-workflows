@@ -826,7 +826,7 @@ def described(work: Work) -> str:
         parts.append(_listed("What the agents say differs from the design:", other))
     if left := _left(work):
         parts.append(_listed("What the builders left for the owner, or say isn't done:", left))
-    said = [(one["role"], one["said"]) for one in work.attempts if isinstance(one["said"], Mapping) and one["said"]]
+    said = [(one["role"], one["said"]) for one in work.attempts if isinstance(one["said"], Mapping) and one["said"].get("summary")]
     if said:
         parts.append(_listed("What the agents said of their own work, which proves nothing:", [
             f"{role}: {report.get('summary') or ''}" for role, report in said]))
