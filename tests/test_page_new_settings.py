@@ -199,14 +199,6 @@ def test_without_ae_nothing_is_lost_and_nothing_can_be_saved():
     assert "ae isn't running" in got[0] and got[1:] == [True, "5"]
 
 
-def test_on_a_phone_the_projects_are_a_list_that_opens_one():
-    got = shows("""
-        out.push(view().querySelectorAll('input').length, view().textContent); await hit('setp'); await goes(location.hash);
-        out.push(head().textContent, view().querySelectorAll('input').length > 0);
-    """, at="#settings/projects", phone=True)
-    assert got[0] == 0 and "shop" in got[1] and "shop" in got[2] and got[3] is True
-
-
 def test_no_projects_yet():
     got = shows("out.push(view().textContent);", at="#settings/projects", shops={})
     assert got[0] == "There are no projects yet."
@@ -295,3 +287,155 @@ def test_after_no_go_back_the_keyboard_is_on_save():
         await save(); await hit('goback'); out.push(document.activeElement.getAttribute('data-f'));
     """, at="#settings/projects/p")
     assert got == ["savesettings"]
+
+
+# Switching work off, folders taken back and the phone's project picker (ticket 361).
+
+HOME = "/".join(["", "Users", "sam"])  # made up, and built here as the privacy check looks for such a path
+ON = {"id": "sw", "rev": 1, "conversation": "talk", "project": "p", "kind": "switch", "state": "answered", "choices": ["yes"],
+      "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "laptop", "into": "main"}}
+OFF = {**ON, "id": "off", "rev": 2, "choices": ["off"], "asked": "2026-03-02T10:00:00Z", "about": {"ends": ["sw"]}}
+READS = [{"id": name, "rev": 1, "conversation": "talk", "project": "p", "kind": "permission", "state": "answered", "choices": ["opens"],
+          "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"opens": f"{HOME}/{name}"}} for name in ("harbor-docs", "prices")]
+CHAT = {"id": "talk", "rev": 1, "project": "p", "seen": 99, "attempt": None, "stream": None, "title": "", "made": "1", "away": False}
+ROUTES = r"""
+const sends = [];
+answers.switch_off = () => { sends.push(['switch_off', posted.at(-1)[1]]); return {}; };
+answers.close_folder = () => { sends.push(['close_folder', posted.at(-1)[1]]); return {}; };
+answers.say = () => { sends.push(['say', posted.at(-1)[1]]); return {}; };
+answers.building = () => ({ secrets: ['.env'], terminal: given.terminal || [], not_held: '' });
+const comes = async (more) => { hears.then({ ...none(), rev: ++rev, ...more }); await settle(); await settle(); };
+"""
+AT = "#settings/projects/p"
+
+
+def working(state=None, terminal=(), scenario="", **more):
+    given = {"conversations": [CHAT], "switches": [ON], "opened": READS, **(state or {})}
+    return shows(scenario, at=more.pop("at", AT), state=given, before=f"given.terminal = {json.dumps(list(terminal))};{ROUTES}", **more)
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_building_can_be_switched_off_from_settings_and_it_asks_twice(phone):
+    got = working(phone=phone, scenario=f"""
+        out.push(view().textContent);
+        await hit('workoff'); out.push(view().textContent, sends.length, document.activeElement === byF('nevermind'));
+        await hit('nevermind'); out.push(view().textContent, sends.length, document.activeElement === byF('workoff'));
+        await hit('workoff'); await hit('workoffsure'); out.push(sends);
+        await comes({{ decisions: [{json.dumps(OFF)}] }}); out.push(view().textContent, document.activeElement === byF('asklead'));
+    """)
+    assert "Work is on. Agents build here what you approve." in got[0]
+    assert "Switch work off in shop? Nothing more is built or merged. Folders, branches and what was agreed all stay" in got[1]
+    assert got[2:4] == [0, True]
+    assert "Switch work off in" not in got[4] and got[5:7] == [0, True]
+    assert got[7] == [["switch_off", {"project": "p"}]]
+    assert "Work is off. You can talk to the lead, and nothing is built here." in got[8] and got[9] is True
+
+
+def test_a_builder_at_work_is_said_to_be_stopped():
+    state = {"attempts": [{"id": "a", "rev": 1, "task": "k"}], "tasks": [{"id": "k", "rev": 1, "project": "p", "state": "going"}],
+             "worker_conversations": [{**CHAT, "id": "built", "attempt": "a"}],
+             "worker_sessions": [{"id": "s", "rev": 1, "conversation": "built", "tool": "claude", "state": "working", "why": ""}]}
+    got = working(state=state, scenario="await hit('workoff'); out.push(view().textContent);")
+    assert "Switch work off in shop? The builder that's at work is stopped. Nothing more is built" in got[0]
+
+
+def test_an_agent_still_open_in_a_terminal_is_warned_about():
+    got = working(terminal=[{"name": "shop-try", "role": "builder", "ticket": "3"}], scenario="""
+        out.push(view().textContent); await hit('holds'); out.push(view().textContent);
+    """)
+    assert "shop-try may still be open in a terminal. ae can't see what it does there, or stop it: let it finish, or close it." in got[0]
+    assert "Nobody has finished" not in got[0]
+    assert "It can read most other files on this laptop." in got[1] and "Your .env file never gets into an agent's folder." in got[1]
+    assert "may still be open" not in working(scenario="out.push(view().textContent);")[0]
+
+
+def test_work_that_is_off_offers_to_have_the_lead_ask():
+    got = working(state={"switches": []}, terminal=[{"name": "shop-try"}], scenario="""
+        out.push(view().textContent); await hit('asklead'); out.push(sends.map(([name, body]) => [name, body.conversation, body.text]), location.hash);
+    """)
+    assert "Work is off." in got[0] and "may still be open" not in got[0]
+    assert got[1] == [["say", "talk", "I'd like to have work built in this project. Look up how it's got ready and checked, and ask me to switch it on."]]
+    assert got[2].startswith("#chat/talk")
+
+
+def test_while_ae_is_not_running_nothing_can_be_switched_off_or_taken_back():
+    got = working(scenario="await stops(); out.push('disabled' in byF('workoff').attrs, 'disabled' in byF('take0').attrs);")
+    assert got == [True, True]
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_a_folder_taken_back_can_no_longer_be_read_by_the_lead(phone):
+    """What ae does with the call is in `tests/gate/test_reading_in_an_opened_folder.py`."""
+    closes = lambda folder: {"id": f"end-{folder}", "rev": 2, "conversation": "talk", "project": "p", "kind": "reads", "state": "answered",
+                            "choices": ["off"], "asked": "2026-03-02T10:00:00Z", "about": {"ends": [folder]}}
+    got = working(phone=phone, scenario=f"""
+        out.push(view().textContent);
+        await hit('take0'); out.push(sends);
+        await comes({{ decisions: [{json.dumps(closes("harbor-docs"))}] }}); out.push(view().textContent, document.activeElement === byF('take0'));
+        await hit('take0'); await comes({{ decisions: [{json.dumps(closes("prices"))}] }});
+        out.push(view().textContent, document.activeElement?.className);
+    """)
+    assert "Folders the lead may read" in got[0] and "~/harbor-docs" in got[0] and "~/prices" in got[0]
+    assert got[1][0] == ["close_folder", {"project": "p", "folder": f"{HOME}/harbor-docs"}]
+    assert "~/harbor-docs" not in got[2] and "Taken back. The lead asks again from its next look on." in got[2] and got[3] is True
+    assert "None. When the lead asks to read a folder outside the project" in got[4] and "folderhead" in got[5]
+
+
+@pytest.mark.parametrize("phone", [True])
+def test_on_a_phone_settings_can_change_project(phone):
+    got = shows("""
+        out.push(head().textContent, view().querySelectorAll('.picks button').map((one) => [one.textContent, one.attrs['aria-pressed']]));
+        await hit('setq'); await goes(location.hash);
+        out.push(head().textContent, view().querySelectorAll('.picks button').map((one) => one.attrs['aria-pressed']), location.hash);
+    """, at="#settings/projects", phone=phone, shops={"p": SHOP, "q": SHOP})
+    assert got[0].startswith("‹shop") and got[1] == [["shop", "true"], ["q", "false"]]
+    assert got[2].startswith("‹q") and "General" in got[2] and got[3] == ["false", "true"] and got[4] == "#settings/projects/q"
+
+
+def test_on_a_phone_the_back_arrow_leaves_settings_after_the_project_was_changed():
+    got = shows("""
+        await goes('#settings/projects/p'); await goes('#settings/projects/q'); await hit('setback'); out.push(location.hash);
+    """, at="#now", phone=True, shops={"p": SHOP, "q": SHOP})
+    assert got == ["#now"]
+
+
+# What the review found.
+
+
+def test_a_folder_is_only_said_to_be_taken_back_once_it_is():
+    got = working(scenario="""
+        let then; answers.close_folder = async () => { await new Promise((done) => { then = done; }); return {}; };
+        await hit('take0'); out.push(view().textContent); then(); await settle(); out.push(view().textContent);
+    """)
+    assert "Taken back" not in got[0] and "Taken back" not in got[1]  # still listed, as ae hasn't said
+
+
+@pytest.mark.parametrize("press, words", [(["take0"], "Not taken back. ae isn't running."),
+                                          (["workoff", "workoffsure"], "Not switched off. ae isn't running.")])
+def test_what_ae_could_not_do_is_said_there_and_can_be_tried_again(press, words):
+    got = working(scenario=f"""
+        const fail = () => {{ throw new Error('gone'); }}; answers.close_folder = fail; answers.switch_off = fail;
+        for (const f of {json.dumps(press)}) await hit(f);
+        out.push(view().textContent, 'disabled' in byF({json.dumps(press[0])}).attrs);
+    """)
+    assert words in got[0] and "Taken back" not in got[0] and got[1] is False
+
+
+def test_what_holds_an_agent_is_not_promised_before_the_tools_are_known():
+    got = working(scenario="await hit('holds'); out.push(view().textContent);")
+    assert "Each can only change files" not in got[0] and "ae couldn't check what holds an agent here yet." in got[0]
+
+
+def test_escape_shuts_the_question_and_stays_in_settings():
+    got = working(scenario="""
+        await hit('workoff'); for (const run of heard.keydown) run({ key: 'Escape', target: document.body, preventDefault() {} });
+        await settle(); out.push(view().textContent, location.hash, document.activeElement === byF('workoff'));
+    """)
+    assert "Switch work off in" not in got[0] and got[1:] == [AT, True]
+
+
+def test_how_it_was_set_up_stays_in_sight_once_work_is_off():
+    got = working(state={"switches": [], "was_on": [ON]}, scenario="out.push(view().textContent);")
+    assert "Checked withmake" in got[0] and "Have the lead look again" in got[0] and "Not set up yet" not in got[0]
+    got = working(scenario=f"await comes({{ decisions: [{json.dumps(OFF)}] }}); out.push(view().textContent);")
+    assert "Checked withmake" in got[0] and "Not set up yet" not in got[0]
