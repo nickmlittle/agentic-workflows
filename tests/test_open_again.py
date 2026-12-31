@@ -4,13 +4,14 @@ import json
 
 import pytest
 
-from ae import agents, briefing, projects, terminals, tools
+from ae import agents, briefing, projects, terminals, tickets, tools
 from ae.errors import AeError
 from ae.settings import (
     Choice,
     ProjectSettings,
     Settings,
     ToolSettings,
+    load_project,
     project_notes_path,
     save_project,
     save_settings,
@@ -40,6 +41,18 @@ def shop(repo, terminal, monkeypatch):
     # The stand-in says nothing by itself, so there's nothing to wait for.
     monkeypatch.setattr(agents, "ENDS_WITHIN", 0)
     return repo
+
+
+@pytest.fixture
+def ticket_12(shop):
+    """Makes the ticket that's named, so ae can read its level."""
+
+    def make(level=tickets.EVERYDAY, why=""):
+        store = tickets.open_store("shop", load_project("shop"))
+        for number in range(1, 13):
+            store.new(tickets.Draft(f"Task {number}", level=level, why=why))
+
+    return make
 
 
 @pytest.fixture
@@ -84,7 +97,8 @@ def _picked_up(terminal):
 
 
 @pytest.mark.parametrize("role", ["developer", "designer"])
-def test_an_agent_that_stopped_picks_up_its_conversation(ae, terminal, stopped, role):
+def test_an_agent_that_stopped_picks_up_its_conversation(ae, terminal, stopped, ticket_12, role):
+    ticket_12()
     asked = ("open", "login", "--ticket", "12", "--role", role)
     stopped(*asked)
 
@@ -186,7 +200,8 @@ def test_messages_from_while_it_was_stopped_arrive_after_its_first_once_each(
 # Starting afresh
 
 
-def test_new_starts_a_new_conversation(ae, terminal, stopped):
+def test_new_starts_a_new_conversation(ae, terminal, stopped, ticket_12):
+    ticket_12(tickets.RISKY, "It loses work.")
     stopped("open", "login", "--ticket", "12", "--level", "risky")
 
     result = ae("open", "login", "--new")
@@ -194,10 +209,19 @@ def test_new_starts_a_new_conversation(ae, terminal, stopped):
     assert result.stdout == "Opened shop-login in Stand-in terminal, with a new conversation.\n"
     assert _picked_up(terminal) == ""
     assert _command(terminal)[-1] == briefing.first_message(
-        tools.get("standin"), "shop", "developer", "12"
+        tools.get("standin"), "shop", "developer", "12", level=tickets.RISKY
     )
     agent = agents.get("shop-login")
     assert (agent.session, agent.ticket, agent.level) == ("", "12", "risky")
+
+
+def test_new_keeps_the_level_it_had_if_the_ticket_cant_be_read(ae, stopped):
+    stopped("open", "login", "--ticket", "12", "--level", "risky")
+
+    result = ae("open", "login", "--new")
+
+    assert "Ticket 12 couldn't be read, so its level isn't known. This goes by risky." in result.stdout
+    assert agents.get("shop-login").level == "risky"
 
 
 def test_new_starts_a_quick_task_afresh_too(ae, terminal, stopped):

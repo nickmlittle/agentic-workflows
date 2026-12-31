@@ -215,11 +215,14 @@ class MemoryStore(tickets.Store):
     def edit(self, ticket, changes):
         changes.check()
         found = self.show(ticket)
+        level = changes.new_level(found)  # before anything changes, as it may refuse
         found.blocked_by = changes.still_blocked_by(found)
         found.parent = "" if changes.no_parent else found.parent
         for name in ("title", "text", "type", "priority", "touches"):
             if getattr(changes, name) is not None:
                 setattr(found, name, getattr(changes, name))
+        if level is not None:
+            found.level, found.why = level
 
     def link(self, ticket, parent="", blocked_by=()):
         found = self.show(ticket)

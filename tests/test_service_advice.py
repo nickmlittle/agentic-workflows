@@ -108,9 +108,12 @@ def test_the_recommender_can_read_nothing_of_the_owners(talk, name, tmp_path):
     assert worked, told
     (session,) = talk.tools.opened
     box = session.start.limits.sandbox
-    for place in (Path.home() / "Documents" / "letter.txt", Path.home() / "keys" / "deploy.pem", checkout / "secrets" / "live.json",
-                  checkout / "README.md", session.start.folder / "server.pem"):
+    for place in (Path.home() / ".ssh" / "id_ed25519", checkout / "secrets" / "live.json", checkout / "README.md",
+                  session.start.folder / "server.pem"):
         assert not box.may_read(place), place
+    # On Windows, Codex isn't shut out of the home folder, as `advice._start` says.
+    for place in (Path.home() / "Documents" / "letter.txt", Path.home() / "keys" / "deploy.pem"):
+        assert box.may_read(place) == (advice.WINDOWS and name == "codex"), place
     # Claude Code needs to read nothing at all. Codex runs commands, which need the system's own files.
     assert box.may_read(Path("/usr/share/words")) == (name == "codex")
 
