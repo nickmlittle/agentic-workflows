@@ -95,7 +95,7 @@ function reading(step, empty) {
 /** What stands at Can it be built until a developer has looked, or while there's a question about what was signed. */
 function buildable(flow, step) {
   const read = step.reading, signed = flow.face === 'back' ? 'example' : 'design';
-  const doc = (tag, text, more = {}) => ({ title: 'Can it be built', tag, text, written: false, parts: [], acts: [], ...more });
+  const doc = (tag, text, more = {}) => ({ title: 'Can it be built', tab: 'The look', tag, text, written: false, parts: [], acts: [], ...more });
   if (step.state !== 'stuck') {
     if (read.state === 'limit') return doc('Waiting', `${read.why} It goes on once that's over.`);
     return doc('Being checked', `Nothing for you yet. You only hear what would change your ${signed}.`);
@@ -265,6 +265,6 @@ export function pane(flow, see) {
   if (flow.at === 'fix' && step.block === 'fix' && unsigned(flow)) return drawing(flow, step);
   if (flow.fix && see > 0) return fixing(flow, step);
   const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0] : null;
-  return { title, tag: step.reading ? (flow.kind === 'feature' ? 'Checked' : 'Found') : '', text: step.write_up || empty, written: Boolean(step.write_up), acts: [],
+  return { title, tab: flow.kind === 'feature' && step.block === 'buildable' ? 'The look' : '', tag: step.reading ? (flow.kind === 'feature' ? 'Checked' : 'Found') : '', text: step.write_up || empty, written: Boolean(step.write_up), acts: [],
     cause: found && see > 0 ? found.write_up : '', parts: [...front(flow, step), ...choice(flow, step)] };
 }

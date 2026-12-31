@@ -751,3 +751,11 @@ def test_an_example_thats_to_be_written_again_cant_be_signed():
 def test_the_choice_is_the_owners_press():
     source = (NEW / "flow.js").read_text(encoding="utf-8")
     assert "act.does === 'choose'" in source and "'flow_choose'" in source
+
+
+@needs_node
+def test_a_phones_tab_is_the_look_until_there_is_a_question():
+    assert js("r.pane(f, 2)", f=checking(reading=reading("going", None)))["tab"] == "The look"
+    done = checking("done", at="plan")
+    assert js("r.pane(f, 2)", f=done)["tab"] == "The look"
+    assert js("r.pane(f, 2)", f=checking("stuck", reading()))["tab"] == "The question"

@@ -2264,13 +2264,18 @@ class Store:
         return "\n\n".join(filter(None, parts))
 
     def _read_found(self, flow: Row, step: Row, report: Row) -> None:
-        self._put_if_new("flow_step", step, write_up=going.write_up(report))
+        asks = (flow["kind"], step["block"]) in workflow.ASKS
+        signed = "example" if flow["face"] == "back" else "design"
+        written = going.write_up({**report, "summary": f"Nothing that changes your {signed}."} if asks else report)
+        self._put_if_new("flow_step", step, write_up=written)
         if report["changes_screen"] == "yes" and self.screen_needed(flow["id"], "developer", report["summary"]):
             return
         needs = next(one.needs for one in flows.FLOWS[flow["kind"]] if one.name == step["block"])
         self.move_flow(flow["id"], lambda run: flows.advance(run, dict.fromkeys(needs, True)))
-        self._note_read(flow, step, "The developer found nothing that changes what you signed off"
-                        if (flow["kind"], step["block"]) in workflow.ASKS else "The developer found the cause")
+        if asks:
+            return self._note_read(flow, step, "The developer checked it can be built",
+                                   said=f"I found nothing that changes your {signed}.")
+        self._note_read(flow, step, "The developer found the cause")
 
     def _stick(self, flow: Row, step: Row, last: Row) -> None:
         """Its `changed` stays, as that's what says which readings are of this time at the step."""
@@ -2280,9 +2285,12 @@ class Store:
         self._put("flow_step", step["id"], state="stuck")
         if not report:
             return self._note_read(flow, step, "The developer couldn't finish looking")
+        if (flow["kind"], step["block"]) in workflow.ASKS:
+            signed = "example" if flow["face"] == "back" else "design"
+            return self._note_read(flow, step, "The developer checked it can be built",
+                                   said=f"One thing would change your {signed}. The rest I'll handle in the plan.")
         said = "\n\n".join(filter(None, (report["summary"], report["question"]["ask"])))
-        self._note_read(flow, step, "The developer asks about what you signed off"
-                        if (flow["kind"], step["block"]) in workflow.ASKS else "The developer couldn't make it happen", said=said)
+        self._note_read(flow, step, "The developer couldn't make it happen", said=said)
 
     def _read_anew(self, step: Row) -> None:
         self._put("flow_step", step["id"], state="now", changed=_now())

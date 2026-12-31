@@ -2723,7 +2723,7 @@ def test_with_nothing_that_changes_what_was_signed_it_goes_straight_to_the_build
     assert "The orders go out." in asked and "Overnight" in asked
     assert ("What goes in: " + EXAMPLE["goes_in"] in asked) if face == "back" else (".html" in asked)
     step = world.store.flow_of(chat)["steps"][2]
-    assert "Nothing that changes it." in step["write_up"] and "One new table." in step["write_up"]
+    assert f"Nothing that changes your {'example' if face == 'back' else 'design'}." in step["write_up"] and "One new table." in step["write_up"]
 
 
 def test_no_build_plan_is_made_while_a_question_is_open(world, git):
@@ -2797,3 +2797,21 @@ def test_a_question_that_cant_be_answered_is_not_taken(world, git):
     without = {**ONE_THING, "question": {"ask": "", "choices": [], "pick": ""}}
     form = worker.read(worker.READER, without, must_ask=True)
     assert form[1] and not worker.read(worker.READER, without)[1]
+
+
+@pytest.mark.parametrize("face, signed", [("front", "design"), ("back", "example")])
+def test_what_the_developer_says_in_the_talk_is_the_drawings_words(world, git, face, signed):
+    chat, flow = to_be_read(world, face, ONE_THING)
+    asked = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"][-1]
+    assert asked["data"]["said"] == f"One thing would change your {signed}. The rest I'll handle in the plan."
+    world.store.flow_back(flow, "design", "again")
+    a_developer(world, NOTHING)
+    if face == "back":
+        world.store.flow_sign_example(flow, EXAMPLE, "sign again")
+    else:
+        world.store.flow_sign(flow, flow_shown(world.store, chat)["design"]["set"]["id"], "A", "sign again")
+    world.works.wake()
+    world.goes_on()
+    clear = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"][-1]
+    assert clear["data"]["said"] == f"I found nothing that changes your {signed}."
+    assert world.store.flow_of(chat)["steps"][2]["write_up"].startswith(f"Nothing that changes your {signed}.")
