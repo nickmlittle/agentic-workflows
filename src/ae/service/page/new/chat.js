@@ -287,6 +287,8 @@ function header(it) {
   const planOpen = (cls, ...words) => press('planopen', () => { sheet = true; onPage = false; asking.stir(); draw(); }, cls, ...words);
   const flow = it.flow;
   const kind = flow && `${flowSays.kindOf(flow)}, ${ctx.kept.projects.get(conv.project)?.name || ''}`;
+  // After its interview a feature says which end it is, and that opens where it says why and can be changed.
+  const which = flow?.kind === 'feature' && flow.face && flow.at !== 'interview' && press('which', () => flows.open(flow, 'interview', draw), 'underlined which', flow.face === 'back' ? 'Back end only' : 'Front end');
   const holds = flow?.at && !ctx.down && press('pauseflow', () => flows.pause(flow, ctx), 'underlined holds', flow.paused ? 'Continue' : 'Pause');
   const tools = [
     pause?.note && h('span', { class: 'muted' }, pause.note),
@@ -316,7 +318,7 @@ function header(it) {
       h('div', { class: 'headrow' }, back, h('h1', {}, name),
         waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`)),
         holds),
-      (up || kind || tools.length > 0) && h('div', { class: 'headrow where' }, up && h('a', { class: 'up', ...up }, it.home.title), kind && h('span', { class: 'kind' }, kind), h('span', { class: 'tools' }, tools)),
+      (up || kind || tools.length > 0) && h('div', { class: 'headrow where' }, up && h('a', { class: 'up', ...up }, it.home.title), kind && h('span', { class: 'kind' }, kind), which, h('span', { class: 'tools' }, tools)),
       (links || plus || shot || opener || readTab) && h('div', { class: `headrow tabrow${shot ? ' paged' : ''}` },
         nav([links ? tabs.map((one, n) => tab(one.id, label(one, n))) : tab(id, 'Talk'), pageTab, readTab]),
         plus,
@@ -327,6 +329,7 @@ function header(it) {
     back,
     h('h1', {}, up && [h('a', { class: 'crumb', ...up }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
     kind && h('span', { class: 'kind' }, kind),
+    which,
     links && nav(links),
     plus,
     h('span', { class: 'gap' }),
@@ -544,7 +547,7 @@ function drawFlow(it, long) {
   const flow = it.flow, box = document.getElementById('chat');
   const steps = Boolean(flow) && !says.hasPane(it), written = steps || Boolean(long);
   const on = narrow.matches && (Boolean(long) || (steps && flows.onPane(flow)));
-  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', on && 'on-pane'].filter(Boolean).join(' ');
+  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', steps && !long && flows.soFar(flow) && 'sofar', on && 'on-pane'].filter(Boolean).join(' ');
   redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && steps) : []);
   // What was read of a long one stays where it was.
   const read = parts.writeup.querySelector('.read'), at = read?.dataset.id === long?.decision && read?.scrollTop;

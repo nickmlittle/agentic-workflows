@@ -592,6 +592,11 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         )""",
         """CREATE INDEX flow_sign_flow ON flow_sign (flow)""",
     ),
+    # What a new feature's interview has agreed and what's still open, each a list. None until the lead has said.
+    (
+        "ALTER TABLE flow ADD COLUMN agreed TEXT",
+        "ALTER TABLE flow ADD COLUMN still_open TEXT",
+    ),
 )
 
 

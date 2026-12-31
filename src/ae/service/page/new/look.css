@@ -572,9 +572,14 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .writeup h3 { font-size: var(--fs-small); font-weight: var(--fw-press); color: var(--quiet); }
 .writeup .lead-line { font-size: var(--fs-title); font-weight: var(--fw-find); color: var(--ink-strong); }
 .writeup .read > h3:not(:first-child) { margin-top: 16px; }
+.writeup .ends { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.writeup .ends > p { max-width: 60ch; }
+.writeup > footer > span { align-self: center; font-size: var(--fs-small); }
+.chathead .which, .headrow > .which { flex: none; color: var(--quiet); font-size: var(--fs-small); }
 .writeup > footer { display: flex; flex-wrap: wrap; gap: var(--space-sm); padding: 12px 24px; border-top: 1px solid var(--line); }
 .reply > .who { font-size: var(--fs-small); color: var(--quiet); }
 body[data-view="chat"] .chat.flowed.written { display: grid; grid-template: "head head" auto "top top" auto "talk pane" minmax(0, 1fr) "below pane" auto / minmax(0, 1fr) minmax(0, 1.35fr); }
+body[data-view="chat"] .chat.flowed.written.sofar { grid-template-columns: minmax(0, 1fr) 372px; }
 .written > .chathead { grid-area: head; }
 .written > .flowtop { grid-area: top; }
 .written > .talk { grid-area: talk; }
@@ -591,6 +596,7 @@ body[data-view="chat"] .chat.written.answering { display: grid; grid-template: "
 
 @media (min-width: 900px) and (max-width: 1199px) {
   .flowsteps li > button > span { white-space: normal; }
+  body[data-view="chat"] .chat.flowed.written.sofar { grid-template-columns: minmax(0, 1fr) 300px; }
 }
 
 @media (max-width: 899px) {

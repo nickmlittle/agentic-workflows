@@ -16,6 +16,7 @@ from simulated_work import AGENTS, AGREED, switched_on
 
 from ae import service, settings, tickets
 from ae.errors import AeError
+from ae.rules import flows
 from ae.rules.counting import Counting
 from ae.service import designs, looking, web
 from ae.service.desk import tickets_of
@@ -254,6 +255,8 @@ EVERY_REQUEST = [
     ("POST", "flow_design", {"flow": "{flow}", "first": True, "once": "fd"}),
     ("POST", "flow_sign", {"flow": "{signing}", "set": "{drawn}", "key": "A", "once": "fg"}),
     ("POST", "flow_mode", {"flow": "{flow}", "mode": "merge", "once": "fm"}),
+    ("POST", "flow_face", {"flow": "{feature}", "face": "back", "once": "ff"}),
+    ("POST", "flow_agree", {"flow": "{feature}", "once": "fa"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
@@ -291,6 +294,10 @@ def request_of(request, served, chat, monkeypatch):
     bug = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
     given["{flow}"] = served.store.flow_of(bug)["id"]
     served.store.flow_skip(given["{flow}"], "investigate", "first")  # so that there's a step to go back to
+    if request.param[1] in ("flow_face", "flow_agree"):
+        talk = served.store.start_flow(project, "feature", "Gift cards.", "prove", "shaped")["id"]
+        served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A page."})
+        given["{feature}"] = served.store.flow_of(talk)["id"]
     if request.param[1] == "flow_sign":
         given["{signing}"], given["{drawn}"] = to_sign_off(served, project, monkeypatch)
     text = json.dumps(request.param)
@@ -320,7 +327,7 @@ def test_a_fix_thats_started_is_told_to_the_lead_and_now_says_where_its_flow_is(
         ("investigate", "Investigate", "now"), ("fix", "Fix", "todo"), ("review", "Review", "todo"),
         ("check", "Your check", "todo")]
     assert flow["steps"][0]["note"] == "A developer makes it happen and finds why."
-    status, refused = api(served, "start_flow", {**body, "kind": "feature", "once": "f2"})
+    status, refused = api(served, "start_flow", {**body, "kind": "walk", "once": "f2"})
     assert status == 400 and len(api(served, "now")[1]["flows"]) == 1
 
 
@@ -370,10 +377,10 @@ def test_a_design_is_signed_off_by_the_owners_press_and_one_that_cant_be_shown_i
 
 
 def test_a_step_thats_signed_off_is_offered_no_skip_and_the_post_is_refused(served, chat, monkeypatch):
-    monkeypatch.setattr("ae.service.store.STARTED", ("feature",))
     project = served.store.project_of(chat)["id"]
     api(served, "start_flow", {"project": project, "kind": "feature", "words": "Gift cards.", "mode": "prove", "once": "f1"})
     [at] = api(served, "now")[1]["flows"]
+    served.store.flow_step_by_lead(at["conversation"], "Interview", "", False, {"face": "front", "face_why": "A page."})
     api(served, "flow_skip", {"flow": at["flow"], "block": "interview", "once": "s1"})
     [at] = api(served, "now")[1]["flows"]
     assert (at["at"], at["skippable"]) == ("design", False)
@@ -1232,3 +1239,93 @@ def test_a_press_on_a_flow_wakes_those_whose_work_waits_for_it(served, chat):
         served.runner.told.clear()
         assert api(served, press, {"flow": flow, **more})[0] == 200
         assert served.runner.told == [("flow_moved",)], press
+
+
+# A new feature's interview.
+
+
+def interview(served, chat):
+    """A New feature flow that was started from Shape, and how to read what `now` says of it."""
+    project = served.store.project_of(chat)["id"]
+    status, made = api(served, "start_flow", {
+        "project": project, "kind": "feature", "words": "Gift cards.", "mode": "prove", "once": "f1"})
+    assert status == 200
+
+    def shown():
+        [its] = api(served, "now")[1]["flows"]
+        return its
+
+    return made["id"], shown
+
+
+def test_shape_starts_a_new_feature_at_the_interview_with_nothing_written_or_marked(served, chat):
+    _, shown = interview(served, chat)
+    at = shown()
+    assert (at["kind"], at["at"], at["face"], at["face_why"], at["agreed"], at["still_open"]) == (
+        "feature", "interview", "", "", [], None)
+    assert at["skippable"] is False  # not without a mark
+
+
+def test_the_interview_is_left_only_by_start_the_design_and_only_with_a_mark_and_reason(served, chat):
+    talk, shown = interview(served, chat)
+    flow = shown()["flow"]
+    status, refused = api(served, "flow_agree", {"flow": flow, "once": "a1"})
+    assert status == 400 and "front end or back end" in refused["error"] and shown()["at"] == "interview"
+    assert api(served, "flow_skip", {"flow": flow, "block": "interview", "once": "s0"})[0] == 400
+    served.store.flow_step_by_lead(talk, "Interview", "People can buy a gift card.", False, {
+        "agreed": ["Sent by email"], "still_open": ["What happens to the rest"],
+        "face": "front", "face_why": "You'll see a gift card page."})
+    at = shown()
+    assert (at["face"], at["face_why"], at["agreed"], at["still_open"], at["at"]) == (
+        "front", "You'll see a gift card page.", ["Sent by email"], ["What happens to the rest"], "interview")
+    assert api(served, "flow_agree", {"flow": flow, "once": "a2"})[0] == 200  # one thing open, and they go on anyway
+    assert shown()["at"] == "design"
+    assert api(served, "flow_agree", {"flow": flow, "once": "a2"})[0] == 200 and shown()["at"] == "design"
+    assert "You started the design" in [one["text"] for one in served.store.conversation(talk)["entries"]]
+
+
+def test_the_owner_changes_the_mark_and_after_the_interview_that_goes_back_to_design(served, chat):
+    talk, shown = interview(served, chat)
+    flow = shown()["flow"]
+    served.store.flow_step_by_lead(talk, "Interview", "Orders go out.", False, {
+        "agreed": [], "still_open": [], "face": "front", "face_why": "A button."})
+    assert api(served, "flow_face", {"flow": flow, "face": "back", "once": "c1"})[0] == 200
+    assert (shown()["face"], shown()["face_why"], shown()["at"]) == ("back", "You changed it.", "interview")
+    assert shown()["steps"][1]["title"] == "Example"
+    with pytest.raises(AeError, match="The owner changed"):  # the lead doesn't change it back
+        served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A button."})
+    api(served, "flow_agree", {"flow": flow, "once": "a"})
+    served.store.move_flow(flow, lambda run: flows.advance(run, {"signed": True}))
+    assert shown()["at"] == "buildable"
+    assert api(served, "flow_face", {"flow": flow, "face": "front", "once": "c2"})[0] == 200
+    assert (shown()["at"], shown()["face"], [one["state"] for one in shown()["steps"]][:3]) == (
+        "design", "front", ["done", "now", "todo"])
+    assert api(served, "flow_face", {"flow": flow, "face": "sideways", "once": "c3"})[0] == 400
+
+
+def test_the_interviews_lists_and_mark_are_taken_at_no_other_step(served, chat):
+    project = served.store.project_of(chat)["id"]
+    talk = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
+    with pytest.raises(AeError, match="interview"):
+        served.store.flow_step_by_lead(talk, "Investigate", "", False, {"face": "front", "face_why": "A button."})
+
+
+def test_the_lead_says_why_for_the_mark_that_the_owner_chose(served, chat):
+    talk, shown = interview(served, chat)
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A button."})
+    api(served, "flow_face", {"flow": shown()["flow"], "face": "back", "once": "c1"})
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "back", "face_why": "Only a nightly file."})
+    assert (shown()["face"], shown()["face_why"]) == ("back", "Only a nightly file.")
+
+
+def test_there_is_no_undo_of_going_back_once_the_mark_has_changed_since(served, chat):
+    talk, shown = interview(served, chat)
+    flow = shown()["flow"]
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A button."})
+    api(served, "flow_agree", {"flow": flow, "once": "a"})
+    served.store.move_flow(flow, lambda run: flows.advance(run, {"signed": True}))
+    api(served, "flow_back", {"flow": flow, "block": "interview", "once": "b"})
+    assert shown()["undo"] == "interview"
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "back", "face_why": "No screen."})
+    assert shown()["undo"] == ""  # or a design that isn't signed for this mark would count as done
+    assert api(served, "flow_back", {"flow": flow, "block": "interview", "once": "u", "undo": True})[0] == 400
