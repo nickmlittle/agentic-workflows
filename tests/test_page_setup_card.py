@@ -49,3 +49,53 @@ def test_a_changed_apps_question_still_shows_all_that_a_yes_covers():
                about={**ABOUT, "was": {"page_command": "npm start", "page_files": "web"}})
     was, now = got
     assert "npm start" in was and "npm ci" in now and "web/data.json is your own data" in now and "make test" in now
+
+
+# What stands in the chat that planning began in (ticket 350).
+
+PLANNED = {"planning": "talk", "since": "2026-03-01T09:00:00Z"}
+
+
+def planning(see, about=ABOUT):
+    return play("""
+        const { planning, card } = await import(new URL('new/setup.js', here));
+        const at = planning(yes_, { tell: async () => null, draw: () => {}, down: false });
+        const where = card(yes_, { tell: async () => null, draw: () => {}, down: false });
+        out.push(at ? at.textContent : '', where ? where.textContent : '');
+    """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";",
+                yes_=yes({**see, **PLANNED}, about))
+
+
+def test_the_check_that_passed_is_one_line_in_the_chat_that_planning_began_in():
+    said, where = planning(SEEN)
+    assert said == "Checked that the app can be seen"  # its picture is a press away
+    assert where == ""  # it isn't told a second time where the question was
+
+
+def test_if_the_app_wont_start_it_says_why_that_planning_waits_and_lets_you_try_again():
+    said, _ = planning({"state": "failed", "kind": "nostart", "why": "Nothing answered.", "said": "no module"})
+    assert "Nothing answered." in said and "Planning waits until a picture is taken." in said and "Try again" in said
+
+
+def test_on_your_work_laptop_it_warns_you():
+    said, _ = planning({"state": "cant", "why": "no"})
+    assert "Agents can't look at screens on this laptop." in said and "Planning and building go on." in said
+
+
+def test_a_project_with_no_screen_has_nothing_to_look_at():
+    got = play("""
+        const { noScreen } = await import(new URL('new/setup.js', here));
+        out.push(noScreen().textContent);
+    """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";")
+    assert got == ["No screen in this project yet, so there is nothing to look at. ae sets that up when the first one appears."]
+
+
+def test_now_has_a_row_that_says_planning_waits():
+    got = play("""
+        const { rows } = await import(new URL('new/now-rules.js', here));
+        const got = { projects: [], waits: [], seeing: [
+            { project: 'p', conversation: 'talk', state: 'failed' }, { project: 'q', conversation: 'other', state: 'cant' }] };
+        out.push(rows(got, [{ id: 'p', name: 'shop' }, { id: 'q', name: 'api' }]).map((g) => [g.name, g.rows.map((r) => [r.name, r.says, r.stuck])]));
+    """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";")
+    assert got == [[["shop", [["Planning", "Waits: agents can't see the app", True]]],
+                    ["api", [["Planning", "Goes on, though no agent can look at screens here", False]]]]]

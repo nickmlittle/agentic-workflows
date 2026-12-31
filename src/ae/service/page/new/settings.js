@@ -323,7 +323,7 @@ function howSetUp(id, at) {
         h('dt', {}, 'The browser gets'), h('dd', {}, code(about.page_files), about.own?.length > 0 && h('small', {}, `${about.own.join(', ')} is your own data.`))]
         : [h('dt', {}, 'The app'), h('dd', {}, 'No screen yet. ae asks when the first one appears.')]),
     app === 'cant' ? line(h('b', {}, 'No agent can look at it on this laptop. '), 'Planning goes on.')
-      : app === 'passed' && [setup.picture(see, ctx.draw, true), h('p', { class: 'hint' }, `Seen ${when(see.at)}.`)],
+      : app === 'passed' && [setup.picture(see, ctx.draw, true), h('p', { class: 'hint' }, `Seen ${when(see.at)}. ae looks again each time planning starts.`)],
     h('div', {}, go('lookagain', look, 'btn', 'Have the lead look again'), hint('To change anything here, tell the lead. It asks, and your yes counts from then.')),
   ];
 }

@@ -7,7 +7,7 @@ that get a copy ready and check it. Which yes counts is in `decisions`, and what
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from ae.rules import decisions, workflow
 
@@ -70,6 +70,37 @@ def options(on: bool, about: Row | None = None, before: Row | None = None) -> li
     if on:
         return [{"id": decisions.YES, "label": "Yes, from now on"}, {"id": decisions.NO, "label": "No, leave it as it is"}]
     return [{"id": decisions.YES, "label": "Yes, switch it on"}, {"id": decisions.NO, "label": "No, leave it off"}]
+
+
+def why_plan_waits(on: Mapping[str, Row], offers: Iterable[Row] = ()) -> str:
+    """Why a plan can't be agreed yet: agents have to be able to see the app. Empty where it can. A laptop that can't
+    take pictures holds nothing up. `offers` are the set-up questions that wait for the owner."""
+    for repo, yes in on.items():
+        state = decisions.seeing(yes)
+        if state == decisions.FAILED:
+            return f"Agents can't see {repo}'s app, so the plan can't be agreed yet. It can once a picture is taken."
+        if state == decisions.TRYING:
+            return f"ae is checking that agents can see {repo}'s app. The plan can be agreed once it has a picture."
+    for one in offers:
+        about, before = one["about"], (on.get(one["about"]["repo"]) or {}).get("about", {})
+        if about.get("page_command") and any(before.get(name, "") != about.get(name, "") for name in APP):
+            return f"Answer “{one['question']}” first: agents have to see the app before a plan is agreed."
+    return ""
+
+
+def at_planning(on: Mapping[str, Row]) -> str:
+    """What the lead is told about the app as it plans."""
+    for yes in on.values():
+        state = decisions.seeing(yes)
+        if state == decisions.TRYING:
+            return ("ae is checking that agents can see the app. The owner can't agree to the plan until it has a "
+                    "picture.")
+        if state == decisions.FAILED:
+            return f"{_app_went(yes)} The owner can't agree to the plan until a picture is taken."
+    if on and not any(yes["about"].get("page_command") for yes in on.values()):
+        return ("No app is set up for agents to see in this project. If it has a screen now, offer it with "
+                "`offer_work` before you go on.")
+    return ""
 
 
 def why_not_proposed(on: Mapping[str, Row], repo: str) -> str:

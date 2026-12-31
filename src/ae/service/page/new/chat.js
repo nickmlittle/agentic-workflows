@@ -406,6 +406,27 @@ function item(it, one) {
   return h('p', { class: 'quietline' }, one.text || (one.how === 'interrupted' ? 'You stopped it.' : one.how === 'ae stopped' ? 'Cut off when ae stopped.' : 'It stopped before it had answered.'));
 }
 
+/** What was found as planning began here, each where it happened in the talk. */
+function lookedAt(it) {
+  const yeses = rules.switched(ctx.kept.decisions.values(), it.conv.project);
+  const found = yeses.filter((yes) => yes.about.page_command && yes.outcome.see?.planning === id)
+    .map((yes) => ({ at: Date.parse(yes.outcome.see.since), block: setup.planning(yes, { down: ctx.down, tell: ctx.tell, draw }) }));
+  // Not for one that was given its app in the settings, before there was a yes for that.
+  if (it.plan && yeses.length && !yeses.some((yes) => yes.about.page_command) && !ctx.kept.projects.get(it.conv.project)?.settings) {
+    found.push({ at: Date.parse(it.plan.made), block: setup.noScreen() });
+  }
+  return found;
+}
+
+function inTalk(it) {
+  const all = says.inShort(it.list).map((one) => ({ at: one.at, block: item(it, one) }));
+  for (const one of lookedAt(it)) {
+    const later = all.findIndex((each) => each.at > one.at);
+    all.splice(later < 0 ? all.length : later, 0, one);
+  }
+  return all.map((one) => one.block);
+}
+
 function talkOf(it) {
   const waiting = rules.waiting(it.entries);
   const reads = !ctx.down && flowSays.atWork(it.flow);
@@ -414,7 +435,7 @@ function talkOf(it) {
     narrow.matches && h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
     it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
-    says.inShort(it.list).map((one) => item(it, one)),
+    inTalk(it),
     reviewOf(it) && h('p', { class: 'quietline' }, h('b', {}, reviewOf(it).line)),
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), !it.task && again({ limit: 'Try now', "can't start": 'Try again' }[it.trouble.how] || 'Check again')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),

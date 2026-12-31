@@ -371,7 +371,11 @@ A file from an older `ae` is kept as `config.old.json` beside it.
 
 Agents that design, build, review or lead can open a project's page, click through it and get pictures of it. It needs a Mac with Docker. [How it works, what holds it shut and what it can't tell](agents-see-screens.md).
 
-You type none of it. A project's lead finds how its app starts and asks you once, in the same question that switches work on. Say yes and `ae` makes the image, fetches what the app needs and shows you a picture of it. It asks again when the start command or the files that go into the browser change, and uses the new ones only after your yes. What it asks about:
+You type none of it. A project's lead finds how its app starts and asks you once, in the same question that switches work on. Say yes and `ae` makes the image, fetches what the app needs and shows you a picture of it. It asks again when the start command or the files that go into the browser change, and uses the new ones only after your yes.
+
+Each time a lead starts planning, `ae` takes the picture again. While there's none, or while the question about the app waits for you, the plan can't be agreed: the chat says why, what to do and has "Try again". A laptop that can't take pictures only gets a warning. A project with no screen plans as usual, and is asked when its first screen appears.
+
+What it asks about:
 
 1. How the app starts: the command, the port where it then answers, and the files it needs, such as `demo.py, web`. It starts without network, with only the named files. Those go in also where git doesn't track them, so agents see any data that you name. Files that usually hold secrets never go.
 2. If the app needs more than Node, git and Python's standard library, a set-up command too, such as `npm install`. It should only install what the project depends on: of the project's folder, only `node_modules` and `.venv` are kept from it.

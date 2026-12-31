@@ -190,11 +190,14 @@ export function rows(now, projects = [], apart = new Set()) {
   const names = new Map([...projects.map((p) => [p.id, p.name]), ...planned.map((p) => [p.project, p.name]), ...now.projects.map((p) => [p.project, p.name])]);
   // What waits is that wait's own row. What was just answered isn't shown as being built, as it would look refused.
   const busy = new Set([...now.waits, ...pressed].map((w) => w.task).filter(Boolean));
-  const ids = new Set([...now.projects, ...planned, ...now.waits, ...pressed, ...now.settled || []].map((one) => one.project));
+  const seeing = now.seeing || [];
+  const ids = new Set([...now.projects, ...planned, ...now.waits, ...pressed, ...now.settled || [], ...seeing].map((one) => one.project));
   return [...ids].map((id) => {
     const its = now.projects.find((p) => p.project === id), waits = now.waits.filter((w) => w.project === id);
     const streams = [...its?.streams || [], ...(planned.find((p) => p.project === id)?.streams || []).map((s) => ({ ...s, planned: true }))];
     const known = new Set(streams.map((s) => s.id));
+    const looks = seeing.filter((one) => one.project === id).map((one) => ({ type: 'planning', name: 'Planning', conversation: one.conversation,
+      says: one.state === 'failed' ? 'Waits: agents can\'t see the app' : 'Goes on, though no agent can look at screens here', stuck: one.state === 'failed' }));
     const out = streams.flatMap((s) => streamRows(s, waits.filter((w) => w.stream === s.id), busy, apart, pressed.some((w) => w.stream === s.id)));
     out.push(...waits.filter((w) => !known.has(w.stream)).map((wait) => ({ type: 'wait', name: wait.title, wait })));
     if (its?.fixes) {
@@ -202,7 +205,7 @@ export function rows(now, projects = [], apart = new Set()) {
       out.push({ type: 'fixes', name: 'Small fixes', says: lone ? `${lone.name}: ${lone.says}` : '', stuck: Boolean(lone?.stuck), lone: lone?.flight, fixes: its.fixes });
       if (!lone) out.push(...flights.map((f) => ({ ...beingBuilt(f), sub: true })));
     }
-    return { project: id, name: names.get(id) || '', rows: out };
+    return { project: id, name: names.get(id) || '', rows: [...looks, ...out] };
   }).filter((group) => group.rows.length);
 }
 

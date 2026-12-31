@@ -176,7 +176,9 @@ function question(w, ctx) {
 }
 
 function plan(w, ctx) {
-  return { title: w.question, body: [covered(w, ctx)], presses: offered(w).map((one) => optionPress(w, one)), whole: true };
+  const presses = offered(w).map((one) => optionPress(w, one));
+  return { title: w.question, body: [covered(w, ctx)], presses: w.held ? presses.map((one) => (one.yes ? { ...one, off: true } : one)) : presses,
+    wait: w.held ? 'Can be started once agents can see the app.' : null, whole: true };
 }
 
 /** A set of changes goes by its ticks, and waits while the lead is still at it. */

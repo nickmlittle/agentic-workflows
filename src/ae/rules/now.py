@@ -10,8 +10,8 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import flows, streams, workflow
-from ae.rules.decisions import FAILED, HELD, PLAN, QUESTION, TICKETS, tried
+from ae.rules import flows, streams, switch, workflow
+from ae.rules.decisions import CANT, FAILED, HELD, PLAN, QUESTION, SWITCH, TICKETS, seeing, tried
 from ae.rules.going import PAUSE, STOPPED_BY_OWNER
 
 Row = Mapping[str, Any]
@@ -69,6 +69,7 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         # What became of those that can't be any more: answered, or the question was withdrawn and it wasn't taken.
         "settled": [{**one, "press": row["pressed"], "state": row["state"], "why": row["why"]}
                     for row in records["settled"] for one in _waits(records, [row])],
+        "seeing": _seeing(records),  # where agents can't see a project's app, which planning goes by
         "done": _done(tasks, since, records["built"]),
         "decided": _decided(records),
         "stopped": records["stopped"],  # all work, by the owner
@@ -294,10 +295,31 @@ def _waits(records: Mapping[str, Any], asked: Sequence[Row]) -> list[dict[str, A
             "decision": one["id"], "plan": plan, "stream": stream["id"] if stream else None,
             "task": task["id"] if task else None, "ticket": task["ticket"] if task else "", "title": title,
         })
+        if one["kind"] == PLAN and (held := _held(records, one["project"])):
+            found[-1]["held"] = held
         was = records.get("replaced", {}).get(one.get("replaces"))
         if was:
             found[-1].update(replaces={name: was[name] for name in ("question", "options", "choices", "words")},
                              replaces_why=one["replaces_why"])
+    return found
+
+
+def _held(records: Mapping[str, Any], project: str) -> str:
+    """Why a plan there can't be agreed yet."""
+    offers = [one for one in records["decisions"] if one["kind"] == SWITCH and one["project"] == project]
+    on = {yes["about"]["repo"]: yes for yes in records["switches"] if yes["project"] == project}
+    return switch.why_plan_waits(on, () if records.get("no_pictures") else offers)
+
+
+def _seeing(records: Mapping[str, Any]) -> list[dict[str, Any]]:
+    planned = {one["project"] for one in records["decisions"] if one["kind"] == PLAN}
+    found = []
+    for yes in records["switches"]:
+        state = seeing(yes)
+        # A laptop that can't take pictures is only said of where a plan is being made.
+        if state == FAILED or state == CANT and yes["project"] in planned:
+            found.append({"project": yes["project"], "state": state,
+                          "conversation": (yes["outcome"].get("see") or {}).get("planning") or yes["conversation"]})
     return found
 
 

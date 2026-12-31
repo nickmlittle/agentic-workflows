@@ -480,6 +480,10 @@ function inside(s, next, lone) {
 function listRow(group, row) {
   const cls = `nr${row.sub ? ' sub' : ''}`, says_ = (words) => h('span', { class: 'nw' }, words);
   if (row.type === 'wait') return waitLine(row);
+  if (row.type === 'planning') {
+    return h('li', { class: `${cls} making` }, h('a', { class: 'nl', href: says.talk(row.conversation), 'data-f': `planning:${group.project}` },
+      mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)), h('span', { class: 'more gap', 'aria-hidden': 'true' }));
+  }
   if (row.type === 'flight') {
     return h('li', { class: `${cls} making` }, h('a', { class: 'nl', href: builder(row.flight.task), 'data-f': `t:${row.flight.task}` },
       mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)), h('span', { class: 'more gap', 'aria-hidden': 'true' }));
