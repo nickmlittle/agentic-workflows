@@ -577,3 +577,19 @@ def test_everything_that_the_owner_can_be_asked_about_work_has_words_for_the_lea
     ("held", "The checks failed.", True), ("held", going.STOPPED_BY_OWNER, False), ("merge", "", True)])
 def test_what_the_owner_did_themselves_is_no_news(kind, held, news):
     assert going.is_news(begun("a", "1", held=held).work, kind) is news
+
+
+def test_work_waits_while_a_ticket_that_its_own_is_blocked_by_is_not_done():
+    works = [new("a", "1"), new("b", "2")]
+    blocked = {"a" * 8: ["12", "13"]}
+    assert turns(*works, blocked=blocked) == {"a": "blocked", "b": "goes"}
+    told = going.turns([one.work for one in works], 3, blocked=blocked)["a" * 8]
+    assert told.words == "It waits until tickets 12 and 13 are done."
+    assert going.turns([works[0].work], 3, blocked={"a" * 8: ["12"]})["a" * 8].words == "It waits until ticket 12 is done."
+    assert turns(begun("a", "1"), blocked=blocked) == {"a": "goes"}  # what has begun goes on
+
+
+def test_two_that_change_the_same_part_go_in_plan_order_however_they_were_approved():
+    """The one that follows was approved first. It waits for its ticket, and the other doesn't wait for it."""
+    second, first = new("a", "1"), new("b", "2")
+    assert turns(second, first, touches=TOUCHES, blocked={"a" * 8: ["7"]}) == {"a": "blocked", "b": "goes"}

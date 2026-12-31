@@ -18,7 +18,7 @@ import traceback
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from ae import sessions, settings, tickets, tools
 from ae.errors import AeError, NotBuilt
@@ -38,10 +38,24 @@ Row = dict[str, Any]
 TICKET_AGAIN = 15 * 60  # seconds, after a ticket couldn't be changed
 MAIN_AGAIN = 10 * 60  # seconds, before ae looks again whether main is still broken
 NUMBER_AGAIN = 2.0  # seconds. While work waits for a place, the owner may have changed how many there are
+BLOCKED_AGAIN = 30.0  # seconds. The owner may have closed a ticket that work waits for, or unlinked it
 YOU_STOPPED_IT = going.STOPPED_BY_OWNER
 OPEN, ANSWERED = "open", "answered"
 ALL = ""  # instead of one piece of work
 NOT_BY_ITSELF = sessions.Answer(yes=False, note=rip.NOT_BY_ITSELF, from_ae=True)
+
+
+def _still_open(tracker: tickets.Store, blockers: Iterable[str]) -> tuple[str, ...]:
+    """Those of the tickets that aren't done or dropped. One that can't be read holds too, until it can."""
+    found = []
+    for one in blockers:
+        try:
+            if tracker.glance(one).status in tickets.CLOSED:
+                continue
+        except AeError:
+            pass
+        found.append(one)
+    return tuple(found)
 
 
 class Lane:
@@ -65,6 +79,8 @@ class Lane:
         self.review = ""  # and what it waits for until then, in words
         self.could_not = ""  # what it's held for, if ae itself couldn't go on
         self.touches: str | None = None  # what its ticket says that it changes, once that was needed
+        self.blocked: tuple[str, ...] = ()  # the tickets that its own is blocked by and that weren't done, read with that
+        self.blocked_at = 0.0  # when to look again whether they are
         # Only `Works._deciding` changes these.
         self.in_step = False  # it's at a step that needs a place
         self.has_place = False
@@ -426,7 +442,7 @@ class Works:
                 self._sorting = False
 
     def _patience(self) -> float | None:
-        waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at, lane.main_at, lane.note_at, lane.review_at) if at]
+        waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at, lane.main_at, lane.note_at, lane.review_at, lane.blocked_at) if at]
         waits += [at - self.clock() for at in self.readings.waits()]
         waits += [NUMBER_AGAIN] if self._waits_for_a_place() else []
         return max(0.05, min(waits)) if waits else None
@@ -439,7 +455,7 @@ class Works:
         """Work that waited for a time which has come. That needs no other reminder."""
         found = set()
         for lane in self._all_lanes():
-            for kept in ("ready_at", "ticket_at", "main_at", "note_at", "review_at"):
+            for kept in ("ready_at", "ticket_at", "main_at", "note_at", "review_at", "blocked_at"):
                 if 0 < getattr(lane, kept) <= self.clock():
                     setattr(lane, kept, 0)
                     found.add(lane.task)
@@ -543,6 +559,7 @@ class Works:
                 rests={task for task, one in lanes.items() if self._rests(one, works[task])},
                 answered={task for task, agent in agents.items() if agent and agent.asks() == ANSWERED},
                 touches={task: one.touches or "" for task, one in lanes.items()},
+                blocked={task: one.blocked for task, one in lanes.items()},
             )
             for one in self._all_lanes():
                 had, one.turn = one.has_place, turns.get(one.task)
@@ -739,24 +756,34 @@ class Works:
                 lane.waits = what, self.store.begins("wait", what, task=lane.task, began=began)
 
     def _know_touches(self, lane: Lane, work: workflow.Work) -> None:
-        """What the tickets say that's changed, of this work and of all in the same repo. Only before it begins,
-        and once they're approved, as a ticket can still change until then. Not where it's decided who goes on, as a ticket can take a while."""
+        """What the tickets say that's changed and what they're blocked by, of this work and of all in the same repo.
+        Only before it begins, and once they're approved, as a ticket can still change until then. Not where it's decided who goes on, as a ticket can take a while."""
         if going.has_begun(work) or not workflow.approved(work):
             return
         for one in self.store.tasks():
             other = self._lane(one["id"])
-            if one["project"] == work.task["project"] and one["state"] not in (workflow.DONE, workflow.DROPPED) and (
-                    other.touches is None and workflow.approved(self.store.work(one["id"]))):
-                if workflow.is_design(one):  # it changes nothing that others do
-                    other.touches = ""
-                    continue
-                try:
-                    project = self.store.project_of(one["conversation"])
-                    other.touches = tickets_of(project).show(one["ticket"]).touches
-                except Exception as error:  # then it's as if it named nothing
-                    if not isinstance(error, AeError):
-                        traceback.print_exc()
-                    other.touches = ""
+            if one["project"] != work.task["project"] or one["state"] in (workflow.DONE, workflow.DROPPED):
+                continue
+            if other.touches is not None and not (other.blocked and self.clock() >= other.blocked_at):
+                continue
+            if not workflow.approved(self.store.work(one["id"])):
+                continue
+            if workflow.is_design(one):  # it changes nothing that others do
+                other.touches = ""
+                continue
+            try:
+                tracker = tickets_of(self.store.project_of(one["conversation"]))
+                # A look again takes the light read: if that gives up, what's known stays.
+                ticket = (tracker.show if other.touches is None else tracker.glance)(one["ticket"])
+                other.touches, other.blocked = ticket.touches, _still_open(tracker, ticket.blocked_by)
+            except Exception as error:  # then it's as if it named nothing. What was known of it stays
+                if not isinstance(error, AeError):
+                    traceback.print_exc()
+                other.touches = other.touches or ""
+            other.blocked_at = self.clock() + BLOCKED_AGAIN if other.blocked else 0.0
+            if other.blocked_at:
+                with self._new:
+                    self._new.notify_all()  # or that time comes and nobody looks
 
     # One thing.
 
@@ -1231,6 +1258,10 @@ class Works:
                 self._new.notify_all()  # or that time comes and nobody looks
             return
         self.store.after(task, ticket_is=wanted)
+        if wanted == going.DONE:  # what waits for it looks again at once
+            for one in self._all_lanes():
+                one.blocked_at = 0.0
+            self.wake()
 
     def _note(self, lane: Lane, work: workflow.Work) -> None:
         """What the owner said to its builder goes on its ticket, a line each."""

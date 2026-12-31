@@ -53,6 +53,7 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
             trying = ""
         now = {item["id"]: item for item in plan["content"]["tickets"]}
         for item in about["tickets"]:
+            touches, blockers = _order(about["tickets"], item, made)
             if stopping():
                 return store.decision(decision)  # the next start goes on from here
             id = item["id"]
@@ -63,7 +64,7 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
                 tried, trying = trying == id, id
                 note(backlog.GOING)
                 kind = {name: now[id][name] for name in ("text", "type") if name in now[id]}  # as corrected, after a failure
-                number, fresh = _new(tracker, epic, {**item, **kind}, tried)
+                number, fresh = _new(tracker, epic, {**item, **kind}, tried, touches, blockers)
             if trying == id:
                 trying = ""
             made[id] = number
@@ -71,6 +72,7 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
             note(backlog.GOING)
             if not fresh:  # one that was made just now is as it should be, and GitHub may not show it yet
                 _into(tracker, epic, number)
+                _put_in_order(tracker, number, touches, blockers)
         _write(tracker, epic, about, store.plan_wrote(plan["id"]))
         if not _under_way(store, tracker, one, plan["id"], epic, made.values(), stopping):
             return store.decision(decision)
@@ -95,12 +97,17 @@ def add(store: Store, tracker: tickets.Store, plan: str) -> list[Row]:
     """Make the tickets that are ae's to add to a stream without asking the owner, and put each on record."""
     its = store.plan(plan)
     done = []
+    every = its["content"]["tickets"]
+    numbers = {one["id"]: one["ticket"] for one in every if one.get("ticket")}
     for item in store.ae_adds(plan):
         number, fresh = item.get("ticket"), False
+        touches, blockers = _order(every, item, numbers)
         if not number:  # one that was made just before ae was ended, or before an answer got lost, is found again
-            number, fresh = _new(tracker, its["content"]["epic"], item, True)
+            number, fresh = _new(tracker, its["content"]["epic"], item, True, touches, blockers)
         if not fresh:
             _into(tracker, its["content"]["epic"], number)
+            _put_in_order(tracker, number, touches, blockers)
+        numbers[item["id"]] = number
         store.plan_made(plan, tickets={item["id"]: number}, own=item["id"])
         # Undo drops the ticket, so it's only for one that was made just now. One that was there before is the owner's,
         # and it isn't known where in the backlog it was.
@@ -149,13 +156,34 @@ def _epic(tracker: tickets.Store, about: Row, tried: bool) -> str:
     return tracker.new(tickets.Draft(title, text, streams.EPIC, status="in progress")).id
 
 
-def _new(tracker: tickets.Store, epic: str, item: Row, tried: bool) -> tuple[str, bool]:
+def _order(every: list[Row], item: Row, numbers: dict[str, str]) -> tuple[str, tuple[str, ...]]:
+    """What the plan says of this ticket's order: what it touches, and the numbers of those that it waits for."""
+    return planning.touches(item), tuple(numbers[id] for id in planning.follows(every, item) if id in numbers)
+
+
+def _put_in_order(tracker: tickets.Store, number: str, touches: str, blockers: tuple[str, ...]) -> None:
+    """For a ticket that was there already. A new one is made with both."""
+    if not touches and not blockers:
+        return
+    ticket = tracker.show(number)
+    if ticket.status == "dropped":
+        return
+    if touches and ticket.touches != touches:
+        tracker.edit(number, tickets.Changes(touches=touches))
+    # A link from before may go the other way, and then neither would ever start.
+    added = tuple(one for one in blockers if one not in ticket.blocked_by and number not in tracker.show(one).blocked_by)
+    if added:
+        tracker.link(number, blocked_by=added)
+
+
+def _new(tracker: tickets.Store, epic: str, item: Row, tried: bool, touches: str, blockers: tuple[str, ...]) -> tuple[str, bool]:
     """Its number, and whether it was made just now."""
     if tried:
         for one in tracker.open_tickets():
             if (one.title, one.text.strip()) == (item["title"], item["text"]) and one.parent in (epic, ""):
                 return one.id, False
-    return tracker.new(tickets.Draft(item["title"], item["text"], item["type"], status="ready", parent=epic)).id, True
+    return tracker.new(tickets.Draft(item["title"], item["text"], item["type"], status="ready", parent=epic,
+                                     touches=touches, blocked_by=blockers)).id, True
 
 
 def _into(tracker: tickets.Store, epic: str, number: str) -> None:

@@ -253,6 +253,46 @@ def test_what_a_ticket_touches_is_read_after_the_yes_to_it(bench):
     assert bench.goes() == {one} and "both change docs" in bench.why(two)
 
 
+def tracker_of(bench):
+    return tickets_of(next(each for each in bench.store.state()["projects"] if each["name"] == bench.repo.name))
+
+
+def ticket_of(bench, task):
+    return bench.store.work(task).task["ticket"]
+
+
+def test_work_waits_for_the_tickets_that_block_its_own_also_one_with_no_work(bench):
+    one, two = bench.wants("Gate", "Hinge", approved=False)
+    tracker = tracker_of(bench)
+    other = tracker.new(tickets.Draft("No work yet")).id
+    tracker.link(ticket_of(bench, one), blocked_by=(other,))
+    for task in (one, two):
+        bench.says_yes(task)
+    bench.settles()
+    assert bench.goes() == {two} and bench.why(one) == f"It waits until ticket {other} is done."
+    tracker.drop(other, "Not wanted.")  # as the owner does, outside ae
+    bench.now += 100
+    bench.settles()
+    assert bench.goes() == {one, two}
+
+
+def test_work_that_is_blocked_goes_on_once_the_work_of_that_ticket_is_done(bench):
+    two, one = bench.wants("Hinge", "Gate", touches="docs", approved=False)
+    tracker_of(bench).link(ticket_of(bench, two), blocked_by=(ticket_of(bench, one),))
+    bench.says_yes(two)  # the one that follows is approved first
+    bench.says_yes(one)
+    bench.settles()
+    assert bench.goes() == {one} and "is done" in bench.why(two)
+    bench.ends(one)
+    bench.settles()
+    while one in bench.at:
+        bench.ends(one)
+        bench.settles()
+    bench.says_yes(one, "merge")
+    bench.settles()
+    assert bench.goes() == {two}
+
+
 def test_one_that_ends_while_it_asks_goes_on_only_once_there_is_a_place(bench, monkeypatch):
     """What it did is on record a moment before its agent is gone. That's no place of its own."""
     settings.save_settings(settings.Settings(agents_at_once=1))

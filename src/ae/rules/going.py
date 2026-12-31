@@ -38,6 +38,7 @@ PLACE, TOUCHES, LANDING, TESTS = "place", "touches", "merge", "tests"  # what on
 PAUSE = "paused"  # or for their Continue
 FLOW_WAIT = "flow"  # or for its flow to get to a step that allows it
 REVIEW_WAIT = "review"  # or for somebody else's review on GitHub
+BLOCKED = "blocked"  # or for the tickets that its own is blocked by
 WRITE = (worker.BUILDER, worker.DESIGNER)  # those that change something in their folder
 COUNTED = ("no", "one", "two", "three", "four", "five", "six")
 
@@ -54,13 +55,15 @@ class Turn:
 def turns(
     works: Iterable[Work], most: int, busy: Collection[str] = (), holds: Collection[str] = (),
     rests: Collection[str] = (), answered: Collection[str] = (), touches: Mapping[str, str] = MappingProxyType({}),
+    blocked: Mapping[str, Sequence[str]] = MappingProxyType({}),
 ) -> dict[str, Turn]:
     """For each piece of work that wants to go on, by its id. One that only waits for the owner isn't there.
 
     `busy` are those of which something is at work right now, so they have a place whatever else is
     so. `holds` had one until now, and keep it for as long as they want to go on. `rests` are those that
     can't go on by themselves, though the records don't say so, such as at a usage limit. The agent of one
-    that's `answered` waits to be told what the owner said. `touches` is what their tickets say that they change.
+    that's `answered` waits to be told what the owner said. `touches` is what their tickets say that they change, and
+    `blocked` the tickets, not yet done, that theirs are blocked by. Those hold back only what hasn't begun.
 
     An approved merge comes first, then what has begun, and then what was approved first. But of new work,
     that of a project where nothing goes on comes before any other. Where work is switched off none has a turn,
@@ -81,7 +84,7 @@ def turns(
             one = min(left, key=lambda each: (each.task["project"] in at_it, approved_at(each)))
         left.remove(one)
         id = one.task["id"]
-        found[id] = Turn(True) if id in busy else _in_the_way(one, going, before[id], works, wants, touches) or (
+        found[id] = Turn(True) if id in busy else _in_the_way(one, going, before[id], works, wants, touches, blocked) or (
             Turn(True) if len(going) < most else Turn(False, PLACE, _no_place(going, id in answered)))
         if found[id].goes:
             going.append(one)
@@ -90,7 +93,7 @@ def turns(
 
 def _in_the_way(
     work: Work, going: Sequence[Work], before: Sequence[Work], works: Sequence[Work], wants: Sequence[Work],
-    touches: Mapping[str, str],
+    touches: Mapping[str, str], blocked: Mapping[str, Sequence[str]],
 ) -> Turn | None:
     """Another piece of work that has to be over first, however many places there are."""
     if _lands(work):
@@ -99,8 +102,12 @@ def _in_the_way(
                 return Turn(False, LANDING, f"It waits until {_called(one)} is merged.")
     if has_begun(work):
         return None
+    if waits := blocked.get(work.task["id"]):
+        tickets = f"ticket {waits[0]} is" if len(waits) == 1 else f"tickets {', '.join(waits[:-1])} and {waits[-1]} are"
+        return Turn(False, BLOCKED, f"It waits until {tickets} done.")
     for one in works:
-        first = has_begun(one) or one in going or (one in before and one in wants)
+        # One that's blocked isn't ahead of the others, or the one that it waits for could wait for it.
+        first = has_begun(one) or one in going or (one in before and one in wants and not blocked.get(one.task["id"]))
         if one is not work and first and _place_of(one) == _place_of(work):
             part = both_touch(touches.get(one.task["id"], ""), touches.get(work.task["id"], ""))
             if part:

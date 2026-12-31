@@ -8,15 +8,19 @@ here without their answer. An open point that a ticket waits for only goes by th
 
 After their yes they're asked again only when much changes: another outcome, a quarter more time and at least an hour, or a
 ticket that costs money or can't be undone. Any other new ticket ae adds to the stream by itself.
+
+A ticket may name the files that it changes, and which tickets earlier in the plan it follows. See `follows`.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from typing import AbstractSet as Set, Any, Mapping
 
 from ae.errors import AeError
 from ae.rules.decisions import KEEP, LONGEST_MEANS, NO, YES
+from ae.rules.going import both_touch
 
 Row = dict[str, Any]
 
@@ -25,6 +29,7 @@ MOST = 40  # of each part
 LONGEST_OUTCOME, LONGEST_LINE, LONGEST_TEXT = 300, 300, 4_000  # letters
 MOST_HOURS = 1_000
 LONGEST_TITLE = 250  # of a new ticket: GitHub takes 256
+LONGEST_FILE, MOST_FILES = 200, 40  # of a ticket
 HEADING = "**Agreed**"  # over what ae writes into an epic's text
 MARKS = {"costs_money": "costs money", "cant_be_undone": "can't be undone"}  # what makes a ticket one that they're asked about
 
@@ -254,7 +259,9 @@ def _tickets(count: int, new_: str = "") -> str:
 def _ticket_line(content: Mapping[str, Any], one: Mapping[str, Any]) -> str:
     waits = waiting(content, one)
     named = f"ticket {one['ticket']}" if one.get("ticket") else "new"
-    return f"- {one['id']} {one['title']} ({named}){f', waits for: {chr(59).join(waits)}' if waits else ''}"
+    more = [f"files: {touches(one)}" if one.get("files") else "", f"after {', '.join(one['after'])}" if one.get("after") else "",
+            f"waits for: {chr(59).join(waits)}" if waits else ""]
+    return f"- {one['id']} {one['title']} ({named}){''.join(f', {each}' for each in more if each)}"
 
 
 def _new_id(content: Row, part: str) -> str:
@@ -301,6 +308,9 @@ def _drop(content: Row, id: str) -> None:
         return
     ticket = _found(content, "tickets", id)
     content["tickets"].remove(ticket)
+    for one in content["tickets"]:
+        if id in one.get("after", ()):
+            one["after"] = [other for other in one["after"] if other != id]
     if ticket.get("ticket") and ticket["waits"]:  # what it waited for stays with it, if it comes back
         content["out"][ticket["ticket"]] = sorted({*content["out"].get(ticket["ticket"], ()), *ticket["waits"]})
 
@@ -312,6 +322,11 @@ def _add_ticket(content: Row, given: Mapping[str, Any], chat: str, now: str) -> 
     same = next((one for one in content["tickets"] if (one.get("ticket") == number if number else one["title"].casefold() == title.casefold())), None)
     row = {"title": title, "waits": list(dict.fromkeys(waits))}
     row.update((name, True) for name in MARKS if given.get(name))
+    if "files" in given:
+        row["files"] = _files(given["files"])
+    if "after" in given:
+        earlier = content["tickets"][:content["tickets"].index(same)] if same else content["tickets"]
+        row["after"] = list(dict.fromkeys(_earlier(earlier, one) for one in given["after"] or ()))
     if given.get("why"):
         row["why"] = _line(given["why"], "Why it's added")
     if not number and len(title) > LONGEST_TITLE:
@@ -331,6 +346,42 @@ def _add_ticket(content: Row, given: Mapping[str, Any], chat: str, now: str) -> 
     if number:
         row["waits"] = sorted({*row["waits"], *content["out"].pop(number, ())} - set(content["settled"]))
     content["tickets"].append({"id": _new_id(content, "tickets"), "chat": chat, "added": now, **row})
+
+
+def _files(given: Any) -> list[str]:
+    """Each is one name, as they're written on one line of the ticket, with commas between them."""
+    if not isinstance(given, (list, tuple)) or len(given) > MOST_FILES:
+        raise AeError(f"A ticket's files are a list of up to {MOST_FILES} paths.")
+    found = [str(one).strip() for one in given]
+    if any(not one or len(one) > LONGEST_FILE or re.search(r"[,;\n\r]", one) for one in found):
+        raise AeError(f"Each of a ticket's files is one path of up to {LONGEST_FILE} characters.")
+    return list(dict.fromkeys(found))
+
+
+def _earlier(tickets: list[Row], named: Any) -> str:
+    """The id of the ticket before this one that's named, by its id, number or title. Only an earlier one, so that no
+    two can wait for each other."""
+    wanted = " ".join(str(named).split()).casefold().lstrip("#")
+    found = next((one["id"] for one in tickets
+                  if wanted in (one["id"], one.get("ticket"), one["title"].casefold())), None)
+    if not found:
+        raise AeError(f"“{named}” isn't a ticket that comes earlier in the plan.",
+                      "A ticket follows only those that are above it. Give the one that goes first first.")
+    return found
+
+
+def follows(tickets: list[Row], ticket: Mapping[str, Any]) -> list[str]:
+    """The ids of the tickets that this one waits for: those that it names in `after`, and each earlier one in the plan
+    that changes one of its files. `tickets` are in the plan's order."""
+    earlier = tickets[:[one["id"] for one in tickets].index(ticket["id"])]
+    shared = [one["id"] for one in earlier
+              if any(both_touch(mine, theirs) for mine in ticket.get("files", ()) for theirs in one.get("files", ()))]
+    return list(dict.fromkeys([*ticket.get("after", ()), *shared]))
+
+
+def touches(ticket: Mapping[str, Any]) -> str:
+    """Its files, as the line on the ticket that says what it changes."""
+    return ", ".join(ticket.get("files", ()))
 
 
 def _point(content: Row, named: Any) -> str:
