@@ -656,10 +656,11 @@ export function drawLimit(one, { until, question }, role) {
 /** A review that isn't simply the first one's: why, and while it waits, what the owner can do about it. */
 function drawReview(one, review) {
   const task = one.task.id, hand = { claude: 'Claude', codex: 'Codex' }[review.other], busy = ui.trying === 'review';
-  const press = (name, given, after) => async () => { ui.trying = 'review'; ui.tried = ''; page.changed(); await page.tell(name, given); ui.tried = after; page.changed(); setTimeout(() => { ui.trying = ''; page.changed(); }, 1500); };
+  const press = (name, given, after) => async () => { ui.trying = 'review'; ui.tried = null; page.changed(); await page.tell(name, given); ui.tried = after; page.changed(); setTimeout(() => { ui.trying = ''; page.changed(); }, 1500); };
   const until = /waits until (.+)$/.exec(review.step)?.[1];
-  return h('div', {}, h('p', { class: 'muted' }, h('b', {}, review.line)), review.waits && ui.tried === task && h('p', { class: 'muted', role: 'status' }, `Tried just now: still no usage${until ? `, until ${until}` : ''}.`),
-    review.waits && h('div', { class: 'do' }, button(busy ? 'Trying...' : 'Try now', press('try_now', { task }, task), 'solid', { disabled: busy, 'data-f': 'trynow' }), hand && button(`Have ${hand} review this one`, press('review_with', { task, tool: review.other }, ''), 'solid', { disabled: busy, 'data-f': 'handover' })));
+  const again = ui.tried?.stage === review.stage && review.tries > ui.tried.tries; // only once the new try has met a limit too
+  return h('div', {}, h('p', { class: 'muted' }, h('b', {}, review.line)), review.waits && again && h('p', { class: 'muted', role: 'status' }, `Tried just now: still no usage${until ? `, until ${until}` : ''}.`),
+    review.waits && h('div', { class: 'do' }, button(busy ? 'Trying...' : 'Try now', press('try_now', { task }, { stage: review.stage, tries: review.tries }), 'solid', { disabled: busy, 'data-f': 'trynow' }), hand && button(`Have ${hand} review this one`, press('review_with', { task, tool: review.other, stage: review.stage }, null), 'solid', { disabled: busy, 'data-f': 'handover' })));
 }
 /** What's left of merged work. ae asks what becomes of it, if files that nobody committed are all that's in the way. */
 function drawUntidy(one, question) {

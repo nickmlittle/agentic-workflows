@@ -112,7 +112,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "hold": ({"task": TEXT}, {}),
     "carry_on": ({"task": TEXT}, {}),
     "try_now": ({"task": TEXT}, {}),
-    "review_with": ({"task": TEXT, "tool": TEXT}, {}),
+    "review_with": ({"task": TEXT, "tool": TEXT, "stage": TEXT}, {}),
     "pause": ({}, {"task": TEXT, "stream": TEXT, "now": SWITCH}),
     "resume": ({}, {"task": TEXT, "stream": TEXT}),
     "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT, "stream": TEXT}),
@@ -570,8 +570,8 @@ class Requests:
         self.runner.try_now(task)
         return {}
 
-    def review_with(self, task: str, tool: str) -> dict:
-        self.runner.review_with(task, tool)
+    def review_with(self, task: str, tool: str, stage: str) -> dict:
+        self.runner.review_with(task, tool, stage)
         return {}
 
     def pause(self, task: str = "", stream: str = "", now: bool = False) -> dict:

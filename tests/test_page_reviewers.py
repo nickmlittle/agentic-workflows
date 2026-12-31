@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
 RISKY = "This work is risky, so it waits for Codex. Its usage limit is reached until 16:00. It goes on by itself at 16:00."
 WAITS = {"waits": True, "step": "waits until 16:00", "line": RISKY, "row": "First review · waits for Codex until 16:00",
-         "other": "claude", "ticket": ""}
+         "other": "claude", "ticket": "", "stage": "s2", "tries": 1}
 MOVED = {"waits": False, "step": "Claude is reading it, not Codex", "other": "", "ticket": "",
          "line": "Codex is out of usage until 16:00, so a new Claude Code is reading it. It didn't build this.",
          "row": "First review · Claude, as Codex is out"}
@@ -30,7 +30,9 @@ def waiting(**review):
 PARTS = """
 const said = () => view.textContent, buttons = () => view.querySelectorAll('button').map((one) => one.textContent);
 const sent = [], plain = globalThis.fetch;
-globalThis.fetch = async (path, { body } = {}) => { if (!body) return plain(path); sent.push([path.split('/').at(-1), JSON.parse(body)]); return { ok: true, status: 200, json: async () => ({}) }; };
+let met = 0; // how often the review has ended at a limit since, once that's more than it had
+const served = async (path) => { const got = await plain(path); if (!met) return got; const data = await got.json(); if (data?.review) data.review.tries = met; return { ...got, json: async () => data }; };
+globalThis.fetch = async (path, { body } = {}) => { if (!body) return served(path); sent.push([path.split('/').at(-1), JSON.parse(body)]); return { ok: true, status: 200, json: async () => ({}) }; };
 const posted = (name) => sent.filter(([each]) => each === name).map(([, given]) => given);
 """
 
@@ -54,10 +56,11 @@ def test_try_now_says_that_there_is_still_no_usage_and_the_other_button_names_th
     """"Tried just now: still no usage, until 16:00." """
     got = screen(PARTS + """
         const hit = async (name) => { view.querySelectorAll('button').find((one) => one.textContent === name).onclick(); await settle(); };
-        await hit('Try now'); out.push([posted('try_now'), said().includes('Tried just now: still no usage, until 16:00.')]);
-        await hit('Have Claude review this one'); out.push(posted('review_with'));
+        await hit('Try now'); out.push([posted('try_now'), said().includes('Tried just now')]);
+        met = 2; await goesOn(0); out.push(said().includes('Tried just now: still no usage, until 16:00.'));
+        await passes(1600); await hit('Have Claude review this one'); out.push(posted('review_with'));
     """, waiting(until="16:00"))
-    assert got == [[[{"task": "t"}], True], [{"task": "t", "tool": "claude"}]]
+    assert got == [[[{"task": "t"}], False], True, [{"task": "t", "tool": "claude", "stage": "s2"}]]
 
 
 def test_the_other_tool_reading_it_is_said_in_the_step_and_the_chat_with_nothing_to_press():
@@ -119,11 +122,13 @@ def test_the_front_page_offers_only_to_try_now_while_both_are_out():
 def test_the_front_pages_buttons_try_again_or_hand_the_review_over():
     got = front("""
         await hit('Try now');
-        out.push(sent('try_now'), said().includes('Tried just now: still no usage, until 16:00.'));
+        out.push(sent('try_now'), said().includes('Tried just now'));
+        WORK.review.tries = 2; await hit('Try now');
+        out.push(said().includes('Tried just now: still no usage, until 16:00.'));
         await hit('Have Claude review this one');
         out.push(sent('review_with'));
     """, waiting())
-    assert got == [[{"task": "t"}], True, [{"task": "t", "tool": "claude"}]]
+    assert got == [[{"task": "t"}], False, True, [{"task": "t", "tool": "claude", "stage": "s2"}]]
 
 
 def test_the_front_page_says_why_another_tool_reviews_and_has_no_button():

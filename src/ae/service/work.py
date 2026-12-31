@@ -597,6 +597,8 @@ class Works:
         do, plan, by, out = workflow.next_step(work).do, work.stage["plan"], _by(work), self._out()
         if do == workflow.RUNNING and by.get("why") == "limit" and not by.get("back") and by["of"] not in out:
             self.store.review_by(lane.task, work.stage["id"], {**plan, "by": {**by, "back": True}})
+        elif do == workflow.RUNNING and by.get("why") == "limit" and not by.get("back"):
+            lane.ready_at = by.get("until") or 0  # so that it's said as soon as the first one is back
         if do not in (workflow.START, workflow.RUNNING) and not by.get("erred") and workflow.second_failed(work):
             self.store.review_by(lane.task, work.stage["id"], {**plan, "by": {**by, "erred": True}})
             full, first = reviewers.NAMES[plan["tool"]][0], reviewers.NAMES[by["of"]][0]
@@ -628,8 +630,16 @@ class Works:
         if now != plan and (pick.why or by or now["tool"] != plan["tool"]):
             self.store.review_by(lane.task, work.stage["id"], now)
             said = reviewers.look(now["by"], now["tool"], work.stage["name"])
-            if said and (by.get("why"), by.get("waits")) != (pick.why, pick.waits):
+            # That another one reads it is said once it does: see `_something`
+            if said and said["waits"] and (by.get("why"), by.get("waits")) != (pick.why, pick.waits):
                 self._say_on_ticket(work, said["ticket"])
+
+    def _say_who_reads(self, work: workflow.Work) -> None:
+        """On the ticket, as a review that isn't simply the first one's begins. `work` is from before it did."""
+        said = workflow.review_now(work)
+        if said and not said["waits"] and not any(
+                one["tool"] == work.stage["plan"]["tool"] and one["how"] != workflow.LIMIT for one in work.tried):
+            self._say_on_ticket(work, said["ticket"])
 
     def _say_on_ticket(self, work: workflow.Work, words: str) -> None:
         if not work.task["ticket"]:
@@ -643,22 +653,24 @@ class Works:
         """Their Try now: whoever this review waits for is tried again, before its time."""
         self._must_be_on(task)
         work = self.store.work(task)
-        for name in (_by(work).get("of", ""), work.stage["plan"]["tool"]):
-            self.out.pop(name, None)
+        self.out.pop(work.stage["plan"]["tool"], None)  # the one it waits for, which with both out is due first
         self._lane(task).ready_at = 0
         self.wake()
 
-    def review_with(self, task: str, tool: str) -> None:
-        """The owner has this tool do the review that waits, and only that one."""
+    def review_with(self, task: str, tool: str, stage: str) -> None:
+        """The owner has this tool do the review that waits, and only that one. `stage` is the one that their page
+        showed, as what waits by now may be another."""
         self._must_be_on(task)
-        work = self.store.work(task)
-        if not work.stage or work.stage["plan"]["role"] != workflow.REVIEWER or work.going:
-            raise AeError("No review waits there.")
         if self.tool(tool).find() is None:
             raise AeError(f"{self.tool(tool).label} isn't on this laptop.")
-        self.store.review_by(task, work.stage["id"], {**work.stage["plan"], "asked": tool})
-        self._lane(task).ready_at = 0
-        self.wake()
+        with self._instead(task) as lane:
+            work = self.store.work(task)
+            now = work.stage
+            if not now or now["id"] != stage or now["plan"]["role"] != workflow.REVIEWER or work.going \
+                    or not _by(work).get("waits"):
+                raise AeError("No review waits there.")
+            self.store.review_by(task, stage, {**now["plan"], "asked": tool})
+            lane.ready_at = 0
 
     def _waits_for_tests(self, task: str, others: Sequence[str]) -> None:
         with self._deciding:
@@ -899,10 +911,19 @@ class Works:
         kind = workflow.REVIEW if last["role"] == workflow.REVIEWER else workflow.ANSWERS
         try:
             if kind == workflow.REVIEW:
-                return self.store.reviewed(last["id"], work.sha, *going.findings_of(report))
+                found = going.findings_of(report)
+                reviewed = self.store.reviewed(last["id"], work.sha, *found)
+                self._say_nothing_to_fix(work, last["tool"], found)
+                return reviewed
             return self.store.settled(last["id"], going.answers_to(work.to_answer, report))
         except AeError as error:
             return self.store.saw(work.task["id"], kind, work.sha, False, {"why": str(error)}, last["id"])
+
+    def _say_nothing_to_fix(self, work: workflow.Work, tool: str, found: tuple) -> None:
+        """Of a review that was moved or waited for, the ticket says that too."""
+        by = _by(work)
+        if (by.get("why") or by.get("waited")) and tool in reviewers.NAMES and not found[0]:
+            self._say_on_ticket(work, f"{work.stage['name'].capitalize()} by {reviewers.NAMES[tool][0]}: nothing to fix.")
 
     def _finish(self, work: workflow.Work) -> Any:
         merged = work.stage["plan"]["role"] == workflow.AE
@@ -1036,6 +1057,7 @@ class Works:
         chosen = work.task["agreed"].get("design")
         design = designs.read(self.store, chosen["set"], chosen["key"]) if chosen else b""  # or nobody begins
         attempt = self.store.start(task, work.sha, before, told=workflow.code_of(work.task))
+        self._say_who_reads(work)
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
         with self._new:
             lane.agent = agent

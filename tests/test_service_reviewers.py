@@ -11,6 +11,7 @@ from engine_tools import approved, bench, says, works_on  # noqa: F401
 from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions, settings
+from ae.errors import AeError
 from ae.rules import reviewers, workflow
 from ae.service import now
 
@@ -144,7 +145,7 @@ def test_try_now_tries_the_first_one_before_its_time(bench):
 def test_the_owner_has_the_other_one_review_this_one(bench):
     out_of_usage(bench, "codex")
     agreed(bench, level="risky")
-    bench.works.review_with(bench.task, "claude")
+    bench.works.review_with(bench.task, "claude", bench.work.stage["id"])
     bench.goes_on()
     assert reviews(bench)[1] == ("claude", "finished")
     assert asked(bench) in ([], ["merge"])
@@ -214,3 +215,96 @@ def test_with_no_reset_time_the_wait_says_that_ae_tries_again():
     said = reviewers.look({"why": "risky", "of": "codex", "waits": True}, "codex", "first review")
     assert said["line"] == ("This is risky work, so only Codex reviews it. Its usage limit is reached. No time was "
                             "given, so ae tries again now and then, and goes on by itself.")
+
+
+def claude_first_back(bench):
+    """Both are out of usage at the review, and Claude is back first."""
+    def does(session, text):
+        tool = session.id.split("-")[0]
+        if bench.work.stage["plan"]["role"] == workflow.REVIEWER:
+            session.ends(sessions.LIMIT, "Out.", AT if tool == "claude" else AT + 4000)
+        else:
+            bench.does(session, text)
+    bench.tools.does = does
+
+
+def test_try_now_with_both_out_tries_the_one_thats_due_first(bench):
+    claude_first_back(bench)
+    agreed(bench)
+    bench.works.try_now(bench.task)
+    bench.goes_on()
+    assert [tool for tool, _ in reviews(bench)] == ["codex", "claude", "claude"]
+    assert review_words(bench)["tries"] == 3
+
+
+def test_hitting_the_limit_again_and_again_asks_nothing(bench):
+    out_of_usage(bench, "codex", until=0)
+    agreed(bench, level="risky")
+    for _ in range(12):
+        bench.now += 3600
+        bench.goes_on()
+    assert asked(bench) == [] and len(reviews(bench)) == 13
+    bench.tools.does, bench.now = bench.does, bench.now + 3600
+    bench.goes_on()
+    assert asked(bench) == ["merge"]
+
+
+def test_a_click_from_another_review_or_one_that_doesnt_wait_is_refused(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench, level="risky")
+    stage = bench.work.stage["id"]
+    with pytest.raises(AeError, match="No review waits there"):
+        bench.works.review_with(bench.task, "claude", "an earlier one")
+    bench.tools.does, bench.now = bench.does, AT + 1
+    bench.goes_on()
+    with pytest.raises(AeError, match="No review waits there"):
+        bench.works.review_with(bench.task, "claude", stage)
+
+
+def test_wait_for_codex_after_you_handed_it_to_claude_waits_for_codex(bench):
+    def does(session, text):
+        if session.id.startswith("codex"):
+            session.ends(sessions.LIMIT, "Out.", AT)
+        elif bench.work.stage["plan"]["role"] == workflow.REVIEWER:
+            session.ends(sessions.FAILED, "It broke.")
+        else:
+            bench.does(session, text)
+    bench.tools.does = does
+    agreed(bench, level="risky")
+    bench.works.review_with(bench.task, "claude", bench.work.stage["id"])
+    bench.goes_on()
+    claude = sum(tool == "claude" for tool, _ in reviews(bench))
+    bench.answer("held", "use codex")
+    bench.goes_on()
+    assert sum(tool == "claude" for tool, _ in reviews(bench)) == claude
+    assert review_words(bench)["row"].startswith("First review · waits for Codex")
+
+
+def test_it_wakes_when_the_first_is_back_while_the_other_reads(bench):
+    def does(session, text):
+        if session.id.startswith("codex"):
+            session.ends(sessions.LIMIT, "Out.", AT)
+        elif bench.work.stage["plan"]["role"] == workflow.REVIEWER:
+            session._said("bit", "I'm on it.")
+        else:
+            bench.does(session, text)
+    bench.tools.does = does
+    bench.propose()
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.works.go_on()
+    bench.until(lambda: (bench.works.go_on(), bench.work.going and (
+        bench.work.going["role"], bench.work.going["tool"]) == (workflow.REVIEWER, "claude"))[1])
+    bench.works.go_on()
+    assert bench.works._lane(bench.task).ready_at == AT
+    bench.now = AT + 1
+    bench.works.go_on()
+    assert "Codex has usage again" in review_words(bench)["line"]
+
+
+def test_the_ticket_says_the_other_one_reads_only_once_it_does_and_that_it_found_nothing(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench)
+    said = str(bench.ticket)
+    assert said.count("First review by Claude Code, not Codex") == 1
+    assert "Second review by Claude Code: nothing to fix." in said

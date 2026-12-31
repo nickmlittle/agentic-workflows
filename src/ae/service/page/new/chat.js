@@ -23,7 +23,7 @@ const fetching = new Set(), stale = new Set(); // the tasks asked for now, and t
 const shots = new Map(); // task and picture -> its address, '' if it's gone, null while it's fetched
 let gone = ''; // a chat that ae couldn't give
 let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
-let tried = '', trying = false; // the work whose review was just tried again for nothing, and whether a press is on its way
+let tried = null, trying = false; // the review that was just tried again, with how often it had met a limit, and whether a press is on its way
 let onPage = null; // a phone's "Page" tab, of a builder's chat. null until it's known whether there's a picture to open on
 
 /** The newest picture ae took of the page that a builder is making, if there's one. */
@@ -110,16 +110,17 @@ function waitingFor(it) {
   const task = it.task.id, hand = { claude: 'Claude', codex: 'Codex' }[review.other];
   const until = /waits until (.+)$/.exec(review.step)?.[1];
   const ask = (act, given, after) => async () => {
-    trying = true; tried = ''; draw();
+    trying = true; tried = null; draw();
     const done = await ctx.tell(() => api.post(act, given));
-    trying = false; tried = done ? after : '';
+    trying = false; tried = done ? after : null;
     fetchWork(task);
     draw();
   };
   const choice = (f, run, words) => h('button', { type: 'button', class: 'btn', 'data-f': f, disabled: trying, onclick: run }, words);
-  return [tried === task && h('p', { class: 'quietline', role: 'status' }, `Tried just now: still no usage${until ? `, until ${until}` : ''}.`),
-    h('div', { class: 'do' }, choice('trynow', ask('try_now', { task }, task), 'Try now'),
-      hand && choice('handover', ask('review_with', { task, tool: review.other }, ''), `Have ${hand} review this one`))];
+  const again = tried?.stage === review.stage && review.tries > tried.tries; // only once the new try has met a limit too
+  return [again && h('p', { class: 'quietline', role: 'status' }, `Tried just now: still no usage${until ? `, until ${until}` : ''}.`),
+    h('div', { class: 'do' }, choice('trynow', ask('try_now', { task }, { stage: review.stage, tries: review.tries }), 'Try now'),
+      hand && choice('handover', ask('review_with', { task, tool: review.other, stage: review.stage }, null), `Have ${hand} review this one`))];
 }
 
 // What ae itself is doing isn't kept, so nothing tells of it: as today's page does, it's asked.

@@ -240,7 +240,9 @@ def swapped(work: Work, asked: Row) -> dict[str, dict[str, Any]]:
     now = work.stage
     left = [now] if now["plan"]["role"] != BUILDER else [
         one for one in work.stages if one["plan"]["role"] == BUILDER and one["state"] in (WAITING, GOING)]
-    return {one["id"]: {**one["plan"], **agent, "chosen": asked["id"]} for one in left}
+    # this takes the place of a hand-over they made before
+    return {one["id"]: {**{name: its for name, its in one["plan"].items() if name != "asked"}, **agent,
+                        "chosen": asked["id"]} for one in left}
 
 
 def why_not_agreed(agreed: Row) -> str:
@@ -686,7 +688,9 @@ def review_now(work: Work) -> dict[str, Any] | None:
     if not stage or stage["plan"]["role"] != REVIEWER or stage["plan"]["tool"] not in reviewers.NAMES:
         return None
     builder = next((one["plan"]["tool"] for one in work.stages if one["plan"]["role"] == BUILDER), "")
-    return reviewers.look(stage["plan"].get("by") or {}, stage["plan"]["tool"], stage["name"], builder)
+    said = reviewers.look(stage["plan"].get("by") or {}, stage["plan"]["tool"], stage["name"], builder)
+    # The page names the stage as it hands it over, and counts the limits to tell that a new try met one too
+    return said and {**said, "stage": stage["id"], "tries": sum(one["how"] == LIMIT for one in work.tried)}
 
 
 def second_failed(work: Work) -> str:
@@ -1063,7 +1067,8 @@ def why_not_start(work: Work, sha: str, carry_on: str | None = None) -> str:
         if len(_failures(work)) >= stage["plan"]["tries"]:
             what = last["why"] or why_not_finish(work, stage["name"], work.sha)
             return f"It failed {len(_failures(work))} times. {what}".strip()
-        began = sum(one["number"] > stage["tried_from"] for one in work.tried)
+        began = sum(one["number"] > stage["tried_from"] and not (one["role"] == REVIEWER and one["how"] == LIMIT)
+                    for one in work.tried)  # a review that waits for usage is tried as often as it takes
         if last["role"] != AE and began >= STARTS:
             return f"It has begun {began} times and isn't done. {last['why']}".strip()
     if not is_commit(sha) or sha != work.sha:
