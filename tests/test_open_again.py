@@ -215,6 +215,15 @@ def test_new_starts_a_new_conversation(ae, terminal, stopped, ticket_12):
     assert (agent.session, agent.ticket, agent.level) == ("", "12", "risky")
 
 
+def test_new_keeps_the_level_it_had_if_the_ticket_cant_be_read(ae, stopped):
+    stopped("open", "login", "--ticket", "12", "--level", "risky")
+
+    result = ae("open", "login", "--new")
+
+    assert "Ticket 12 couldn't be read, so its level isn't known. This goes by risky." in result.stdout
+    assert agents.get("shop-login").level == "risky"
+
+
 def test_new_starts_a_quick_task_afresh_too(ae, terminal, stopped):
     stopped("task", "login")
 
