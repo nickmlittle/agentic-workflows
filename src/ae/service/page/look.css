@@ -1563,6 +1563,15 @@ svg.bar .of { fill: var(--line); }
 .pane dt { font: var(--term); }
 .pane dd { margin: 0 0 14px; color: var(--quiet); font: var(--small); }
 .pane code { color: var(--ink); }
+.reviewing { margin-top: 20px; }
+.order { max-width: 420px; margin: 0; padding: 0; list-style: none; }
+.order li { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 50px; margin-top: 6px; padding: 4px 10px 4px 4px; border: 1px solid var(--edge); background: var(--page); user-select: none; -webkit-user-select: none; }
+.order li:not(.fixed) { cursor: grab; }
+.order li.lift { z-index: 2; border-color: var(--needs-you); cursor: grabbing; }
+.order li.fixed { padding-left: 14px; }
+.pane .order .muted { margin: 0; }
+.order .grip { flex: none; width: 40px; min-width: 0; height: 40px; padding: 0; border: 0; background: none; color: inherit; font-size: 20px; cursor: inherit; touch-action: none; }
+.order .grip:focus-visible { outline: 2px solid var(--ink); }
 .first { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 2ch; padding: 10px 14px; border: 1px dashed var(--edge); }
 .wrongly { margin-top: 6px; color: var(--bad); font: var(--small); }
 #setview nav li + li { margin-top: 6px; }

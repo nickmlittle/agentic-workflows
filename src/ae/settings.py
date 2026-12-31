@@ -20,6 +20,9 @@ AUTO = "auto"  # leave the choice of model or effort to the AI tool
 
 ALLOWED = {
     "permissions": ("ask", "auto"),
+    # Who reviews, the first first, and what happens when that one is out of usage.
+    "reviewers": ("codex,claude", "claude,codex"),
+    "review_out": ("next", "wait"),
     "tickets": ("files", "github"),
     # None until the owner chooses, and then ae goes by it and never by another. See `ae.service.looking`.
     "look_at_screens": ("none", "screenshots", "steer"),
@@ -57,6 +60,8 @@ class Settings:
     projects_folder: str = "~/Projects"
     agents_at_once: int = 3
     tools: dict[str, ToolSettings] = field(default_factory=dict)
+    reviewers: str = "codex,claude"
+    review_out: str = "next"
     look_at_screens: str = "none"
 
     @property

@@ -672,6 +672,8 @@ class Desk:
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool(), ticket.level)
         reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]), ticket.level)
         second = given.get("second_reviewer")
+        if reviewer["tool"] != _reviews_with(self._works.tool, builder["tool"]):
+            reviewer["named"] = True  # asked for by name, so it goes before the owner's order
         first_review, second_review = workflow.REVIEWS
         return {"ticket": ticket.id, "epic": ticket.parent, "title": _line(given.get("title") or ticket.title), "agreed": agreed, "agents": {
             workflow.BUILDER: builder, first_review: reviewer,
@@ -971,8 +973,9 @@ def _usual_tool() -> str:
 
 
 def _reviews_with(tool: Any, builder: str) -> str:
-    """Codex if it's there, as another tool than the one that built it sees other things."""
-    return "codex" if tool("codex").find() else builder
+    """The first of the owner's reviewers that's on the laptop."""
+    order = settings.load_settings().reviewers.split(",")
+    return next((name for name in order if tool(name).find() is not None), builder)
 
 
 def _refuse(why: str) -> None:
