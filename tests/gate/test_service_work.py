@@ -16,6 +16,7 @@ from ae.rules import flows
 from ae.rules import now
 from ae.rules import workflow as rules
 from ae.service import schema
+from ae.service import merging
 from ae.service.desk import Desk
 from ae.service.store import Store
 
@@ -1253,7 +1254,7 @@ def test_step_writes_the_write_up_and_moves_on_where_no_press_is_needed(store):
     uses(store, chat, "step", at="Investigate", write_up="The hinge is dry.")
     assert store.flow_of(chat)["at"] == "investigate"
     assert now.answer(store.records_of_now())["flows"][0]["steps"][0]["write_up"] == "The hinge is dry."
-    assert "Fix" in uses(store, chat, "step", at="Investigate", done=True)
+    assert "Fix" in uses(store, chat, "step", at="Investigate", write_up="The hinge is dry.", done=True)
     flow = store.flow_of(chat)
     first = flow["steps"][0]
     assert (flow["at"], first["state"], first["press"], first["write_up"]) == ("fix", "done", "", "The hinge is dry.")
@@ -1275,6 +1276,16 @@ def test_step_cannot_skip_or_sign_whatever_the_words_say(store, every_flow, kind
     assert step_states(store, chat) == before
     assert set(tools_of(store, chat)["step"].takes["properties"]) == {"at", "write_up", "done"}
     assert not [name for name in tools_of(store, chat) if name.startswith(("skip", "sign"))]
+
+
+def test_a_step_that_was_gone_back_to_is_not_done_by_what_was_written_the_last_time(store):
+    chat, flow = a_flows_chat(store)
+    uses(store, chat, "step", at="Investigate", write_up="The hinge is dry.", done=True)
+    store.flow_back(flow, "investigate", "look again")
+    with pytest.raises(AeError, match="write_up"):
+        uses(store, chat, "step", at="Investigate", done=True)
+    assert store.flow_of(chat)["at"] == "investigate"
+    assert store.flow_of(chat)["steps"][0]["write_up"] == "The hinge is dry."  # nothing is deleted
 
 
 def test_step_moves_nothing_while_the_flow_is_paused(store):
@@ -1388,6 +1399,24 @@ def test_nothing_starts_while_a_flow_is_paused(world, every_flow):
     world.works.wake()
     world.goes_on()
     assert world.question("merge")
+
+
+def test_going_back_while_git_is_asked_where_main_is_checked_out_still_stops_the_merge(world, every_flow, monkeypatch):
+    flow = to_the_merge(world)
+    before = merging._git(world.repo, "rev-parse", "main")
+    really = merging._git
+
+    def meanwhile(folder, *args, **more):
+        if args[:2] == ("worktree", "list"):
+            monkeypatch.setattr(merging, "_git", really)
+            goes_back(world, flow)
+        return really(folder, *args, **more)
+
+    monkeypatch.setattr(merging, "_git", meanwhile)
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert merging._git is really  # it did get as far as that
+    assert merging._git(world.repo, "rev-parse", "main") == before and world.work.task["state"] != "done"
 
 
 @pytest.mark.parametrize("merge", [False, True], ids=["a stage", "the merge"])

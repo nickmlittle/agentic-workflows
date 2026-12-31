@@ -174,7 +174,8 @@ def why_not_done(run: flows.Run, write_up: str, paused: bool) -> str:
         return f"ae moves {block.title} on by what it sees itself, not by what you say."
     if paused:
         return "The owner paused the flow, so it stays at this step until they continue."
-    return "" if write_up else "First write the step up, with `write_up`."
+    # Each time anew, as what's there may be from before the owner went back to this step.
+    return "" if write_up else "Give the step's `write_up` along with `done`."
 
 
 def flow_told(run: flows.Run, paused: bool) -> str:

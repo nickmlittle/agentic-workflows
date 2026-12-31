@@ -93,7 +93,8 @@ class Desk:
         return (*held, Tool(
             "step", "This chat's flow. With nothing given, where it is. Give `at`, the name of the step it's at, with "
             "`write_up` to write that step up for the owner to read beside the talk, and `done` once the step is finished. "
-            "ae moves on by that only where no press of the owner's is needed. Nothing here skips a step or signs anything off.",
+            "ae moves on by that only where no press of the owner's is needed, and only with the `write_up` in the same call. "
+            "Nothing here skips a step or signs anything off.",
             _object({"at": TEXT, "write_up": {"type": "string", "description": "All of it, in place of what's there"},
                      "done": {"type": "boolean"}}), self._step, "writes", "at"))
 

@@ -545,6 +545,9 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
     (
         # What's written up of a step, for the owner to read beside the talk. "" until something is.
         """ALTER TABLE flow_step ADD COLUMN write_up TEXT NOT NULL DEFAULT ''""",
+        # Work proposed in a flow's chat is the flow's. What was queued before this is too, or nothing would hold it.
+        """UPDATE task SET flow = (SELECT id FROM flow WHERE flow.conversation = task.conversation)
+        WHERE state IN ('proposed', 'going')""",
     ),
 )
 

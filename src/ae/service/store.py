@@ -1704,11 +1704,11 @@ class Store:
                 raise AeError("This chat has no flow.")
             run = flows.run_of(found)
             _refuse(lead.why_not_at(run, at))
-            step = next(one for one in found["steps"] if one["block"] == run.at)
             if write_up:
-                step = self._put_if_new("flow_step", step, write_up=write_up)
+                step = next(one for one in found["steps"] if one["block"] == run.at)
+                self._put_if_new("flow_step", step, write_up=write_up)
             if done:
-                _refuse(lead.why_not_done(run, step["write_up"], bool(found["paused"])))
+                _refuse(lead.why_not_done(run, write_up, bool(found["paused"])))
                 self.move_flow(found["id"], lambda run: flows.advance(run, dict.fromkeys(lead.WRITTEN, True)))
             return self.flow_of(conversation)
 

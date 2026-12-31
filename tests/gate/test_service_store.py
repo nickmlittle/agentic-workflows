@@ -1005,6 +1005,30 @@ def test_one_from_before_a_step_had_a_write_up_keeps_its_flows(path, monkeypatch
     assert len(copies_of(path)) == 1
 
 
+def test_work_already_queued_in_a_flows_chat_is_of_that_flow_after_the_update(path, monkeypatch):
+    """Or it would start, and merge, whatever step the flow is at."""
+    now = schema.STEPS
+    added = next(at for at, step in enumerate(now) if any("flow_step ADD COLUMN write_up" in str(one) for one in step))
+    monkeypatch.setattr(schema, "STEPS", now[:added])
+    with closing(schema.connect(path)) as old:
+        old.execute("INSERT INTO project (id, name, folders, made, rev) VALUES ('p', 'Garden', '[]', 'then', 1)")
+        for chat in ("c", "plain"):
+            old.execute("INSERT INTO conversation (id, project, title, made, rev) VALUES (?, 'p', 'Beds', 'then', 1)", (chat,))
+        old.execute("INSERT INTO flow (id, conversation, kind, mode, at, face, face_why, made, rev) "
+                    "VALUES ('f', 'c', 'bug', 'prove', 'investigate', '', '', 'then', 2)")
+        for task, chat, state in (("queued", "c", "proposed"), ("begun", "c", "going"), ("over", "c", "done"),
+                                  ("outside", "plain", "proposed")):
+            old.execute("INSERT INTO task (id, project, conversation, ticket, title, agreed, workflow, version, state, held, "
+                        "why, made, rev) VALUES (?, 'p', ?, '1', 'Beds', '{}', '[]', 1, ?, '', '', 'then', 3)",
+                        (task, chat, state))
+        old.commit()
+    monkeypatch.setattr(schema, "STEPS", now)
+    store = Store(path)
+    assert dict(store._db.execute("SELECT id, flow FROM task").fetchall()) == {
+        "queued": "f", "begun": "f", "over": None, "outside": None}
+    store.close()
+
+
 def copies_of(path):
     return sorted((path.parent / "older").glob("*.db"))
 

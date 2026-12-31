@@ -601,7 +601,7 @@ class Works:
             self.store.review_by(lane.task, work.stage["id"], {**plan, "by": {**by, "back": True}})
         elif do == workflow.RUNNING and by.get("why") == "limit" and not by.get("back"):
             lane.ready_at = by.get("until") or 0  # so that it's said as soon as the first one is back
-        if do not in (workflow.START, workflow.RUNNING) and not by.get("erred") and workflow.second_failed(work):
+        if do not in (workflow.START, workflow.RUNNING, workflow.FLOW) and not by.get("erred") and workflow.second_failed(work):
             self.store.review_by(lane.task, work.stage["id"], {**plan, "by": {**by, "erred": True}})
             full, first = reviewers.NAMES[plan["tool"]][0], reviewers.NAMES[by["of"]][0]
             self._say_on_ticket(work, f"{work.stage['name'].capitalize()} by {full}, not {first}: {first}'s usage limit was "

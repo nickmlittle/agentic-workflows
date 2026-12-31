@@ -990,8 +990,8 @@ def why_not_about(work: Work, kind: str) -> str:
 # What's refused.
 
 
-def _why_not_now(work: Work) -> str:
-    """Why nothing at all can begin."""
+def _why_not_now(work: Work, begins: bool = True) -> str:
+    """Why nothing at all can begin. Where nothing is to `begin`, as for a skip, the flow has no say."""
     if work.task["state"] in (DONE, DROPPED) or not work.stage:
         return "That work is over."
     if work.going:
@@ -1004,7 +1004,7 @@ def _why_not_now(work: Work) -> str:
         return UNREAD
     if why_not_here(work):
         return why_not_here(work)
-    if work.task.get("flow_waits"):
+    if begins and work.task.get("flow_waits"):
         return work.task["flow_waits"]
     if not work.task["base"]:
         return "It has no worktree yet."
@@ -1418,7 +1418,7 @@ def why_not_skip(work: Work, name: str) -> str:
     stage = work.stage
     if not stage or stage["name"] != name:
         return "That stage isn't the one that's next."
-    why = _why_not_now(work)
+    why = _why_not_now(work, begins=False)
     if why:
         return why
     why = _why_not_looked_at(work)

@@ -703,8 +703,7 @@ class Merging:
         try:
             if base.local:
                 with self._git_of(main), timed(self.store, "merge", task=work.task["id"]):
-                    self._must_be_on(work.task["id"])
-                    _move_main(main, base.main, sha)
+                    _move_main(main, base.main, sha, lambda: self._must_be_on(work.task["id"]))
             else:
                 self._land_on_github(work, main, base, sha)
         except Moved as error:
@@ -1063,8 +1062,9 @@ def _move_forward(folder: Path, sha: str, first: Sequence[str] = ()) -> None:
         raise AeError(f"git wouldn't change {folder}, so everything there is as it was. {_why(done)}")
 
 
-def _move_main(main: Path, into: str, sha: str) -> None:
-    """The laptop's own main, forward to this commit. Nothing leaves the laptop."""
+def _move_main(main: Path, into: str, sha: str, still: Callable[[], None]) -> None:
+    """The laptop's own main, forward to this commit. Nothing leaves the laptop. `still` is asked with nothing left to do
+    but the move, and raises if it's not to happen after all."""
     ref = f"refs/heads/{into}"
     where = None
     for line in _git(main, "worktree", "list", "--porcelain").splitlines():
@@ -1077,6 +1077,7 @@ def _move_main(main: Path, into: str, sha: str) -> None:
     if where and not where.is_dir():
         raise AeError(f"git still has {into} checked out in {where}, and that folder is gone.",
                       f"If it was moved, put it back. If not, run `git worktree prune` in {main}.")
+    still()
     try:
         if where:
             _move_forward(where, sha)

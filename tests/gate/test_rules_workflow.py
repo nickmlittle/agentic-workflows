@@ -1693,6 +1693,15 @@ def test_a_stage_thats_running_is_finished_and_the_next_one_waits():
     assert made.next == ("flow", "first review")
 
 
+def test_a_fix_with_nothing_to_fix_is_skipped_though_the_flow_lets_nothing_be_built():
+    """Skipping starts nothing. Held back, a clean review would wait for good for a builder that has nothing to do."""
+    made = Made()
+    made.builds(ONE)
+    made.reviews()
+    made.task["flow_waits"] = WAITS
+    assert made.stage["name"] == "fix" and made.next == ("skip", "fix")
+
+
 def test_a_merge_the_owner_said_yes_to_does_not_land_while_the_flow_is_elsewhere():
     made = Made().to_the_merge()
     made.answered("merge", ["yes"])
