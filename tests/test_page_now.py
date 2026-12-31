@@ -406,3 +406,131 @@ def test_a_new_row_below_what_shows_is_brought_into_sight_once():
         r.bring(box(row('calm', 600)), true); r.bring(box(row('calm', 600)), true);
         return went;
     })()""", rules=NEW / "moves.js") == [["a", 124, "smooth"], ["a", 74, "smooth"], ["calm", 124, "auto"]]
+
+
+def asked(decision, stream="s1", task=None, title="Harbour", kind="question", **more):
+    return {**wait(kind), "decision": decision, "stream": stream, "task": task, "title": title, **more}
+
+
+def grouped(given):
+    """Now's list as `rows` has it: for each project, what each row is and says."""
+    said = """r.rows(n).map((g) => [g.name, g.rows.map((one) => [one.type, one.sub ? 'under' : '',
+        one.name ?? '', one.wait?.decision ?? '', one.says ?? ''])])"""
+    return js(said, n=given)
+
+
+@needs_node
+def test_a_streams_one_wait_is_on_its_row_and_more_are_under_it():
+    one = grouped(now([stream()], waits=[asked("d1")]))
+    assert one == [["tides", [["stream", "", "Harbour", "d1", ""]]]]
+    two = grouped(now([stream()], waits=[asked("d1", task="t1", title="The gate"), asked("d2")]))
+    assert two == [["tides", [["stream", "", "Harbour", "", ""], ["wait", "under", "The gate", "d1", ""],
+                              ["wait", "under", "", "d2", ""]]]]
+
+
+@needs_node
+def test_a_thing_being_built_is_on_its_streams_row_and_under_it_once_something_waits_there():
+    building = flight(task="t9", state="working")
+    assert grouped(now([stream(flights=[building])])) == [["tides", [["stream", "", "Harbour", "", "Add a tide table: Build"]]]]
+    with_wait = grouped(now([stream(flights=[building])], waits=[asked("d1")]))
+    assert with_wait == [["tides", [["stream", "", "Harbour", "d1", ""], ["flight", "under", "Add a tide table", "", "Build"]]]]
+    # What waits for them is that wait's own row, so it isn't listed as being built too.
+    mine = grouped(now([stream(flights=[flight(task="t1", state="waits")])], waits=[asked("d1", task="t1", title="The gate")]))
+    assert mine == [["tides", [["stream", "", "Harbour", "", ""], ["wait", "under", "The gate", "d1", ""]]]]
+
+
+@needs_node
+def test_what_was_just_answered_is_neither_listed_nor_shown_as_being_built():
+    building = flight(task="t1", state="working")
+    given = {**now([stream(flights=[building])]), "pressed": [asked("d1", task="t1", title="The gate")]}
+    assert grouped(given) == [["tides", [["stream", "", "Harbour", "", ""]]]]
+
+
+@needs_node
+def test_what_is_in_no_stream_is_under_its_project_and_small_fixes_are_one_row():
+    fixes = {"flight": [], "next": [{"task": "t", "ticket": "1", "title": "A typo"}], "done_since": 0}
+    loose = asked("d1", stream=None, title="Project checks", kind="switch")
+    assert grouped(now([stream()], fixes=fixes, waits=[loose])) == [["tides", [
+        ["stream", "", "Harbour", "", ""], ["wait", "", "Project checks", "d1", ""], ["fixes", "", "Small fixes", "", ""]]]]
+
+
+@needs_node
+def test_a_project_with_only_a_planned_stream_or_a_wait_is_listed_too():
+    given = {**now(), "projects": [], "planned": [{"project": "p2", "name": "reefs", "streams": [{"id": "s9", "title": "Beacons"}]}],
+             "waits": [asked("d1", stream=None, project="p3", title="Charts")]}
+    said = js("r.rows(n, [{ id: 'p3', name: 'charts' }]).map((g) => [g.name, g.rows.map((one) => [one.name, one.says ?? ''])])", n=given)
+    assert said == [["reefs", [["Beacons", "Not started"]]], ["charts", [["Charts", ""]]]]
+
+
+@needs_node
+def test_each_kind_of_wait_says_in_a_few_words_what_it_needs():
+    need = lambda one, **more: js("r.need(w, more)", w=one, more=more)
+    run = wait("permission", about={"what": "run"})
+    assert need(run) == "May the lead run a command?"
+    assert need(run, builder=True) == "May the builder run a command?"
+    assert need(wait("permission", about={"what": "edit"})) == "May the lead write a file?"
+    assert need(wait("permission", about={"what": "read"})) == "May the lead read a folder?"
+    assert need(wait("merge")) == "Merge it?"
+    assert need(wait("folder")) == "Merged. Keep its folder?"
+    assert need(wait("plan", about={"tickets": [1, 2]})) == "A plan to agree, 2 tickets"
+    assert need(wait("work", about=work_about()), tools=TOOLS) == "Start this work?"
+    assert need(wait("work", about=work_about("codex")), tools=TOOLS) == "Start it? An AI tool is missing"
+    assert need(wait("work", about={"designs": "s"})) == "Build this design?"
+    assert need(wait("held", about={"why": "The checks fail."})) == "Stuck: The checks fail."
+    assert need(wait()) == "Round the times?"
+
+
+@needs_node
+def test_after_an_answer_the_next_line_is_the_one_after_it_and_then_from_the_top():
+    after = lambda at, *gone: js("r.nextLine(['a', 'b', 'c'], at, gone)", at=at, gone=list(gone))
+    assert after("a", "a") == "b"
+    assert after("c", "c") == "a"
+    assert after("b", "b", "c") == "a"
+    assert after("a", "a", "b", "c") == ""
+
+
+@needs_node
+def test_talk_about_it_goes_to_the_streams_own_chat_where_the_question_can_be_seen():
+    chats = [{"id": "lead", "stream": None, "attempt": None}, {"id": "mine", "stream": "s1", "attempt": None},
+             {"id": "worker", "stream": None, "attempt": "a1"}]
+    opens = {"s1": {"chat": "mine", "plan": None}}
+    at = lambda **more: js("r.talkAbout(w, o, c)", w={**asked("d1"), **more}, o=opens, c=chats)
+    assert at(conversation="lead") == "#chat/mine//d1"  # the stream's chat has its questions, so that one
+    assert at(conversation="mine") == "#chat/mine//d1"
+    assert at(conversation="worker") == "#chat/worker//d1"  # a builder asked, so in its own chat
+    assert at(conversation="lead", stream=None) == "#chat/lead//d1"
+    assert at(conversation="lead", kind="plan", about={"plan": "p9"}) == "#chat/mine/p9/d1"
+
+
+@needs_node
+def test_talk_about_it_from_a_streams_second_chat_goes_to_that_chat():
+    chats = [{"id": "first", "stream": "s1", "attempt": None, "made": "1"},
+             {"id": "second", "stream": "s1", "attempt": None, "made": "2"}]
+    got = js("r.talkAbout(w, o, c)", w={**asked("d1"), "conversation": "second"}, o={"s1": {"chat": "first"}}, c=chats)
+    assert got == "#chat/second//d1"
+
+
+@needs_node
+def test_answering_one_of_two_leaves_the_other_where_it_was():
+    one = {"task": "t9", "title": "The gate", "step": 1, "of": 6, "name": "Build", "state": "working", "why": "",
+           "chat": None, "paused": False, "ticket": "9"}
+    for flight, waits in (([], [asked("d1"), asked("d2")]), ([one], [asked("d1")])):
+        given = now([stream(flights=flight)], waits=waits)
+        after = {**given, "waits": waits[1:], "pressed": [waits[0]]}
+        later = {**after, "pressed": []}  # and when Undo is past, nothing moves either
+        shapes = js("""(() => { const apart = new Set();
+            return [a, b, c].map((n) => r.rows(n, [], apart)[0].rows.map((row) => [row.type, row.name, row.wait?.decision ?? ''])); })()""",
+                    a=given, b=after, c=later)
+        first, then, last = shapes
+        # The answered one's own line goes. A stream's row stays, without its words.
+        left = [[kind, name, "" if wait == "d1" else wait] for kind, name, wait in first if (kind, wait) != ("wait", "d1")]
+        assert then == left and last == left
+
+
+@needs_node
+def test_the_address_of_an_opened_line_and_of_a_question_in_a_chat():
+    route = lambda hash: js("r.route(h)", rules=NEW / "chat-rules.js", h=hash)
+    assert route("#now/d1") == {"view": "now", "id": "d1"}
+    assert route("#now") == {"view": "now", "id": ""}
+    assert route("#chat/c1//d1") == {"view": "chat", "id": "c1", "at": "d1"}
+    assert route("#chat/c1/p1") == {"view": "chat", "id": "c1", "plan": "p1"}

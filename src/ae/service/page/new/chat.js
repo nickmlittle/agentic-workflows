@@ -133,7 +133,16 @@ setInterval(() => {
 
 /* ---- opening and leaving ---- */
 
-export async function show(conversation, context, plan = '') {
+/** Shows the question `at` which the chat was opened, and puts the keyboard there. */
+function point(at) {
+  if (!at) return;
+  if (ctx.now?.waits.some((w) => w.decision === at && w.kind === 'plan')) showPlan(at);
+  const el = document.querySelector(`[data-ask="${CSS.escape(at)}"]`);
+  el?.scrollIntoView({ block: 'center' });
+  el?.focus({ preventScroll: true });
+}
+
+export async function show(conversation, context, plan = '', at = '') {
   ctx = context;
   const changed = conversation !== id;
   if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = ''; asking.stir(); }
@@ -142,7 +151,8 @@ export async function show(conversation, context, plan = '') {
   if (!changed && talks.get(id)?.there) {
     const task = look()?.task;
     if (task) fetchWork(task.id);
-    return draw();
+    draw();
+    return point(at);
   }
   if (changed) {
     build();
@@ -159,6 +169,7 @@ export async function show(conversation, context, plan = '') {
   const task = look()?.task;
   if (task) fetchWork(task.id);
   parts.talk.scrollTop = parts.talk.scrollHeight;
+  point(at);
 }
 
 export function leave() {
