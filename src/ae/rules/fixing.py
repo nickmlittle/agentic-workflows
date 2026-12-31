@@ -79,6 +79,15 @@ def feature_design_brief(
     ]))
 
 
+def changed_design_brief(ask: str, found: str, choice: str) -> str:
+    """What the designer is asked for, once the owner has chosen to change what they signed off."""
+    return (
+        "The owner signed off this design. A developer then found that something in it can't be built as it is, or costs "
+        f"more than it should:\n\n<<<\n{found}\n>>>\n\nThey were asked “{ask}” and chose “{choice}”. Draw the next "
+        "version with that change, and leave the rest as it is."
+    )
+
+
 def is_signed(signed: Mapping[str, Any], agreed: Mapping[str, Any]) -> bool:
     """Whether what's agreed for the fix is built from exactly what the owner signed off."""
     named = agreed.get("design")

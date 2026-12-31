@@ -152,7 +152,7 @@ def why_not_tool(run: flows.Run, tool: str) -> str:
 
 
 # The checks that a step's write-up stands for. The others ae sees by its own records, or only the owner's press gives.
-WRITTEN = ("looked", "planned")
+WRITTEN = ("planned",)
 
 
 def why_not_at(run: flows.Run, at: str) -> str:
@@ -188,7 +188,11 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "") -> str:
         f"This chat is a {kind} flow, now at the step {block.title}. The page says of it: “{block.note}”",
         f"Use the skill {block.skill} for it." if block.skill else "",
         "A developer of ae's reads the project for this step, and what it finds shows beside the talk. What the owner writes "
-        "goes to it too. Don't look into it or fix it yourself." if (run.kind, run.at) in workflow.READS else "",
+        "goes to it too. Don't look into it or fix it yourself." if (run.kind, run.at) == ("bug", "investigate") else "",
+        "A developer of ae's checks that what the owner signed off can be built, and what it finds shows beside the talk. "
+        "Don't look into it yourself. If a question shows there, only the owner's press on a choice answers it: their "
+        "words in the talk don't, so talk it over with them if they ask."
+        if (run.kind, run.at) == ("feature", "buildable") else "",
         "ae makes the fix's work itself from what was found, so don't propose any. If work is off in this project, offer "
         "to switch it on." if run.kind == "bug" and run.at in ("fix", "review", "check") else "",
         "The fix changes how a screen looks or works, so it's designed first: ae has had a designer begin, and nothing is "

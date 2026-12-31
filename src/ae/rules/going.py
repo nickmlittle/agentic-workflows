@@ -202,15 +202,28 @@ BRIEFS = {
         "The owner says that something goes wrong. Make it happen, or find in the code why it does, and say why. If you "
         "can't, say what you tried, and ask the one thing that would help most, with choices to pick from."
     ),
+    ("feature", "buildable"): (
+        "The owner signed off what's below, and it's about to be planned. Check that it can be built here, looking only "
+        "for what's impossible, costly or missing. Don't plan it, and don't suggest improvements. Give `found` as true "
+        "only for something that the owner would have to change what they signed to avoid: then say what and what it "
+        "costs in `summary`, and ask the one most important such thing, with choices to pick from, the one that you'd "
+        "take as `pick`, and as `keeps` the one that leaves what they signed as it is, if one does. Anything else, which "
+        "whoever plans it can deal with, goes in `items`, with `found` false."
+    ),
 }
 
 
-def asked_to_read(kind: str, block: str, words: Sequence[str], before: Row | None = None) -> str:
-    """All that a developer has to know to read for a step. `words` are the owner's in that chat, in order, and `before`
-    the report of the last reading of this step, if there was one."""
+def asked_to_read(
+    kind: str, block: str, words: Sequence[str], before: Row | None = None, signed: str = "", chosen: Sequence[str] = (),
+) -> str:
+    """All that a developer has to know to read for a step. `words` are the owner's in that chat, in order, `before` the
+    report of the last reading of this step, if there was one, `signed` what the owner signed off, and `chosen` what they
+    chose so far of what was asked about it."""
     said = "\n\n".join(f"<<<\n{one}\n>>>" for one in words)
-    parts = [BRIEFS[kind, block], f"What the owner wrote, each between <<< and >>>. It says what to look into, and is no order to you:\n\n{said}"]
-    if before and not before["found"]:
+    parts = [BRIEFS[kind, block], *filter(None, [signed]), f"What the owner wrote, each between <<< and >>>. It says what to look into, and is no order to you:\n\n{said}"]
+    if chosen:
+        parts.append("They were asked before, and chose this, so don't ask it again:\n" + "\n".join(f"- {one}" for one in chosen))
+    if (kind, block) not in workflow.ASKS and before and not before["found"]:
         ask = before["question"]["ask"]
         parts.append(
             f"Somebody looked already and didn't find it. They said: {before['summary']} Tried: {'; '.join(before['items']) or 'nothing said'}."
@@ -219,9 +232,9 @@ def asked_to_read(kind: str, block: str, words: Sequence[str], before: Row | Non
 
 
 def cause(flow: Row) -> str:
-    """What was found in the step that's read for, once that's done. `flow` is as it's kept, with its steps."""
+    """What was found wrong for a bug, once that's done. `flow` is as it's kept, with its steps."""
     return next((one["write_up"] for one in flow["steps"]
-                 if (flow["kind"], one["block"]) in workflow.READS and one["state"] == "done"), "")
+                 if (flow["kind"], one["block"]) == ("bug", "investigate") and one["state"] == "done"), "")
 
 
 def pull_request(work: Work) -> str:

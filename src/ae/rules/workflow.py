@@ -108,7 +108,9 @@ def flow_role(work: "Work", own: bool) -> str:
 
 # Steps of a flow that a developer reads for, by the flow's kind and the step: see `ae.service.reading`. A reading is
 # no piece of work: it takes no yes, changes nothing and has no stages.
-READS = (("bug", "investigate"),)
+READS = (("bug", "investigate"), ("feature", "buildable"))
+# Those where finding something means a question for the owner, which only their press answers.
+ASKS = (("feature", "buildable"),)
 # What ae does next to read for a step. `BEGIN` takes a developer, and the others are only records.
 BEGIN, MOVE, STICK, READ_AGAIN = "begin", "move", "stick", "read again"
 
@@ -121,8 +123,10 @@ def next_reading(run: flows.Run, paused: bool, readings: Sequence[Row], more: bo
     """
     if (run.kind, run.at) not in READS or paused:
         return ""
+    asks = (run.kind, run.at) in ASKS
     if run.states[run.at] == "stuck":
-        return READ_AGAIN if more else ""
+        open_question = asks and bool(readings) and readings[-1]["state"] == DONE and readings[-1]["report"]["found"]
+        return READ_AGAIN if more and not open_question else ""
     if not readings:
         return BEGIN
     last = readings[-1]
@@ -130,7 +134,7 @@ def next_reading(run: flows.Run, paused: bool, readings: Sequence[Row], more: bo
         return ""
     if last["state"] == DONE:
         # What the owner wrote since it began can change the answer, so it's read again with that.
-        return BEGIN if more else MOVE if last["report"]["found"] else STICK
+        return BEGIN if more else MOVE if last["report"]["found"] != asks else STICK
     # A limit passes and a restart is nobody's fault. Signed out, only the owner can put right.
     failed = sum(one["state"] == FAILED for one in readings)
     return STICK if last["state"] == FAILED and (last["how"] == SIGNED_OUT or failed >= TRIES) else BEGIN

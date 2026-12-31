@@ -693,3 +693,61 @@ def test_work_that_needed_a_screen_says_so_and_cant_be_made_back_end_again():
 def test_a_features_plan_review_says_nothing_of_a_bug_fixs_design():
     pane = js("r.pane(f, 4)", f=signing(at="review", face="front", drawn=DRAWN, signed=True))
     assert not pane.get("parts")
+
+
+QUESTION = {"ask": "Keep picking the day?", "choices": ["Keep picking the day", "Send when bought"], "pick": "Keep picking the day",
+            "keeps": "Keep picking the day"}
+
+
+def checking(state="now", reading=None, to_change="", at="buildable", face="front"):
+    """A new feature at Can it be built, or with what was chosen there to change."""
+    blocks = (("interview", "Interview"), ("design", "Example" if face == "back" else "Design"), ("buildable", "Can it be built"),
+              ("plan", "Build plan"))
+    states = ["done", "done", state, "todo"] if at == "buildable" else ["done", "now", "todo", "todo"]
+    steps = [{"block": block, "title": title, "note": "A note.", "state": one, "signs": block == "design",
+              "changed": "2026-12-31T12:00:00Z", "write_up": "", "reading": reading if block == "buildable" else None}
+             for (block, title), one in zip(blocks, states)]
+    return {"flow": "f", "conversation": "c", "project": "p", "kind": "feature", "mode": "prove", "at": at, "face": face,
+            "face_why": "Why.", "paused": False, "skippable": at == "buildable", "undo": "", "turned": False, "steps": steps,
+            "to_change": to_change, "example": {"goes_in": "An order.", "comes_out": "A file.", "failure": "It waits."},
+            "example_signed": False, "design": {"wanted": True, "signed": None, "set": None, "making": False}}
+
+
+def reading(state="done", found=True):
+    return {"id": "r", "state": state, "why": "", "found": found, "summary": "It needs a nightly job.", "items": [],
+            "question": QUESTION, "sensitive": "no", "changes_screen": "no"}
+
+
+@needs_node
+def test_while_it_is_checked_there_is_nothing_for_the_owner():
+    going = checking(reading=reading("going", None))
+    pane = js("r.pane(f, 2)", f=going)
+    assert (pane["title"], pane["tag"], pane["acts"]) == ("Can it be built", "Being checked", [])
+    assert "only hear what would change" in pane["text"]
+    assert js("r.atWork(f)", f=going) == "A developer is checking it can be built" and js("r.box(f)", f=going)["to"] == "Developer"
+
+
+@needs_node
+def test_a_change_to_what_was_signed_is_a_question_with_its_pick():
+    asked = checking("stuck", reading())
+    pane = js("r.pane(f, 2)", f=asked)
+    assert (pane["title"], pane["tag"]) == ("Can it be built", "Waits for you")
+    assert pane["parts"][0]["head"] == "Keep picking the day?" and "nightly job" in pane["parts"][0]["text"]
+    assert [(one["does"], one["words"], one["choice"], one["reading"], one["go"]) for one in pane["acts"]] == [
+        ("choose", "Keep picking the day", "Keep picking the day", "r", True),
+        ("choose", "Send when bought", "Send when bought", "r", False)]
+    assert js("r.box(f)", f=asked) is None  # the words go to the lead, and answer nothing
+
+
+@needs_node
+def test_an_example_thats_to_be_written_again_cant_be_signed():
+    held = checking(to_change="Send when bought", at="design", face="back")
+    pane = js("r.pane(f, 1)", f=held)
+    assert [one["does"] for one in pane["acts"]] == ["say"] and pane["tag"] == "Being written again"
+    assert any("Send when bought" in one.get("none", "") for one in pane["parts"])
+    assert not js("r.waitsToSign(f)", f=held)
+
+
+def test_the_choice_is_the_owners_press():
+    source = (NEW / "flow.js").read_text(encoding="utf-8")
+    assert "act.does === 'choose'" in source and "'flow_choose'" in source

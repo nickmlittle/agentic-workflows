@@ -30,7 +30,7 @@ const atSignOff = (flow) => flow.kind === 'feature' && flow.at === 'design';
 
 /** Whether its chat waits for the owner to sign a design or an example off. */
 export function waitsToSign(flow) {
-  if (atSignOff(flow) && flow.face === 'back') return wholeExample(flow);
+  if (atSignOff(flow) && flow.face === 'back') return wholeExample(flow) && !flow.to_change;
   const signs = atSignOff(flow) || (flow.at === 'fix' && unsigned(flow));
   return Boolean(signs && flow.design?.set && !flow.design.making);
 }
@@ -66,6 +66,9 @@ export function notes(flow, see) {
 
 // What each step's write-up is called, and what stands there until it's written.
 const PANES = {
+  feature: {
+    buildable: ['Can it be built', 'Nothing yet.'],
+  },
   bug: {
     investigate: ['What was wrong', 'Nothing yet. This fills in when the cause is found.'],
     fix: ['The change', 'Nothing yet. This fills in as the fix is made.'],
@@ -87,6 +90,21 @@ function reading(step, empty) {
   const answers = choices.map((words) => ({ does: 'say', words, go: words === pick }));
   // What the developer says about it, and asks, is in the talk.
   return doc('What\'s known', 'Not found yet', 'It didn\'t happen here.', { lead: true, tried: read.items, acts: [...answers, fromSaid] });
+}
+
+/** What stands at Can it be built until a developer has looked, or while there's a question about what was signed. */
+function buildable(flow, step) {
+  const read = step.reading, signed = flow.face === 'back' ? 'example' : 'design';
+  const doc = (tag, text, more = {}) => ({ title: 'Can it be built', tag, text, written: false, parts: [], acts: [], ...more });
+  if (step.state !== 'stuck') {
+    if (read.state === 'limit') return doc('Waiting', `${read.why} It goes on once that's over.`);
+    return doc('Being checked', `Nothing for you yet. You only hear what would change your ${signed}.`);
+  }
+  if (!read.found) return doc('Stuck', read.why, { acts: [{ does: 'retry', reading: read.id, words: 'Try again' }] });
+  const { ask, choices, pick } = read.question;
+  const text = [read.summary, pick && `**Recommended:** ${pick}.`].filter(Boolean).join('\n\n');
+  return doc('Waits for you', '', { tab: 'The question', parts: [{ head: ask, text }],
+    acts: choices.map((words) => ({ does: 'choose', words, choice: words, reading: read.id, go: words === pick })) });
 }
 
 /** Front end, and whether with a design, under Fix and Review: with the press that says otherwise, at the step the flow
@@ -169,7 +187,7 @@ function fixing(flow, step) {
   return doc(title, check && fix.merge ? 'Waits for you' : fix.waits ? 'Waiting' : '', { parts, acts });
 }
 
-const BUSY = { bug: { investigate: 'The developer is making it happen' } };
+const BUSY = { bug: { investigate: 'The developer is making it happen' }, feature: { buildable: 'A developer is checking it can be built' } };
 
 /** What the talk says while a developer reads for the step it's at. Empty for none. */
 export function atWork(flow) {
@@ -184,6 +202,7 @@ export function box(flow) {
   if (flow?.at === 'check' && flow.fix) return { to: 'Lead', hint: 'Say if it\'s still wrong' };
   if (!BUSY[flow?.kind]?.[flow.at]) return null;
   const step = flow.steps.find((one) => one.block === flow.at);
+  if (flow.kind === 'feature' && step.state === 'stuck' && step.reading?.found) return null; // only a press answers it
   return { to: 'Developer', hint: step.state === 'stuck' && step.reading?.found === false ? 'Say what you saw' : 'Say something' };
 }
 
@@ -205,11 +224,13 @@ function example(flow, step) {
   const now = flow.at === step.block, whole = wholeExample(flow), terms = shownExample(flow);
   const missing = PARTS.filter(([part]) => !flow.example?.[part]).map(([, words]) => words.toLowerCase());
   const parts = terms.length ? [{ terms }] : [{ text: 'Nothing yet. The lead writes one example: what goes in, what comes out, and one failure.' }];
-  if (now && whole) parts.push({ none: 'Say what\'s wrong in the talk. Nothing goes on until you sign it off.' });
+  if (flow.to_change) {
+    parts.push({ none: `You chose “${flow.to_change}”, so the lead writes it again with that. You sign off the new one.` });
+  } else if (now && whole) parts.push({ none: 'Say what\'s wrong in the talk. Nothing goes on until you sign it off.' });
   else if (now && terms.length) parts.push({ none: `Still missing: ${missing.join(', ')}. It can't be signed off without all three.` });
-  const acts = !now ? [] : whole ? [{ does: 'sign_example', words: 'Sign off the example', yes: true, ...flow.example }]
+  const acts = !now ? [] : flow.to_change ? [{ does: 'say', words: `Write it again with: ${flow.to_change}` }] : whole ? [{ does: 'sign_example', words: 'Sign off the example', yes: true, ...flow.example }]
     : [{ does: 'say', words: 'Write the example' }];
-  const tag = now ? (whole ? 'Waits for you' : 'Not written yet') : flow.example_signed ? 'You signed it off' : '';
+  const tag = now ? (flow.to_change ? 'Being written again' : whole ? 'Waits for you' : 'Not written yet') : flow.example_signed ? 'You signed it off' : '';
   return { title: 'Worked example', tab: 'The example', tag, text: '', written: false, parts, acts };
 }
 
@@ -240,10 +261,10 @@ export function pane(flow, see) {
   if (flow.kind === 'feature' && step.block === 'design') return flow.face === 'back' ? example(flow, step) : screens(flow, step);
   if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
-  if (step.reading && step.state !== 'done') return reading(step, empty);
+  if (step.reading && step.state !== 'done') return flow.kind === 'feature' ? buildable(flow, step) : reading(step, empty);
   if (flow.at === 'fix' && step.block === 'fix' && unsigned(flow)) return drawing(flow, step);
   if (flow.fix && see > 0) return fixing(flow, step);
   const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0] : null;
-  return { title, tag: step.reading ? 'Found' : '', text: step.write_up || empty, written: Boolean(step.write_up), acts: [],
+  return { title, tag: step.reading ? (flow.kind === 'feature' ? 'Checked' : 'Found') : '', text: step.write_up || empty, written: Boolean(step.write_up), acts: [],
     cause: found && see > 0 ? found.write_up : '', parts: [...front(flow, step), ...choice(flow, step)] };
 }

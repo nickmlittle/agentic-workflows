@@ -85,7 +85,7 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
         found.append({
             "flow": flow["id"], "conversation": flow["conversation"], "project": projects[flow["conversation"]],
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face, "face_why": run.face_why,
-            "agreed": flow["agreed"] or [], "still_open": flow["still_open"], "turned": flow["turned"],
+            "agreed": flow["agreed"] or [], "still_open": flow["still_open"], "turned": flow["turned"], "to_change": flow["to_change"],
             "example": flow["example"], "example_signed": run.face == "back" and run.signed,
             "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
             "fix": _fix(flow, records["fixes"].get(flow["id"])),
