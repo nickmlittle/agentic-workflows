@@ -6,6 +6,7 @@ import * as api from '../api.js';
 import { $, button, fresher, h, redraw, say, when } from '../kit.js';
 import { lastPart, seeing, switched, tried } from '../rules.js';
 import { route } from './chat-rules.js';
+import * as health from './health.js';
 import * as says from './now-rules.js';
 import * as setup from './setup.js';
 
@@ -329,10 +330,12 @@ function howSetUp(id, at) {
   ];
 }
 
+const healthLink = (id) => group('', h('p', {}, button('Health: tests, time and old folders ›', () => { location.hash = health.address(id); }, 'underlined', { 'data-f': 'tohealth' })));
+
 function projectForm(id) {
   const at = told.get(id), title = !narrow() && h('h2', { class: 'pn' }, nameOf(id));
   if (!at) return h('div', {}, title, h('p', { class: 'muted' }, trouble || 'Looking at it.'));
-  if (at.why_not) return h('div', {}, title, h('p', { class: 'muted' }, at.why_not), group('How it\'s set up', howSetUp(id, at)));
+  if (at.why_not) return h('div', {}, title, h('p', { class: 'muted' }, at.why_not), healthLink(id), group('How it\'s set up', howSetUp(id, at)));
   const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = onIn(id)?.about;
   return h('div', {}, title,
     at.answered === false && h('div', { class: 'banner' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'),
@@ -343,6 +346,7 @@ function projectForm(id) {
         why(id, 'main'), hint(h('b', {}, `It was ${at.gone}, which isn't there any more. Choose where finished work goes.`))),
       choose(id, 'tickets', [['files', 'files on this laptop', !at.has_gh && github], ['github', 'GitHub Issues', !at.has_gh]], [!at.has_gh && 'GitHub Issues need gh, which isn\'t on this laptop or doesn\'t run.', github && `In ${at.values.tickets_repo || at.origin}, where the repo came from.`]),
       why(id, 'tickets_repo')),
+    healthLink(id),
     group('How it\'s set up', howSetUp(id, at)));
 }
 function projects(project) {
@@ -402,7 +406,7 @@ export function draw(given) {
 
   if (fresher('settings:head', [tab, deep && nameOf(project), TABS.map(([id]) => touched(id)), narrow()])) {
     redraw($('sethead'),
-      narrow() && h('button', { type: 'button', class: 'back', 'data-f': 'setback', 'aria-label': deep ? 'Back to the projects' : 'Back', onclick: () => { location.hash = deep ? '#settings/projects' : '#now'; } }, '‹'),
+      narrow() && h('button', { type: 'button', class: 'back', 'data-f': 'setback', 'aria-label': deep ? 'Back to the projects' : 'Back', onclick: () => { page.wentBack(); location.hash = page.backFrom('settings', deep ? '#settings/projects' : '#now'); } }, '‹'),
       h('h1', { tabindex: '-1' }, deep ? nameOf(project) : 'Settings'),
       !deep && h('nav', { class: 'chattabs', 'aria-label': 'Settings' }, TABS.map(([id, words]) => h('button', { type: 'button', 'data-f': `tab${id}`, 'aria-current': id === tab && 'page', onclick: () => go(id) },
         words, touched(id) && h('span', { class: 'mine' }, h('i', { 'aria-hidden': 'true' }), h('span', { class: 'unseen' }, 'not saved'))))));
