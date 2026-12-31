@@ -35,6 +35,8 @@ const askNow = says.newest(() => api.get('now'));
 
 function merge(given) {
   for (const [name, map] of Object.entries(kept)) for (const one of [...given[name] || [], ...given[ALSO[name]] || []]) map.set(one.id, one);
+  // Where work was switched on before the page was opened: `decisions` then has only what's still open.
+  for (const one of given.switches || []) kept.decisions.set(one.id, one);
 }
 
 async function load() {

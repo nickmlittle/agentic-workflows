@@ -19,6 +19,7 @@ const USUAL = { claude: { everyday: { model: 'sonnet', effort: 'medium' }, risky
 
 const told = new Map(); // what ae has, as this page last read it
 const edits = new Map(); // what the owner changed and hasn't saved, by field. Empty for answers that are fine as they are
+const moved = new Map(); // how often each was changed or saved, so that a read that began before doesn't count
 let page; // what `page.js` gives
 let shown = '', wrong = {}, trouble = '', failed = '', asking = null, saved = null, saving = false, elsewhere = new Map(); // `trouble` is with reading them, `failed` with saving
 
@@ -35,13 +36,17 @@ const labelOf = (name) => toolOf(name)?.label || name;
 /** The owner's yes under which work is on in that project, if it is. */
 const onIn = (id) => switched(page.kept.decisions.values(), id).find((one) => lastPart(one.about.repo) === page.kept.projects.get(id)?.settings);
 
+const touch = (scope) => moved.set(scope, (moved.get(scope) || 0) + 1);
 const reading = new Set();
 async function read(scope, quiet = false) {
   if (reading.has(scope)) return;
   reading.add(scope);
+  const was = moved.get(scope);
   try {
-    told.set(scope, await (scope === LAPTOP ? api.get('settings') : api.get('project_settings', { project: scope })));
-    const { why_not: none } = told.get(scope);
+    const got = await (scope === LAPTOP ? api.get('settings') : api.get('project_settings', { project: scope }));
+    if (moved.get(scope) !== was) { reading.delete(scope); return; } // it would move what the change was made on
+    told.set(scope, got);
+    const { why_not: none } = got;
     elsewhere.delete(scope);
     if (!quiet) trouble = none && edits.has(scope) ? `${nameOf(scope)}: ${none}` : '';
   } catch (error) { if (!quiet) trouble = error.message || 'ae isn\'t running.'; }
@@ -60,6 +65,7 @@ function look(tab, project) {
 
 function change(scope, field, value) {
   if (saving) return; // the page doesn't take anything then either
+  touch(scope);
   const now = { ...edits.get(scope), [field]: value }, at = told.get(scope);
   if (value === at.values[field]) delete now[field];
   if (field === 'tickets') { // its own repo is what Setup begins with too
@@ -79,7 +85,7 @@ function putBack() {
 }
 
 /* ---- in words, for what's to be saved and what was ---- */
-const NAMES = { tool: 'The leads\' AI tool', reviewers: 'Reviews by', review_out: 'When the reviewer is out of usage', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', look_at_screens: 'How agents look at a screen', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', page_command: 'Command that starts its page', page_address: 'Where its page answers', page_files: 'Files its page needs', page_setup: 'Command that fetches what its page needs', install_dependencies: 'Install dependencies' };
+const NAMES = { tool: 'The leads\' AI tool', reviewers: 'Reviews by', review_out: 'When the reviewer is out of usage', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', look_at_screens: 'How agents look at a screen', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', page_command: 'Command that starts its page', page_address: 'Where its page answers', page_files: 'Files its page needs', page_setup: 'Command that fetches what its page needs', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes' }; // the last two aren't on the screen, but a save can move them
 function called(field) {
   if (NAMES[field]) return NAMES[field];
   const [tool, work, part] = field.split('.');
@@ -151,7 +157,7 @@ async function save(agreed = {}) {
       const values = got.now.values || {}, fields = Object.keys(values).filter((field) => values[field] !== was.values?.[field]);
       const list = fields.map((field) => ({ ...line(scope, field, was.values?.[field] ?? '', values[field] ?? ''), later: scope !== LAPTOP && onIn(scope) && FIXED.includes(field) ? nameOf(scope) : '' }));
       done.push(...(list.length ? list : [{ what: Object.keys(changed).length ? `${scope === LAPTOP ? '' : `${nameOf(scope)}: `}nothing was different` : `${nameOf(scope)}: the answers as they are` }]));
-      told.set(scope, got.now); edits.delete(scope);
+      told.set(scope, got.now); edits.delete(scope); touch(scope);
       if (scope === LAPTOP) { laptopToo = true; for (const one of [...told.keys()]) if (one !== LAPTOP && !edits.has(one)) told.delete(one); } // they may be in another folder now
     }
   } catch (error) { failed = error.message || 'ae isn\'t running.'; }
@@ -160,9 +166,11 @@ async function save(agreed = {}) {
   if (laptopToo) page.tools(); // what's proposed can be given to another agent, with these
   const first = Object.keys(wrong)[0];
   const to = first && (first === LAPTOP ? (GENERAL.test(Object.keys(wrong[first])[0]) ? '#settings' : '#settings/tools') : `#settings/projects/${encodeURIComponent(first)}`);
-  if (to && route(location.hash).view === 'settings') location.hash = to;
+  const at = route(location.hash);
+  if (at.view !== 'settings') { page.draw(); return; }
+  if (to) location.hash = to;
+  else if (laptopToo) look(at.id, at.id === 'projects' ? at.project || (narrow() ? '' : firstProject()) : ''); // the projects may be others now
   page.draw();
-  if (route(location.hash).view !== 'settings') return;
   if (asking) $('setbar').querySelector('h3')?.focus({ preventScroll: true });
   else if (first) $('setscroll').querySelector('[aria-invalid="true"]')?.focus();
   else {
@@ -272,7 +280,7 @@ function projectForm(id) {
   const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = onIn(id)?.about;
   return h('div', {}, title,
     at.answered === false && h('div', { class: 'banner' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'),
-      !edits.has(id) && button('Use them as they are', () => { edits.set(id, {}); saved = null; page.draw(); }, 'btn', { 'data-f': 'asis' })),
+      !edits.has(id) && button('Use them as they are', () => { touch(id); edits.set(id, {}); saved = null; page.draw(); }, 'btn', { 'data-f': 'asis' })),
     on && h('div', { class: 'banner' }, h('p', {}, h('b', {}, 'Work is on here, and goes by your yes from then: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}, `, on.checks ? ['checked with ', code(on.checks)] : 'without checks', on.setup ? [', got ready with ', code(on.setup)] : ', with nothing to get it ready', '. What you change here about its work, its main branch, its checks or its dependencies counts once you switch work off and on again, at the top of the project. Only one thing counts at once: if it stays on this laptop, ae pushes nothing.')),
     group('', text(id, 'check_command', 'Such as its tests. Saving it runs nothing.'),
       choose(id, 'stays', [['yes', 'stays on this laptop'], ['no', at.on_github ? 'goes to GitHub' : 'may be pushed', !at.may_leave]], !at.may_leave && 'It has no copy anywhere else.'),
@@ -303,7 +311,7 @@ function saveBar() {
   if (asking) {
     const [head, ...rest] = asking.question.split('\n').sort((a, b) => b.endsWith('?') - a.endsWith('?'));
     return h('div', { class: 'savebar ask2', role: 'group', 'aria-label': head }, h('div', { class: 'in' }, h('h3', { tabindex: '-1' }, `${nameOf(asking.scope)}: ${head}`), rest.map((one) => h('p', {}, one)),
-      h('div', { class: 'acts' }, button('Yes, and save', agree, 'btn yes', { disabled: page.down, 'data-f': 'agree' }), button('No, go back', () => { asking = null; page.draw(); }, 'btn', { 'data-f': 'goback' }))));
+      h('div', { class: 'acts' }, button('Yes, and save', agree, 'btn yes', { disabled: page.down, 'data-f': 'agree' }), button('No, go back', () => { asking = null; page.draw(); ($('setbar').querySelector('[data-f="savesettings"]') || $('sethead').querySelector('h1'))?.focus({ preventScroll: true }); }, 'btn', { 'data-f': 'goback' }))));
   }
   const list = pending(), faults = Object.values(wrong).reduce((sum, one) => sum + Object.keys(one).length, 0), down = page.down;
   if (!list.length && !saved && !trouble && !failed && !elsewhere.size) return null;
@@ -326,16 +334,18 @@ function parts() {
   box.append(h('header', { id: 'sethead', class: 'sethead' }), h('div', { id: 'setscroll', class: 'scroll' }), h('div', { id: 'setbar', class: 'setfoot' }));
 }
 
+const firstProject = () => page.kept.projects.keys().next().value || '';
+
 export function draw(given) {
   page = given;
   const at = route(location.hash);
   if (at.view !== 'settings') { shown = ''; saved = null; return; }
   parts();
-  const tab = at.id, first = page.kept.projects.keys().next().value || '';
+  const tab = at.id, first = firstProject();
   const project = tab !== 'projects' ? '' : page.kept.projects.has(at.project) ? at.project : narrow() ? '' : first;
   if (page.ready) {
     const where = `${tab}/${project}`;
-    if (shown !== where) { shown = where; saved = null; trouble = failed = ''; look(tab, project); }
+    if (shown !== where) { shown = where; trouble = ''; look(tab, project); }
   }
   const scroll = $('setscroll'), deep = narrow() && tab === 'projects' && project;
   scroll.inert = saving; // what's typed while it saves would be lost
@@ -352,11 +362,12 @@ export function draw(given) {
   if (fresher('settings:bar', bar)) redraw($('setbar'), saveBar());
 
   const typed = (all) => Object.entries(all || {}).map(([field, value]) => (TYPED.includes(field) ? field : [field, value]));
-  const sig = [tab, project, narrow(), told.get(project || LAPTOP), told.has(LAPTOP), typed(edits.get(project || LAPTOP)), wrong, trouble, saving && 'saving',
+  const sig = [tab, project, narrow(), page.down, told.get(project || LAPTOP), told.has(LAPTOP), typed(edits.get(project || LAPTOP)), wrong, trouble, saving && 'saving',
     tab === 'general' && [globalThis.mode.chosen, globalThis.mode.now()],
     tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id), standing(one.id)]), project && switched(page.kept.decisions.values(), project).map((one) => one.id)]];
   if (!fresher('settings:form', sig)) return;
-  const body = tab === 'projects' ? projects(project) : !told.get(LAPTOP) ? h('p', { class: 'muted' }, trouble || 'Looking at what\'s on this laptop.') : tab === 'tools' ? aiTools() : general();
+  const none = page.down && !told.has(tab === 'projects' ? project : LAPTOP) && (page.kept.projects.size || tab !== 'projects');
+  const body = none ? h('p', { class: 'muted' }, 'ae isn\'t running.') : tab === 'projects' ? projects(project) : !told.get(LAPTOP) ? h('p', { class: 'muted' }, trouble || 'Looking at what\'s on this laptop.') : tab === 'tools' ? aiTools() : general();
   redraw(scroll, h('div', { class: `column2${tab === 'projects' && !narrow() ? ' wide' : ''}` }, body));
 }
 

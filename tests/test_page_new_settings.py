@@ -38,11 +38,11 @@ const save = () => hit('savesettings');
 """
 
 
-def shows(scenario, at="#settings", laptop=LAPTOP, shops=None, state=None, phone=False):
+def shows(scenario, at="#settings", laptop=LAPTOP, shops=None, state=None, phone=False, before=""):
     given = {"laptop": laptop, "shops": shops if shops is not None else {"p": SHOP}, "state": state or {}}
     names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
                     {"stored": {}, "at": at, "phone": phone, "given": given}.items())
-    code = f"{BROWSER}{names}{SETUP}{PAGE}const out = [];\nawait import({(NEW.parent / 'mode.js').as_uri()!r}); await import({(NEW / 'page.js').as_uri()!r}); await settle(); await settle();\n" \
+    code = f"{BROWSER}{names}{SETUP}{PAGE}{before}\nconst out = [];\nawait import({(NEW.parent / 'mode.js').as_uri()!r}); await import({(NEW / 'page.js').as_uri()!r}); await settle(); await settle();\n" \
            f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
                           encoding="utf-8", timeout=NODE_MAY_TAKE)
@@ -156,7 +156,7 @@ def test_the_projects_say_how_each_stands_by_what_is_saved():
     got = shows("""
         const lines = () => view().querySelectorAll('small').map((one) => one.textContent);
         out.push(lines(), view().textContent); await takes('pstaysno'); out.push(lines()[0]);
-    """, at="#settings/projects/p", shops=shops, state={"decisions": [on]})
+    """, at="#settings/projects/p", shops=shops, state={"switches": [on]})
     assert got[0] == ["work on, goes to GitHub", "work off, stays on this laptop", "no answers yet", "no folder"]
     assert "goes by your yes from then" in got[1] and got[2] == "work on, goes to GitHub"
 
@@ -238,3 +238,62 @@ def test_settings_are_reached_from_the_new_screens():
     """, at="#now", phone=True)
     assert got[:2] == ["#settings", "../index.html"] and got[2] == "Backlog and the rest"
     assert got[3:] == ["#settings/projects/p", "#settings"]
+
+
+# What the review found.
+
+
+def test_work_that_was_switched_on_before_the_page_was_opened_shows_as_on():
+    """ae tells of those in `switches`: `decisions` has only what's still open."""
+    on = {"id": "sw", "rev": 1, "conversation": "talk", "project": "p", "kind": "switch", "state": "answered", "choices": ["yes"],
+          "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "laptop", "into": "main"}}
+    got = shows("out.push(view().textContent);", at="#settings/projects/p", state={"switches": [on], "decisions": []})
+    assert "work on, stays on this laptop" in got[0] and "goes by your yes from then" in got[0]
+
+
+def test_a_save_that_also_changes_what_isnt_on_the_screen_still_says_saved():
+    shop = {**SHOP, "values": {**SHOP["values"], "stays": "no", "lead_may_merge_small_fixes": "yes"}}
+    got = shows("""
+        answers.save_project = () => ({ saved: true, now: { ...shops.p, mark: 'p2', values: { ...shops.p.values, stays: 'yes', lead_may_merge_small_fixes: 'no' } } });
+        await takes('pstaysyes'); await save(); out.push(bar().textContent);
+    """, at="#settings/projects/p", shops={"p": shop})
+    assert got[0].startswith("Saved.") and "The lead merges small fixes: yes → no" in got[0] and "Not saved" not in got[0]
+
+
+def test_a_read_that_comes_back_late_does_not_move_what_a_change_was_made_on():
+    got = shows("""
+        let then; const usual = answers.settings;
+        answers.settings = async () => { await new Promise((done) => { then = done; }); return { ...laptop, mark: 'late' }; };
+        await goes('#settings/tools'); await goes('#settings'); await types('laptopagents_at_once', '5');
+        answers.settings = usual; then(); await settle(); await save(); out.push(saves()[0][1].mark);
+    """)
+    assert got == ["m1"]
+
+
+def test_saving_the_laptop_from_a_project_reads_the_project_again():
+    got = shows("""
+        await takes('laptopreviewersclaude,codex'); await goes('#settings/projects/p'); await save(); out.push(view().textContent);
+    """, at="#settings/tools")
+    assert "Looking at it" not in got[0] and "Command that checks it" in got[0]
+
+
+def test_what_was_saved_stays_on_screen_when_the_page_goes_to_a_wrong_field():
+    got = shows("""
+        await types('pcheck_command', 'make test'); await goes('#settings'); await types('laptopagents_at_once', '0'); await goes('#settings/projects/p');
+        answers.save_settings = () => ({ wrong: { agents_at_once: 'Give a whole number, 1 or more.' } });
+        await save(); await goes(location.hash); out.push(location.hash, bar().textContent);
+    """, at="#settings/projects/p")
+    assert got[0] == "#settings" and "Saved." in got[1] and "make → make test" in got[1] and "Not saved. Put right" in got[1]
+
+
+def test_opened_while_ae_is_not_running_it_says_so():
+    got = shows("out.push(view().textContent);", before="answers.state = () => { throw new Error('gone'); };")
+    assert got == ["ae isn't running."]
+
+
+def test_after_no_go_back_the_keyboard_is_on_save():
+    got = shows("""
+        await takes('pstaysno'); answers.save_project = () => ({ asks: ['Let it?'] });
+        await save(); await hit('goback'); out.push(document.activeElement.getAttribute('data-f'));
+    """, at="#settings/projects/p")
+    assert got == ["savesettings"]
