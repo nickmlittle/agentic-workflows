@@ -172,7 +172,10 @@ REPORTS = {
                      "properties": {
                          "ask": {"type": "string", "description": "The question"},
                          "choices": {"type": "array", "items": TEXT, "description": "Two to four answers to choose from, each a few words that make sense without the question"},
-                         "pick": {"type": "string", "description": "The one of them that you'd take for likeliest, word for word"}}},
+                         "pick": {"type": "string", "description": "The one of them that you'd take for likeliest, word for word"},
+                         "keeps": {"type": "string", "description":
+                                   "Only where you're asked what would change what was signed: the choice that leaves it as "
+                                   "it is, word for word. Leave it out if each one changes it"}}},
         "sensitive": {"type": "string", "enum": ["yes", "no", "unsaid"], "description":
                       "Whether a change for this would touch money, data, security or sign-in. `unsaid` if you can't tell"},
         "changes_screen": {"type": "string", "enum": ["yes", "no", "unsaid"], "description":
@@ -272,7 +275,7 @@ You read a project to find out one thing, for the owner. You're in a throwaway c
 tries go in your temporary folder.
 - Find out from the code, the tests and the history. You may run a single test or command to be sure of something. One that \
 fails only because nothing can be written here proves nothing.
-- Say what you know and how you know it. Give `found` as true only if you have the cause, not a guess at it.
+- Say what you know and how you know it. Give `found` as true only if you have what you were asked for, not a guess at it.
 - You can't fix, commit, push, or answer for the owner.""",
     DESIGNER: """\
 You make designs that the owner tries before anything is built. A design is one HTML page that works by itself. You \
@@ -647,10 +650,10 @@ def form(role: str, from_design: bool = False, fix: bool = False, back_end: bool
 
 def read(
     role: str, given: Mapping[str, Any], count: int = 0, from_design: bool = False, fix: bool = False,
-    back_end: bool = False,
+    back_end: bool = False, must_ask: bool = False,
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
     """The report, and what's wrong with it. It's the agent's word, which proves nothing. `count` is how many designs
-    a designer was asked for."""
+    a designer was asked for, and `must_ask` whether a reader that finds something has to ask the owner about it."""
     wrong: list[str] = []
     found = _read(form(role, from_design, fix, back_end), given, "", wrong)
     if not wrong and not found["summary"]:
@@ -658,7 +661,12 @@ def read(
     if not wrong and role == READER:
         found["question"] = found["question"] or {"ask": "", "choices": [], "pick": ""}
         found["sensitive"], found["changes_screen"] = found["sensitive"] or "unsaid", found["changes_screen"] or "unsaid"
-        wrong += [one for one in [_why_not_asked(found["question"])] if one]
+        question = found["question"]
+        if not question.get("keeps"):
+            question.pop("keeps", None)
+        wrong += [one for one in [_why_not_asked(question)] if one]
+        if must_ask and found["found"] and (not question["ask"] or len(question["choices"]) < 2):
+            wrong.append("question is missing: ask it, with at least two choices")
     if not wrong and role == DESIGNER:
         if found["finished"]:
             wrong += [one for one in [_why_not_these(found, count)] if one]
@@ -672,7 +680,10 @@ def _why_not_asked(question: Mapping[str, Any]) -> str:
     ask, choices, pick = question["ask"], question["choices"], question["pick"]
     if (choices or pick) and not ask:
         return "ask of question is empty"
-    return f"pick of question should be one of its choices: {', '.join(choices)}" if pick and pick not in choices else ""
+    for name, one in (("pick", pick), ("keeps", question.get("keeps", ""))):
+        if one and one not in choices:
+            return f"{name} of question should be one of its choices: {', '.join(choices)}"
+    return ""
 
 
 def _why_not_these(report: Mapping[str, Any], count: int) -> str:

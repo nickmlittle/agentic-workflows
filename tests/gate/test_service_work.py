@@ -14,7 +14,7 @@ from simulated_work import a_moment_later, switched_on
 from ae import sessions
 from ae import tickets
 from ae.errors import AeError, MadeInPart
-from ae.rules import flows, going, lead
+from ae.rules import flows, going, lead, worker
 from ae.rules import now
 from ae.rules import workflow as rules
 from ae.service import schema
@@ -2660,3 +2660,175 @@ def test_no_designer_begins_for_back_end_work_or_while_paused(world):
     world.works.wake()
     world.goes_on()
     assert not designers(world, back) and not designers(world, chat)
+
+
+# Can it be built: a developer reads what the owner signed off, before any build plan is made.
+
+NOTHING = {"found": False, "summary": "Nothing that changes it.", "items": ["One new table."], "sensitive": "no",
+           "changes_screen": "no"}
+ONE_THING = {
+    "found": True, "summary": "Sending on a chosen day needs a nightly job, which the shop has none of.", "items": [],
+    "question": {"ask": "Keep picking the day?", "choices": ["Keep picking the day", "Send when bought"],
+                 "pick": "Keep picking the day", "keeps": "Keep picking the day"},
+    "sensitive": "no", "changes_screen": "no",
+}
+
+
+def to_be_read(world, face, *reports):
+    """A feature whose design or example the owner has just signed off, and the developer who reads it: chat and flow."""
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat, flow = a_feature(world.store, face, "People can buy a gift card.", project=project)
+    if face == "front":
+        world.works.wake()
+        world.goes_on()  # the designer
+    else:
+        uses(world.store, chat, "step", at="Example", **EXAMPLE)
+    designs = world.tools.does
+    a_developer(world, *reports)
+    developer = world.tools.does
+    world.tools.does = lambda session, text: (developer if "impossible" in text else designs)(session, text)
+    if face == "front":
+        signs(world, flow)
+    else:
+        world.store.flow_sign_example(flow, EXAMPLE, "sign the example")
+        world.works.wake()
+    world.goes_on()
+    return chat, flow
+
+
+def readers(world):
+    return [session for session, text in world.asked if "impossible" in text]
+
+
+def last_reading(store, chat):
+    return flow_shown(store, chat)["steps"][2]["reading"]
+
+
+def chooses(world, chat, flow, choice, once="chosen"):
+    world.store.flow_choose(flow, last_reading(world.store, chat)["id"], choice, once)
+    world.works.wake()
+
+
+def test_no_flow_has_an_approval_step():
+    for blocks in flows.FLOWS.values():
+        assert not [one for one in blocks if "approv" in f"{one.name} {one.title}".lower()]
+
+
+@pytest.mark.parametrize("face", ["front", "back"])
+def test_with_nothing_that_changes_what_was_signed_it_goes_straight_to_the_build_plan(world, git, face):
+    chat, _ = to_be_read(world, face, NOTHING)
+    assert at_of(world.store, chat) == "plan"
+    (session,) = readers(world)
+    asked = session.got[0]
+    assert "The orders go out." in asked and "Overnight" in asked
+    assert ("What goes in: " + EXAMPLE["goes_in"] in asked) if face == "back" else (".html" in asked)
+    step = world.store.flow_of(chat)["steps"][2]
+    assert f"Nothing that changes your {'example' if face == 'back' else 'design'}." in step["write_up"] and "One new table." in step["write_up"]
+
+
+def test_no_build_plan_is_made_while_a_question_is_open(world, git):
+    chat, flow = to_be_read(world, "back", ONE_THING, NOTHING)
+    assert (at_of(world.store, chat), step_states(world.store, chat)["buildable"]) == ("buildable", "stuck")
+    assert last_reading(world.store, chat)["question"]["ask"] == "Keep picking the day?"
+    assert "nothing is planned" in flows.why_not_do(flows.run_of(world.store.flow_of(chat)), "plan")
+    with pytest.raises(AeError):  # nor can the lead say that it was looked at
+        uses(world.store, chat, "step", at="Can it be built", write_up="It's fine.", done=True)
+    world.store.say(chat, "Fine, just go on.", "")  # words answer nothing
+    world.works.wake()
+    world.goes_on()
+    assert at_of(world.store, chat) == "buildable" and len(readers(world)) == 1
+    assert "press" in uses(world.store, chat, "step")
+
+
+def test_the_choice_that_keeps_what_was_signed_goes_on_to_the_build_plan(world, git):
+    chat, flow = to_be_read(world, "back", ONE_THING)
+    with pytest.raises(AeError, match="choices"):
+        chooses(world, chat, flow, "Something else")
+    with pytest.raises(AeError, match="question"):
+        world.store.flow_choose(flow, "an old page", "Keep picking the day", "old")
+    reading = last_reading(world.store, chat)["id"]
+    chooses(world, chat, flow, "Keep picking the day")
+    world.store.flow_choose(flow, reading, "Keep picking the day", "chosen")  # the page didn't hear back
+    world.goes_on()
+    assert at_of(world.store, chat) == "plan" and flow_shown(world.store, chat)["example_signed"]
+    assert "You chose: Keep picking the day" in world.store.flow_of(chat)["steps"][2]["write_up"]
+
+
+def test_a_change_returns_to_example_unsigns_and_takes_a_new_one(world, git):
+    chat, flow = to_be_read(world, "back", ONE_THING, NOTHING)
+    chooses(world, chat, flow, "Send when bought")
+    assert at_of(world.store, chat) == "design"
+    shown_now = flow_shown(world.store, chat)
+    assert not shown_now["example_signed"] and shown_now["to_change"] == "Send when bought"
+    assert any("Send when bought" in one["text"] for one in world.store.waiting(chat))  # the lead hears of it
+    with pytest.raises(AeError, match="written again"):
+        world.store.flow_sign_example(flow, EXAMPLE, "sign the old one")
+    changed = {**EXAMPLE, "comes_out": "It's sent when bought."}
+    uses(world.store, chat, "step", at="Example", comes_out=changed["comes_out"])
+    assert not flow_shown(world.store, chat)["to_change"]
+    world.store.flow_sign_example(flow, changed, "sign the new one")
+    world.works.wake()
+    world.goes_on()
+    assert at_of(world.store, chat) == "plan" and len(readers(world)) == 2
+    assert "Send when bought" in readers(world)[1].got[0]  # so that it isn't asked again
+
+
+def test_a_change_returns_to_design_unsigns_and_has_the_next_version_drawn(world, git):
+    chat, flow = to_be_read(world, "front", ONE_THING, NOTHING)
+    (first,) = world.store.state()["design_sets"]
+    a_moment_later()
+    chooses(world, chat, flow, "Send when bought")
+    assert at_of(world.store, chat) == "design" and not flow_shown(world.store, chat)["design"]["signed"]
+    with pytest.raises(AeError):
+        world.store.flow_sign(flow, first["id"], "A", "sign the old one")
+    world.goes_on()
+    again = flow_shown(world.store, chat)["design"]["set"]
+    assert (again["name"], again["version"]) == (first["name"], 2)
+    assert len(designers(world, chat)) == 2 and "Send when bought" in designers(world, chat)[1]["agreed"]["what"]
+    world.store.flow_sign(flow, again["id"], "A", "sign the new one")
+    world.works.wake()
+    world.goes_on()
+    assert at_of(world.store, chat) == "plan"
+
+
+def test_a_question_that_cant_be_answered_is_not_taken(world, git):
+    chat, _ = to_be_read(world, "back", None)
+    assert at_of(world.store, chat) == "buildable" and last_reading(world.store, chat)["why"]
+    without = {**ONE_THING, "question": {"ask": "", "choices": [], "pick": ""}}
+    form = worker.read(worker.READER, without, must_ask=True)
+    assert form[1] and not worker.read(worker.READER, without)[1]
+
+
+@pytest.mark.parametrize("face, signed", [("front", "design"), ("back", "example")])
+def test_what_the_developer_says_in_the_talk_is_the_drawings_words(world, git, face, signed):
+    chat, flow = to_be_read(world, face, ONE_THING)
+    asked = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"][-1]
+    assert asked["data"]["said"] == f"One thing would change your {signed}. The rest I'll handle in the plan."
+    world.store.flow_back(flow, "design", "again")
+    a_developer(world, NOTHING)
+    if face == "back":
+        world.store.flow_sign_example(flow, EXAMPLE, "sign again")
+    else:
+        world.store.flow_sign(flow, flow_shown(world.store, chat)["design"]["set"]["id"], "A", "sign again")
+    world.works.wake()
+    world.goes_on()
+    clear = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"][-1]
+    assert clear["data"]["said"] == f"I found nothing that changes your {signed}."
+    assert world.store.flow_of(chat)["steps"][2]["write_up"].startswith(f"Nothing that changes your {signed}.")
+
+
+def test_the_lead_sees_the_question_that_it_is_asked_to_talk_over(world, git):
+    chat, _ = to_be_read(world, "back", ONE_THING)
+    told = uses(world.store, chat, "step")
+    assert all(words in told for words in ("Keep picking the day?", "nightly job", "Send when bought"))
+    assert "why you'd take it" in readers(world)[0].got[0]
+
+
+def test_a_change_pressed_after_the_sign_off_stopped_counting_says_so(world, git):
+    chat, flow = to_be_read(world, "front", ONE_THING)
+    (drawn,) = world.store.state()["design_sets"]
+    world.store.flow_pause(flow)
+    a_moment_later()
+    world.store.drop_idea(chat, drawn["name"])
+    with pytest.raises(AeError, match="signed off"):
+        world.store.flow_choose(flow, last_reading(world.store, chat)["id"], "Send when bought", "late")
