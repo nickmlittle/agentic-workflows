@@ -894,3 +894,61 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
   body[data-view="chat"].opened .beside { display: none; }
 }
 .beside > .read > .ticket + .asked { margin-top: var(--space-xl); }
+
+/* ---- A project's health: a screen of its own, in the groups that Settings uses. ---- */
+body[data-view="health"] #main { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding-bottom: 0; }
+.backhead .back { display: none; }
+.backhead h1 .of.narrowonly { display: none; }
+.health { max-width: 640px; overflow-wrap: anywhere; }
+.health .group2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); justify-items: start; padding: var(--space-xl) 0; border-top: 1px solid var(--line); }
+.health .group2:first-child { border-top: 0; }
+.health h2 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.health h3.sub { color: var(--quiet); font-size: var(--fs-small); }
+.health p b, .health li > b, .health label b, .sure2 b { color: var(--ink-strong); font-weight: var(--fw-find); }
+.health .hint, .trees small { color: var(--quiet); font-size: var(--fs-small); line-height: 18px; }
+.health .hint { max-width: 60ch; }
+.health .bad { color: var(--bad); }
+.health .act { display: grid; gap: var(--space-sm); justify-items: start; justify-self: stretch; }
+.runs { display: grid; gap: 2px; font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.runs li { display: grid; grid-template-columns: 104px auto; }
+.spark { width: 100%; max-width: 480px; height: auto; overflow: visible; }
+.spark polyline { fill: none; stroke: var(--ink-strong); stroke-width: 2; stroke-linejoin: round; }
+.spark circle { fill: var(--ink-strong); }
+.spark .floor { stroke: var(--line-strong); }
+.spark .limit { stroke: var(--edge); stroke-dasharray: 4 3; }
+.spark .hit { fill: transparent; }
+.spark .hit:hover { fill: var(--ink-strong); fill-opacity: .08; }
+.limitform { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-sm); }
+.limitform label { flex-basis: 100%; margin-bottom: -2px; color: var(--ink-strong); font-weight: var(--fw-press); }
+.limitform input { width: 96px; min-height: 32px; padding: 0 var(--space-sm); border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--raised); color: var(--ink-strong); font: inherit; }
+.limitform p { flex-basis: 100%; }
+.shares { display: grid; gap: var(--space-xs); justify-self: stretch; font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.shares li { display: grid; grid-template-columns: 116px minmax(0, 1fr) 40px 52px; align-items: center; gap: var(--space-sm); }
+.shares li > span:nth-child(n+3) { text-align: right; }
+.bar2 { height: 8px; background: var(--line); }
+.bar2 i { display: block; height: 8px; background: var(--ink-strong); }
+.trees { display: grid; gap: var(--space-md); justify-self: stretch; }
+.trees small { display: block; overflow-wrap: anywhere; }
+.trees li > small { padding-left: 24px; }
+.trees .tick { display: flex; align-items: center; gap: var(--space-sm); min-height: 28px; }
+.trees input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink-strong); }
+.trees li > b { display: block; padding-left: 24px; }
+.came { font-weight: var(--fw-press); }
+.sure2 { display: grid; gap: var(--space-sm); justify-items: start; padding: 10px 14px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); }
+.sure2 .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.sheet .ico { flex: none; margin-right: var(--space-md); }
+.sheet small { margin-left: auto; color: var(--quiet); font-size: var(--fs-small); }
+.tail, .sheet small { white-space: nowrap; }
+@media (max-width: 899px) {
+  body[data-view="health"] #main { display: block; height: auto; padding: 0 var(--space-lg) 104px; }
+  body[data-view="health"] .backhead { flex-wrap: nowrap; min-height: 44px; padding: 0; }
+  body[data-view="health"] .backhead .back { display: flex; }
+  body[data-view="health"] .backhead h1 { font-size: 17px; line-height: 20px; }
+  body[data-view="health"] .backhead h1 .of.wideonly { display: none; }
+  body[data-view="health"] .backhead h1 .of.narrowonly { display: block; font-size: var(--fs-small); line-height: 18px; }
+  .health .btn, .sure2 .btn, .limitform input { min-height: 44px; }
+  .limitform input { font-size: 16px; }
+  .health .underlined { min-height: 44px; }
+  .trees .tick { min-height: 44px; }
+  .shares li { grid-template-columns: 104px minmax(0, 1fr) 36px 48px; }
+}

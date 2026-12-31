@@ -29,6 +29,8 @@ answers.worktrees = (path) => { treelooks.push(asked(path)); return trees; };
 answers.test_limit = () => ({});
 answers.clear = () => cleared;
 answers.say = () => ({ id: 'said' });
+answers.settings = () => ({ values: {}, tools: [], mark: 'm' });
+answers.project_settings = () => ({ why_not: 'It has no folder.' });
 // What ae refuses comes back with why.
 const plain = globalThis.fetch;
 globalThis.fetch = async (path, more) => {
@@ -39,7 +41,7 @@ const el = (id) => document.getElementById(id), main = () => el('main'), side = 
 const goes = async (hash) => { const was = `http://ae/new/index.html${location.hash}`; location.hash = hash; for (const run of heard.hashchange) run({ oldURL: was }); await settle(); receipt?.(); await settle(); };
 const buttons = (box) => box.querySelectorAll('button');
 const named = (box, words) => buttons(box).find((one) => one.textContent.startsWith(words));
-const press = async (box, words) => { const one = named(box, words); if (!one) throw new Error(`no ${words} in ${box.textContent}`); await one.onclick({}); await settle(); };
+const tap = async (box, words) => { const one = named(box, words); if (!one) throw new Error(`no ${words} in ${box.textContent}`); await one.onclick({}); await settle(); };
 const sent = (name) => posted.filter(([one]) => one === name).map(([, body]) => body);
 const boxes = () => main().querySelectorAll('input').filter((one) => one.attrs.type === 'checkbox');
 const limitbox = () => main().querySelector('input[data-f="testlimit"]');
@@ -83,8 +85,8 @@ def test_a_run_limit_can_be_set_before_the_first_run():
         out.push(main().textContent, limitbox() !== null);
         for (const wrong of ['', '0', '1.5', 'soon', '99999']) await gives(wrong);
         out.push(sent('test_limit'), main().textContent.includes('whole seconds'));
-        health = { ...health, limit: 60 }; await gives('60'); out.push(sent('test_limit'), limitbox().value, el('tell').textContent);
-        health = { ...health, limit: null }; await press(main(), 'No limit'); out.push(sent('test_limit').at(-1).seconds, limitbox().value);
+        health = { ...health, limit: 60 }; await gives('60'); out.push(sent('test_limit'), String(limitbox().value), el('tell').textContent);
+        health = { ...health, limit: null }; await tap(main(), 'No limit'); out.push(sent('test_limit').at(-1).seconds, limitbox().value);
     """, health=nothing)
     assert "hasn't run them to the end here yet" in got[0] and "Nothing was merged here yet" in got[0] and got[1] is True
     assert got[2:4] == [[], True]
@@ -94,11 +96,11 @@ def test_a_run_limit_can_be_set_before_the_first_run():
 def test_clearing_worktrees_asks_twice_and_never_removes_one_with_unmerged_work():
     got = shows("""
         out.push(boxes().map((one) => 'checked' in one.attrs));
-        await press(main(), 'Clear the 1 ticked');
+        await tap(main(), 'Clear the 1 ticked');
         out.push(sent('clear'), main().querySelector('.sure2').textContent, boxes().every((one) => 'disabled' in one.attrs), document.activeElement.textContent);
-        await press(main(), 'Never mind'); out.push(sent('clear'), main().querySelector('.sure2'));
-        await press(main(), 'Clear the 1 ticked'); cleared = { gone: [{ name: 'shop-fix' }], stuck: [], notes: [] };
-        await press(main(), 'Delete it'); out.push(sent('clear'), main().textContent);
+        await tap(main(), 'Never mind'); out.push(sent('clear'), main().querySelector('.sure2'));
+        await tap(main(), 'Clear the 1 ticked'); cleared = { gone: [{ name: 'shop-fix' }], stuck: [], notes: [] };
+        await tap(main(), 'Delete it'); out.push(sent('clear'), main().textContent);
     """)
     assert got[0] == [True, False]  # the unmerged one has no box at all
     assert got[1] == []
@@ -112,7 +114,7 @@ def test_clearing_worktrees_asks_twice_and_never_removes_one_with_unmerged_work(
 def test_if_health_cannot_be_read_it_says_so_and_can_be_tried_again():
     got = shows("""
         out.push(main().textContent, looks.length);
-        health = given.good; await press(main(), 'Try again'); out.push(main().textContent.includes('is the middle of'), looks.length);
+        health = given.good; await tap(main(), 'Try again'); out.push(main().textContent.includes('is the middle of'), looks.length);
     """.replace("given.good", json.dumps(told())), health={"refused": "ae's records are busy."})
     assert "It couldn't be worked out. ae's records are busy." in got[0]
     assert got[2] is True and got[3] == got[1] + 1
@@ -130,8 +132,8 @@ def test_the_numbers_the_chart_in_words_and_where_the_time_goes():
 
 def test_slow_tests_show_on_the_project_and_the_lead_can_be_asked_without_touching_a_draft():
     got = shows("""
-        out.push(side().textContent.includes('slow tests'), main().textContent);
-        await press(main(), 'Have the lead look into it'); out.push(sent('say'), location.hash);
+        await goes('#now'); out.push(side().textContent.includes('slow tests')); await goes('#health/p'); out.push(main().textContent);
+        await tap(main(), 'Have the lead look into it'); out.push(sent('say'), location.hash);
     """, health=told(says=[{"what": "slower", "was": 40, "now": 90, "busy": False}]))
     assert got[0] is True
     assert "The tests take longer: 1 min 30 s now, and 40 s before." in got[1]
@@ -179,3 +181,22 @@ def test_an_outside_press_shuts_the_phones_sheet():
         out.push(sheet().querySelector('.sheet'));
     """, at="#chats", phone=True)
     assert got == [None]
+
+
+def test_a_new_visit_is_not_taken_for_going_back():
+    got = shows("""
+        await goes('#health/p'); await goes('#chats'); await goes('#health/p');
+        main().querySelector('.back').onclick({}); out.push(location.hash);
+    """, at="#now", phone=True)
+    assert got == ["#chats"]
+
+
+def test_the_arrow_does_not_bounce_between_two_screens():
+    got = shows("""
+        await goes('#settings/projects/p'); await goes('#health/p');
+        const was = () => `http://ae/new/index.html${location.hash}`;
+        let from = was(); main().querySelector('.back').onclick({}); out.push(location.hash);
+        for (const run of heard.hashchange) run({ oldURL: from }); await settle();
+        from = was(); el('sethead').querySelector('.back').onclick({}); out.push(location.hash);
+    """, at="#now", phone=True)
+    assert got == ["#settings/projects/p", "#now"]
