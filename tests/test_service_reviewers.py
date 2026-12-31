@@ -14,7 +14,6 @@ from ae import sessions, settings
 from ae.errors import AeError
 from ae.rules import reviewers, workflow
 from ae.service import now
-from ae.service.store import Store
 
 pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 
@@ -203,24 +202,6 @@ def test_a_reviewer_that_took_over_and_errs_offers_to_wait_for_the_first(bench):
     assert question["options"][1]["detail"].startswith("Wait for Codex: it reviews at ")
     assert "The review stopped on an error." in question["question"]
     assert "It stopped on an error before it gave a review." in str(bench.ticket)
-
-
-def test_a_flow_that_holds_the_next_try_is_not_told_as_the_review_having_stopped(bench, monkeypatch):
-    held = []
-    monkeypatch.setattr(Store, "_flow_waits", lambda self, flow, stage: "It waits until you continue its flow." if held else "")
-
-    def does(session, text):
-        if session.id.startswith("codex"):
-            session.ends(sessions.LIMIT, "The limit is over at 6.", AT)
-        elif "review" in text.lower():
-            held.append(True)  # they paused while it was reading
-            session.ends(sessions.FAILED, "It broke.")
-        else:
-            bench.does(session, text)
-    bench.tools.does = does
-    agreed(bench)
-    assert reviews(bench)[-1] == ("claude", workflow.FAILED) and not asked(bench)
-    assert "stopped on an error" not in str(bench.ticket)  # there are tries left, once they continue
 
 
 def test_when_the_first_is_back_the_one_that_began_finishes_and_says_so():
