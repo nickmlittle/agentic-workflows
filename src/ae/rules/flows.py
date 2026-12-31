@@ -189,6 +189,14 @@ def skip(run: Run, facts: Mapping[str, bool]) -> Run:
     return _leave(run, "skipped")
 
 
+def merged_unchecked(run: Run) -> Run:
+    """Past Your check without it, for a fix that merged by itself as the owner chose "merge it". Apart from the
+    owner's own skip, nothing else passes a step over."""
+    if run.kind != "bug" or run.mode != "merge" or run.at != "check":
+        raise AeError("Only a fix that's set to merge passes Your check by.")
+    return _leave(run, "skipped")
+
+
 def why_not_do(run: Run, action: str, own: bool = False) -> str:
     """Empty when this kind of work may happen where the run is now. `own` says that it's a bug flow's fix, the work
     that ae made of the finding."""

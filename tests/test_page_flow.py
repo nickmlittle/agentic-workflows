@@ -3,6 +3,7 @@
 import json
 import subprocess
 
+import pytest
 from test_page_copy import BROWSER
 from test_page_new import SETUP
 from test_page_now import NEW, js as now_js, needs_node
@@ -446,3 +447,60 @@ def test_once_signed_off_nothing_takes_it_back_and_theres_nothing_left_to_press(
 def test_while_a_design_waits_the_box_says_designer_as_drawn():
     assert js("r.box(f)", f=designed()) == {"to": "Designer", "hint": "Say what to change"}
     assert js("r.box(f)", f=designed(wanted=False)) is None
+
+
+# "Merge it". The words are the signed drawing's.
+
+
+def parts_of(shown, at):
+    return js("r.pane(f, i)", f=shown, i=at)["parts"]
+
+
+@needs_node
+def test_the_choice_is_said_with_a_link_to_the_other_until_the_flow_is_finished():
+    for at, step in (("fix", 1), ("review", 2), ("check", 3)):
+        for mode, said, words, other in (("prove", "prove it to me", "Merge it instead", "merge"),
+                                         ("merge", "merge it", "Prove it to me instead", "prove")):
+            shown = {**fixed(at=at), "mode": mode}
+            (part,) = [one for one in parts_of(shown, step) if one.get("link", {}).get("does") == "mode"]
+            assert part["text"] == f'You chose "{said}".' and part["link"] == {"does": "mode", "words": words, "mode": other}
+    done = fixed(at="", done=True, merge=None)
+    assert not [one for one in parts_of(done, 3) if (one.get("link") or {}).get("does") == "mode"]
+
+
+@needs_node
+def test_the_link_is_the_owners_press():
+    sent, = page("""
+        await pressed('Merge it instead'); out.push(posted.filter(([name]) => name === 'flow_mode').map(([, body]) => body));
+    """, fixed())
+    assert [(one["flow"], one["mode"], bool(one["once"])) for one in sent] == [("f", "merge", True)]
+
+
+@needs_node
+def test_why_ae_asks_stands_by_the_button_that_merges():
+    seen, = page("out.push(text());", fixed(asked_why='You chose "merge it", but ae asks first. Fix was skipped.'))
+    assert "ae asks first. Fix was skipped." in seen and "It works, merge" in seen
+
+
+def passed_by(**fix):
+    shown = fixed(at="", done=True, merge=None, **fix)
+    shown["mode"] = "merge"
+    shown["steps"][3].update(state="skipped", changed="2026-12-31T12:00:00Z")
+    return shown
+
+
+@needs_node
+def test_a_merge_it_fix_says_that_your_check_was_skipped_and_why():
+    seen, = page("out.push(text());", passed_by())
+    assert 'Your check was skipped: you chose "merge it".' in seen and "What happened" in seen and "Merged" in seen
+    assert "Do it after all" not in seen and "You skipped Your check" not in seen
+
+
+@needs_node
+@pytest.mark.parametrize("shown", [passed_by(), fixed(at="", done=True, merge=None)], ids=["merge it", "proven"])
+def test_its_still_wrong_on_a_merged_fix_goes_back_to_step_one(shown):
+    sent, = page("""
+        await pressed("It's still wrong"); out.push(posted.filter(([name]) => name === 'flow_back').map(([, body]) => body));
+    """, shown)
+    assert [(one["flow"], one["block"]) for one in sent] == [("f", "investigate")]
+

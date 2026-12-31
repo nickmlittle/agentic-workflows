@@ -36,6 +36,7 @@ function answer(flow, act, ctx) {
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
   if (act.does === 'merge') return move(ctx, 'answer', { decision: act.decision, choices: [act.choice] });
   if (act.does === 'wrong') return move(ctx, 'flow_back', { flow: flow.flow, block: 'investigate', once: crypto.randomUUID() });
+  if (act.does === 'mode') return move(ctx, 'flow_mode', { flow: flow.flow, mode: act.mode, once: crypto.randomUUID() });
   if (act.does === 'design') return move(ctx, 'flow_design', { flow: flow.flow, first: act.first, seen: act.seen, once: crypto.randomUUID() });
   if (act.does === 'sign') return move(ctx, 'flow_sign', { flow: flow.flow, set: act.set, key: act.key, once: crypto.randomUUID() });
   if (act.does === 'try') return tryIt(ctx.kept.design_sets.get(act.set), act.key);
@@ -74,7 +75,7 @@ export function writeup(flow, ctx) {
   const { title, tag, text, written, lead, cause, tried, parts = [], acts } = says.pane(flow, of(flow).see);
   const part = ({ head, text: words, list, none, pre, link }) => {
     const shown = pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null;
-    return shown && [h('h3', {}, head), shown, link && !ctx.down &&
+    return shown && [head && h('h3', {}, head), shown, link && !ctx.down &&
       h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}`, onclick: () => answer(flow, link, ctx) }, link.words))];
   };
   const body = [
