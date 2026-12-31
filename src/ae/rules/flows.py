@@ -86,6 +86,10 @@ FLOWS: dict[str, tuple[Block, ...]] = {
 # What Design is called for work with a back end only.
 _EXAMPLE = ("Example", "What goes in, what comes out, and one failure. Moves on when you sign it off.")
 
+# What a feature's interview lacks while it has no mark: without one there's no knowing what the owner signs off next.
+UNMARKED = "the lead hasn't marked it front end or back end yet, with why"
+FACES = ("front", "back")
+
 # The work each step allows. Anything not listed allows none.
 _ALLOWS: dict[str, dict[str, tuple[str, ...]]] = {
     "bug": {"fix": ("build",), "review": ("review",), "check": ("review", "merge")},
@@ -149,6 +153,8 @@ def why_not_leave(run: Run, facts: Mapping[str, bool]) -> str:
     block = _current(run)
     if _unsigned(run):
         return f"{block.title} isn't finished: the design isn't signed off yet."
+    if _unmarked(run):
+        return f"{block.title} isn't finished: {UNMARKED}."
     missing = [check.replace("_", " ") for check in block.needs if not facts.get(check)]
     return f"{block.title} isn't finished: still waiting for {', '.join(missing)}." if missing else ""
 
@@ -184,9 +190,23 @@ def skip(run: Run, facts: Mapping[str, bool]) -> Run:
     block = _current(run)
     if block.signs or _unsigned(run):
         raise AeError(f"{block.title} is where you sign it off, so it can't be skipped.")
+    if _unmarked(run):
+        raise AeError(f"{block.title} can't be skipped: {UNMARKED}.")
     if block.name == "check" and facts.get("sensitive"):
         raise AeError("This touches money, data, security or sign-in, so your check can't be skipped.")
     return _leave(run, "skipped")
+
+
+def mark(run: Run, face: str, why: str) -> Run:
+    """Say whether a feature has a front end or only a back end, and why. After the interview, a change goes back to
+    Design: what's signed off there depends on it."""
+    if run.kind != "feature" or not run.at:
+        raise AeError("Only a new feature that isn't finished is marked front end or back end.")
+    if face not in FACES or not why.strip():
+        raise AeError("Mark it front or back, and say why.")
+    if face != run.face and run.at not in ("interview", "design"):
+        run = back(run, "design")
+    return replace(run, face=face, face_why=why.strip())
 
 
 def merged_unchecked(run: Run) -> Run:
@@ -217,6 +237,10 @@ def why_not_do(run: Run, action: str, own: bool = False) -> str:
     if not run.at:
         return f"The flow is finished, so nothing more is {_DOING[action]} in it."
     return f"The flow is at {_current(run).title}, and nothing is {_DOING[action]} at that step."
+
+
+def _unmarked(run: Run) -> bool:
+    return run.kind == "feature" and run.at == "interview" and not (run.face in FACES and run.face_why)
 
 
 def _current(run: Run) -> Block:

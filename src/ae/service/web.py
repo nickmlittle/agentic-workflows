@@ -126,6 +126,8 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "flow_design": ({"flow": TEXT, "first": SWITCH, "once": TEXT}, {"seen": TEXTS}),
     "flow_sign": ({"flow": TEXT, "set": TEXT, "key": TEXT, "once": TEXT}, {}),
     "flow_mode": ({"flow": TEXT, "mode": TEXT, "once": TEXT}, {}),
+    "flow_agree": ({"flow": TEXT, "once": TEXT}, {}),
+    "flow_face": ({"flow": TEXT, "face": TEXT, "once": TEXT}, {}),
     "flow_resume": ({"flow": TEXT}, {}),
     "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
@@ -625,6 +627,12 @@ class Requests:
 
     def flow_mode(self, flow: str, mode: str, once: str) -> dict:
         return self._moved(self.store.flow_mode(flow, mode, once))
+
+    def flow_agree(self, flow: str, once: str) -> dict:
+        return self._moved(self.store.flow_agree(flow, once))
+
+    def flow_face(self, flow: str, face: str, once: str) -> dict:
+        return self._moved(self.store.flow_face(flow, face, once))
 
     def flow_pause(self, flow: str) -> dict:
         return self._moved(self.store.flow_pause(flow))

@@ -11,8 +11,15 @@ import { talk } from './now-rules.js';
 // answered, by what was asked. So the same again, also after a reload, makes no second chat and sends no second
 // message, and anything else makes a chat of its own.
 const WORDS = 'new', WHERE = 'new:where', TRIES = 'new:tries';
-// And of a flow's form: what goes wrong, its project, and what happens when it's fixed.
-const WHAT = 'new:what', FOR = 'new:for', MODE = 'new:mode';
+// And of a flow's form: what goes wrong or what it should do, its project, and what happens when a fix is made.
+const FOR = 'new:for', MODE = 'new:mode';
+// Each flow that can be started: its one question, and what's said if it isn't answered.
+const FLOWS = {
+  feature: { ask: 'What should people be able to do?', hint: 'One line is enough. The lead asks the rest.', none: 'Say what people should be able to do.', words: 'new:idea',
+    steps: 'Interview, Design (or a worked example, if it\'s back end only), Can it be built, Build plan, Plan review, Build, Your check' },
+  bug: { ask: 'What goes wrong?', hint: 'What you did, and what you saw', none: 'Say what goes wrong.', words: 'new:what',
+    steps: 'Investigate, Fix, Review, Your check' },
+};
 const KINDS = [
   ['Shape', [['feature', 'New feature', 'Talk it through, approve a design, then it\'s built.']]],
   ['Improve', [['walk', 'App walkthrough', 'Point at what\'s wrong with your app, and pick what to change.'], ['repo', 'Repo review', 'Find old history the repo doesn\'t need, and pick what goes.']]],
@@ -20,9 +27,8 @@ const KINDS = [
   ['Steer', []],
 ];
 let parts = null, context = null, busy = false, listed = '';
-// Whether the flow's form is open, what each of the two says is missing, and which of them was sent last: what ae
-// couldn't do is said there.
-let open = false, empty = false, missing = '', pressed = '';
+// Which flow's form is open, what each says is missing, and which of them was sent last: what ae couldn't do is said there.
+let open = '', empty = false, missing = '', pressed = '';
 
 /** Asks ae for a chat, and goes to it. */
 async function start(name, asked, tried, sent) {
@@ -58,16 +64,16 @@ async function send() {
   await start('start_chat', { project, words }, [project, words], () => draft(WORDS, ''));
 }
 
-async function fix() {
-  const { what, on } = parts, words = what.value.trim(), project = on.value, mode = drafts[MODE] || 'prove';
+async function begin(kind) {
+  const { what, on } = parts.setups[kind], words = what.value.trim(), project = on.value, mode = kind === 'bug' ? drafts[MODE] || 'prove' : 'prove';
   if (busy) return;
-  pressed = 'bug';
-  missing = (!project && 'Choose a project.') || (!words && 'Say what goes wrong.') || '';
+  pressed = kind;
+  missing = (!project && 'Choose a project.') || (!words && FLOWS[kind].none) || '';
   if (missing) { draw(context); say(missing); (project ? what : on).focus(); return; }
-  await start('start_flow', { project, kind: 'bug', words, mode }, ['bug', mode, project, words], () => {
-    draft(WHAT, '');
+  await start('start_flow', { project, kind, words, mode }, kind === 'bug' ? [kind, mode, project, words] : [kind, project, words], () => {
+    draft(FLOWS[kind].words, '');
     draft(FOR, '');
-    open = false;
+    open = '';
   });
 }
 
@@ -79,30 +85,34 @@ const onEnter = (box, run) => box.addEventListener('keydown', (e) => {
 });
 
 /** A flow's one question, with its project. */
-function setup() {
-  const on = h('select', { id: 'new-project', onchange: () => { draft(FOR, on.value); missing = ''; draw(context); } });
-  const what = h('textarea', { id: 'new-what', rows: 2, placeholder: 'What you did, and what you saw', oninput: () => { draft(WHAT, what.value); if (missing) { missing = ''; draw(context); } } });
-  onEnter(what, fix);
+function setup(kind) {
+  const flow = FLOWS[kind], ids = { project: `new-project-${kind}`, what: `new-what-${kind}` };
+  const on = h('select', { id: ids.project, onchange: () => { draft(FOR, on.value); missing = ''; draw(context); } });
+  const what = h('textarea', { id: ids.what, rows: 2, placeholder: flow.hint, oninput: () => { draft(flow.words, what.value); if (missing) { missing = ''; draw(context); } } });
+  onEnter(what, () => begin(kind));
   const way = (mode, name, more) => h('label', {}, h('input', { type: 'radio', name: 'new-mode', value: mode, checked: mode === (drafts[MODE] || 'prove'), onchange: () => draft(MODE, mode) }), h('span', {}, name, h('small', {}, more)));
-  const ways = h('fieldset', {}, h('legend', {}, 'When it\'s fixed'),
+  const ways = kind === 'bug' && h('fieldset', {}, h('legend', {}, 'When it\'s fixed'),
     way('prove', 'Prove it to me', 'You see what was wrong, and try the fix before it merges.'),
     way('merge', 'Merge it', 'It merges once review and tests pass.'));
   const lacks = h('p', { class: 'missing', role: 'alert' });
-  const begin = h('button', { type: 'submit', class: 'btn go' }, 'Start');
-  const form = h('form', { class: 'setup', onsubmit: (e) => { e.preventDefault(); fix(); } },
-    h('div', { class: 'field' }, h('label', { for: 'new-project' }, 'Project'), on),
-    h('div', { class: 'field' }, h('label', { for: 'new-what' }, 'What goes wrong?'), h('div', { class: 'box' }, what)),
-    ways, h('p', { class: 'stepnames' }, 'Steps: Investigate, Fix, Review, Your check.'), lacks, h('div', { class: 'acts' }, begin));
-  return { form, on, what, ways, lacks, begin };
+  const go = h('button', { type: 'submit', class: 'btn go' }, 'Start');
+  const form = h('form', { class: 'setup', onsubmit: (e) => { e.preventDefault(); begin(kind); } },
+    h('div', { class: 'field' }, h('label', { for: ids.project }, 'Project'), on),
+    h('div', { class: 'field' }, h('label', { for: ids.what }, flow.ask), h('div', { class: 'box' }, what)),
+    ways, h('p', { class: 'stepnames' }, `Steps: ${flow.steps}.`), lacks, h('div', { class: 'acts' }, go));
+  return { form, on, what, ways, lacks, begin: go };
 }
 
 function build() {
-  const bug = setup();
-  const picked = h('button', { type: 'button', class: 'pick', onclick: () => { open = !open; missing = ''; draw(context); } });
+  const setups = {}, picked = {};
   const pick = ([key, name, what]) => {
-    const can = key === 'bug', button = can ? picked : h('button', { type: 'button', class: 'pick', disabled: true });
-    button.append(h('b', {}, name, !can && h('em', { class: 'later' }, 'Later')), h('span', {}, what));
-    return [button, can && bug.form];
+    const can = key in FLOWS;
+    const button = h('button', { type: 'button', class: 'pick', disabled: !can, onclick: can ? () => { open = open === key ? '' : key; missing = ''; draw(context); } : null },
+      h('b', {}, name, !can && h('em', { class: 'later' }, 'Later')), h('span', {}, what));
+    if (!can) return [button];
+    picked[key] = button;
+    setups[key] = setup(key);
+    return [button, setups[key].form];
   };
   const kinds = h('div', {}, KINDS.map(([kind, flows]) => h('section', { class: 'kindrow' }, h('h2', {}, kind),
     h('div', {}, flows.length ? flows.map(pick) : h('p', { class: 'nothing' }, 'No flow here yet. Say it in your own words below.')))));
@@ -119,7 +129,7 @@ function build() {
     h('button', { type: 'button', class: 'btn', onclick: () => context.newProject() }, 'New project'));
   const wrong = h('p', { class: 'trouble', role: 'alert' });
   const fine = h('p', { class: 'fine' }, 'Whatever you choose, anything touching data, money or sign-in still asks you first.');
-  parts = { kinds, picked, setup: bug.form, on: bug.on, what: bug.what, ways: bug.ways, lacks: bug.lacks, begin: bug.begin, box, where, go, foot, none, wrong, fine };
+  parts = { kinds, picked, setups, box, where, go, foot, none, wrong, fine };
   $('start').replaceChildren(h('p', { class: 'start-here' }, 'New'), h('div', {}, h('h1', {}, 'What do you want done?'), kinds, free, none, wrong, fine));
 }
 
@@ -128,34 +138,39 @@ export function draw(given) {
   // Before ae has answered, the page says what's wrong where Now would be.
   if (!context.now) return;
   if (!parts) build();
-  const { kinds, picked, setup, on, what, ways, lacks, begin, box, where, go, foot, none, wrong, fine } = parts;
+  const { kinds, picked, setups, box, where, go, foot, none, wrong, fine } = parts;
   if (box.value !== (drafts[WORDS] || '')) box.value = drafts[WORDS] || '';
-  if (what.value !== (drafts[WHAT] || '')) what.value = drafts[WHAT] || '';
   const projects = [...context.kept.projects.values()], now = JSON.stringify(projects.map((p) => [p.id, p.name]));
   if (listed !== now) { // only then, as an open list would be shut
     listed = now;
     const options = () => projects.map((p) => h('option', { value: p.id }, p.name));
     where.replaceChildren(...options());
     where.value = (context.kept.projects.has(drafts[WHERE]) ? drafts[WHERE] : projects[0]?.id) || '';
-    on.replaceChildren(h('option', { value: '' }, 'Choose a project'), ...options());
+    for (const { on } of Object.values(setups)) on.replaceChildren(h('option', { value: '' }, 'Choose a project'), ...options());
   }
   const of = context.kept.projects.has(drafts[FOR]) ? drafts[FOR] : '';
-  if (on.value !== of) on.value = of;
-  picked.setAttribute('aria-expanded', String(open));
-  setup.hidden = !open;
-  box.readOnly = what.readOnly = busy;
-  where.disabled = on.disabled = ways.disabled = busy;
+  for (const [kind, { form, on, what, ways, begin: go }] of Object.entries(setups)) {
+    if (what.value !== (drafts[FLOWS[kind].words] || '')) what.value = drafts[FLOWS[kind].words] || '';
+    if (on.value !== of) on.value = of;
+    picked[kind].setAttribute('aria-expanded', String(open === kind));
+    form.hidden = open !== kind;
+    what.readOnly = busy;
+    on.disabled = busy;
+    if (ways) ways.disabled = busy;
+    go.setAttribute('aria-disabled', String(busy));
+  }
+  box.readOnly = busy;
+  where.disabled = busy;
   go.setAttribute('aria-disabled', String(busy));
-  begin.setAttribute('aria-disabled', String(busy));
   kinds.hidden = fine.hidden = foot.hidden = !projects.length;
   none.hidden = projects.length > 0;
   const told = context.hinted || (context.down ? 'ae isn\'t running. What you wrote is kept.' : '');
-  const inSetup = open && pressed === 'bug';
-  lacks.textContent = missing || (inSetup ? told : '');
+  const inSetup = Boolean(open) && pressed === open;
+  for (const [kind, { lacks }] of Object.entries(setups)) lacks.textContent = kind === pressed ? missing || (inSetup ? told : '') : '';
   wrong.textContent = (empty && 'There\'s nothing in it yet.') || (inSetup ? '' : told);
 }
 
 /** When the screen is left. */
-export function leave() { open = empty = false; missing = pressed = ''; }
+export function leave() { open = ''; empty = false; missing = pressed = ''; }
 
 export const focus = () => parts?.box.focus({ preventScroll: true });

@@ -16,6 +16,9 @@ function of(flow) {
   return look;
 }
 
+/** Whether what's beside the talk is an interview's "So far", which is drawn narrower than a write-up. */
+export const soFar = (flow) => flow.kind === 'feature' && flow.steps[of(flow).see].block === 'interview';
+
 export const onPane = (flow) => of(flow).tab === 'pane';
 
 const tabWords = (shown) => (shown.tag === 'Skipped' ? shown.tag : shown.title);
@@ -41,6 +44,12 @@ function answer(flow, act, ctx) {
   if (act.does === 'sign') return move(ctx, 'flow_sign', { flow: flow.flow, set: act.set, key: act.key, once: crypto.randomUUID() });
   if (act.does === 'try') return tryIt(ctx.kept.design_sets.get(act.set), act.key);
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
+  if (act.does === 'agree') return move(ctx, 'flow_agree', { flow: flow.flow, once: crypto.randomUUID() });
+  if (act.does === 'face') {
+    // After the interview that goes back to what's signed off, and that's where they are taken.
+    if (flow.at !== 'interview') of(flow).see = flow.steps.findIndex((one) => one.block === 'design');
+    return move(ctx, 'flow_face', { flow: flow.flow, face: act.face, once: crypto.randomUUID() });
+  }
   return move(ctx, 'flow_skip', { flow: flow.flow, block: act.block, once: crypto.randomUUID() });
 }
 
@@ -50,6 +59,12 @@ function press(flow, act, ctx, draw) {
   if (act.does === 'skip') move(ctx, 'flow_skip', body);
   else if (act.does === 'undo') move(ctx, 'flow_back', { ...body, undo: true });
   else { of(flow).tab = 'pane'; move(ctx, 'flow_back', body); } // a phone opens what was gone back to
+}
+
+/** Looks at one step, and on a phone shows its write-up. */
+export function open(flow, block, draw) {
+  Object.assign(of(flow), { see: flow.steps.findIndex((one) => one.block === block), tab: 'pane' });
+  draw();
 }
 
 /** What stands above the talk and the write-up. */
@@ -72,11 +87,12 @@ export function top(flow, ctx, draw, narrow) {
 }
 
 export function writeup(flow, ctx) {
-  const { title, tag, text, written, lead, cause, tried, parts = [], acts } = says.pane(flow, of(flow).see);
-  const part = ({ head, text: words, list, none, pre, link }) => {
+  const { title, tag, text, written, lead, cause, tried, parts = [], acts, left } = says.pane(flow, of(flow).see);
+  const part = ({ head, text: words, list, none, pre, link, mark }) => {
     const shown = pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null;
-    return shown && [head && h('h3', {}, head), shown, link && !ctx.down &&
+    const all = shown && [head && h('h3', {}, head), shown, link && !ctx.down &&
       h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}`, onclick: () => answer(flow, link, ctx) }, link.words))];
+    return mark && all ? h('div', { class: 'ends' }, all.filter(Boolean)) : all;
   };
   const body = [
     cause && [h('h3', {}, 'What was wrong'), prose(cause), parts.every((one) => one.aside) && h('h3', {}, title)],
@@ -88,6 +104,7 @@ export function writeup(flow, ctx) {
   const broken = (act) => act.does === 'sign' && ctx.kept.design_sets.has(act.set) && wrongWith(ctx.kept.design_sets.get(act.set), act.key);
   const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) => (broken(act)
     ? h('button', { type: 'button', class: 'btn', disabled: true }, 'It doesn\'t open, so it can\'t be signed off')
-    : h('button', { type: 'button', class: act.yes ? 'btn yes' : act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words))));
+    : h('button', { type: 'button', class: act.yes ? 'btn yes' : act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words))),
+    left && h('span', { class: 'muted' }, left));
   return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body), buttons].filter(Boolean);
 }

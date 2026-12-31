@@ -194,6 +194,11 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "") -> str:
         "The fix changes how a screen looks or works, so it's designed first: ae has had a designer begin, and nothing is "
         "built until the owner signs a design off on the flow's page. When they say what to change, use `change_designs`. "
         "Their words sign nothing off." if flows.designs_first(run) else "",
+        "Ask the owner what they want, a question or two at a time. As you go, keep the page's “So far” with `step`: "
+        "`write_up` is one line on the outcome, `agreed` and `still_open` are all of each, and `face` with `face_why` is "
+        "front if the owner will see or use any of it, and back if not. The owner leaves the interview with their own press "
+        "on “Start the design”, which needs the mark." if (run.kind, run.at) == ("feature", "interview") else "",
+        f"It's marked {'back end only' if run.face == 'back' else 'front end'}: {run.face_why}" if run.kind == "feature" and run.face else "",
         "The owner paused the flow, so nothing new starts until they continue." if paused else "",
         "ae holds you to the step, and refuses what it isn't for. `step` writes its write-up. Only the owner's own "
         "press skips a step or signs anything off.",

@@ -1141,6 +1141,8 @@ def test_whatever_goes_wrong_nothing_gets_past_the_rules(part, tmp_path):
 
 def come_to(store, flow, at):
     """Move a flow on until it's at this step, as if all it needs were so."""
+    if store.move_flow(flow, lambda run: run)["kind"] == "feature":
+        store.move_flow(flow, lambda run: flows.mark(run, "front", "A new page."))
     while (found := store.move_flow(flow, lambda run: run))["at"] != at:
         store.move_flow(flow, lambda run: flows.advance(run, {
             check: True for block in flows.FLOWS[found["kind"]] for check in block.needs}))
@@ -1276,7 +1278,7 @@ def test_step_cannot_skip_or_sign_whatever_the_words_say(store, every_flow, kind
     with pytest.raises(AeError):
         uses(store, chat, "step", at=title, done=True)
     assert step_states(store, chat) == before
-    assert set(tools_of(store, chat)["step"].takes["properties"]) == {"at", "write_up", "done"}
+    assert set(tools_of(store, chat)["step"].takes["properties"]) == {"at", "write_up", "done", "agreed", "still_open", "face", "face_why"}
     assert not [name for name in tools_of(store, chat) if name.startswith(("skip", "sign"))]
 
 
