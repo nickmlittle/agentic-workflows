@@ -2,7 +2,7 @@
 // beside the talk. `chat.js` puts them in place.
 
 import * as api from '../api.js';
-import { h } from '../kit.js';
+import { h, prose } from '../kit.js';
 import * as says from './flow-rules.js';
 
 const looks = new Map(); // flow -> { at, see, tab }: the step that's looked at, and what a phone shows
@@ -55,6 +55,6 @@ export function top(flow, ctx, draw, narrow) {
 }
 
 export function writeup(flow) {
-  const { title, tag, text } = says.pane(flow, of(flow).see);
-  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read' }, h('p', { class: 'muted' }, text))];
+  const { title, tag, text, written } = says.pane(flow, of(flow).see);
+  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read' }, written ? prose(text) : h('p', { class: 'muted' }, text))];
 }

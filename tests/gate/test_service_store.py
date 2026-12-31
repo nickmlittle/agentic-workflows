@@ -982,6 +982,29 @@ def test_one_from_before_a_flow_could_be_paused_keeps_its_flows(path, monkeypatc
     assert len(copies_of(path)) == 1
 
 
+def test_one_from_before_a_step_had_a_write_up_keeps_its_flows(path, monkeypatch):
+    now = schema.STEPS
+    added = next(at for at, step in enumerate(now) if any("flow_step ADD COLUMN write_up" in str(one) for one in step))
+    monkeypatch.setattr(schema, "STEPS", now[:added])
+    with closing(schema.connect(path)) as old:
+        for statement in (
+            "INSERT INTO project (id, name, folders, made, rev) VALUES ('p', 'Garden', '[]', 'then', 1)",
+            "INSERT INTO conversation (id, project, title, made, rev) VALUES ('c', 'p', 'Beds', 'then', 1)",
+            "INSERT INTO flow (id, conversation, kind, mode, at, face, face_why, made, paused, rev) "
+            "VALUES ('f', 'c', 'bug', 'prove', 'fix', '', '', 'then', 'later', 2)",
+            "INSERT INTO flow_step (id, flow, block, state, changed, press, rev) "
+            "VALUES ('s', 'f', 'investigate', 'skipped', 'then', 'press', 3)",
+        ):
+            old.execute(statement)
+    monkeypatch.setattr(schema, "STEPS", now)
+    store = Store(path)
+    flow = store.flow_of("c")
+    assert (flow["at"], flow["paused"], stands(flow)) == ("fix", "later", [("investigate", "skipped", "press")])
+    assert [one["write_up"] for one in flow["steps"]] == [""]
+    store.close()
+    assert len(copies_of(path)) == 1
+
+
 def copies_of(path):
     return sorted((path.parent / "older").glob("*.db"))
 

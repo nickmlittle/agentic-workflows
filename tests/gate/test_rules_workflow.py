@@ -6,6 +6,7 @@ import dataclasses
 import pytest
 
 from ae.errors import AeError
+from ae.rules import flows
 from ae.rules import workflow as rules
 
 pytestmark = pytest.mark.usefixtures("asks_first")
@@ -1653,3 +1654,62 @@ def test_harm_left_after_the_second_review_is_not_merged_without_the_owner(asks_
 
 def test_a_level_is_one_of_two():
     refused(rules.why_not_agreed({**AGREED, "level": "extreme"}), "level")
+
+
+# Work of a flow that isn't at its step. The store says so in `flow_waits`: see `rules.flow_waits`.
+
+
+WAITS = "It waits, as its flow is at Investigate and nothing is built at that step."
+
+
+def test_no_stage_of_a_flows_work_starts_while_its_step_does_not_allow_it():
+    made = Made()
+    made.task["flow_waits"] = WAITS
+    assert made.next == ("flow", "build") and rules.next_step(made.work).why == WAITS
+    refused(rules.why_not_start(made.work, BASE), WAITS)
+    assert not rules.why_it_waits(made.work)  # it's the flow that it waits for, so nobody is asked how to go on
+
+
+def test_it_gets_no_worktree_either_but_the_owner_is_still_asked_whether_it_may_start():
+    made = Made(approved=False)
+    made.task.update(base="", worktree="", flow_waits=WAITS)
+    assert made.next == ("ask", None)
+    made.answered("work", ["yes"])
+    assert made.next == ("flow", None)
+    refused(rules.why_not_place(made.work), WAITS)
+
+
+def test_a_stage_thats_running_is_finished_and_the_next_one_waits():
+    made = Made()
+    made.began()
+    made.task["flow_waits"] = WAITS
+    assert made.next == ("running", "build")
+    made.ended()
+    assert made.next[0] == "look"
+    made.saw(rules.LOOK, ONE)
+    made.checked()
+    assert made.next == ("finish", "build") and not rules.why_not_finish(made.work, "build", ONE)
+    made.over()
+    assert made.next == ("flow", "first review")
+
+
+def test_a_merge_the_owner_said_yes_to_does_not_land_while_the_flow_is_elsewhere():
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    assert made.next == ("start", "done")
+    made.task["flow_waits"] = WAITS
+    assert made.next == ("flow", "done") and not rules.why_it_waits(made.work)
+    refused(rules.why_not_start(made.work, TWO), WAITS)
+    refused(rules.why_not_about(made.work, "merge"), WAITS)
+
+
+@pytest.mark.parametrize("at, role, waits", [
+    ("fix", "builder", False), ("fix", "reviewer", True), ("review", "reviewer", False), ("review", "builder", True),
+    ("check", "ae", False), ("review", "ae", True), ("investigate", "designer", True),
+])
+def test_each_stage_is_the_kind_of_work_its_step_has_to_allow(at, role, waits):
+    run = flows.new("bug")
+    while run.at != at:
+        run = flows.advance(run, {check: True for one in flows.FLOWS["bug"] for check in one.needs})
+    assert bool(rules.flow_waits(run, False, role)) is waits
+    assert "continue" in rules.flow_waits(run, True, role)  # paused, so nothing new begins at any step

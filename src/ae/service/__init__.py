@@ -97,6 +97,9 @@ class Runner:
         """Nothing is built there any more, and what goes on is stopped. All that's there stays."""
         raise AeError("No agent works here.")
 
+    def flow_moved(self) -> None:
+        """The owner moved, paused or continued a flow, so that its work may go on now, or not any more."""
+
     def alone_in(self, main: Path) -> AbstractContextManager[None]:
         """Nobody else changes the branches and worktrees of the repo with this main checkout meanwhile."""
         return nullcontext()

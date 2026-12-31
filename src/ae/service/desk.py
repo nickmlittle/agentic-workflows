@@ -6,13 +6,13 @@ These run in the service. So a lead never has the page's key, or a way to answer
 from __future__ import annotations
 
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import advice as advice_rules, backlog, decisions, designs, going, lead, planning, rip, streams as stream_rules, switch, workflow
+from ae.rules import advice as advice_rules, backlog, decisions, designs, flows, going, lead, planning, rip, streams as stream_rules, switch, workflow
 from ae.sessions import Tool
 from ae.service import advice, designs as drawings
 from ae.service import planning as service_planning, shut, streams
@@ -85,6 +85,37 @@ class Desk:
         self._notes, self._make, self._look = notes, make, look
 
     def tools(self) -> tuple[Tool, ...]:
+        """In a flow's chat, those that make something go by the flow's step, and there's `step` too."""
+        tools = self._tools()
+        if not self._store.flow_of(self._conversation):
+            return tools
+        held = (replace(one, does=self._at_its_step(one.name, one.does)) if one.name in lead.FLOW_TOOLS else one for one in tools)
+        return (*held, Tool(
+            "step", "This chat's flow. With nothing given, where it is. Give `at`, the name of the step it's at, with "
+            "`write_up` to write that step up for the owner to read beside the talk, and `done` once the step is finished. "
+            "ae moves on by that only where no press of the owner's is needed. Nothing here skips a step or signs anything off.",
+            _object({"at": TEXT, "write_up": {"type": "string", "description": "All of it, in place of what's there"},
+                     "done": {"type": "boolean"}}), self._step, "writes", "at"))
+
+    def _at_its_step(self, name: str, does: Callable[[Given], str]) -> Callable[[Given], str]:
+        def held(given: Given) -> str:
+            _refuse(lead.why_not_tool(flows.run_of(self._store.flow_of(self._conversation)), name))  # as it is now
+            return does(given)
+
+        return held
+
+    def _step(self, given: Given) -> str:
+        at, write_up = str(given.get("at") or ""), str(given.get("write_up") or "").strip()[:LONGEST]
+        done = bool(given.get("done"))
+        if at or write_up or done:
+            found = self._store.flow_step_by_lead(self._conversation, at, write_up, done)
+            if done and self._works:
+                self._works.wake()
+        else:
+            found = self._store.flow_of(self._conversation)
+        return lead.flow_told(flows.run_of(found), bool(found["paused"]))
+
+    def _tools(self) -> tuple[Tool, ...]:
         return (
             Tool("look_up", "Search what ae has on record: decisions and messages with all of these words. Or give "
                  "the id of one decision to read it whole. With neither, every decision.",

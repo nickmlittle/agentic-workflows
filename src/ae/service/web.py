@@ -587,16 +587,24 @@ class Requests:
     # The owner's presses on a flow. No tool of a lead or a worker leads to these.
 
     def flow_skip(self, flow: str, block: str, once: str) -> dict:
-        return self.store.flow_skip(flow, block, once)
+        return self._moved(self.store.flow_skip(flow, block, once))
 
     def flow_back(self, flow: str, block: str, once: str, undo: bool = False) -> dict:
-        return self.store.flow_back(flow, block, once, undo)
+        return self._moved(self.store.flow_back(flow, block, once, undo))
 
     def flow_pause(self, flow: str) -> dict:
-        return self.store.flow_pause(flow)
+        return self._moved(self.store.flow_pause(flow))
 
     def flow_resume(self, flow: str) -> dict:
-        return self.store.flow_resume(flow)
+        return self._moved(self.store.flow_resume(flow))
+
+    def _moved(self, flow: dict) -> dict:
+        """What waits for a flow looks again. It's saved by now, so the page mustn't hear that this failed."""
+        try:
+            self.runner.flow_moved()
+        except Exception:
+            traceback.print_exc()
+        return flow
 
     def put_away(self, conversation: str, away: bool) -> dict:
         return self.store.put_away(conversation, away)

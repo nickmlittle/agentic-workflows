@@ -71,6 +71,7 @@ class Lane:
         self.limited = False
         self.cut = False  # the owner stopped it at once
         self.paused = ""  # why ae begins nothing new in it just now, if it's paused and would
+        self.flow = ""  # or if its flow isn't at a step that allows what's next
         self.told: Row | None = None  # what's on record of why it waits
         self.waits: tuple[str, str] | None = None  # what else than the owner it waits for, and that time's id
 
@@ -509,6 +510,7 @@ class Works:
             for one in self._all_lanes():
                 one.limited = one.task in works and self._at_limit(one, works[one.task])
                 one.paused = self._held_back(one, works[one.task]) if one.task in works else ""
+                one.flow = _waits_for_flow(works[one.task]) if one.task in works else ""
             self._most = _most_at_once()
             agents = {task: one.agent for task, one in lanes.items()}  # once, as each can be gone any moment
             turns = going.turns(
@@ -600,6 +602,8 @@ class Works:
         why = {"for": turn.what, "words": turn.words} if turn and not turn.goes else lane.tests
         if self.clock() < lane.review_at:
             why = {"for": going.REVIEW_WAIT, "words": lane.review}
+        if lane.flow:
+            why = {"for": going.FLOW_WAIT, "words": lane.flow}
         if lane.paused:
             why = {"for": going.PAUSE, "words": lane.paused}
         if why != lane.told:
@@ -735,7 +739,8 @@ class Works:
                 traceback.print_exc()
                 error = AeError(f"Something went wrong in ae: {error}")
             # Switched off in the middle of it. That's nothing wrong with the work, which goes on once it's on again.
-            elif (str(error) in (workflow.OFF_HERE, workflow.BEING_TRIED, workflow.CHANGED_JUST_NOW, self.store.why_paused(task))
+            elif (str(error) in (workflow.OFF_HERE, workflow.BEING_TRIED, workflow.CHANGED_JUST_NOW, self.store.why_paused(task),
+                                 self.store.work(task).task.get("flow_waits"))  # or its flow moved just now
                   or not workflow.may_go_on(self.store.work(task))):
                 return True
             elif not workflow.approved(self.store.work(task)) or self.store.work(task).unread:
@@ -1452,6 +1457,9 @@ class Team(Runner):
     def switch_off(self, project: str) -> None:
         self.works.switch_off(project)
 
+    def flow_moved(self) -> None:
+        self.works.wake()
+
     def alone_in(self, main: Path) -> AbstractContextManager[None]:
         return self.works.merging._git_of(main)
 
@@ -1580,6 +1588,10 @@ def _as_it_was(now: workflow.Work, before: workflow.Work) -> bool:
     """Whatever it waited for meanwhile."""
     return replace(now, task={**now.task, "turn": None, "rev": 0}) == replace(
         before, task={**before.task, "turn": None, "rev": 0})
+
+
+def _waits_for_flow(work: workflow.Work) -> str:
+    return work.task.get("flow_waits", "") if workflow.next_step(work).do == workflow.FLOW else ""
 
 
 def _unheard(said: list[Row]) -> str:

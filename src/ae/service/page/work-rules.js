@@ -121,6 +121,7 @@ export function stands(work, stage, { question, down, until } = {}) {
   if (down) return { how: 'cut', words: 'Stopped, as ae isn\'t running' };
   if (work.switch === null && !isDesign(work)) return { how: 'off', words: 'Stands still, as work is off in this project' };
   if (work.next?.do === 'trying') return { how: 'turn', words: 'Waits until the project\'s checks have passed once' };
+  if (work.next?.do === 'flow') return { how: 'turn', words: work.next.why.replace(/^It waits/, 'Waits').replace(/\.$/, '') };
   if (question && !quiet(question, work)) return { how: 'asks', words: headOf(question, work) };
   const why = question?.kind === 'held' ? whyHeld(question, work) : work.task.held === STOPPED_BY_YOU ? 'stopped' : '';
   if (why === 'stopped') return { how: why, words: 'Stopped' };
@@ -296,7 +297,7 @@ export function ownTests(attempt, entries) {
 const HOW = { going: 'going', finished: 'done', failed: 'failed' }; // all else was cut off
 const merges = (stage) => stage.plan.role === 'ae';
 /** Whether ae merges it, gets it ready for that or tidies up. No change says how far that is, so it has to be asked. */
-export const landingNow = (work) => (work.task.state === 'done' ? !work.task.tidied : work.task.state === 'going' && merges(current(work)) && work.next.do !== 'owner');
+export const landingNow = (work) => (work.task.state === 'done' ? !work.task.tidied : work.task.state === 'going' && merges(current(work)) && !['owner', 'flow'].includes(work.next.do));
 /** The steps: [{ id, name, how, words, secs, short }]. `secs` is how long it took, or has taken when that was asked. */
 export function landingOf(work, { down = false } = {}) {
   const { task, landing } = work, stage = work.stages.at(-1);
@@ -711,7 +712,7 @@ export function line(work, { question, down, until, clock = String, seen: known 
   const { task } = work, stage = current(work);
   const approved = work.decisions.filter((one) => one.kind === 'work').at(-1)?.choices?.[0] === 'yes'; // it has a line then, also where work was switched off since, or if they stopped it before it began
   if (isDesign(work)) return lineOfDesign(work, stage, stands(work, stage, { question, down, until }), clock);
-  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do) && !((work.switch === null || task.held) && approved))) return null;
+  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying', 'flow'].includes(work.next.do) && !((work.switch === null || task.held) && approved))) return null;
   if (task.state === 'done') return known && ['yes', 'kept'].includes(task.tidied) ? null : { how: 'done', words: cameOfIt(work, work.stages.at(-1)), stage: work.stages.at(-1) };
   const now = stands(work, stage, { question, down, until }), tests = waitsIn(work, true);
   if (now.how === 'going' && tests && onlyTests(work)) return { how: 'turn', words: tests, stage };

@@ -729,12 +729,13 @@ class Merging:
         return None
 
     def _must_be_on(self, task: str) -> None:
-        """Right before what can't be taken back, as the owner can have stopped it or switched work off since it began, or
-        what made it fine to merge by itself can have changed."""
+        """Right before what can't be taken back, as the owner can have stopped it, switched work off or moved its flow
+        since it began, or what made it fine to merge by itself can have changed."""
         if self.stop.is_set():
             raise checks.Stopped
         work = self.store.work(task)
-        why = workflow.why_not_here(work) or (work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else "")
+        why = workflow.why_not_here(work) or work.task.get("flow_waits", "") or (
+            work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else "")
         if why:
             raise checks.Stopped(why)
 

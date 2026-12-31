@@ -39,6 +39,9 @@ class StandIn(service.Runner):
     def said(self, conversation):
         self._note("said", conversation)
 
+    def flow_moved(self):
+        self._note("flow_moved")
+
     def answered(self, decision):
         self._note("answered", decision["id"], decision["choices"], decision["words"])
 
@@ -1150,3 +1153,15 @@ def test_what_the_owner_wants_with_it_reaches_the_runner(served, chat):
     api(served, "pause", {"now": True})  # all work, at once
     assert served.runner.told[-1] == ("pause", "", "", "now")
     assert api(served, "tools")[1]["tools"][0]["name"] == "claude"
+
+
+def test_a_press_on_a_flow_wakes_those_whose_work_waits_for_it(served, chat):
+    project = served.store.project_of(chat)["id"]
+    made = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
+    flow = served.store.flow_of(made)["id"]
+    presses = [("flow_skip", {"block": "investigate", "once": "a"}), ("flow_back", {"block": "investigate", "once": "b"}),
+               ("flow_pause", {}), ("flow_resume", {})]
+    for press, more in presses:
+        served.runner.told.clear()
+        assert api(served, press, {"flow": flow, **more})[0] == 200
+        assert served.runner.told == [("flow_moved",)], press
