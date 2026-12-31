@@ -334,6 +334,37 @@ def test_a_stuck_step_says_why_and_takes_something_to_tell():
     assert got == [{"decision": "held", "choices": ["again"], "words": "The bank is slow", "undoable": True}]
 
 
+def test_stop_here_on_a_stuck_step_asks_twice_and_a_double_press_does_not_end_the_work():
+    held, stuck = a_held()
+    first, once, back, sent = run("""
+        await opening('held'); await tap('held:drop'); out.push([byF('held:drop').textContent, foot()], answersSent().length);
+        await tap('held:drop'); out.push([byF('held:drop').textContent, Boolean(byF('held:endit'))], answersSent());
+    """, [held], {"t": stuck})
+    assert first[0] == "Never mind" and "End this work? Nothing is merged, and its files are kept in" in first[1]
+    assert once == 0 and back == ["Stop here", False] and sent == []
+    got, = run("await opening('held'); await tap('held:drop'); await tap('held:endit'); out.push(answersSent());",
+               [held], {"t": stuck})
+    assert got == [{"decision": "held", "choices": ["drop"], "undoable": True}]
+
+
+def test_a_press_meant_for_stop_here_does_not_reach_end_it():
+    held, stuck = a_held()
+    got, = run("""
+        await opening('held'); await tap('held:drop'); const end = byF('held:endit');
+        document.elementFromPoint = () => end; await end.onclick({ currentTarget: end }); await settle(); out.push(answersSent());
+    """, [held], {"t": stuck})
+    assert got == []
+
+
+@pytest.mark.parametrize("away", ["heard.keydown.forEach((run) => run({ key: 'Escape', target: {}, preventDefault() {} }));",
+                                  "await goes('#now'); await opening('held');"])
+def test_escape_or_leaving_takes_back_stop_here(away):
+    held, stuck = a_held()
+    before, after = run(f"await opening('held'); await tap('held:drop'); out.push(Boolean(byF('held:endit'))); {away} await settle(); "
+                        "out.push(Boolean(byF('held:endit')));", [held], {"t": stuck})
+    assert before is True and after is False
+
+
 def test_a_merge_can_be_answered_with_something_else_first():
     merge, merged = a_merge()
     got, = run("""

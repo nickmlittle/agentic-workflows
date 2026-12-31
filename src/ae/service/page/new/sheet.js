@@ -16,6 +16,7 @@ import { covered } from './covered.js';
 import * as setup from './setup.js';
 import { setNamed, tryIt, wrongWith } from './design.js';
 import * as says from './now-rules.js';
+import { endWords } from './standing.js';
 
 /* ---- what ae is asked for, to fill a card ---- */
 
@@ -271,7 +272,8 @@ function held(w, ctx) {
       its.broken.length > 0 && [facts(its.broken.slice(0, 20).map((name) => fact('✗', 'bad', name))), opens(`broken${w.decision}`, its.broken.length > 20 ? `And ${its.broken.length - 20} more` : 'What they said', 'Show', h('pre', {}, its.exact))],
       its.note && h('p', { class: 'muted' }, its.note),
     ],
-    presses: its.options.map((one) => optionPress(w, one)),
+    // Ending the work can't be taken back, so it's asked a second time.
+    presses: its.options.map((one) => optionPress(w, one, one.id === 'drop' ? { twice: endWords(found.work.task) } : {})),
     boxes: its.own ? [box(w, 'tell', { toggle: its.own.name, label: its.own.label, go: its.own.go, choice: its.own.id, said: its.own.id === 'again' ? 'You told it something' : 'You answered' })] : [],
     whole: true,
   };

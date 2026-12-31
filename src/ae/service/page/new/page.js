@@ -729,6 +729,7 @@ addEventListener('hashchange', async (e) => {
   ui.menu = ui.hint = '';
   // "End this work?" is asked anew of whoever comes back to it.
   never();
+  asking.never();
   arrived();
   designs.close();
   asking.stir();
@@ -787,7 +788,7 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;
-  if (e.key === 'Escape' && never()) { draw(); return; }
+  if (e.key === 'Escape' && [never(), asking.never()].includes(true)) { draw(); return; }
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
   if (e.key === 'Escape' && !ui.more && route(location.hash).view === 'settings') { if (!settings.shutAsk()) location.hash = '#now'; return; }

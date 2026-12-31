@@ -13,6 +13,14 @@ const opened = new Set(); // the questions whose "Why" is open
 // By press: what was pressed here in this page's words, what was written if anything was, and until when by this page's
 // clock something is shown.
 const told = new Map(), ends = new Map();
+let ending = ''; // the question whose press to end its work they're asked about a second time
+
+/** Escape, or leaving, takes back "End this work?". */
+export function never() {
+  if (!ending) return false;
+  ending = '';
+  return true;
+}
 
 /** Call before a page is drawn: a card that wasn't drawn last time is a new one. */
 export function fresh() {
@@ -117,7 +125,9 @@ export function card(w, ctx) {
   if (w.kind === 'plan' && !here && !full && !panel) return planToAgree(w);
   const its = sheet(w, ctx);
   const beside = full && w.kind === 'plan';
-  since(w, [its.presses.map((one) => [one.id, one.label, Boolean(one.off)]), its.boxes.map((one) => one.id)]);
+  const twice = ending === w.decision && its.presses.find((one) => one.twice);
+  // Asked a second time, the card is as new, so a press on its way elsewhere doesn't end anything.
+  since(w, [its.presses.map((one) => [one.id, one.label, Boolean(one.off)]), its.boxes.map((one) => one.id), Boolean(twice)]);
   const answer = (make) => async (e) => {
     const it = born.get(w.decision), press = make();
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
@@ -154,7 +164,17 @@ export function card(w, ctx) {
     !beside && its.body.length > 0 && h('div', { class: 'covered' }, its.body),
     its.wait && h('p', { class: 'muted' }, its.wait),
   ];
-  const press = (one) => h('button', { type: 'button', class: `btn${one.yes ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down || one.off, onkeydown: held, onclick: answer(() => one) }, one.label);
+  const button = (f, cls, run, words, off = false) => h('button', { type: 'button', class: cls, 'data-f': `${w.decision}:${f}`, disabled: down || off, onkeydown: held, onclick: run }, words);
+  const turn = (to) => () => { ending = to; draw(); };
+  // "Never mind" takes the very place of the press that asked, so a second press there ends nothing.
+  const press = (one) => {
+    const cls = `btn${one.yes ? ' yes' : ''}`;
+    if (!one.twice) return button(one.id, cls, answer(() => one), one.label, one.off);
+    return ending === w.decision ? button(one.id, 'btn', turn(''), 'Never mind') : button(one.id, cls, turn(w.decision), one.label, one.off);
+  };
+  const sure = twice && h('div', { class: 'sure2 endask', role: 'group', 'aria-label': 'End this work?' },
+    h('p', {}, h('b', {}, 'End this work? '), twice.twice),
+    button('endit', 'btn', answer(() => { ending = ''; return twice; }), 'End it'));
   const toggle = (one) => h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:${one.id}`, 'aria-expanded': String(one.open), onkeydown: held, onclick: () => { one.turn(!one.open); draw(); document.querySelector(`[data-f="${w.decision}:box:${one.id}"]`)?.focus(); } }, one.toggle);
   const written = (one) => {
     const area = h('textarea', { rows: '3', 'data-f': `${w.decision}:box:${one.id}`, oninput: () => {
@@ -191,14 +211,15 @@ export function card(w, ctx) {
         its.covers && h('p', { class: 'covers' }, its.covers),
         its.note && h('p', {}, its.note),
         advised && h('p', {}, advised),
-        rest,
+        !twice && rest, // it says the same, and a phone has no room for both
+        sure,
         buttons,
         boxes),
     ];
   }
   return h('div', { class: its.whole && !beside ? 'asked whole' : 'asked', tabindex: '-1', 'data-f': `card:${w.decision}`, ...named },
     h('div', { class: 'what' }, read, !shut && rest, !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`), its.covers && h('p', { class: 'covers' }, its.covers), its.note && h('p', {}, its.note)),
-    buttons, boxes);
+    sure, buttons, boxes);
 }
 
 /** These questions, and what was just answered of those that `here` picks. */
