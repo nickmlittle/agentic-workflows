@@ -11,11 +11,12 @@ import * as decided from './decided.js';
 import * as designs from './design.js';
 import { arrivals, chevron, moving } from './moves.js';
 import * as says from './now-rules.js';
+import * as settings from './settings.js';
 import { hasDraft } from './sheet.js';
 import * as starter from './starter.js';
 import * as stopping from './stop.js';
 
-const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets'].map((name) => [name, new Map()]));
+const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets', 'decisions'].map((name) => [name, new Map()]));
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
@@ -24,7 +25,7 @@ const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions
 const ui = { down: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set(), apart: new Set() };
 const scrolled = new Map(); // how far each opened one was read
 let settling = null; // the timer of the newest opened line's half second
-let now = null, rev = 0, round = 0;
+let now = null, rev = 0, round = 0, loaded = false;
 let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
 
 /* ---- asking ae ---- */
@@ -42,6 +43,7 @@ async function load() {
   merge(state); rev = state.rev;
   alreadyThere(kept.plans.values()); // before the wait, so that nothing is drawn first
   now = await askNow() || now;
+  loaded = true;
   fetchTools(); // not waited for, as only a question about work needs them
 }
 
@@ -56,7 +58,7 @@ async function listen() {
   let ready = false;
   while (mine === round) {
     try {
-      if (!ready) { await load(); ready = true; ui.down = ''; chat.forget(); draw(); open(); }
+      if (!ready) { await load(); ready = true; ui.down = ''; chat.forget(); settings.forget(); draw(); open(); }
       const changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== rev) {
@@ -234,6 +236,8 @@ const context = {
   get hinted() { return ui.hint; },
   hint(words) { ui.hint = words; if (words) say(words); },
   building,
+  get ready() { return loaded; },
+  tools: fetchTools,
   forCards: (here, more) => ({ kept, now, tell, draw, here, tools, down: Boolean(ui.down), building: context.building, ...more }),
 };
 
@@ -290,6 +294,8 @@ function queued(list, next) {
 
 /* ---- the list on the left ---- */
 
+const notSaved = () => h('span', { class: 'mine' }, h('i', { 'aria-hidden': 'true' }), 'not saved');
+
 function side() {
   const at = route(location.hash), view = document.body.dataset.view;
   const quiet = view === 'now'; // Now says what waits, so beside it the list only names things
@@ -338,8 +344,9 @@ function side() {
         away.map((c) => chatRow(c)))],
       // The Projects menu has no heading of its own: its "…" stands at the foot, beside Stop all work.
       held('side'),
+      h('ul', {}, h('li', {}, link('#settings', 'settings', `row${view === 'settings' ? ' on' : ''}`, h('span', { class: 'name' }, 'Settings'), settings.unsaved() && h('span', { class: 'tail' }, notSaved())))),
       headed('projects', h('div', { class: 'allwork' }, stopControls('side')), 'Projects menu',
-        [press('addproject', openAdd, 'row', 'New project'), link(says.today(), 'today', 'row todays', 'Settings, backlog and the rest')])),
+        [press('addproject', openAdd, 'row', 'New project'), link(says.today(), 'today', 'row todays', 'Backlog and the rest')])),
   ];
 }
 
@@ -588,7 +595,8 @@ function main() {
 
 function tabs() {
   const view = document.body.dataset.view;
-  const tab = (name, label, on, run) => press(`tab:${name}`, run, on ? 'on' : '', icon(name), h('span', {}, label));
+  const tab = (name, label, on, run, mark) => press(`tab:${name}`, run, on ? 'on' : '', icon(name), h('span', {}, label),
+    mark && h('i', { class: 'undot', 'aria-hidden': 'true' }), mark && h('span', { class: 'unseen' }, ', Settings not saved'));
   const its = says.currentProject(ui.project, [...kept.projects.keys()]);
   const backlog = [icon('backlog'), h('span', {}, 'Backlog')];
   return [
@@ -597,7 +605,7 @@ function tabs() {
       tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
       // With no project there's no backlog, and today's page is where one begins.
       its ? toBacklog(its, 'tab:backlog', '', ...backlog) : link(says.today(), 'tab:backlog', '', ...backlog),
-      tab('more', 'More', ui.more, () => { ui.more = !ui.more; asking.stir(); draw(); })),
+      tab('more', 'More', ui.more, () => { ui.more = !ui.more; asking.stir(); draw(); }, settings.unsaved())),
     press('fab', () => go('new'), 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
   ];
 }
@@ -611,7 +619,8 @@ const sheet = () => ui.more && [
     stopControls('more'),
     // A phone's Chats has no Projects menu, so what was in it is here.
     press('moreproject', () => { go('chats'); openAdd(); }, '', 'New project'),
-    link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')),
+    link('#settings', 'moresettings', '', 'Settings', settings.unsaved() && notSaved()),
+    link(says.today(), 'moretoday', '', 'Backlog and the rest')),
 ];
 
 function draw() {
@@ -621,10 +630,11 @@ function draw() {
   ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : '', ui.project);
   redraw($('side'), side());
   const had = drawPanel(); // before the list, which shows which line is open
-  redraw($('main'), route(location.hash).view === 'chat' ? [] : main());
+  redraw($('main'), ['chat', 'settings'].includes(route(location.hash).view) ? [] : main());
   focusPanel(had);
   chat.draw();
   starter.draw(context);
+  settings.draw(context);
   redraw($('tabs'), tabs());
   redraw($('more'), sheet());
   asking.drawn();
@@ -700,6 +710,7 @@ addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
+  if (e.key === 'Escape' && !ui.more && route(location.hash).view === 'settings') { location.hash = '#now'; return; }
   if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.open.has('since'))) return;
   ui.open.delete('since');
   shutSheet();
@@ -722,6 +733,7 @@ async function font() {
 font().catch(() => { /* the system's font does */ });
 
 api.onKey(() => listen());
+if (globalThis.mode) globalThis.mode.told = () => draw();
 designs.begin(() => draw());
 draw();
 api.unlock().then(listen, () => { ui.down = 'locked'; draw(); });
