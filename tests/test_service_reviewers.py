@@ -155,7 +155,8 @@ def test_the_ticket_and_the_merge_question_say_who_reviewed_and_why(bench):
     agreed(bench)
     why = "Claude Code, not Codex: Codex's usage limit was reached."
     assert f"Reviewed by {why}" in bench.question("merge")["question"]
-    assert f"First review by {why[:-1]}" in str(bench.ticket)
+    at = time.strftime("%H:%M", time.localtime(AT))
+    assert f"First review by {why[:-1]}, back at {at}. A new session" in str(bench.ticket)
 
 
 def test_the_merge_question_says_that_it_waited(bench):

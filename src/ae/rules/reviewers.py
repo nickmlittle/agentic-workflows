@@ -77,6 +77,8 @@ def look(by: Mapping[str, Any], tool: str, stage: str, builder: str = "") -> dic
             f"You asked for {full}, as {a} is out {f'until {at}' if at else 'until it' + chr(39) + 's back'}. "
             f"{_start(fresh)} is reading it. It didn't build this.")
         reason = f"{a}'s usage limit was reached" if why == "limit" else f"you asked for it while {a}'s usage limit was reached"
+        if why == "limit" and at:
+            reason += f", back at {at}"
         return {"waits": False, "step": f"{short} is reading it, not {a_short}", "line": out, "other": "",
                 "row": f"{stage} · {short}, as {a_short} is out",
                 "ticket": f"{stage} by {full}, not {a}: {reason}. A new session, which didn't build the work."}
