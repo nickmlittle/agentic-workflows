@@ -144,16 +144,19 @@ class Fixes:
         flow, project, pin = made_of["flow"], made_of["project"], made_of["pins"][pick["pin"]]
         signed = pick["signed"]
         design = signed if pick["face"] == "front" else None
-        ticket = tickets_of(project).show(pick["ticket"])
+        # From the pick, which is what they signed off: the ticket can have been edited since.
+        written = fixing.pick_ticket(pick)
+        public = f"{written['title']}\n\n{written['text']}"
+        level = tickets.RISKY if pick["risky"] else tickets_of(project).show(pick["ticket"]).level
         repo = self._repo(project)
         if design:  # it's built where it was drawn
             there = Path(self._store.repo_of_designs(design["design"]))
             repo = next((each for each in self._store.switched(project["id"]) if each in (there.name, str(there))), repo)
-        what = fixing.pick_brief({"text": f"{ticket.title}\n\n{ticket.text}"}, pin["screen"], pin["path"], pin["notes"],
+        what = fixing.pick_brief({"text": public}, pin["screen"], pin["path"], pin["notes"],
                                  made_of["said"].get(pick["id"], []), None if design else signed["example"])
         agreed, agents = self._desk(made_of).fix_piece(
-            what=what, right=fixing.pick_right(ticket.title, bool(design)), repo=repo, level=ticket.level, design=design)
-        agreed[fixing.STARTED_BY] = {"flow": flow["id"], "what": agreed["what"], "public": f"{ticket.title}\n\n{ticket.text}",
+            what=what, right=fixing.pick_right(written["title"], bool(design)), repo=repo, level=level, design=design)
+        agreed[fixing.STARTED_BY] = {"flow": flow["id"], "what": agreed["what"], "public": public,
                                      "of": fixing.pick_key(pick, signed)}
         return agreed, agents
 

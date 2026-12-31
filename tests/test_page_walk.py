@@ -118,3 +118,9 @@ def test_a_sign_off_is_a_press_that_says_what_was_shown():
         out.push(posted.filter(([name]) => name === 'flow_pick_sign_example').map(([, body]) => body));
     """, walk("tickets", picks=[pick(picked=True, ticket="1")]))
     assert [{name: one[name] for name in ("flow", "pick", *EXAMPLE)} for one in sent] == [{"flow": "f", "pick": "k", **EXAMPLE}]
+
+
+@needs_node
+def test_the_owner_is_told_that_a_tap_sends_the_picture_before_they_tap():
+    seen, = page(OPEN + "out.push(text());", walk(), first=PICTURED)
+    assert "A tap sends this picture, with what's on it, to the designer and developer" in seen

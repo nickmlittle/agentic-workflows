@@ -705,7 +705,7 @@ class Requests:
         return self._moved(self.store.flow_walked(flow, once))
 
     def flow_tickets(self, flow: str, once: str, shown: str) -> dict:
-        walk.make_tickets(self.store, flow, once, shown)
+        walk.make_tickets(self.store, flow, once, self.runner.drop, shown)
         return self._moved(self.store.flow_row(flow))
 
     def flow_untickets(self, flow: str, once: str) -> dict:

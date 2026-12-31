@@ -290,7 +290,7 @@ def at_its_walk(served, project, monkeypatch, name):
         store.flow_pick(flow, pick["id"], True)
         store.flow_walked(flow, "chosen")
     if name in ("flow_untickets", "flow_draw", "flow_pick_sign", "flow_pick_sign_example"):
-        walk.make_tickets(store, flow, "made")
+        walk.make_tickets(store, flow, "made", drop=lambda task: None)
     if name == "flow_pick_sign":
         store.flow_draw(flow, "drawing")
         called = store.picks_of(flow)[0]["design"]

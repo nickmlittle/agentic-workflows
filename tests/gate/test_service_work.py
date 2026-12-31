@@ -3727,12 +3727,12 @@ def tickets_made(world, chat, flow, picks):
     for one in picks:
         world.store.flow_pick(flow, one["id"], True)
     world.store.flow_walked(flow, "choose")
-    walk.make_tickets(world.store, flow, "make them")
+    walk.make_tickets(world.store, flow, "make them", world.works.drop)
     return world.store.picks_of(flow)
 
 
 def signs_example(world, flow, pick):
-    world.store.flow_pick_sign_example(flow, pick["id"], pick["example"], f"sign {pick['id']}")
+    world.store.flow_pick_sign_example(flow, pick["id"], pick["example"], f"sign {pick['id']} {pick['ticket']}")
     world.works.wake()
     world.goes_on()
 
@@ -3841,3 +3841,65 @@ def test_undo_drops_the_tickets_and_goes_back_to_your_pick(world, git):
     walk.undo_tickets(world.store, flow, "undo", drop=world.works.drop)
     assert at_of(world.store, chat) == "pick" and not world.store.picks_of(flow)[0]["ticket"]
     assert tickets_of(project).show(pick["ticket"]).status == "dropped"
+
+
+def test_a_picks_work_is_briefed_from_what_was_picked_however_its_ticket_reads_by_then(world, git):
+    chat, flow, picks = walked(world, option("Keep the timer running", ["timer.py"]))
+    (pick,) = tickets_made(world, chat, flow, picks)
+    tickets_of(world.store.project_of(chat)).edit(pick["ticket"], tickets.Changes(title="Remove the history", text="All of it."))
+    signs_example(world, flow, pick)
+    (task,) = built_for(world, pick)
+    assert "Keep the timer running" in task["agreed"]["what"] and "history" not in str(task["agreed"]) + task["title"]
+
+
+def test_a_pick_that_is_built_cant_be_left_out_and_so_keeps_its_ticket(world, git):
+    builds_each(world)
+    chat, flow, picks = walked(world, option("Keep the timer running", ["timer.py"]), option("Show it larger", ["cook.py"]))
+    first, _ = tickets_made(world, chat, flow, picks)
+    signs_example(world, flow, first)
+    merges(world)
+    world.store.flow_back(flow, "pick", "again")
+    with pytest.raises(AeError, match="Building has begun"):
+        world.store.flow_pick(flow, first["id"], False)
+
+
+def test_a_pick_thats_made_a_ticket_of_anew_after_an_undo_gets_work_again(world, git):
+    builds_each(world)
+    chat, flow, picks = walked(world, option("Keep the timer running", ["timer.py"]), option("Show it larger", ["timer.py"]))
+    _, second = tickets_made(world, chat, flow, picks)
+    signs_example(world, flow, second)  # its work is made, and waits for the one before it
+    walk.undo_tickets(world.store, flow, "undo", drop=world.works.drop)
+    walk.make_tickets(world.store, flow, "once more", world.works.drop)
+    again = world.store.picks_of(flow)[1]
+    signs_example(world, flow, again)
+    assert [one["state"] for one in built_for(world, again)] == ["proposed"]
+
+
+def test_a_pick_added_later_that_shares_a_file_waits_for_the_one_with_a_ticket(world, git):
+    chat, flow, picks = walked(world, option("Keep the timer running", ["timer.py"]), option("Show it larger", ["timer.py"]))
+    project = world.store.project_of(chat)
+    world.store.flow_pick(flow, picks[1]["id"], True)
+    world.store.flow_walked(flow, "choose")
+    walk.make_tickets(world.store, flow, "make one", world.works.drop)
+    second = world.store.picks_of(flow)[1]["ticket"]
+    world.store.flow_back(flow, "pick", "and another")
+    world.store.flow_pick(flow, picks[0]["id"], True)
+    walk.make_tickets(world.store, flow, "make both", world.works.drop)
+    first = world.store.picks_of(flow)[0]["ticket"]
+    assert tickets_of(project).show(first).blocked_by == (second,)
+
+
+def test_a_spot_is_still_answered_after_the_owner_has_gone_on_to_their_pick(world, git):
+    chat, flow, _ = walked(world, option("Keep the timer running", ["timer.py"]))
+    (shot,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    pin = world.store.flow_pin(flow, shot["walk"]["id"], 0, 100, 100, "another")
+    world.store.flow_walked(flow, "choose")
+    answered(world.store, pin["id"], [option("Show it larger", ["cook.py"])])
+    assert [one["text"] for one in world.store.picks_of(flow)] == ["Keep the timer running", "Show it larger"]
+
+
+def test_what_the_tickets_will_say_has_the_files_that_go_with_them(world, git):
+    chat, flow, picks = walked(world, option("Keep the timer running", ["private/timer.py"]))
+    world.store.flow_pick(flow, picks[0]["id"], True)
+    (shown,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    assert "private/timer.py" in shown["spots"]["tickets"]

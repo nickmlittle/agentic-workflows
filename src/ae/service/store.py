@@ -2725,7 +2725,7 @@ class Store:
             its = self._one("reading", reading)
             found = self._with_steps(self._one("flow", its["flow"]))
             if its["block"] in workflow.PIN_READINGS:
-                return found["at"] == "walk" and any(its["since"] == _asked_as(one) for one in self._all("pin", "flow = ?", found["id"]))
+                return found["at"] in ("walk", "pick") and any(its["since"] == _asked_as(one) for one in self._all("pin", "flow = ?", found["id"]))
             step = next(one for one in found["steps"] if one["block"] == its["block"])
             return found["at"] == its["block"] and step["changed"] == its["since"]
 
@@ -2918,11 +2918,12 @@ class Store:
             return made
 
     def pins_to_read(self) -> list[str]:
-        """The pins that a reading is to begin for: those of walkthroughs that are at their first step and not paused."""
+        """The pins that a reading is to begin for: those of walkthroughs that are walked or picked from, and not
+        paused."""
         with self._reading():
             if self.all_stopped():
                 return []
-            return [pin["id"] for flow in self._all("flow", "kind = 'walk' AND at = 'walk' AND paused IS NULL")
+            return [pin["id"] for flow in self._all("flow", "kind = 'walk' AND at IN ('walk', 'pick') AND paused IS NULL")
                     for pin in self._all("pin", "flow = ?", flow["id"])
                     if workflow.next_pin_reading(False, self._pin_readings(pin))[0] == workflow.BEGIN]
 
@@ -2972,7 +2973,7 @@ class Store:
         what can be picked there."""
         flow = self._one("flow", reading["flow"])
         pin = next((one for one in self._all("pin", "flow = ?", flow["id"]) if reading["since"] == _asked_as(one)), None)
-        if not report or not pin or flow["at"] != "walk":
+        if not report or not pin or flow["at"] not in ("walk", "pick"):
             return
         developer = reading["block"] == workflow.PIN_COST
         self._add_entry(flow["conversation"], "note", "ae", f"{'The developer' if developer else 'The designer'} looked at {pin['screen']}",
@@ -3028,7 +3029,7 @@ class Store:
                     {"key": each["key"], "name": each["name"], "line": each["line"]} for each in drawn["designs"]]},
                 "drawing": bool(pick["design"] and self._at_it(flow["conversation"], pick["design"])),
                 "work": built[-1]["state"] if built else "",
-                "building": bool(built) and built[-1]["state"] == workflow.GOING,
+                "building": bool(built) and built[-1]["state"] == workflow.GOING, "begun": self._pick_begun(flow, pick),
             })
         return {"pins": pins, "picks": picks}
 
@@ -3071,9 +3072,16 @@ class Store:
         with self._change():
             found = self._with_steps(self._one("flow", flow))
             _walk_at(found, "walk", "pick")
-            self._pick(found, pick)
+            if not picked and self._pick_begun(found, self._pick(found, pick)):
+                raise AeError("Building has begun on it, so it stays picked.", "Talk about it instead.")
             self._put("pick", pick, picked=int(picked))
             return self._with_steps(self._one("flow", flow))
+
+    def _pick_begun(self, flow: Row, pick: Row) -> bool:
+        """Whether building the pick has begun, or is over."""
+        return bool(pick["ticket"]) and any(
+            one["state"] == workflow.DONE or going.has_begun(self._work(one["id"]))
+            for one in self._all("task", "flow = ? AND ticket = ?", flow["id"], pick["ticket"]) if not workflow.is_design(one))
 
     def flow_pick_face(self, flow: str, pick: str, face: str) -> Row:
         """The owner says whether a pick is front end or back end only."""
@@ -3100,8 +3108,10 @@ class Store:
             if not any(one["picked"] for one in every):
                 raise AeError("Nothing is picked yet.", "Go back to the walkthrough and pick a suggestion.")
             project = self._one("conversation", found["conversation"])["project"]
-            return {"project": self._one("project", project), "picks": [one for one in every if one["picked"]],
-                    "left": [one for one in every if not one["picked"] and one["ticket"]]}
+            left = [{**one, "works": [task["id"] for task in self._all(
+                "task", "flow = ? AND ticket = ? AND state NOT IN (?, ?)", flow, one["ticket"], workflow.DONE, workflow.DROPPED)]}
+                for one in every if not one["picked"] and one["ticket"]]
+            return {"project": self._one("project", project), "picks": [one for one in every if one["picked"]], "left": left}
 
     def pick_ticketed(self, pick: str, ticket: str) -> None:
         """The ticket that was made of a pick, or "" once it's dropped."""
@@ -3253,7 +3263,7 @@ class Store:
             else:
                 before = sum(one["ticket"] == its["ticket"] for one in made_of["tasks"])
                 task = self.propose(made_of["conversation"], ticket=its["ticket"], title=" ".join(its["text"].split())[:250],
-                                    agreed=agreed, agents=agents, once=f"pick:{pick}:{before}")
+                                    agreed=agreed, agents=agents, once=f"pick:{pick}:{its['ticket']}:{before}")
             self._start_fix(task["id"], self._flows_press(made_of["flow"]))
 
     def walk_over(self, flow: str) -> bool:

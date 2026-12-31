@@ -293,9 +293,11 @@ def pick_ticket(pick: Mapping[str, Any]) -> dict[str, str]:
         "Back end only: a worked example is signed off before it's built.")
     where = f"On the screen “{pick['screen']}”. {signs}"
     more = f"{said}\n\n{where}" if len(said) > 90 else where  # its title has all of a short one
-    return {"title": title.rstrip("."), "text": more, "type": "feature"}
+    return {"title": title.rstrip("."), "text": more, "type": "feature", "touches": ", ".join(pick["files"]),
+            "level": workflow.RISKY if pick["risky"] else workflow.EVERYDAY, "why": SENSITIVE_WHY if pick["risky"] else ""}
 
 
 def pick_tickets_text(picks: Sequence[Mapping[str, Any]]) -> str:
     """What the tickets of these picks say, in one piece."""
-    return "\n\n".join(f"{one['title']}\n{one['text']}" for one in map(pick_ticket, picks))
+    return "\n\n".join("\n".join(filter(None, [one["title"], one["text"], f"Touches: {one['touches']}",
+                                            one["why"] and f"Risky: {one['why']}"])) for one in map(pick_ticket, picks))

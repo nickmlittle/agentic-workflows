@@ -228,7 +228,7 @@ function suggested(spots, pin, now) {
     stuck: pin.why }[pin.state] || (its.length ? '' : 'Nothing was suggested here. Say what\'s wrong with it.');
   const retry = now && pin.state === 'stuck' ? [{ does: 'pin_again', words: 'Try again', pin: pin.id }] : [];
   return [{ head: `Spot ${pin.n}`, none, acts: retry, alone: true },
-    ...its.map((one) => ({ text: one.text, acts: now ? [{ ...pickIt(one), words: one.picked ? 'Picked' : 'Pick' }] : [] }))];
+    ...its.map((one) => ({ text: one.text, acts: now && !one.begun ? [{ ...pickIt(one), words: one.picked ? 'Picked' : 'Pick' }] : [] }))];
 }
 
 const ends = (one) => (one.face === 'front' ? 'Front end' : 'Back end only');
@@ -238,7 +238,8 @@ const toWalk = (words) => ({ does: 'walk_back', words });
 function choosing(flow) {
   const { picks = [], tickets } = flow.spots || {}, now = flow.at === 'pick';
   const count = picks.filter((one) => one.picked).length, several = count === 1 ? 'ticket' : 'tickets';
-  const parts = picks.map((one) => ({ head: one.text, text: `${one.screen}. ${ends(one)}`, acts: now ? [pickIt(one)] : [],
+  const parts = picks.map((one) => ({ head: one.text, text: `${one.screen}. ${ends(one)}${one.begun ? '. Building has begun.' : ''}`,
+    acts: now && !one.begun ? [pickIt(one)] : [],
     link: now && !one.ticket ? { does: 'pickface', words: `Change to ${one.face === 'front' ? 'back end only' : 'front end'}`,
       pick: one.id, face: one.face === 'front' ? 'back' : 'front' } : null }));
   if (now && count) parts.push({ head: 'The tickets will say', pre: tickets });
@@ -290,7 +291,7 @@ const UNTOLD = ['plan', 'review', 'check'];
 
 /** What the talk says while a developer reads for the step it's at. Empty for none. */
 export function atWork(flow) {
-  if (flow?.kind === 'walk' && flow.at === 'walk' && flow.spots?.pins.some((one) => one.state === 'reading')) {
+  if (flow?.kind === 'walk' && ['walk', 'pick'].includes(flow.at) && flow.spots?.pins.some((one) => one.state === 'reading')) {
     return 'The designer and developer are looking at that spot';
   }
   const step = flow?.steps.find((one) => one.block === flow.at);

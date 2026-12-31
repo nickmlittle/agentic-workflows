@@ -15,9 +15,10 @@ from ae.service.known import published, tickets_of
 from ae.service.store import Store
 
 
-def make_tickets(store: Store, flow: str, once: str, shown: str | None = None) -> None:
+def make_tickets(store: Store, flow: str, once: str, drop: Callable[[str], object], shown: str | None = None) -> None:
     """A ticket for each pick, in the order that F12a gives them by the files that they share. A pick that has one keeps
-    it, so a press after a stop halfway makes the rest. `shown` is what the page said the tickets would say."""
+    it, so a press after a stop halfway makes the rest. One that's left out now loses its ticket, and `drop` stops what
+    was to be made of it. `shown` is what the page said the tickets would say."""
     made_of = store.tickets_to_make(flow, once)
     if not made_of:
         return
@@ -26,17 +27,20 @@ def make_tickets(store: Store, flow: str, once: str, shown: str | None = None) -
         raise AeError("The tickets have changed since this page showed them.", "Read them again, then press.")
     tracker = tickets_of(project)
     for one in made_of["left"]:
+        for task in one["works"]:
+            drop(task)
         _drop(tracker, one["ticket"], "The owner left it out of what they picked.")
         store.pick_ticketed(one["id"], "")
+    # Those that have their tickets come first, so that one added since waits for them where they share a file.
+    picks = sorted(picks, key=lambda one: not one["ticket"])
     items = [{"id": one["id"], "files": one["files"]} for one in picks]
     numbers = {one["id"]: one["ticket"] for one in picks if one["ticket"]}
     for item, one in zip(items, picks):
         if one["ticket"]:
             continue
         draft = tickets.Draft(
-            **fixing.pick_ticket(one), status="ready", touches=planning.touches(item),
-            blocked_by=tuple(numbers[each] for each in planning.follows(items, item) if each in numbers),
-            level=tickets.RISKY if one["risky"] else tickets.EVERYDAY, why=fixing.SENSITIVE_WHY if one["risky"] else "")
+            **fixing.pick_ticket(one), status="ready",
+            blocked_by=tuple(numbers[each] for each in planning.follows(items, item) if each in numbers))
         try:
             numbers[one["id"]] = tracker.new(draft).id
         except MadeInPart as error:  # it's there, so the next press mustn't make another
@@ -62,5 +66,5 @@ def undo_tickets(store: Store, flow: str, once: str, drop: Callable[[str], objec
 
 
 def _drop(tracker: tickets.Store, ticket: str, why: str) -> None:
-    if tracker.show(ticket).status != "dropped":
+    if tracker.show(ticket).status not in ("dropped", "done", "in progress"):
         tracker.drop(ticket, why)

@@ -191,7 +191,8 @@ def _spots(flow: Row) -> dict[str, Any] | None:
         return None
     pins = [{name: one[name] for name in ("id", "screen", "x", "y", "state", "why")} for one in kept["pins"]]
     picks = [{name: one[name] for name in (
-        "id", "pin", "text", "face", "screen", "ticket", "example", "drawn", "drawing", "design", "work", "building")}
+        "id", "pin", "text", "face", "screen", "ticket", "example", "drawn", "drawing", "design", "work", "building",
+        "begun", "files", "risky")}
         | {"picked": bool(one["picked"]), "signed": bool(one["signed"])} for one in kept["picks"]]
     return {"pins": pins, "picks": picks, "tickets": fixing.pick_tickets_text([one for one in picks if one["picked"]])}
 

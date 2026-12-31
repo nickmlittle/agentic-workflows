@@ -73,7 +73,9 @@ function pictured(flow, { task, screens, shoot }, ctx, part) {
       : h('p', { class: 'muted' }, url === '' ? 'ae doesn\'t have this picture any more.' : 'Getting the picture.');
   const about = openPin(flow) && h('p', { class: 'muted' }, 'What you write in the talk is about that spot. ',
     h('button', { type: 'button', class: 'underlined', 'data-f': 'flow:close_pin', onclick: () => { look.pin = ''; ctx.draw(); } }, 'Write to the lead instead'));
-  const beside = [about, shown.parts.map(part)].flat(4).filter(Boolean);
+  // The picture can show their real data, so they know where a tap sends it before they make one.
+  const sends = tapper && url && !shown.why && h('p', { class: 'muted' }, 'A tap sends this picture, with what\'s on it, to the designer and developer (your AI tool).');
+  const beside = [sends, about, shown.parts.map(part)].flat(4).filter(Boolean);
   return [tabs, h('div', { class: 'spots' }, picture, beside.length > 0 && h('div', {}, beside))];
 }
 
