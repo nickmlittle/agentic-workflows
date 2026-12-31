@@ -226,7 +226,7 @@ MAKING = ("propose_work", "offer_work", "plan", "propose_tickets", "start_design
     ("feature", "buildable", ()),
     ("feature", "plan", ()),
     # The rules allow planning at both, which is for ae's own developer to do, not the lead.
-    ("feature", "review", ()),
+    ("feature", "review", ("offer_work",)),  # work has to be on before they can press Start building
     ("feature", "build", ("propose_work", "offer_work")),
     ("feature", "check", ()),
     ("walk", "tickets", ("plan", "propose_tickets", "start_designs", "change_designs", "show_designs")),

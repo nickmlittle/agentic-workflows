@@ -1,13 +1,16 @@
 """The owner's yes to a stream's plan starts the tickets that they saw in it, and nothing else."""
 
 import pytest
-from planning_tools import WINTER, Talk
+from planning_tools import WINTER, Talk, plain_plans_build  # noqa: F401
 from simulated_work import AGENTS, AGREED, a_moment_later
 
 from ae import tickets
 from ae.errors import AeError
 from ae.rules import decisions, going, now
 from ae.service import planning, schema, streams
+
+
+pytestmark = pytest.mark.usefixtures("plain_plans_build")
 
 
 @pytest.fixture

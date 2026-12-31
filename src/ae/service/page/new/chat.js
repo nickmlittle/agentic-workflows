@@ -285,7 +285,8 @@ function header(it) {
   const links = tabs.length > 1 && tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, label(one, n)));
   const nav = (inside) => h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, inside);
   // On a phone the one "+" says nothing more, as the tabs stand beside it.
-  const plus = it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
+  // A feature's chat keeps to its steps, as drawn, so no side chat is started from it.
+  const plus = it.stream && !it.task && !ctx.down && it.flow?.kind !== 'feature' && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
     links || narrow.matches ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat'));
   const planOpen = (cls, ...words) => press('planopen', () => { sheet = true; onPage = false; asking.stir(); draw(); }, cls, ...words);
   const flow = it.flow;
@@ -363,7 +364,9 @@ function question(it, one) {
   const about = d.kind === 'plan' ? d.about.outcome : d.question;
   // Just answered: its line with Undo, where the question stands in the talk.
   const [lines] = asking.cards([], (w) => w.decision === d.id, { ...ctx.forCards(id), named: d.kind === 'question' && d.question });
-  if (lines.length) return lines;
+  // A plan from a plain chat that was started as a new feature goes on in a chat of its own.
+  const on = d.outcome?.feature && h('a', { class: 'underlined', href: says.talk(d.outcome.feature), 'data-f': `feature:${d.id}` }, 'Open it');
+  if (lines.length) return on ? [...lines, h('p', { class: 'quietline' }, on)] : lines;
   if (d.state === 'open') {
     if (!it.waits.some((w) => w.decision === d.id)) return h('p', { class: 'quietline' }, about, ' · waits for you');
     const planned = d.kind === 'plan' && !it.task;
@@ -377,7 +380,7 @@ function question(it, one) {
   // Where they said no to the folder, there's no lead until they're asked again.
   const refused = d.kind === 'trust' && d.choices?.[0] === 'no' && [...it.decisions.values()].filter((each) => each.kind === 'trust').sort((a, b) => (a.asked < b.asked ? -1 : 1)).at(-1) === d;
   if (refused) return h('div', { class: 'troubled' }, h('p', {}, `You don't trust ${d.about.folders.map(homeless).join(', ')}, so there's no lead here. What you write is kept.`), again('Ask me again'));
-  const answered = h('p', { class: 'quietline said' }, says.answeredLine(d, one.also));
+  const answered = h('p', { class: 'quietline said' }, says.answeredLine(d, one.also), on && [' · ', on]);
   if (d.kind !== 'switch' || !d.about.page_command || !rules.switched(it.decisions.values(), d.project).some((yes) => yes.id === d.id)) return answered;
   return [answered, setup.card(d, { down: ctx.down, tell: ctx.tell, draw })];
 }
@@ -580,7 +583,7 @@ function drawFlow(it, long) {
   const flow = it.flow, box = document.getElementById('chat');
   const steps = Boolean(flow) && !says.hasPane(it), written = steps || Boolean(long);
   const on = narrow.matches && (Boolean(long) || (steps && flows.onPane(flow)));
-  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', steps && !long && flows.soFar(flow) && 'sofar', on && 'on-pane'].filter(Boolean).join(' ');
+  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', steps && !long && flows.soFar(flow) && 'sofar', steps && !long && flows.wide(flow) && 'wide', on && 'on-pane'].filter(Boolean).join(' ');
   redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && steps) : []);
   // What was read of a long one stays where it was.
   const read = parts.writeup.querySelector('.read'), at = read?.dataset.id === long?.decision && read?.scrollTop;

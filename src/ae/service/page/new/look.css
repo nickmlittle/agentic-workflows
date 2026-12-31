@@ -602,6 +602,33 @@ body[data-view="chat"] .chat.written.answering { display: grid; grid-template: "
 .answering > .pictured { display: none; }
 .writeup > .read > .asked { border: 0; padding: 0; }
 .writeup > .read > .asked > .what > h3 { color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); line-height: 25px; }
+
+/* Build: a column for how far each ticket is. */
+.writeup .columns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.writeup .col { min-width: 0; padding: 0 var(--space-md); }
+.writeup .col:first-child { padding-left: 0; }
+.writeup .col + .col { border-inline-start: 1px solid var(--line); }
+.writeup .col h3 { display: flex; justify-content: space-between; margin: 0 0 var(--space-sm); }
+.writeup .columns ul { margin: 0; padding: 0; list-style: none; }
+.writeup .tk { margin: 0; padding: 8px 0 10px; border-top: 1px solid var(--line); }
+.writeup .tk > b { font-weight: var(--fw-press); }
+.writeup .tk p, .writeup .col > p { margin: 0; font-size: var(--fs-small); color: var(--quiet); }
+.writeup .tk .along { display: block; height: 2px; margin-top: 6px; background: var(--line-strong); }
+.writeup .tk .along i { display: block; height: 2px; background: var(--ink-strong); }
+.writeup .tk.stuck > b { color: var(--bad); }
+.writeup .tk.stuck p { color: var(--ink); }
+.writeup .tk.stuck .along i { background: var(--bad); }
+/* Your check: each thing to try, and what the owner says of it. */
+.writeup .onetry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-md); padding: 10px 0; border-top: 1px solid var(--line); }
+.writeup .onetry > p { flex: 1 1 240px; margin: 0; }
+.writeup .onetry > .acts { display: flex; gap: var(--space-sm); }
+
+/* While it's built the columns have the whole width, with the talk under them. */
+@media (min-width: 900px) {
+  body[data-view="chat"] .chat.flowed.written.wide { grid-template: "head" auto "top" auto "pane" minmax(0, 1fr) "talk" minmax(0, auto) "below" auto / minmax(0, 1fr); }
+  .wide > .writeup { border: 0; border-bottom: 1px solid var(--line); }
+  .wide > .talk { max-height: 26vh; }
+}
 .writeup > .foot { display: block; min-height: 0; max-height: 52vh; overflow-y: auto; margin: 0; padding: var(--space-sm) var(--space-2xl) var(--space-md); border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 
 @media (min-width: 900px) and (max-width: 1199px) {
@@ -628,6 +655,10 @@ body[data-view="chat"] .chat.written.answering { display: grid; grid-template: "
   .written > .writeup { display: none; }
   .written.on-pane > .writeup { display: grid; flex: 1; border: 0; grid-template-rows: minmax(0, 1fr) auto; }
   .written.on-pane > .writeup > header { display: none; }
+  .writeup .columns { display: block; }
+  .writeup .col, .writeup .col:first-child { padding: 0 0 var(--space-md); }
+  .writeup .col + .col { border: 0; }
+  .writeup .onetry > .acts .btn { min-height: 44px; }
   .written.on-pane > .talk, .written.on-pane > .below { display: none; }
   body[data-view="chat"] .chat.written.answering { display: flex; }
   .written.answering.on-pane > .writeup { grid-template-rows: auto minmax(0, 1fr) auto; }

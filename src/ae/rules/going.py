@@ -228,6 +228,12 @@ BRIEFS = {
         "something of what was signed out: a ticket that's missing, wrong files, a wrong order, a level that's too low. "
         "Don't suggest improvements, and don't raise matters of taste."
     ),
+    ("feature", "check"): (
+        "What the owner signed off below is built and merged, and they're about to try it. Try it first, as far as you "
+        "can here, and read what was built against it. Change nothing. In `summary`, say in a few plain sentences what "
+        "works and what doesn't, or what you couldn't try. In `items`, give the few things that the owner should try, "
+        "each one line with what to do and what they should see. Give `found` as true if something doesn't work as signed."
+    ),
     ("feature", "fix"): (
         "Somebody else wrote the build plan below, and someone new to it found what's listed after it. Put each right, "
         "and give the whole plan again. There's no second review, so change nothing that wasn't found."

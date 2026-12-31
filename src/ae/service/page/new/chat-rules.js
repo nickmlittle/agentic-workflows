@@ -99,7 +99,7 @@ export const planCount = (planAsks, beside) => new Set([...planAsks, ...beside.f
 export const refusesYes = (typed, waits) => likeAnAnswer(typed) && waits.some((w) => !['work', 'tickets'].includes(w.kind));
 
 /** Whether there's a plan, or a building, to show beside the chat. */
-export const hasPane = (it) => Boolean(!it.task && (it.planAsks.length > 0 || it.planSaid?.length > 0 || it.shown || it.plan));
+export const hasPane = (it) => Boolean(!it.task && it.flow?.kind !== 'feature' && (it.planAsks.length > 0 || it.planSaid?.length > 0 || it.shown || it.plan));
 
 /** A chat and the plans as the list has them: one of a dropped stream is a quick chat again, and that stream's plan isn't
  *  its own any more, unless the address names it. */

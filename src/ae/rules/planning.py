@@ -19,7 +19,7 @@ import re
 from typing import AbstractSet as Set, Any, Mapping
 
 from ae.errors import AeError
-from ae.rules.decisions import KEEP, LONGEST_MEANS, NO, YES
+from ae.rules.decisions import FEATURE, KEEP, LONGEST_MEANS, NO, YES
 from ae.rules.going import both_touch
 
 Row = dict[str, Any]
@@ -32,7 +32,6 @@ LONGEST_TITLE = 250  # of a new ticket: GitHub takes 256
 LONGEST_FILE, MOST_FILES = 200, 40  # of a ticket
 HEADING = "**Agreed**"  # over what ae writes into an epic's text
 MARKS = {"costs_money": "costs money", "cant_be_undone": "can't be undone"}  # what makes a ticket one that they're asked about
-FEATURE = "feature"  # the choice on a plain chat's plan of two or more tickets: it's started as a new feature
 
 
 def new(outcome: str = "", epic: str = "") -> Row:

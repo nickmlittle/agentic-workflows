@@ -1,9 +1,10 @@
 """A talk in which a stream's plan is made: the records and the tickets, with no agent and no git."""
 
+import pytest
 from simulated_work import AGENTS, AGREED, switched_on
 
 from ae import tickets
-from ae.rules import decisions, workflow
+from ae.rules import decisions, planning as rules, workflow
 from ae.service import planning
 from ae.service.desk import Desk, tickets_of
 from ae.service.store import Store
@@ -14,6 +15,15 @@ WINTER = {
                 {"title": "Sale price in the basket", "text": "As in the list.", "waits": ["Does the basket show it?"]}],
     "open": ["Does the basket show it?"],
 }
+
+
+@pytest.fixture
+def plain_plans_build():
+    """A plain chat's plan of two or more tickets starts nothing. What ae makes of a yes to a plan is the same for the one
+    that "Start building" gives, so tests of that let it through. With a patch of its own, so that a test's `undo` leaves it."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(rules, "why_not_start_plain", lambda about, under_way: "")
+        yield
 
 
 class Talk:

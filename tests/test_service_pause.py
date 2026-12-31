@@ -6,7 +6,7 @@ import time
 
 import pytest
 from outside import commit, programs, ran  # noqa: F401
-from planning_tools import WINTER, Talk
+from planning_tools import WINTER, Talk, plain_plans_build  # noqa: F401
 from simulated_work import FINE, Bench, a_moment_later
 
 from ae import sessions, tickets
@@ -14,7 +14,7 @@ from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import checks, now, streams
 
-pytestmark = pytest.mark.usefixtures("asks_first")
+pytestmark = pytest.mark.usefixtures("asks_first", "plain_plans_build")
 
 
 @pytest.fixture

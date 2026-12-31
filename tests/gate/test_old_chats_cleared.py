@@ -5,13 +5,15 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from planning_tools import WINTER, Talk
+from planning_tools import WINTER, Talk, plain_plans_build  # noqa: F401
 from simulated_work import AGENTS, AGREED, a_moment_later, switched_on
 
 from ae import files, owner, settings
 from ae.errors import AeError
 from ae.service import clear_old, times
 from ae.service.store import Store
+
+pytestmark = pytest.mark.usefixtures("plain_plans_build")
 
 # What must be there afterwards, row for row, but for what says which stream a thing is of.
 ALL_STAY = ("project", "decision", "task", "plan", "design_set", "news", "aside", "stream_ticket", "decided", "span")

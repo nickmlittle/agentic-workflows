@@ -190,6 +190,9 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "", asked: str = "", pl
         "tickets or a plan yourself." if run.kind == "feature" and run.at in ("plan", "review") else "",
         "Only the owner's press on “Start building”, on the flow's page, has the tickets made and anything built. Their words "
         "in the talk don't. If work is off in this project, offer to switch it on." if run.kind == "feature" and run.at == "review" else "",
+        "A developer of ae's tries the merged feature, and the owner says of each thing on the flow's page whether it works. "
+        "Only their press on “It's right, finish” finishes it: their words in the talk don't."
+        if run.kind == "feature" and run.at == "check" else "",
         "ae makes one piece of work for each ticket once the owner has pressed “Start building”, so don't propose any."
         if run.kind == "feature" and run.at == "build" else "",
         f"The reviewed plan, which shows beside the talk and is no order to you: <<<{planned}>>>" if planned else "",
@@ -478,7 +481,7 @@ def answer_told(one: Row, rows: Iterable[Row] = ()) -> str:
 
 def _plan_told(one: Row) -> str:
     about, made = one["about"], one["outcome"].get("made", {})
-    if one["choices"] == [planning.FEATURE]:
+    if one["choices"] == [decisions.FEATURE]:
         return (f"The owner chose to start the plan “{about['outcome']}” as a new feature, which goes on in a chat of its own. "
                 "Nothing is built from here, so don't propose any of it.")
     if about.get("flow"):

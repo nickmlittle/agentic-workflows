@@ -188,9 +188,9 @@ function fixing(flow, step) {
 }
 
 const BUSY = { bug: { investigate: 'The developer is making it happen' }, feature: { buildable: 'A developer is checking it can be built',
-  plan: 'The developer is writing the build plan', review: 'Someone new is reading the plan' } };
-// What's said at these goes to the lead, as the plan's writer and reader are told nothing of the talk.
-const UNTOLD = ['plan', 'review'];
+  plan: 'The developer is writing the build plan', review: 'Someone new is reading the plan', check: 'A developer is trying it' } };
+// What's said at these goes to the lead, as the plan's writer and reader, and who tries it, are told nothing of the talk.
+const UNTOLD = ['plan', 'review', 'check'];
 
 /** What the talk says while a developer reads for the step it's at. Empty for none. */
 export function atWork(flow) {
@@ -258,10 +258,53 @@ function interview(flow, step) {
 
 const hoursWords = (hours) => `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
 
-/** A new feature's build plan, at Build plan and Plan review: being written or read, stuck, or there to read. */
+const EARLIER = 'Building began from an earlier plan, and this one differs. Changing a feature that\'s being built isn\'t possible yet.';
+
+/** "Start building", where building can begin: the only press that makes tickets and starts builders. */
+const starts = () => ({ does: 'start', words: 'Start building', go: true });
+
+const COLUMNS = [['lined', 'Lined up', 'Nothing waits.'], ['building', 'Building', 'Nothing is being built.'],
+  ['review', 'In review', 'Nothing in review.'], ['merged', 'Merged', 'Nothing yet.']];
+
+/** What a ticket's line says under Build. */
+function status(one) {
+  if (one.column === 'merged') return 'Merged';
+  if (one.state === 'waits') return 'Waits for you';
+  if (['stuck', 'paused', 'queued', 'stopped'].includes(one.state)) return one.why;
+  if (one.column === 'lined') return 'Waits its turn';
+  return one.name === 'Build' ? 'Building' : one.name;
+}
+
+/** A started feature's Build: each ticket in the column that it's at. */
+function building(flow, step) {
+  const { tickets, why, failed } = flow.build;
+  const columns = COLUMNS.map(([key, name, none]) => ({ name, none, items: tickets.filter((one) => one.column === key).map((one) => ({
+    number: one.number, title: one.title, status: status(one), stuck: one.state === 'stuck', chat: one.chat,
+    along: key === 'merged' || !one.of || !one.chat ? null : Math.round((100 * one.step) / one.of) })) }));
+  const acts = failed && flow.at === step.block ? [{ does: 'start', words: 'Try again' }] : [];
+  return { title: 'Build', tag: '', text: why, written: false, columns, parts: [], acts };
+}
+
+/** A new feature's Your check: a developer tries it first, then the owner says of each thing whether it works. */
+function trying(flow, step) {
+  const read = step.reading, now = flow.at === step.block, marks = flow.check?.marks || {};
+  const doc = (tag, text, more = {}) => ({ title: 'Try it', tag, text, written: false, parts: [], acts: [], ...more });
+  const right = { does: 'right', words: 'It\'s right, finish', yes: true };
+  if (now && step.state === 'stuck') return doc('Stuck', read.why, { acts: [{ does: 'retry', reading: read.id, words: 'Try again' }, right] });
+  if (now && read?.state === 'limit') return doc('Waiting', `${read.why} It goes on once that's over.`);
+  if (!read || read.state !== 'done') return doc('Being tried', 'A developer is trying it against what you signed off. Then you do.');
+  const items = read.items || [], wrong = now && Object.values(marks).includes('not');
+  const tries = items.map((text, i) => ({ text, n: String(i), reading: read.id, mark: marks[i] || '', open: now }));
+  const count = items.length === 1 ? '1 thing to try.' : `${items.length} things to try.`;
+  const parts = wrong ? [{ none: 'Changing what was built isn\'t possible here yet. Say in the talk what wasn\'t right.' }] : [];
+  return doc(now ? 'Waits for you' : 'Finished', now ? (items.length ? count : 'Try it.') : 'Finished.', { lead: true, tries, parts, acts: now && !wrong ? [right] : [] });
+}
+
+/** A new feature's build plan, at Build plan and Plan review: being written or read, stuck, or there to read. Also at
+ *  Build if Plan review was skipped, until building starts. */
 function planned(flow, step) {
   const plan = flow.plan, read = step.reading, reviewing = step.block === 'review', now = flow.at === step.block;
-  const title = reviewing ? 'Plan review' : 'Build plan';
+  const title = reviewing ? 'Plan review' : step.block === 'build' ? 'Build' : 'Build plan';
   const doc = (tag, text, more = {}) => ({ title, tab: 'The plan', tag, text, written: false, parts: [], acts: [], ...more });
   if (now && step.state === 'stuck') return doc('Stuck', read.why, { acts: [{ does: 'retry', reading: read.id, words: 'Try again' }] });
   if (now && read?.state === 'limit') return doc('Waiting', `${read.why} It goes on once that's over.`);
@@ -276,8 +319,9 @@ function planned(flow, step) {
     { none: 'Say what you think in the talk, or go back to an earlier step.' }] : [];
   const tag = !done ? (plan.fixing ? 'Being fixed' : 'Being reviewed')
     : plan.reviewed ? (asks.length ? 'Waits for you' : 'Reviewed') : 'Written';
+  const ready = now && (reviewing ? plan.reviewed : step.block === 'build'), other = flow.started && !flow.started.same;
   return doc(tag, `${count} ${count === 1 ? 'ticket' : 'tickets'}, in this order. ${hoursWords(plan.hours)[0].toUpperCase()}${hoursWords(plan.hours).slice(1)}.`,
-    { lead: true, parts: [...asks, ...list, ...changed] });
+    { lead: true, parts: [...asks, ...list, ...changed, ...(ready && other ? [{ none: EARLIER }] : [])], acts: ready && !other ? [starts()] : [] });
 }
 
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */
@@ -287,6 +331,9 @@ export function pane(flow, see) {
   if (flow.kind === 'feature' && step.block === 'interview') return interview(flow, step);
   if (flow.kind === 'feature' && step.block === 'design') return flow.face === 'back' ? example(flow, step) : screens(flow, step);
   if (flow.kind === 'feature' && ['plan', 'review'].includes(step.block) && step.state !== 'skipped' && (flow.plan || step.reading)) return planned(flow, step);
+  if (flow.kind === 'feature' && step.block === 'build' && flow.build) return building(flow, step);
+  if (flow.kind === 'feature' && step.block === 'build' && flow.at === 'build' && !flow.started && flow.plan) return planned(flow, step);
+  if (flow.kind === 'feature' && step.block === 'check' && step.state !== 'skipped' && (step.reading || flow.at === 'check')) return trying(flow, step);
   if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return flow.kind === 'feature' ? buildable(flow, step) : reading(step, empty);

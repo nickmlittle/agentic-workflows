@@ -125,11 +125,11 @@ class _Reading:
         try:
             given = self._store.read_of(self.id)
             project = self._store.project_of(given["conversation"])
-            main = _main(project)
+            main = _main(project, given["merged"] and given["merged"][0])
             if self._readings._tool(self.tool).find() is None:
                 raise AeError(f"{self._readings._tool(self.tool).label} isn't on this laptop.")
-            sha = worktrees._git(main, "rev-parse", "HEAD")
             with self._readings._git_of(main):
+                sha = worktrees._git(main, "rev-parse", _ref(main, given["merged"]))
                 copy = copies.make(main, main, sha, self.id, KIND)
             outcome = self._read(main, copy, given)
             changed = copies.changed(copy.folder, sha) if outcome else ""
@@ -192,9 +192,20 @@ class _Reading:
             self._worker.answer(event.id, sessions.Answer(yes=False, note=rip.NOT_BY_ITSELF, from_ae=True))
 
 
-def _main(project: dict[str, Any]) -> Path:
-    """The first of the project's folders that's the main checkout of a git repo."""
-    for one in with_folders([project])[0][0]["folders"]:
-        if worktrees._is_main_checkout(Path(one["path"])):
-            return Path(one["path"])
-    raise AeError("This project has no folder with a git repo in it to read.")
+def _main(project: dict[str, Any], repo: str | None = None) -> Path:
+    """The first of the project's folders that's the main checkout of a git repo, or the one that's named `repo`."""
+    found = [Path(one["path"]) for one in with_folders([project])[0][0]["folders"] if worktrees._is_main_checkout(Path(one["path"]))]
+    if not found:
+        raise AeError("This project has no folder with a git repo in it to read.")
+    return next((one for one in found if repo in (one.name, str(one))), found[0])
+
+
+def _ref(main: Path, merged: tuple[str, str, str] | None) -> str:
+    """What's read: what's checked out, or to try what was merged, the branch that it went into, wherever that is."""
+    if not merged:
+        return "HEAD"
+    _, into, lands = merged
+    if lands == "github":
+        worktrees._fetch(main)
+        return worktrees._on_origin(into)
+    return f"refs/heads/{into}"

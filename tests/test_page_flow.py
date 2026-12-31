@@ -782,7 +782,7 @@ def test_a_reviewed_plan_shows_its_tickets_and_what_the_review_changed():
     assert (pane["title"], pane["tag"], pane["text"]) == ("Plan review", "Reviewed", "2 tickets, in this order. About 6 hours.")
     assert [one["head"] for one in pane["parts"]] == ["1. Keep gift cards", "2. Sell one", "Changed after the review"]
     assert pane["parts"][1]["text"] == "shop/checkout.py · after 1 · spike · costs money"
-    assert buttons(pane) == []
+    assert buttons(pane) == ["Start building"]
 
 
 @needs_node
@@ -809,3 +809,95 @@ def test_a_plan_that_couldnt_be_reviewed_is_tried_again():
     shown["steps"][4]["state"] = "stuck"
     pane = js("r.pane(f, 4)", f=shown)
     assert (pane["tag"], pane["text"], buttons(pane)) == ("Stuck", "It didn't report.", ["Try again"])
+
+
+@needs_node
+def test_start_building_is_offered_where_building_can_begin_and_not_for_another_plan():
+    skipped = planned(at="build")
+    skipped["steps"][4]["state"], skipped["started"] = "skipped", None
+    assert buttons(js("r.pane(f, 5)", f=skipped)) == ["Start building"]
+    other = planned() | {"started": {"same": False}}
+    pane = js("r.pane(f, 4)", f=other)
+    assert buttons(pane) == [] and "earlier plan" in pane["parts"][-1]["none"]
+    assert buttons(js("r.pane(f, 4)", f=planned(reviewed=False))) == []
+
+
+TICKET = {"number": 1, "title": "Keep gift cards", "ticket": "2", "state": "working", "why": "", "step": 1, "of": 4,
+          "name": "Build", "chat": "w", "column": "building"}
+BUILT = {"tickets": [TICKET, {**TICKET, "number": 2, "title": "Sell one", "column": "lined", "state": "queued",
+                              "why": "It waits until ticket 2 is done.", "chat": None}], "why": "", "failed": False}
+
+
+@needs_node
+def test_build_is_four_columns_with_each_ticket_in_its_own():
+    shown = planned(at="build") | {"started": {"same": True}, "build": BUILT}
+    pane = js("r.pane(f, 5)", f=shown)
+    assert [(one["name"], [each["title"] for each in one["items"]]) for one in pane["columns"]] == [
+        ("Lined up", ["Sell one"]), ("Building", ["Keep gift cards"]), ("In review", []), ("Merged", [])]
+    lined, building = (pane["columns"][i]["items"][0] for i in (0, 1))
+    assert (lined["status"], building["status"], building["along"]) == ("It waits until ticket 2 is done.", "Building", 25)
+    assert pane["columns"][3]["none"] == "Nothing yet." and buttons(pane) == []
+
+
+def tried(marks, at="check", state="done"):
+    shown = planned(at="check") | {"started": {"same": True}, "build": None, "check": {"marks": marks} if at else None}
+    shown["steps"][6]["reading"] = {"id": "t1", "state": state, "why": "", "found": False,
+                                    "items": ["Buy one: a code comes.", "Spend it: the total drops."]}
+    return shown
+
+
+@needs_node
+def test_your_check_takes_works_or_not_right_on_each_thing_and_then_its_right():
+    pane = js("r.pane(f, 6)", f=tried({}))
+    assert (pane["title"], pane["text"], buttons(pane)) == ("Try it", "2 things to try.", ["It's right, finish"])
+    assert [(one["text"], one["mark"]) for one in pane["tries"]] == [
+        ("Buy one: a code comes.", ""), ("Spend it: the total drops.", "")]
+    wrong = js("r.pane(f, 6)", f=tried({"1": "not"}))
+    assert buttons(wrong) == [] and wrong["tries"][1]["mark"] == "not" and "isn't possible here yet" in wrong["parts"][0]["none"]
+    going = js("r.pane(f, 6)", f=tried({}, state="going"))
+    assert going["tag"] == "Being tried" and buttons(going) == []
+    assert js("r.atWork(f)", f=tried({}, state="going")) == "A developer is trying it" and js("r.box(f)", f=tried({})) is None
+
+
+@needs_node
+def test_the_presses_on_the_flow_page_are_sent_as_they_are():
+    sent, = page("""
+        await pressed('Works'); await pressed('Not right'); await pressed("It's right, finish");
+        out.push(posted.filter(([name]) => name.startsWith('flow_')).map(([name, body]) => [name, body.flow, body.item ?? '', body.how ?? '']));
+    """, tried({}))
+    assert sent == [["flow_tried", "f", "0", "works"], ["flow_tried", "f", "0", "not"], ["flow_right", "f", "", ""]]
+    sent, = page("""
+        await pressed('Start building');
+        out.push(posted.filter(([name]) => name.startsWith('flow_')).map(([name, body]) => [name, body.flow, Boolean(body.once)]));
+    """, planned())
+    assert sent == [["flow_start", "f", True]]
+
+
+@needs_node
+def test_a_started_features_chat_has_no_side_chat_beside_its_steps():
+    """Building gives the chat a stream, which would add a second row of tabs that the drawing doesn't have."""
+    streamed = """const stated = answers.state;
+answers.state = () => { const s = stated(); return { ...s, streams: [{ id: 's', rev: 1, project: 'p', title: 'Gift cards', state: 'going' }],
+  conversations: s.conversations.map((one) => ({ ...one, stream: 's' })) }; };
+const flowed = answers.now;
+answers.now = () => ({ ...flowed(), over: [] });
+"""
+    shown = planned(at="build") | {"started": {"same": True}, "build": BUILT}
+    for phone in (False, True):
+        seen, = page("out.push(text());", shown, phone=phone, first=streamed)
+        assert "Lined up" in seen or phone
+        assert "Side chat" not in seen and "Another chat about this" not in seen
+
+
+@needs_node
+def test_a_plain_chats_plan_that_became_a_feature_leads_to_its_chat():
+    answered = """const flowed = answers.now;
+answers.now = () => ({ ...flowed(), flows: [] });
+answers.conversation = () => ({ entries: [{ id: 'e', conversation: 'c', place: 1, kind: 'question', decision: 'd', by: 'lead', data: {}, state: 'done', made: '2026-12-31T12:00:00Z', text: '' }],
+  decisions: [{ id: 'd', rev: 1, project: 'p', conversation: 'c', kind: 'plan', state: 'answered', choices: ['feature'], words: '', question: '',
+    about: { outcome: 'Gift cards', tickets: [] }, options: [{ id: 'feature', label: 'Start it as a new feature' }], outcome: { feature: 'c2' } }], earlier: 0, more: false });
+"""
+    seen, = page("out.push([text(), chat().querySelectorAll('a').map((a) => [a.textContent, a.getAttribute('href')])]);",
+                 None, first=answered)
+    assert "You chose “Start it as a new feature”: Gift cards" in seen[0]
+    assert ["Open it", "#chat/c2"] in seen[1]

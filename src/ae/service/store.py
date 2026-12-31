@@ -74,7 +74,7 @@ TOLD = {
         "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
-    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "plan", "rev"),
+    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "plan", "tried", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
     "flow_sign": ("id", "flow", "design", "version", "key", "sha", "files", "happened", "press", "made", "rev"),
@@ -108,7 +108,7 @@ UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped')
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
     "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
-    "draft", "files", "still_open", "example", "example_signed",
+    "draft", "files", "still_open", "example", "example_signed", "tried",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -682,6 +682,10 @@ class Store:
                     self.withdraw(other["id"], "What it would replace has been replaced.")
             if asked["kind"] == decisions.QUESTION and "changes" in (asked["about"] or {}):
                 self._change_agreed(answered)
+            if asked["kind"] == decisions.PLAN and choices == [decisions.FEATURE]:
+                # The new feature is there, or the answer isn't.
+                feature = self.start_flow(asked["project"], "feature", planning.as_words(asked["about"]), "prove", f"plan:{decision}")
+                answered = self._put("decision", decision, outcome={**answered["outcome"], "feature": feature["id"]})
             if asked["kind"] == decisions.SWITCH:
                 if before != self._switched(asked["project"]):  # the lead hears of the new one, and not of the old
                     self._nobody_waits_for(before.get(asked["about"]["repo"]))
@@ -2098,6 +2102,46 @@ class Store:
             self._put_if_new("flow_step", step, write_up=why)
             return step["write_up"] != why
 
+    # A feature's Your check. Only the owner's presses say what works and that it's right.
+
+    def _last_trial(self, flow: Row) -> Row | None:
+        """The last try of this time at Your check, once one is over. Raises unless the flow is there."""
+        if flow["kind"] != "feature" or flow["at"] != "check":
+            raise AeError("That's for a new feature's Your check, which the flow isn't at.")
+        step = next(one for one in flow["steps"] if one["block"] == "check")
+        readings = self.readings(flow["id"], step)
+        return readings[-1] if readings and readings[-1]["state"] != workflow.GOING else None
+
+    def flow_tried(self, flow: str, reading: str, item: str, how: str) -> Row:
+        """"Works" or "Not right" on one of the things to try. `reading` is the try that the page showed them from."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            last = self._last_trial(found)
+            items = ((last or {}).get("report") or {}).get("items") or []
+            if not last or last["id"] != reading or item not in map(str, range(len(items))) or how not in ("works", "not"):
+                raise AeError("That isn't there to try any more.", "Look again, and press once more.")
+            marks = found["tried"]["marks"] if (found["tried"] or {}).get("reading") == reading else {}
+            self._put_if_new("flow", self._one("flow", flow), tried={"reading": reading, "marks": {**marks, item: how}})
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_right(self, flow: str, once: str) -> Row:
+        """"It's right, finish": the owner's word that the feature works. Not while something is marked "Not right"."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            last = self._last_trial(found)
+            if not last:
+                raise AeError("A developer is still to try it.", "Look again once that's done.")
+            tried = found["tried"] or {}
+            if tried.get("reading") == last["id"] and "not" in tried["marks"].values():
+                raise AeError("You marked something “Not right”, so it isn't finished.")
+            self.move_flow(flow, lambda run: flows.advance(run, {"owner_says_it_works": True}), once)
+            self._add_entry(found["conversation"], "note", "owner", "You said it's right",
+                            data={"how": FLOW_NOTE, "move": "right", "block": "check", "press": once})
+            self._close_flows_questions(flow)
+            return self._with_steps(self._one("flow", flow))
+
     # A bug fix that changes how a screen looks or works is designed first, and the owner signs one version off. Only
     # their press does either: see `ae.rules.flows`.
 
@@ -2372,7 +2416,8 @@ class Store:
                 return None
             found = self._with_steps(self._one("flow", flow))
             step = next(one for one in found["steps"] if one["block"] == found["at"])
-            said = {} if (found["kind"], step["block"]) in workflow.PLANS else self._owners_messages(found)
+            key = (found["kind"], step["block"])
+            said = {} if key in workflow.PLANS + workflow.TRIALS else self._owners_messages(found)
             for one in said:  # it can't be taken back from here on
                 self._put("entry", one, data={**self._one("entry", one)["data"], "developer": True})
             return self._add("reading", flow=flow, block=step["block"], since=step["changed"], heard=list(said),
@@ -2389,6 +2434,12 @@ class Store:
                 flow = self._one("flow", its["flow"])
                 if flow["plan"]:
                     self._put("flow", flow["id"], plan={**flow["plan"], "findings": report["findings"], "reviewed": ""})
+            flow = self._one("flow", its["flow"])
+            if report and (flow["kind"], its["block"]) in workflow.TRIALS and flow["at"] == its["block"]:
+                step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], its["block"])[0]
+                if step["changed"] == its["since"]:
+                    self._put_if_new("flow_step", step, write_up=report["summary"])
+                    self._note_read(flow, step, "The developer tried it", said=report["summary"])
 
     def lose_readings(self) -> list[tuple[str, str]]:
         """Those that were going as ae was killed. None of that is a try. Gives each with its chat, for its copy."""
@@ -2424,12 +2475,15 @@ class Store:
             before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", its["flow"], its["block"]) if one["report"]]
             asks = (found["kind"], its["block"]) in workflow.ASKS
             plans = (found["kind"], its["block"]) in workflow.PLANS
-            gives, more = "", []
+            gives, more, merged = "", [], None
+            trial = (found["kind"], its["block"]) in workflow.TRIALS
             if plans:
                 gives, more = self._to_plan(found, its)
+            elif trial:
+                more, merged = self._to_try(found)
             return {
                 "kind": found["kind"], "block": its["block"], "conversation": found["conversation"], "gives": gives,
-                "signed": "\n\n".join([self._signed_words(found), *more]) if asks or plans else "",
+                "signed": "\n\n".join([self._signed_words(found), *more]) if asks or plans or trial else "", "merged": merged,
                 "chosen": [note["choice"] for note in self._flow_notes(found) if note["move"] in ("choose", "change")],
                 "words": [self._one("entry", one)["text"] for one in its["heard"]], "before": before[-1] if before else None,
             }
@@ -2447,6 +2501,15 @@ class Store:
         if kept["reviewed"] or not kept["findings"]:
             return "review", told
         return "fix", [*told, "What was found:\n" + "\n".join(f"- {one}" for one in kept["findings"])]
+
+    def _to_try(self, flow: Row) -> tuple[list[str], tuple[str, str, str] | None]:
+        """What a developer who tries a merged feature is told besides what was signed, and where it was merged: the
+        repo, the branch and where that is. None if nothing of it was built here."""
+        built = [one for one in self._all("task", "flow = ? AND state = ?", flow["id"], workflow.DONE) if not workflow.is_design(one)]
+        tickets = "\n".join(f"- {one['title']}" for one in built)
+        agreed = built[-1]["agreed"] if built else None
+        return ([f"The tickets that were built:\n{tickets}"] if built else []), (
+            (agreed["repo"], agreed["into"], agreed["lands"]) if agreed else None)
 
     def _owners_messages(self, flow: Row) -> dict[str, str]:
         """What they wrote in its chat, by the entry's id, in order. Not what they took back."""
@@ -2528,7 +2591,8 @@ class Store:
             return
         self._put("flow_step", step["id"], state="stuck")
         if not report:
-            words = {"plan": "The developer couldn't write the plan", "review": "The plan couldn't be reviewed"}
+            words = {"plan": "The developer couldn't write the plan", "review": "The plan couldn't be reviewed",
+                     "check": "The developer couldn't try it"}
             return self._note_read(flow, step, words.get(step["block"], "The developer couldn't finish looking"))
         if (flow["kind"], step["block"]) in workflow.ASKS:
             signed = "example" if flow["face"] == "back" else "design"
@@ -3062,7 +3126,8 @@ class Store:
         about = {**planning.asked_about(content, last and last["about"]), "plan": plan["id"]}
         stream = plan["stream"] and self._one("stream", plan["stream"])
         options = planning.agree_options(content, yes and yes["about"], bool(self._switched(plan["project"])),
-                                         bool(stream) and stream["state"] == streams.PAUSED)
+                                         bool(stream) and stream["state"] == streams.PAUSED,
+                                         bool(stream) and stream["state"] in (streams.UNDER_WAY, streams.PAUSED))
         same = needed and asked and all(asked[-1]["about"][name] == about[name] for name in about if name != "new") and [
             (one["label"], one["detail"]) for one in asked[-1]["options"]] == [(one["label"], one["detail"]) for one in options]
         if asked and not self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND made > ?",
@@ -3076,7 +3141,8 @@ class Store:
             return
         if stream and stream["status"] == going.IN_PROGRESS and stream["state"] == streams.PLANNED:
             about["elsewhere"] = True  # begun on another laptop, as far as its epic says
-        start = "Agree and start" if options[0]["label"].startswith("Agree and start") else "Agree"
+        start = next((words for words in ("Agree and start", "Start it as a new feature")
+                      if options[0]["label"].startswith(words)), "Agree")
         self.ask(plan["conversation"], f"{start}: {content['outcome']}", kind=decisions.PLAN, about=about, options=options)
 
     def plan_made(self, id: str, *, epic: str = "", tickets: Mapping[str, str] | None = None, stream: str | None = None,

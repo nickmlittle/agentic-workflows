@@ -2,7 +2,7 @@
 question that comes of it starts anything."""
 
 import pytest
-from planning_tools import WINTER, Talk
+from planning_tools import WINTER, Talk, plain_plans_build  # noqa: F401
 from team_tools import GATE, chat, office, on, propose  # noqa: F401
 from test_lead_starts import says
 
@@ -12,7 +12,7 @@ from ae.rules import workflow
 from ae.service import starting, streams
 from ae.service.desk import tickets_of
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("plain_plans_build")]
 
 
 def press(office, chat, once="p1", ticket="1"):

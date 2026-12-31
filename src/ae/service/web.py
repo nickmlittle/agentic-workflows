@@ -123,6 +123,9 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "start_chat": ({"project": TEXT, "words": TEXT, "once": TEXT}, {}),
     "start_flow": ({"project": TEXT, "kind": TEXT, "words": TEXT, "mode": TEXT, "once": TEXT}, {}),
     "flow_skip": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {}),
+    "flow_start": ({"flow": TEXT, "once": TEXT}, {}),
+    "flow_tried": ({"flow": TEXT, "reading": TEXT, "item": TEXT, "how": TEXT}, {}),
+    "flow_right": ({"flow": TEXT, "once": TEXT}, {}),
     "flow_back": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {"undo": SWITCH}),
     "flow_pause": ({"flow": TEXT}, {}),
     "flow_read_again": ({"flow": TEXT, "reading": TEXT}, {}),
@@ -342,7 +345,7 @@ class Requests:
                 return {"decision": pressed, "seconds": UNDO_WITHIN}
             return {"decision": pressed, "seconds": 0}
         answered = self.store.answer(decision, choices, words)
-        self._tell(self.runner.answered, answered)
+        self._answered(answered)
         return {"decision": answered}
 
     def _settle(self, decision: str, pressed: str | None = None) -> None:
@@ -351,7 +354,7 @@ class Requests:
         try:
             answered = self.store.settle_answer(decision, pressed)
             if answered:
-                self._tell(self.runner.answered, answered)
+                self._answered(answered)
         except Exception:
             traceback.print_exc()
 
@@ -645,6 +648,17 @@ class Requests:
     def flow_skip(self, flow: str, block: str, once: str) -> dict:
         return self._moved(self.store.flow_skip(flow, block, once))
 
+    def flow_start(self, flow: str, once: str) -> dict:
+        decision = self.store.flow_start(flow, once)
+        self._answered(decision)  # which makes the tickets
+        return self._moved(self.store.flow_of(decision["conversation"]))
+
+    def flow_tried(self, flow: str, reading: str, item: str, how: str) -> dict:
+        return self.store.flow_tried(flow, reading, item, how)
+
+    def flow_right(self, flow: str, once: str) -> dict:
+        return self._moved(self.store.flow_right(flow, once))
+
     def flow_back(self, flow: str, block: str, once: str, undo: bool = False) -> dict:
         return self._moved(self.store.flow_back(flow, block, once, undo))
 
@@ -705,6 +719,11 @@ class Requests:
     def use(self, task: str, role: str, tool: str, model: str = "", effort: str = "") -> dict:
         self.runner.use(task, role, tool, model, effort)
         return {}
+
+    def _answered(self, decision: dict) -> None:
+        self._tell(self.runner.answered, decision)
+        if chat := (decision.get("outcome") or {}).get("feature"):  # its lead begins on what it was started with
+            self._tell(self.runner.said, chat)
 
     def _tell(self, runner: Callable[[Any], None], what: Any) -> None:
         """It's saved by now, so the page mustn't hear that it failed."""
