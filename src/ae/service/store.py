@@ -77,6 +77,7 @@ TOLD = {
     "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
+    "flow_sign": ("id", "flow", "design", "version", "key", "sha", "files", "happened", "press", "made", "rev"),
 }
 LISTS = {
     "projects": "project",
@@ -107,7 +108,7 @@ UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped')
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
     "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
-    "draft",
+    "draft", "files",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -1800,10 +1801,128 @@ class Store:
         return last if last and last["move"] == "back" and last["after"] == there else None
 
     def _with_steps(self, flow: Row) -> Row:
-        """With its steps in order, and `undo`: the step that going back to can still be undone. "" if none can."""
-        found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"])}
+        """With its steps in order, `signed`: the owner's sign-off of a design that counts, and `undo`: the step that
+        going back to can still be undone. "" if none can."""
+        found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": self._signed(flow)}
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
+
+    # A bug fix that changes how a screen looks or works is designed first, and the owner signs one version off. Only
+    # their press does either: see `ae.rules.flows`.
+
+    def flow_design(self, flow: str, first: bool, once: str) -> Row:
+        """The owner says that the fix changes how a screen looks or works, so it's designed first, or with `first` not,
+        that it only puts the screen back. Not once they've signed a design off: that's what's built."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            if found["kind"] != "bug" or not found["at"]:
+                raise AeError("This flow takes no design any more.")
+            screen = not found["signed"] and self._screen_found(found)
+            if first == (found["face"] == "front" or screen):
+                return found
+            if not first and found["signed"]:
+                raise AeError("You signed a design off, so that's what is built.")
+            if first:
+                self._design_first(found, "You said that it changes how the screen looks.", "owner",
+                                   "You asked for the design first", once)
+            else:
+                self._put("flow", flow, face="", face_why="")
+                self._note_design(found, "restore", "owner", "You said that it only puts the screen back", once)
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_sign(self, flow: str, drawn: str, key: str, once: str) -> Row:
+        """The owner signs this design off, which is their approval of building it. Whether it can be shown is for
+        whoever calls to ask: see `ae.service.designs.problem`."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            if found["kind"] != "bug" or found["face"] != "front" or found["at"] != "fix":
+                raise AeError("This flow has no design to sign off where it is.")
+            its = self._one("design_set", drawn)
+            conversation, name = found["conversation"], its["name"]
+            if its["conversation"] != conversation:
+                raise AeError("There's no such design in this talk.")
+            newest, at_it = self._versions(conversation, name)[-1], self._at_it(conversation, name)
+            if newest["id"] != drawn or at_it and designs.version_of(at_it["agreed"]) > its["version"]:
+                raise AeError(f"There's a newer version of “{name}”, or one is being made.", "Look at that one first.")
+            chosen = self.to_build(conversation, name, its["version"], key)["design"]
+            if self._signed(found) and (found["signed"]["design"], found["signed"]["key"]) == (drawn, key):
+                return found
+            self._add("flow_sign", flow=flow, design=drawn, version=its["version"], key=key, sha=its["sha"],
+                      files=[chosen["file"]], happened=self._idea(conversation, name).happened, press=once, made=_now())
+            self._note_design(found, "sign", "owner", f"You signed off {designs.which(chosen)}", once)
+            self._close_flows_questions(flow)
+            return self._with_steps(self._one("flow", flow))
+
+    def follow_screens(self, flow: str) -> bool:
+        """Send a bug flow back to where its design is signed off, if a review found that it changes a screen, or what was
+        signed has changed since. Whether it moved."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if found["kind"] != "bug" or found["at"] not in fixing.FOLLOWED or found["signed"]:
+                return False
+            if found["face"] != "front":
+                if not self._screen_found(found):
+                    return False
+                self._design_first(found, "A review found that it changes how a screen looks or works.", "ae",
+                                   "A review found that it changes a screen, so you sign off a design first", "")
+            elif found["at"] == "fix":
+                return False
+            else:
+                self.move_flow(flow, lambda run: flows.back(run, "fix"))
+                self._note_design(found, "unsigned", "ae", "The design changed, so it's to be signed off again", "")
+                self._close_flows_questions(flow)
+            return True
+
+    def _design_first(self, flow: Row, why: str, by: str, words: str, press: str) -> None:
+        """Back to Fix, where it waits for the sign-off. A builder that's at it finishes its step."""
+        self._put("flow", flow["id"], face="front", face_why=why, draft=None)
+        step = next(one for one in flow["steps"] if one["block"] == "fix")
+        self._put_if_new("flow_step", self._one("flow_step", step["id"]), write_up="")
+        if flow["at"] in ("review", "check"):
+            self.move_flow(flow["id"], lambda run: flows.back(run, "fix"))
+        self._note_design(flow, "design", by, words, press)
+        self._close_flows_questions(flow["id"])
+
+    def _note_design(self, flow: Row, move: str, by: str, words: str, press: str) -> None:
+        self._add_entry(flow["conversation"], "note", by, words,
+                        data={"how": FLOW_NOTE, "move": move, "block": "fix", "press": press})
+
+    def _drawn_in(self, conversation: str) -> Row:
+        """The designs in a flow's chat that there's to sign off, the newest if any, and whether one is being drawn."""
+        making = any(workflow.is_design(one) for one in self._all(
+            "task", "conversation = ? AND state NOT IN (?, ?)", conversation, workflow.DONE, workflow.DROPPED))
+        newest = self._all("design_set", "conversation = ?", conversation)[-1:]
+        if not newest or self._idea(conversation, newest[0]["name"]).dropped:
+            return {"making": making, "set": None}
+        its = newest[0]
+        keys = [{"key": one["key"], "name": one["name"], "line": one["line"]} for one in its["designs"]]
+        return {"making": making, "set": {"id": its["id"], "name": its["name"], "version": its["version"], "keys": keys}}
+
+    def _signed(self, flow: Row) -> Row | None:
+        """The owner's last sign-off in this flow, if nothing has happened to those designs since. A newer version, or one
+        that's being made, unsigns it, as does dropping the idea."""
+        last = self._all("flow_sign", "flow = ?", flow["id"])[-1:]
+        if not last:
+            return None
+        name = self._one("design_set", last[0]["design"])["name"]
+        idea = self._idea(flow["conversation"], name)
+        return {**last[0], "name": name} if not idea.dropped and idea.happened == last[0]["happened"] else None
+
+    def _screen_found(self, flow: Row) -> bool:
+        """Whether a review says that the fix changes how a screen looks or works, since the owner last said that it
+        only puts it back."""
+        task = self._fix_of(flow["id"])
+        if not task:
+            return False
+        said = [one["made"] for one in self._all("entry", "conversation = ? AND kind = 'note'", flow["conversation"])
+                if one["data"].get("how") == FLOW_NOTE and one["data"].get("move") == "restore"]
+        since = max(said, default="")
+        return any((one["said"] or {}).get("changes_screen") == "yes" and one["ended"] > since for one in self._all(
+            "attempt", "task = ? AND role = ? AND state = ?", task["id"], workflow.REVIEWER, workflow.FINISHED))
 
     # What a developer reads for a step: see `ae.service.reading`, and `workflow.next_reading` for what comes of it.
 
@@ -1930,13 +2049,15 @@ class Store:
     def follow_flow(self, flow: str) -> bool:
         """Move a bug flow on by what its fix's stages show. Whether it moved."""
         with self._change():
+            if not self._one("flow", flow)["paused"] and self.follow_screens(flow):
+                return True
             found = self._with_steps(self._one("flow", flow))
             task = self._fix_of(flow)
             if found["kind"] != "bug" or not task or found["paused"] or found["at"] not in fixing.FOLLOWED:
                 return False
             work, back = self._work(task["id"]), self._went_back(found)
             run = flows.run_of(found)
-            after = fixing.moves(run, work, back)
+            after = fixing.moves(run, work, back, found["signed"])
             if after == run:
                 return False
             self.move_flow(flow, lambda run: after)
@@ -1961,6 +2082,7 @@ class Store:
             read = first["state"] == "done"
             chat = self._one("conversation", found["conversation"])
             return {
+                "asked": any(workflow.is_design(one) for one in self._all("task", "flow = ?", flow)),
                 "flow": found, "conversation": chat["id"], "project": self._one("project", chat["project"]),
                 "title": chat["title"].rstrip("…") or "A fix", "task": self._fix_of(flow), "back": self._went_back(found),
                 "words": list(self._owners_messages(found).values()), "found": first["write_up"] if read else "",
@@ -1984,7 +2106,7 @@ class Store:
             else:
                 task = self.propose(made_of["conversation"], ticket=ticket, title=title, agreed=agreed, agents=agents,
                                     once=f"fix:{flow}:{back}")
-            self._start_fix(task["id"], self._flows_press(made_of["flow"], back))
+            self._start_fix(task["id"], self._flows_press(made_of["flow"]))
             self.wait_fix(flow, "")
 
     def wait_fix(self, flow: str, why: str) -> None:
@@ -2027,11 +2149,13 @@ class Store:
         self._put("decision", asked["id"], state="answered", choices=[decisions.YES], words="", answered=now, pending=None,
                   told=now, outcome={**asked["outcome"], "flow": press})
 
-    def _flows_press(self, flow: Row, back: int) -> Row:
-        """The owner's press that the fix is made on."""
-        if back:
-            found = self._all("entry", "conversation = ? AND kind = 'note'", flow["conversation"], order="place")
-            last = [one for one in found if one["data"].get("how") == FLOW_NOTE and one["data"].get("move") == "back"][-1]
+    def _flows_press(self, flow: Row) -> Row:
+        """The owner's press that the fix is made on: the latest of those that go back or sign, or else their first words."""
+        found = self._all("entry", "conversation = ? AND kind = 'note'", flow["conversation"], order="place")
+        pressed = [one for one in found
+                   if one["data"].get("how") == FLOW_NOTE and one["data"].get("move") in ("back", "sign", "restore")]
+        if pressed:
+            last = pressed[-1]
         else:
             last = self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message'",
                              flow["conversation"], order="place LIMIT 1")[0]
@@ -2662,6 +2786,7 @@ class Store:
             )
             if same and (title, agreed, stages) == (before["title"], before["agreed"], stages_now):
                 return before
+            _refuse(self._why_not_this_version(before, agreed))
             _refuse(workflow.why_not_change(work))
             _refuse(before["base"] and agreed.get(workflow.BRANCH) != before["agreed"].get(workflow.BRANCH)
                     and "It has begun, so it can't go over to another branch or to newer commits. Propose that as other work, once this is over.")
@@ -3183,7 +3308,8 @@ class Store:
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
                 "pressed": self.pressed_answers(), "settled": self._settled(),
-                "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"])} for one in self._all("flow")],
+                "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"]),
+                           "drawn": self._drawn_in(one["conversation"])} for one in self._all("flow")],
                 "fixes": self._fixes_shown(),
                 # The builder's latest chat of each piece of work, also of work that's over.
                 "built": {one["task"]: one["id"] for one in self._db.execute(
@@ -3411,11 +3537,14 @@ class Store:
         task = work.task
         if not task["flow"]:
             return {}
-        flow = {**self._one("flow", task["flow"]), "steps": self._all("flow_step", "flow = ?", task["flow"])}
+        flow = self._with_steps(self._one("flow", task["flow"]))
         run, own, says = flows.run_of(flow), flow["kind"] == "bug" and not workflow.is_design(task), {}
+        if own and not run.signed and self._screen_found(flow):
+            run = replace(run, face="front")  # also before ae has moved the flow
         back = self._went_back(flow) if own else 0
-        if back:
-            says["went_back"] = back
+        # A yes to merging counts no more once they've gone back, or said or signed anything about its screen.
+        if turns := back + (sum(one["move"] in ("design", "restore", "sign") for one in self._flow_notes(flow)) if own else 0):
+            says["went_back"] = turns
         if own:
             says["flow_asks"] = "You chose to try it first." if flow["mode"] == "prove" else "ae asks before a fix merges."
         if not work.stage:
@@ -3423,9 +3552,22 @@ class Store:
         waits = workflow.flow_waits(run, bool(flow["paused"]), workflow.flow_role(work, own), own)
         if not waits and own and run.at == "fix" and task["agreed"].get(fixing.BRIEFED, 0) != back:
             waits = "It waits to be briefed again, as you went back."
+        if not waits and own:
+            waits = fixing.why_not_built(run, flow["signed"], task["agreed"])
         if waits:
             says["flow_waits"] = waits
         return says
+
+    def _why_not_this_version(self, task: Row, agreed: Row) -> str:
+        """Why the fix of a flow that's designed first can't be agreed with this design, or with none."""
+        flow = self._one("flow", task["flow"]) if task["flow"] else None
+        if not flow or flow["kind"] != "bug" or flow["face"] != "front":
+            return ""
+        signed, named = self._signed(flow), agreed.get("design")
+        if signed:
+            return "" if fixing.is_signed(signed, agreed) else (
+                f"The owner signed off version {signed['version']} of its design, so work that's built from anything else is refused.")
+        return "No design is signed off yet, so none can be named." if named and named != task["agreed"].get("design") else ""
 
     def _is_unread(self, task: str, conversation: str, name: str) -> bool:
         """Whether the owner wrote something beside this design that its lead isn't done with: it doesn't have it yet, or got it

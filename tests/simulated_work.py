@@ -112,6 +112,7 @@ class Bench:
         self.tools.does = self.does
         self.seconds = 0.0
         self.asked = []  # what each agent was asked, with its stage
+        self.screens = []  # what each review of a flow's fix says of screens. "no" once these are used up
         self.open()
 
     def open(self):
@@ -250,7 +251,10 @@ class Bench:
 
     def reviews(self, session, stage):
         number = sum(one["kind"] == "review" and one["passed"] for one in self.at_work.evidence)
-        self.reports(session, {**FINE, "findings": self.finds[number] if number < len(self.finds) else []})
+        report = {**FINE, "findings": self.finds[number] if number < len(self.finds) else []}
+        if "changes_screen" in next(one for one in session.start.tools if one.name == "report").takes["properties"]:
+            report["changes_screen"] = self.screens.pop(0) if self.screens else "no"
+        self.reports(session, report)
 
     def takes(self, key="A", version=1, name="The gate", ticket=None, loose=(), title="", **more):
         """The owner wants that one, and the lead puts it to them. Nothing is built before they press."""

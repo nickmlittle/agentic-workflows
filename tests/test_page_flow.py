@@ -337,3 +337,75 @@ def test_a_github_ticket_is_shown_word_for_word_and_made_on_the_press():
 def test_a_pull_request_is_shown_before_it_is_opened():
     seen, = page("out.push(text());", fixed(pull_request="The gate squeaks\n\nFix this bug."))
     assert "The pull request will say" in seen and "Fix this bug." in seen
+
+
+# A fix that's designed first. The words are the signed drawing's.
+
+
+def designed(at="fix", wanted=True, signed=None, making=False, keys="A", why="You said that it changes how the screen looks.", **more):
+    """A bug flow with what `now` says of its design."""
+    shown = fixed(at=at, merge=None, **more)
+    shown["skippable"] = not (wanted and not signed)
+    drawn = {"id": "s1", "name": "The map", "version": 2,
+             "keys": [{"key": key, "name": f"Way {key}", "line": f"What {key} is."} for key in keys]} if keys else None
+    shown["design"] = {"wanted": wanted, "why": why if wanted else "", "making": making, "set": drawn if wanted else None,
+                       "signed": signed}
+    return shown
+
+
+@needs_node
+def test_a_fix_that_puts_a_screen_back_offers_to_design_it_first_and_only_the_press_says_so():
+    seen, sent = page("""
+        out.push(text()); await pressed('design it first'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
+    """, designed(wanted=False))
+    assert "Front end, no design" in seen and "It puts the screen back how it was meant to be." in seen
+    assert [(one["flow"], one["first"], bool(one["once"])) for one in sent] == [("f", True, True)]
+
+
+@needs_node
+def test_at_fix_the_design_waits_to_be_signed_off_and_the_step_cant_be_skipped():
+    seen, signed, back = page("""
+        out.push(text());
+        await pressed('Sign off the design'); out.push(posted.filter(([name]) => name === 'flow_sign').map(([, body]) => body));
+        await pressed('It only puts it back'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
+    """, designed())
+    for words in ("The design", "Waits for you", "With the change, version 2", "Way A: What A is.", "Open it to try",
+                  "Front end, with a design", "You said it changes how the screen looks", "It can't be skipped.", "The hinge is dry."):
+        assert words in seen
+    assert "Skip this step" not in seen
+    assert [(one["flow"], one["set"], one["key"]) for one in signed] == [("f", "s1", "A")]
+    assert [one["first"] for one in back] == [False]
+
+
+@needs_node
+def test_what_a_review_found_is_said_beside_the_link_that_goes_on_without_a_design():
+    seen, = page("out.push(text());", designed(why="A review found that it changes how a screen looks or works."))
+    assert "A review found that it changes how a screen looks or works." in seen and "It only puts it back" in seen
+    assert "You said it changes" not in seen
+
+
+@needs_node
+def test_nothing_is_signed_off_while_a_version_is_being_made():
+    pane = js("r.pane(f, 1)", f=designed(making=True))
+    assert pane["tag"] == "Being made" and [one["does"] for one in pane["acts"]] == ["try"]
+    pane = js("r.pane(f, 1)", f=designed(making=True, keys=""))
+    assert pane["acts"] == [] and pane["parts"][0]["text"] == "The designer is drawing it."
+
+
+@needs_node
+def test_of_several_designs_each_is_signed_off_by_its_letter():
+    pane = js("r.pane(f, 1)", f=designed(keys="AB"))
+    assert [(one["words"], one["key"]) for one in pane["acts"] if one["does"] == "sign"] == [("Sign off design A", "A"), ("Sign off design B", "B")]
+
+
+@needs_node
+def test_once_signed_off_its_said_and_nothing_takes_it_back():
+    shown = designed(signed={"name": "The map", "version": 2, "key": "A"})
+    seen, = page("out.push(text());", shown)
+    assert "You signed off version 2." in seen and "It only puts it back" not in seen and "Sign off the design" not in seen
+
+
+@needs_node
+def test_while_a_design_waits_the_box_says_designer_as_drawn():
+    assert js("r.box(f)", f=designed()) == {"to": "Designer", "hint": "Say what to change"}
+    assert js("r.box(f)", f=designed(wanted=False)) is None

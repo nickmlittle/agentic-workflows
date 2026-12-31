@@ -153,3 +153,45 @@ def test_one_check_alone_doesnt_move_it_on(kind: str, at: str, facts: dict[str, 
 
 def test_plan_review_waits_for_the_owner() -> None:
     assert flows.FLOWS["feature"][4].stops
+
+
+# A bug fix that changes how a screen looks or works is designed and signed off first. `face` says that it does, and
+# `signed` that the sign-off still counts.
+
+
+def _designing(at: str, signed: bool = False) -> flows.Run:
+    return replace(_at("bug", at), face="front", signed=signed)
+
+
+@pytest.mark.parametrize("at, signed, allowed", [
+    ("fix", False, {"design"}),
+    ("review", False, {"design"}),
+    ("check", False, {"design"}),
+    ("fix", True, {"design", "build"}),
+    ("review", True, {"design", "review"}),
+    ("check", True, {"design", "review", "merge"}),
+])
+def test_a_fix_that_redesigns_a_screen_cant_be_built_or_merged_without_the_press(at: str, signed: bool, allowed: set[str]) -> None:
+    assert _may(_designing(at, signed)) == allowed
+
+
+def test_not_even_the_fixs_own_work_is_built_before_the_sign_off() -> None:
+    assert "signed off" in flows.why_not_do(_designing("review"), "build", own=True)
+    assert flows.why_not_do(_designing("review", signed=True), "build", own=True) == ""
+
+
+@pytest.mark.parametrize("at", ["fix", "review", "check"])
+def test_no_step_of_it_is_left_while_nothing_is_signed(at: str) -> None:
+    run = _designing(at)
+    assert flows.why_not_leave(run, _all(run))
+    assert flows.why_not_leave(replace(run, signed=True), _all(run)) == ""
+
+
+def test_the_step_where_its_signed_off_cant_be_skipped() -> None:
+    with pytest.raises(AeError, match="sign"):
+        flows.skip(_designing("fix"), {})
+    assert flows.skip(_designing("fix", signed=True), {}).states["fix"] == "skipped"
+
+
+def test_a_bug_that_only_puts_a_screen_back_needs_no_design() -> None:
+    assert _may(_at("bug", "fix")) == {"build"}

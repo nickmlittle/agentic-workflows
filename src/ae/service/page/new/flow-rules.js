@@ -18,6 +18,9 @@ export const bar = (flow, see) => flow.steps.map((step, i) => ({
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const day = (when) => { const at = new Date(when); return `${at.getDate()} ${MONTHS[at.getMonth()]}`; };
 
+/** Whether the fix is designed first and nothing is signed off yet. */
+const unsigned = (flow) => Boolean(flow.design?.wanted && !flow.design.signed);
+
 /** The lines under the steps, each with what can be pressed there. `bold` is how its `text` begins. */
 export function notes(flow, see) {
   const step = flow.steps[see], now = atStep(flow), over = !flow.at;
@@ -32,7 +35,8 @@ export function notes(flow, see) {
     return [note(true, `${bold} ${over ? 'This is finished.' : `Work goes on at ${flow.steps[now].title}.`}`,
       [{ does: 'back', block: step.block, words: 'Go back to this step' }, to], bold)];
   }
-  const out = [note(false, `${step.note}${step.signs ? ' It can\'t be skipped.' : ''}`,
+  const signs = step.signs || (step.block === 'fix' && unsigned(flow));
+  const out = [note(false, `${step.note}${signs ? ' It can\'t be skipped.' : ''}`,
     flow.skippable && !over && see === now ? [{ does: 'skip', block: step.block, words: 'Skip this step' }] : [])];
   if (flow.undo && flow.undo === step.block && see === now) {
     const bold = `Back at ${step.title}.`;
@@ -67,6 +71,35 @@ function reading(step, empty) {
   return doc('What\'s known', 'Not found yet', 'It didn\'t happen here.', { lead: true, tried: read.items, acts: [...answers, fromSaid] });
 }
 
+/** Front end, and whether with a design, under Fix and Review: with the press that says otherwise, at the step the flow
+ *  is at while nothing is signed off. What a review found is said beside it, so that the press is made knowingly. */
+function front(flow, step) {
+  const design = flow.design;
+  if (!design || !['fix', 'review'].includes(step.block)) return [];
+  const press = (first, words) => (flow.at === step.block && !design.signed ? { does: 'design', first, words } : null);
+  if (!design.wanted) {
+    return [{ aside: true, head: 'Front end, no design', text: 'It puts the screen back how it was meant to be.', link: press(true, 'It changes how it looks: design it first') }];
+  }
+  const why = design.why.startsWith('A review') ? `${design.why} You sign that off before anything is built.`
+    : 'You said it changes how the screen looks, so you sign that off before anything is built.';
+  return [{ aside: true, head: 'Front end, with a design', text: design.signed ? `You signed off version ${design.signed.version}.` : why, link: press(false, 'It only puts it back') }];
+}
+
+/** What stands at Fix while there's a design to sign off. */
+function drawing(flow, step) {
+  const { set, making } = flow.design, several = set?.keys.length > 1;
+  const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0].write_up : '';
+  const parts = [set
+    ? { head: `With the change, version ${set.version}`, list: set.keys.map((one) => `${several ? `${one.key}, ` : ''}${one.name}: ${one.line}`) }
+    : { head: 'With the change', text: step.write_up || (making ? 'The designer is drawing it.' : 'Nothing yet. Ask for a design in the talk.') }];
+  const named = (words, one) => (several ? `${words} ${one.key}` : words);
+  const acts = !set ? [] : [
+    ...(making ? [] : set.keys.map((one) => ({ does: 'sign', words: several ? `Sign off design ${one.key}` : 'Sign off the design', go: true, set: set.id, key: one.key }))),
+    ...set.keys.map((one) => ({ does: 'try', words: several ? named('Open', one) : 'Open it to try', set: set.id, key: one.key })),
+  ];
+  return { title: 'The design', tag: making ? 'Being made' : set ? 'Waits for you' : 'Waiting', text: '', written: false, cause: found, parts: [...parts, ...front(flow, step)], acts };
+}
+
 /** What stands for Fix, Review and Your check once ae has made the fix, or has its ticket to show before it does. */
 function fixing(flow, step) {
   const fix = flow.fix, check = step.block === 'check', now = flow.at === step.block;
@@ -75,7 +108,7 @@ function fixing(flow, step) {
   if (fix.draft) {
     return doc('The ticket', 'Waits for you', {
       text: 'This project\'s tickets are on GitHub, so ae sends nothing there until you have read it. It will say:',
-      parts: [{ head: fix.draft.title, pre: [fix.draft.text, fix.draft.why && `**Risky:** ${fix.draft.why}`].filter(Boolean).join('\n\n') }],
+      parts: [{ head: fix.draft.title, pre: [fix.draft.text, fix.draft.why && `**Risky:** ${fix.draft.why}`].filter(Boolean).join('\n\n') }, ...front(flow, step)],
       acts: [{ does: 'file', words: 'Make the ticket and fix it', go: true, text: fix.draft.text }],
     });
   }
@@ -86,6 +119,7 @@ function fixing(flow, step) {
   if (check && fix.merge) parts.push({ head: 'Before it merges', text: fix.merge.question });
   else if (fix.asks) parts.push({ head: 'ae asks you about it on Now', text: fix.asks });
   if (fix.waits) parts.push({ head: 'It waits', text: fix.waits });
+  if (!fix.done) parts.push(...front(flow, step));
   const acts = [];
   if (check && now && !fix.done) {
     if (fix.merge) acts.push({ does: 'merge', words: fix.merge.label, go: true, decision: fix.merge.decision, choice: fix.merge.choice });
@@ -106,6 +140,7 @@ export function atWork(flow) {
 
 /** Who the box says it's to, and its hint: the developer at a step that's read for, and the lead at your check. */
 export function box(flow) {
+  if (flow?.at === 'fix' && unsigned(flow) && flow.design.set) return { to: 'Designer', hint: 'Say what to change' };
   if (flow?.at === 'check' && flow.fix) return { to: 'Lead', hint: 'Say if it\'s still wrong' };
   if (!BUSY[flow?.kind]?.[flow.at]) return null;
   const step = flow.steps.find((one) => one.block === flow.at);
@@ -118,8 +153,9 @@ export function pane(flow, see) {
   if (step.state === 'skipped') return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return reading(step, empty);
+  if (flow.at === 'fix' && step.block === 'fix' && unsigned(flow)) return drawing(flow, step);
   if (flow.fix && see > 0) return fixing(flow, step);
   const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0] : null;
   return { title, tag: step.reading ? 'Found' : '', text: step.write_up || empty, written: Boolean(step.write_up), acts: [],
-    cause: found && see > 0 ? found.write_up : '' };
+    cause: found && see > 0 ? found.write_up : '', parts: front(flow, step) };
 }

@@ -17,7 +17,7 @@ from simulated_work import AGENTS, AGREED, switched_on
 from ae import service, settings, tickets
 from ae.errors import AeError
 from ae.rules.counting import Counting
-from ae.service import looking, web
+from ae.service import designs, looking, web
 from ae.service.desk import tickets_of
 
 
@@ -195,6 +195,21 @@ def propose(served, chat):
         chat, ticket="7", title="The gate", agreed=AGREED, agents=AGENTS)["id"]
 
 
+def to_sign_off(served, project, monkeypatch):
+    """A Quick bug fix that waits for its design to be signed off, and the designs that there are. Its flow and their id."""
+    bug = served.store.start_flow(project, "bug", "The map is small.", "prove", "drawn")["id"]
+    flow = served.store.flow_of(bug)["id"]
+    served.store.flow_skip(flow, "investigate", "go")
+    served.store.flow_design(flow, True, "design it")
+    made = served.store.ask_for_designs(bug, ticket="", title="The map", agent=AGENTS["builder"], agreed={
+        "what": "How it looks.", "count": 1, "right": [], "checks": "", "setup": "", "repo": "shop", "into": "main", "lands": "laptop"})
+    drawn = served.store.keep_designs(bug, "The map", 1, repo="/gone", sha="0" * 40, designs=[
+        {"key": "A", "name": "Way A", "line": "Bigger.", "good": "", "bad": "", "look": [], "file": "a.html"}],
+        pick="", says="", task=made["id"])["id"]
+    monkeypatch.setattr(designs, "problem", lambda store, id, key: "")  # it has no repo to be read from
+    return flow, drawn
+
+
 EVERY_REQUEST = [
     ("GET", "state", None),
     ("GET", "now", None),
@@ -236,6 +251,8 @@ EVERY_REQUEST = [
     ("POST", "flow_resume", {"flow": "{flow}"}),
     ("POST", "flow_read_again", {"flow": "{flow}", "reading": "r"}),
     ("POST", "flow_file", {"flow": "{flow}", "text": "What the owner saw"}),
+    ("POST", "flow_design", {"flow": "{flow}", "first": True, "once": "fd"}),
+    ("POST", "flow_sign", {"flow": "{signing}", "set": "{drawn}", "key": "A", "once": "fg"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
@@ -262,7 +279,7 @@ EVERY_REQUEST = [
 
 
 @pytest.fixture(params=EVERY_REQUEST, ids=[f"{one[0]} {one[1].split('?')[0]}" for one in EVERY_REQUEST])
-def request_of(request, served, chat):
+def request_of(request, served, chat, monkeypatch):
     """Each request there is, as (path, body, headers) that would work."""
     decision, entry = served.store.ask(chat, "Beans?")["id"], served.store.say(chat, "Hm", "0")["id"]
     project = served.store.project_of(chat)["id"]
@@ -273,6 +290,8 @@ def request_of(request, served, chat):
     bug = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
     given["{flow}"] = served.store.flow_of(bug)["id"]
     served.store.flow_skip(given["{flow}"], "investigate", "first")  # so that there's a step to go back to
+    if request.param[1] == "flow_sign":
+        given["{signing}"], given["{drawn}"] = to_sign_off(served, project, monkeypatch)
     text = json.dumps(request.param)
     for name, id in given.items():
         text = text.replace(name, id)
@@ -328,6 +347,25 @@ def test_the_owners_presses_move_a_flow_and_now_says_what_can_be_done_with_it(se
     assert (flow()["at"], flow()["skippable"]) == ("check", False)
     status, refused = api(served, "flow_skip", {"flow": id, "block": "check", "once": "s4"})
     assert status == 400 and refused["error"] and flow()["at"] == "check"
+
+
+def test_a_design_is_signed_off_by_the_owners_press_and_one_that_cant_be_shown_is_not(served, chat, monkeypatch):
+    flow, drawn = to_sign_off(served, served.store.project_of(chat)["id"], monkeypatch)
+
+    def shown():
+        return next(one for one in api(served, "now")[1]["flows"] if one["flow"] == flow)["design"]
+
+    assert shown() == {"wanted": True, "why": "You said that it changes how the screen looks.", "making": True, "signed": None,
+                       "set": {"id": drawn, "name": "The map", "version": 1,
+                               "keys": [{"key": "A", "name": "Way A", "line": "Bigger."}]}}
+    body = {"flow": flow, "set": drawn, "key": "A", "once": "s1"}
+    monkeypatch.setattr(designs, "problem", lambda store, id, key: "Its file isn't there.")
+    status, refused = api(served, "flow_sign", body)
+    assert status == 400 and "isn't there" in refused["error"] and shown()["signed"] is None
+    monkeypatch.setattr(designs, "problem", lambda store, id, key: "")
+    assert api(served, "flow_sign", body)[0] == 200
+    assert shown()["signed"] == {"name": "The map", "version": 1, "key": "A"}
+    assert api(served, "flow_design", {"flow": flow, "first": False, "once": "r1"})[0] == 400  # what's signed is what's built
 
 
 def test_a_step_thats_signed_off_is_offered_no_skip_and_the_post_is_refused(served, chat, monkeypatch):

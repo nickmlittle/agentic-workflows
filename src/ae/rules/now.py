@@ -86,11 +86,23 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face,
             "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
             "fix": _fix(flow, records["fixes"].get(flow["id"])),
+            "design": _design(flow, run),
             "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
                        "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"], "reading": _read(flow, step)}
                       for one, step in zip(flows.blocks(run), _in_order(flow, run))],
         })
     return found
+
+
+def _design(flow: Row, run: flows.Run) -> dict[str, Any] | None:
+    """What a bug flow's page says of designing its fix first. None for other flows."""
+    if run.kind != "bug":
+        return None
+    signed = flow["signed"]
+    return {
+        "wanted": run.face == "front", "why": run.face_why, "making": flow["drawn"]["making"], "set": flow["drawn"]["set"],
+        "signed": {name: signed[name] for name in ("name", "version", "key")} if signed else None,
+    }
 
 
 def _fix(flow: Row, shown: Row | None) -> dict[str, Any] | None:

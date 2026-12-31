@@ -4,6 +4,7 @@
 import * as api from '../api.js';
 import { bullets, h, prose } from '../kit.js';
 import * as says from './flow-rules.js';
+import { today } from './now-rules.js';
 
 const looks = new Map(); // flow -> { at, see, tab }: the step that's looked at, and what a phone shows
 let busy = false;
@@ -35,6 +36,9 @@ function answer(flow, act, ctx) {
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
   if (act.does === 'merge') return move(ctx, 'answer', { decision: act.decision, choices: [act.choice] });
   if (act.does === 'wrong') return move(ctx, 'flow_back', { flow: flow.flow, block: 'investigate', once: crypto.randomUUID() });
+  if (act.does === 'design') return move(ctx, 'flow_design', { flow: flow.flow, first: act.first, once: crypto.randomUUID() });
+  if (act.does === 'sign') return move(ctx, 'flow_sign', { flow: flow.flow, set: act.set, key: act.key, once: crypto.randomUUID() });
+  if (act.does === 'try') return location.assign(today(flow.conversation)); // a design is tried there
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
   return move(ctx, 'flow_skip', { flow: flow.flow, block: act.block, once: crypto.randomUUID() });
 }
@@ -68,12 +72,13 @@ export function top(flow, ctx, draw, narrow) {
 
 export function writeup(flow, ctx) {
   const { title, tag, text, written, lead, cause, tried, parts = [], acts } = says.pane(flow, of(flow).see);
-  const part = ({ head, text: words, list, none, pre }) => {
+  const part = ({ head, text: words, list, none, pre, link }) => {
     const shown = pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null;
-    return shown && [h('h3', {}, head), shown];
+    return shown && [h('h3', {}, head), shown, link && !ctx.down &&
+      h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}`, onclick: () => answer(flow, link, ctx) }, link.words))];
   };
   const body = [
-    cause && [h('h3', {}, 'What was wrong'), prose(cause), !parts.length && h('h3', {}, title)],
+    cause && [h('h3', {}, 'What was wrong'), prose(cause), parts.every((one) => one.aside) && h('h3', {}, title)],
     written ? prose(text) : text && h('p', { class: lead ? 'lead-line' : 'muted' }, text),
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
     parts.map(part),
