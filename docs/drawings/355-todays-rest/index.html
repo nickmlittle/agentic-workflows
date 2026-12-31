@@ -27,6 +27,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; heigh
 'use strict';
 // Newest first. Once handed over, a version is never changed.
 const VERSIONS = [
+  { file: 'v2.html', name: '2', what: 'New: changed files, review findings and their ticks, ae\'s tests, and the builder\'s report, while something builds (list, 7.).' },
   { file: 'v1.html', name: '1', what: 'Everything that only Today\'s page does, on the new screens. Pick what to look at from the list.' },
 ];
 const CASES = [
@@ -57,11 +58,26 @@ const CASES = [
   ['healthwrong', '6. Health: couldn\'t be worked out', 'Press Try again.'],
   ['healthempty', '6. Health: nothing to show yet', ''],
   ['cleared', '6. Health: cleared, but one stayed', ''],
+  ['paused', '1. Paused by you', 'Continue, stop or end it.'],
+  ['treeserror', '6. Worktrees: couldn\'t be looked at', 'Press Look again.'],
+  ['treesclearing', '6. Worktrees: being cleared', ''],
+  ['treessome', '6. Worktrees: some couldn\'t be looked at', ''],
+  ['building', '7. While it builds: changes so far', 'Press the counts under the steps. Open a file.'],
+  ['testing', '7. ae runs the tests', 'Press the test count.'],
+  ['reviewing', '7. A reviewer reads it', 'The builder\'s report is there.'],
+  ['fixing', '7. Fixing: findings and their ticks', 'Open a finding\'s "Why it matters".'],
+  ['failed', '7. ae\'s tests failed', 'Open "What it said".'],
+  ['built', '7. Built: what came of it', 'Findings, checks, files and report.'],
+  ['fileslooking', '7. Changes: still looking', ''],
+  ['filesgone', '7. Changes: can\'t be shown', ''],
+  ['filesnone', '7. Changes: none yet', ''],
+  ['filesmany', '7. Changes: too many to show', ''],
+  ['nochecks', '7. A project with no checks', ''],
   ['down', 'State: ae isn\'t running', 'Nothing can be pressed that would need ae.'],
 ];
 
 const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
-const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-355-index-1';
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-355-index-2';
 let at = { which: 0, look: 'normal', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
 try { at = { ...at, ...JSON.parse(localStorage.getItem(INDEX) || '{}') }; } catch { /* it begins with the first */ }
 const save = () => { try { localStorage.setItem(INDEX, JSON.stringify(at)); } catch { /* it forgets */ } };
