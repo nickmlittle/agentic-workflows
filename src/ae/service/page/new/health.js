@@ -24,6 +24,9 @@ let limitWrong = ''; // the project whose limit was refused
 let shownRuns = ''; // the project whose runs are listed
 let page; // what `page.js` gives
 
+/** A run's time, as this screen says it: in seconds up to a minute and a half, as the limit is typed. */
+const took = (secs) => (Math.round(secs) < 90 ? `${Math.round(secs)} s` : long(secs));
+
 export const address = (project) => `#health/${encodeURIComponent(project)}`;
 export const begin = (given) => { page = given; };
 /** ae went away and came back, so what was read may be old. */
@@ -35,22 +38,23 @@ export function follow({ tasks = [], evidence = [] }) {
   for (const one of evidence) if (one.kind === 'checks' && page.kept.tasks.has(one.task)) stale.add(page.kept.tasks.get(one.task).project);
 }
 
-/** Asks ae. Only the last answer counts, and nothing is kept of a try while ae isn't running. */
+/** Asks ae. Only the last answer counts. A try that didn't get there is kept as one that failed, or it would be made
+ *  again at once, but never in place of what was read before. */
 function fetched(name, project, asked, kept, after = () => {}) {
-  const mine = api.get(name, { project }).catch((error) => (error instanceof api.Down ? null : { wrong: error.message })).then((all) => {
+  const mine = api.get(name, { project }).catch((error) => (error instanceof api.Down ? { wrong: 'ae isn\'t running.', down: true } : { wrong: error.message })).then((all) => {
     if (asked.get(project) !== mine) return;
     asked.delete(project);
-    if (all) { kept.set(project, all); after(all); }
+    if (!all.down || !kept.has(project)) { kept.set(project, all); after(all); }
     page.draw();
   });
   asked.set(project, mine);
   return mine;
 }
 const look = (project) => { stale.delete(project); return fetched('health', project, asking, told); };
-const lookTrees = (project) => fetched('worktrees', project, looking, trees, (all) => {
+const lookTrees = (project) => ((sure = ''), fetched('worktrees', project, looking, trees, (all) => {
   sure = ''; // the list is another one, so the yes is asked for again
   ticked.set(project, new Set((all.worktrees || []).filter((one) => one.ticked && !left.get(project)?.has(one.name)).map((one) => one.id)));
-});
+}));
 
 const withRepo = (project) => project.folders.some((one) => one.repository || !one.there);
 
@@ -85,10 +89,10 @@ const WIDE = 320, HIGH = 56, EDGE = 5;
 function chart(runs, limit) {
   const secs = runs.map((one) => one.seconds), most = Math.max(...secs, limit || 0) || 1, step = (WIDE - 2 * EDGE) / Math.max(1, runs.length - 1);
   const x = (i) => (EDGE + (runs.length > 1 ? i * step : WIDE - 2 * EDGE)).toFixed(1), y = (s) => (HIGH - EDGE - (s / most) * (HIGH - 2 * EDGE)).toFixed(1);
-  return svg('svg', { class: 'spark', viewBox: `0 0 ${WIDE} ${HIGH}`, role: 'img', 'aria-label': `${many(runs.length, 'run')}, from ${long(Math.min(...secs))} to ${long(Math.max(...secs))}. The last took ${long(secs.at(-1))}.` },
+  return svg('svg', { class: 'spark', viewBox: `0 0 ${WIDE} ${HIGH}`, role: 'img', 'aria-label': `${many(runs.length, 'run')}, from ${took(Math.min(...secs))} to ${took(Math.max(...secs))}. The last took ${took(secs.at(-1))}.` },
     svg('line', { class: 'floor', x1: 0, x2: WIDE, y1: HIGH - EDGE, y2: HIGH - EDGE }), ...(limit ? [svg('line', { class: 'limit', x1: 0, x2: WIDE, y1: y(limit), y2: y(limit) })] : []),
     svg('polyline', { points: secs.map((s, i) => `${x(i)},${y(s)}`).join(' ') }), svg('circle', { cx: x(runs.length - 1), cy: y(secs.at(-1)), r: 4 }),
-    ...secs.map((s, i) => svg('rect', { class: 'hit', x: (x(i) - step / 2).toFixed(1), y: 0, width: Math.min(step, WIDE).toFixed(1), height: HIGH }, svg('title', {}, `${long(s)}, run ${i + 1} of ${runs.length}`))));
+    ...secs.map((s, i) => svg('rect', { class: 'hit', x: (x(i) - step / 2).toFixed(1), y: 0, width: Math.min(step, WIDE).toFixed(1), height: HIGH }, svg('title', {}, `${took(s)}, run ${i + 1} of ${runs.length}`))));
 }
 
 async function setLimit(project, seconds) {
@@ -97,7 +101,7 @@ async function setLimit(project, seconds) {
   if (!await page.tell(() => api.post('test_limit', { project, seconds }))) return;
   if (typed.get(project) === was) typed.delete(project);
   await look(project);
-  say(seconds ? `The limit is ${long(seconds)}.` : 'There\'s no limit any more.');
+  say(seconds ? `The limit is ${took(seconds)}.` : 'There\'s no limit any more.');
 }
 function limitForm(project, limit) {
   const box = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', id: 'testlimit', 'data-f': 'testlimit', oninput: () => { typed.set(project, box.value); } });
@@ -116,17 +120,17 @@ function limitForm(project, limit) {
 function said(project, all) {
   if (!all.says?.length) return null;
   const lead = leadChat(project, [...page.kept.conversations.values()]);
-  return group('', all.says.map((one) => { const [strong, rest] = SAYS[one.what](one, all); return h('p', {}, h('b', {}, strong), rest); }),
+  return group('', all.says.map((one) => { const [strong, rest] = SAYS[one.what](one, all, took); return h('p', {}, h('b', {}, strong), rest); }),
     press('askhealth', () => (lead ? setup.tell(page, lead.id, ask(all)) : page.start(project, undefined, { words: ask(all) })), 'btn', 'Have the lead look into it', { disabled: page.down }));
 }
 function tests(project, all) {
   const { runs, limit } = all, secs = runs.map((one) => one.seconds), open = shownRuns === project;
   return group('Tests', !runs.length ? h('p', { class: 'muted' }, 'ae hasn\'t run them to the end here yet, or they never passed.') : [
-    h('p', {}, h('b', {}, long(all.middle)), ` is the middle of the last ${many(runs.length, 'run')}, and the average is `, h('b', {}, long(all.average)), '.'),
+    h('p', {}, h('b', {}, took(all.middle)), ` is the middle of the last ${many(runs.length, 'run')}, and the average is `, h('b', {}, took(all.average)), '.'),
     chart(runs, limit),
-    hint(`First ${long(secs[0])}, last ${long(secs.at(-1))}, fastest ${long(Math.min(...secs))}, slowest ${long(Math.max(...secs))}.${limit ? ` The dashed line is your limit, ${long(limit)}.` : ''}`),
+    hint(`First ${took(secs[0])}, last ${took(secs.at(-1))}, fastest ${took(Math.min(...secs))}, slowest ${took(Math.max(...secs))}.${limit ? ` The dashed line is your limit, ${took(limit)}.` : ''}`),
     h('div', { class: 'act' }, press('eachrun', () => { shownRuns = open ? '' : project; page.draw(); }, 'underlined', 'Each run', { 'aria-expanded': String(open) }),
-      open && [hint('Only ae\'s own runs that passed, as one that fails can end at once.'), h('ul', { class: 'runs' }, [...secs].reverse().map((s, i) => h('li', {}, h('span', {}, i ? `${i + 1} runs ago` : 'the last'), h('span', {}, long(s)))))])],
+      open && [hint('Only ae\'s own runs that passed, as one that fails can end at once.'), h('ul', { class: 'runs' }, [...secs].reverse().map((s, i) => h('li', {}, h('span', {}, i ? `${i + 1} runs ago` : 'the last'), h('span', {}, took(s)))))])],
   limitForm(project, limit));
 }
 function share({ share: of, pieces }) {
@@ -218,7 +222,7 @@ export function screen(project, back) {
     if (!trees.has(project) && !looking.has(project) && !clearing.has(project)) lookTrees(project);
   }
   const all = told.get(project);
-  const body = page.down && !all ? [h('p', { class: 'muted' }, 'ae isn\'t running.')]
+  const body = page.down && (!all || all.wrong) ? [h('p', { class: 'muted' }, 'ae isn\'t running.')]
     : !all ? [group('Tests', working('Working it out.')), worktrees(project)]
       : all.wrong ? [group('', h('p', {}, `It couldn't be worked out. ${all.wrong}`), press('healthagain', () => { told.delete(project); look(project); page.draw(); }, 'btn go', 'Try again', { disabled: page.down }))]
         : [said(project, all), tests(project, all), share(all), worktrees(project)];

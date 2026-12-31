@@ -32,8 +32,9 @@ answers.say = () => ({ id: 'said' });
 answers.settings = () => ({ values: {}, tools: [], mark: 'm' });
 answers.project_settings = () => ({ why_not: 'It has no folder.' });
 // What ae refuses comes back with why.
-const plain = globalThis.fetch;
+const plain = globalThis.fetch; let lost_ = '';
 globalThis.fetch = async (path, more) => {
+  if (lost_ && path.startsWith(`/api/${lost_}?`)) { (lost_ === 'health' ? looks : treelooks).push('lost'); if (looks.length + treelooks.length > 20) return new Promise(() => {}); throw new Error('gone'); }
   const got = await plain(path, more), said = await got.json();
   return said?.refused ? { ok: false, status: 400, json: async () => ({ error: said.refused }) } : got;
 };
@@ -90,7 +91,7 @@ def test_a_run_limit_can_be_set_before_the_first_run():
     """, health=nothing)
     assert "hasn't run them to the end here yet" in got[0] and "Nothing was merged here yet" in got[0] and got[1] is True
     assert got[2:4] == [[], True]
-    assert got[4:] == [[{"project": "p", "seconds": 60}], "60", "The limit is 1 min.", 0, ""]
+    assert got[4:] == [[{"project": "p", "seconds": 60}], "60", "The limit is 60 s.", 0, ""]
 
 
 def test_clearing_worktrees_asks_twice_and_never_removes_one_with_unmerged_work():
@@ -120,10 +121,29 @@ def test_if_health_cannot_be_read_it_says_so_and_can_be_tried_again():
     assert got[2] is True and got[3] == got[1] + 1
 
 
+def test_a_request_that_never_arrives_is_not_tried_over_and_over():
+    got = shows("""
+        lost_ = 'health'; await goes('#health/q'); out.push(looks.filter((one) => one === 'lost').length, main().textContent);
+        lost_ = 'worktrees'; await tap(main(), 'Try again'); out.push(treelooks.filter((one) => one === 'lost').length <= 1, main().textContent.includes('is the middle of'));
+    """, at="#now")
+    assert got[0] == 1 and "It couldn't be worked out." in got[1] and "Try again" in got[1]
+    assert got[2:] == [True, True]
+
+
+def test_looking_again_takes_back_the_first_yes():
+    got = shows("""
+        await tap(main(), 'Clear the 1 ticked');
+        const plain_ = answers.worktrees; answers.worktrees = () => new Promise(() => {});
+        named(main(), 'Look again').onclick({}); await settle();
+        out.push(main().querySelector('.sure2'), sent('clear'));
+    """)
+    assert got == [None, []]
+
+
 def test_the_numbers_the_chart_in_words_and_where_the_time_goes():
     got = shows("out.push(main().textContent, main().querySelectorAll('polyline').length);", health=told(limit=60))
-    for words in ("50 s is the middle of the last 3 runs, and the average is 1 min.",
-                  "First 40 s, last 1 min 30 s, fastest 40 s, slowest 1 min 30 s. The dashed line is your limit, 1 min.",
+    for words in ("50 s is the middle of the last 3 runs, and the average is 60 s.",
+                  "First 40 s, last 1 min 30 s, fastest 40 s, slowest 1 min 30 s. The dashed line is your limit, 60 s.",
                   "Building3%20 min", "Waiting for you91%9 h 5 min", "Each run",
                   "These can't be cleared here", "It isn't merged: 2 commits of it are not on main.", "ae couldn't look at these"):
         assert words in got[0], words

@@ -4,8 +4,8 @@ import { long } from './work-rules.js';
 
 /** What's worth saying, as `ae.rules.health` found it: the part that's said strongly, and the rest. */
 export const SAYS = {
-  slower: (one) => [`The tests take longer: ${long(one.now)} now, and ${long(one.was)} before. `, one.busy ? 'Other tests ran on this laptop at the same time as most of the last five runs, so it may be that, and not these tests.' : 'That\'s the last five runs. ae can\'t tell why from what it keeps.'],
-  limit: (one, all) => [`The tests take ${long(one.now)}, and you want ${long(all.limit)} at most. `, 'That\'s the middle of the last five runs.'],
+  slower: (one, all, say = long) => [`The tests take longer: ${say(one.now)} now, and ${say(one.was)} before. `, one.busy ? 'Other tests ran on this laptop at the same time as most of the last five runs, so it may be that, and not these tests.' : 'That\'s the last five runs. ae can\'t tell why from what it keeps.'],
+  limit: (one, all, say = long) => [`The tests take ${say(one.now)}, and you want ${say(all.limit)} at most. `, 'That\'s the middle of the last five runs.'],
   share: () => ['Tests take more time than building. ', 'That\'s so in all of the last 10 pieces of work together, and in most of them.'],
 };
 const ASKS = { slower: (one) => `they take ${long(one.now)} now, and took ${long(one.was)} before`, limit: (one, all) => `they take ${long(one.now)}, and I want ${long(all.limit)} at most`, share: () => 'they take more of the time than building does' };
