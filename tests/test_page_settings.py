@@ -19,7 +19,8 @@ LAPTOP = {
     "values": {"tool": "claude", "projects_folder": "~/Projects", "agents_at_once": "3", "claude.everyday.model": "mine", "claude.everyday.effort": "auto",
                "claude.reviews.model": "auto", "claude.reviews.effort": "high", "claude.risky.model": "auto", "claude.risky.effort": "high",
                "claude.permissions": "ask", "codex.everyday.model": "auto", "codex.everyday.effort": "auto", "codex.reviews.model": "auto",
-               "codex.reviews.effort": "auto", "codex.risky.model": "auto", "codex.risky.effort": "high"},
+               "codex.reviews.effort": "auto", "codex.risky.model": "auto", "codex.risky.effort": "high",
+               "reviewers": "codex,claude", "review_out": "next"},
 }
 SHOP = {
     "mark": "p1", "answered": True, "branches": ["main", "next"], "may_leave": True, "on_github": True, "has_gh": True, "origin": "someone/shop", "gone": "",
@@ -52,7 +53,7 @@ def test_each_setting_of_this_laptop_and_its_tools_is_there():
     """)
     assert got[:4] == [False, "settings", "~/Projects", "3"]
     assert "ae setup" in got[4] and "More than 6 counts as 6" in got[4]
-    assert {one for one in LAPTOP["values"] if "." in one and "permissions" not in one} | {"claude.permissionsask", "claude.permissionsauto", "toolclaude", "toolcodex"} == set(got[5])
+    assert {one for one in LAPTOP["values"] if "." in one and "permissions" not in one} | {"claude.permissionsask", "claude.permissionsauto", "toolclaude", "toolcodex", "review_outnext", "review_outwait"} == set(got[5])
     assert "mine" in got[6]  # one that was put in the file by hand isn't lost by looking
     assert got[6].index("Risky work") < got[6].index("Only for agents in a terminal") < got[6].index("Permissions")
     assert "Nothing changed." in got[7]
@@ -279,3 +280,99 @@ def test_an_error_goes_as_soon_as_its_field_is_changed():
         out.push(view().textContent.includes('Give a whole number.'), box.attrs['aria-invalid'] || '', at('laptopagents_at_once') === box);
     """)
     assert got == [True, False, "", True]
+
+
+# Ticket 327: who reviews, and what happens when the reviewer is out of usage.
+NO_CODEX = {**LAPTOP, "tools": [LAPTOP["tools"][0], {**LAPTOP["tools"][1], "there": False}]}
+REVIEW = """
+await tab('AI tools');
+const who = () => view().querySelector('.reviewing'), rows = () => who().querySelectorAll('li').map((one) => one.textContent);
+const grip = (tool) => at(`grip${tool}`), arrow = async (tool, key) => { grip(tool).onkeydown({ key, preventDefault() {} }); await settle(); };
+const radio = (value) => at(`laptopreview_out${value}`), has = (one, name) => one.attrs[name] !== undefined;
+"""
+
+
+def reviewing(scenario, laptop=LAPTOP):
+    return shows(REVIEW + scenario, laptop=laptop)
+
+
+def test_who_reviews_is_set_between_the_leads_tool_and_the_tools_with_codex_first_and_use_the_next_one():
+    got = reviewing("""
+        out.push(view().textContent, rows(), [radio('next'), radio('wait')].map((one) => has(one, 'checked')), grip('codex').attrs['aria-label'], grip('claude').attrs['aria-label'], bar().textContent);
+    """)
+    words = got[0]
+    assert "Reviews go to Codex if" not in words and "Who reviews is set below." in words
+    assert words.index("Who reviews is set below.") < words.index("Who reviews, in this order") < words.index("When the reviewer is out of usage") < words.index("Everyday work")
+    assert got[1] == ["≡1. Codexreviews", "≡2. Claude Codeif it's out"]
+    assert got[2] == [True, False]
+    assert got[3] == "Move Codex, 1 of 2. Drag, or press the up and down arrows." and got[4] == "Move Claude Code, 2 of 2. Drag, or press the up and down arrows."
+    assert "Drag to change the order, or pick a row’s ≡ and press the up and down arrows." in words
+    assert "Codex reviews. While its usage limit is reached, a new Claude Code reviews instead, one that didn't build the work, with its Reviews model and effort below. Risky work waits for Codex." in words
+    assert "Nothing changed." in got[5]
+
+
+def test_wait_for_it_says_the_second_is_not_used_and_that_the_review_goes_on_by_itself():
+    got = reviewing("""
+        radio('wait').onchange(); await settle(); out.push(rows(), view().textContent, bar().textContent);
+    """)
+    assert got[0] == ["≡1. Codexreviews", "≡2. Claude Codenot used"]
+    assert "A review waits until Codex's usage limit resets, then goes on by itself." in got[1]
+    assert "Not saved yet:" in got[2] and "When the reviewer is out of usage: use the next one > wait for it" in got[2]
+
+
+def test_an_arrow_key_on_the_grip_moves_the_row_and_the_new_place_is_read_out():
+    got = reviewing("""
+        await arrow('codex', 'ArrowUp'); out.push(rows()[0], bar().textContent);  // it's first already
+        await arrow('codex', 'ArrowDown'); out.push(rows(), el('tell').textContent, view().textContent, bar().textContent);
+        await arrow('codex', 'ArrowUp'); out.push(rows()[0], bar().textContent);
+    """)
+    assert got[0] == "≡1. Codexreviews" and "Nothing changed." in got[1]
+    assert got[2] == ["≡1. Claude Codereviews", "≡2. Codexif it's out"]
+    assert got[3] == "Codex is now 2 of 2."
+    assert "Claude Code reviews. While its usage limit is reached, Codex reviews instead" in got[4] and "Risky work waits for Claude Code." in got[4]
+    assert "Who reviews: Codex, then Claude Code > Claude Code, then Codex" in got[5]
+    assert got[6] == "≡1. Codexreviews" and "Nothing changed." in got[7]
+
+
+def test_a_mouse_drags_a_row_and_a_finger_drags_its_grip():
+    got = reviewing("""
+        const drag = async (pointerType, onGrip, by) => {
+          const [first, second] = who().querySelectorAll('li'); first.offsetTop = 0; second.offsetTop = 50;
+          first.onpointerdown({ button: 0, pointerType, pointerId: 1, clientY: 100, target: { closest: () => (onGrip ? grip('codex') : null) } });
+          first.onpointermove?.({ clientY: 100 + by }); first.onpointerup?.({ type: 'pointerup' }); await settle();
+          return rows()[0];
+        };
+        out.push(await drag('touch', false, 40), await drag('mouse', false, 10), await drag('mouse', false, 40));
+        at('gripclaude'); await arrow('claude', 'ArrowDown');
+        out.push(await drag('touch', true, 40));
+    """)
+    assert got[0] == "≡1. Codexreviews"  # a finger elsewhere on the row scrolls the page
+    assert got[1] == "≡1. Codexreviews"  # not past halfway
+    assert got[2] == "≡1. Claude Codereviews"
+    assert got[3] == "≡1. Claude Codereviews"
+
+
+def test_saving_who_reviews_says_it_counts_from_the_next_review():
+    got = reviewing("""
+        radio('wait').onchange(); await arrow('codex', 'ArrowDown'); await save(); out.push(saves(), bar().textContent, el('tell').textContent);
+    """)
+    assert got[0] == [["save_settings", {"mark": "m1", "changed": {"review_out": "wait", "reviewers": "claude,codex"}}]]
+    assert got[1].startswith("Saved. It counts from the next review.") and "Not saved yet" not in got[1]
+
+
+def test_a_save_that_ae_does_not_answer_keeps_the_change():
+    got = reviewing("""
+        answers.save_settings = () => { throw new Error('no'); };
+        radio('wait').onchange(); await settle(); await save(); out.push(bar().textContent, rows()[1]);
+    """)
+    assert "can be saved once it's back" in got[0] and "Not saved yet:" in got[0] and got[1]  # the words this page has for every setting
+    assert got[1] == "≡2. Claude Codenot used"
+
+
+def test_without_codex_on_the_laptop_claude_reviews_and_there_is_nothing_to_choose():
+    got = reviewing("""
+        out.push(rows(), view().textContent, [radio('next'), radio('wait')].map((one) => [has(one, 'disabled'), has(one, 'checked')]), who().querySelectorAll('button').length);
+    """, laptop=NO_CODEX)
+    assert got[0] == ["1. Claude Codereviews", "Codexnot on this laptop"]
+    assert "Codex isn't on this laptop, so Claude Code reviews, in a new session. There is no one to wait for." in got[1]
+    assert got[2] == [[True, False], [True, False]] and got[3] == 0

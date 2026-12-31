@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  "title": "Reviews go on when the reviewer is out of usage",
+  "version": "v2",
+  "page": "../327-review-fallback/v2.html",
+  "finished": "ba0349d",
+  "examples": [
+    {
+      "says": "Settings, AI tools: \"Who reviews, in this order\" has Codex and then Claude Code, changed by dragging or with the arrow keys.",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
+      "note": ""
+    },
+    {
+      "says": "\"When the reviewer is out of usage\" is \"Use the next one\" unless changed to \"Wait for it\".",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
+      "note": ""
+    },
+    {
+      "says": "Use the next one: everyday work goes to the next reviewer, in a new session that didn't build it.",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
+      "note": ""
+    },
+    {
+      "says": "Use the next one: risky work waits for the first.",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
+      "note": ""
+    },
+    {
+      "says": "Wait for it: the review waits for the first, and goes on by itself.",
+      "mark": "",
+      "how": "a test",
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: a review ended by a usage limit counted toward the start limit, so repeated limits would in the end have asked you."
+    },
+    {
+      "says": "Both out: whichever is back first reviews it.",
+      "mark": "",
+      "how": "a test",
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: \"Try now\" cleared both tools' limits, so it could pick the one due back later. Its two pictures also had the other reset order; both were taken again."
+    },
+    {
+      "says": "The reviewer's model and effort are that tool's \"Reviews\".",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
+      "note": ""
+    },
+    {
+      "says": "A button lets you have the other tool review one waiting review.",
+      "mark": "",
+      "how": "a test",
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: the hand-over was also accepted when the review wasn't waiting, or from an old screen, and \"Try now\" said \"still no usage\" before the new try had answered."
+    },
+    {
+      "says": "Settings says as is, not saved, saved, and when saving fails.",
+      "mark": "different",
+      "how": "a test, and the reviewer (Codex)",
+      "note": "The reviewer (Codex): when ae doesn't answer a save, the page shows its own words for that, not \"Not saved. ae didn't answer. Try again.\" Left as the rest of Settings says it."
+    },
+    {
+      "says": "Settings with Codex not on this laptop.",
+      "mark": "different",
+      "how": "a test, and the reviewer (Codex)",
+      "note": "The reviewer (Codex): the lead's tool choice and Codex's heading also say it isn't there, which moves the phone's layout. Left, as that is how Settings already marks a missing tool."
+    },
+    {
+      "says": "The chat, Now and the ticket say who reviews and why, when it isn't simply the first one.",
+      "mark": "",
+      "how": "a test",
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: the ticket named the other reviewer before it had started, and had no \"Nothing to fix.\" Both are changed. The merge card in the builder's chat is still missing (see below), and the ticket still has no \"Work started\" comment."
+    },
+    {
+      "says": "When the first is back while the other is reading, the other finishes it.",
+      "mark": "",
+      "how": "a test",
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: nothing woke ae when the first reviewer's usage came back, so the message could stay as it was until the other one finished."
+    },
+    {
+      "says": "The other's review fails: it's said, and you can wait for the first.",
+      "mark": "",
+      "how": "a test",
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: after you had handed a review to Claude, \"Wait for Codex\" could pick Claude again."
+    },
+    {
+      "says": "No reset time given: ae says so and tries again now and then.",
+      "mark": "",
+      "how": "a test",
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: repeated limits would in the end stop the automatic tries."
+    },
+    {
+      "says": "Claude Code put first: a new Claude Code reviews what Claude Code built.",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
+      "note": ""
+    }
+  ],
+  "others": [
+    "The merge question isn't a card in the builder's chat with \"Yes, merge it\". It's on Now and in the lead's chat, in ae's usual words with \"Look and answer\". It does say who reviewed and why.",
+    "The builder's chat on the new page shows its real entries and its usual box and Pause link, where the drawing has one summary line.",
+    "Everyday work also shows \"Second review\" and \"Final fixes\", which are ae's usual steps. The drawing shortens them away.",
+    "Settings, not saved: the usual mark on the tab and dash before the change, which the drawing doesn't have.",
+    "Names of projects, times and counts in the pictures are made-up demo data."
+  ],
+  "pictures": [
+    {
+      "state": "Settings, nothing changed",
+      "size": "1280 by 800",
+      "signedOff": "settings-desk-signed-off.png",
+      "finished": "settings327-desk-finished.png"
+    },
+    {
+      "state": "Settings, nothing changed",
+      "size": "390 by 844",
+      "signedOff": "settings-phone-signed-off.png",
+      "finished": "settings327-phone-finished.png"
+    },
+    {
+      "state": "Settings, Wait for it picked, not saved",
+      "size": "1280 by 800",
+      "signedOff": "unsaved-desk-signed-off.png",
+      "finished": "unsaved-desk-finished.png"
+    },
+    {
+      "state": "Settings, Wait for it picked, not saved",
+      "size": "390 by 844",
+      "signedOff": "unsaved-phone-signed-off.png",
+      "finished": "unsaved-phone-finished.png"
+    },
+    {
+      "state": "Settings, Codex not on this laptop",
+      "size": "1280 by 800",
+      "signedOff": "nocodex-desk-signed-off.png",
+      "finished": "nocodex-desk-finished.png"
+    },
+    {
+      "state": "Settings, Codex not on this laptop",
+      "size": "390 by 844",
+      "signedOff": "nocodex-phone-signed-off.png",
+      "finished": "nocodex-phone-finished.png"
+    },
+    {
+      "state": "Codex out, Claude Code reading",
+      "size": "1280 by 800",
+      "signedOff": "moved-desk-signed-off.png",
+      "finished": "moved-desk-finished.png"
+    },
+    {
+      "state": "Codex out, Claude Code reading",
+      "size": "390 by 844",
+      "signedOff": "moved-phone-signed-off.png",
+      "finished": "moved-phone-finished.png"
+    },
+    {
+      "state": "The review is done",
+      "size": "1280 by 800",
+      "signedOff": "done-desk-signed-off.png",
+      "finished": "done-desk-finished.png"
+    },
+    {
+      "state": "The review is done",
+      "size": "390 by 844",
+      "signedOff": "done-phone-signed-off.png",
+      "finished": "done-phone-finished.png"
+    },
+    {
+      "state": "Risky work waits",
+      "size": "1280 by 800",
+      "signedOff": "risky-desk-signed-off.png",
+      "finished": "risky-desk-finished.png"
+    },
+    {
+      "state": "Risky work waits",
+      "size": "390 by 844",
+      "signedOff": "risky-phone-signed-off.png",
+      "finished": "risky-phone-finished.png"
+    },
+    {
+      "state": "Both out",
+      "size": "1280 by 800",
+      "signedOff": "both-desk-signed-off.png",
+      "finished": "bothout-desk-finished.png"
+    },
+    {
+      "state": "Both out",
+      "size": "390 by 844",
+      "signedOff": "both-phone-signed-off.png",
+      "finished": "bothout-phone-finished.png"
+    },
+    {
+      "state": "Now, a review that waits",
+      "size": "1280 by 800",
+      "signedOff": "now-desk-signed-off.png",
+      "finished": "riskynow-desk-finished.png"
+    },
+    {
+      "state": "Now, a review that waits",
+      "size": "390 by 844",
+      "signedOff": "now-phone-signed-off.png",
+      "finished": "riskynow-phone-finished.png"
+    }
+  ],
+  "noPictures": "",
+  "unchecked": [
+    "A real Codex or Claude Code running out of usage. Tests and pictures use a pretend one.",
+    "The ticket's comments have no picture: a test reads their words.",
+    "Saved and saving fails have no picture.",
+    "Dragging a row with a real finger on a phone."
+  ],
+  "open": [
+    "In this worktree: uv run python scripts/try_page.py",
+    "In the page it opens: Settings, then AI tools. Its made-up agents don't run out of usage, so the waiting states show only in the pictures."
+  ]
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>

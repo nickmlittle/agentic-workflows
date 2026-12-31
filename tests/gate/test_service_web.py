@@ -69,6 +69,12 @@ class StandIn(service.Runner):
     def carry_on(self, task):
         self._note("carry_on", task)
 
+    def try_now(self, task):
+        self._note("try_now", task)
+
+    def review_with(self, task, tool, stage):
+        self._note("review_with", task, tool, stage)
+
     def pause(self, task="", stream="", now=False):
         self._note("pause", task, stream, *(["now"] if now else []))
 
@@ -211,6 +217,8 @@ EVERY_REQUEST = [
     ("POST", "close_folder", {"project": "{project}", "folder": "/ours/papers"}),
     ("POST", "hold", {"task": "{task}"}),
     ("POST", "carry_on", {"task": "{task}"}),
+    ("POST", "try_now", {"task": "{task}"}),
+    ("POST", "review_with", {"task": "{task}", "tool": "claude", "stage": "s2"}),
     ("POST", "pause", {"task": "{task}"}),
     ("POST", "resume", {"stream": "s"}),
     ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),

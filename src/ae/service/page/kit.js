@@ -12,7 +12,7 @@ export const wide = matchMedia('(min-width: 1600px)');
 /* What only this page knows. `view` is the conversation on screen, `beside` the work that's open
    beside it, `desk` the work or the inbox with the whole page, `design` what's tried,
    `settings` the part of the settings that's open */
-export const ui = { view: '', beside: '', desk: null, design: null, settings: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, panel: '', other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
+export const ui = { view: '', beside: '', desk: null, design: null, settings: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', tried: '', ready: false, adding: false, panel: '', other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
 
 export const remembered = (name, usual) => { try { return JSON.parse(localStorage.getItem(name)) || usual; } catch { return usual; } };
 export const remember = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* a private window: it forgets */ } };

@@ -216,6 +216,8 @@ def _how(task: Row, records: Mapping[str, Any], paused: bool, step: str) -> tupl
     why = workflow.why_it_waits(work) if work else task["held"]
     asked = [one for one in records["decisions"] if _task_of(one, records) == task["id"]]
     held = next((one for one in asked if one["kind"] == HELD), None)
+    if work and (held or why) and workflow.second_failed(work):
+        return "stuck", "stopped on an error"
     if held or why:
         return "stuck", why or held["question"]
     if asked:
@@ -223,6 +225,8 @@ def _how(task: Row, records: Mapping[str, Any], paused: bool, step: str) -> tupl
     turn = task["turn"]
     if turn:
         return ("paused" if turn["for"] == PAUSE else "queued"), turn["words"]
+    if work and (review := workflow.review_now(work)):
+        return "working", review["row"]
     return "working", f"Finishing {step}, then it pauses." if paused else ""
 
 

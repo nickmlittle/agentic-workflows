@@ -64,7 +64,8 @@ class Preferences:
         offered = [{**{name: one[name] for name in ("name", "label", "there", "install", "models", "efforts")},
                     "terminal": _terminal(one["name"]) is not None} for one in self._offers()]
         values = {"tool": now.tool if now.tool in sessions.NAMES else USUAL, "projects_folder": now.projects_folder,
-                  "agents_at_once": str(now.agents_at_once), "look_at_screens": now.look_at_screens}
+                  "agents_at_once": str(now.agents_at_once), "look_at_screens": now.look_at_screens,
+                  "reviewers": now.reviewers, "review_out": now.review_out}
         for one in offered:
             values.update(_values(one["name"], _of(now, one["name"]), one["terminal"]))
         return {"mark": mark, "values": values, "tools": offered, "most": going.MOST,
@@ -217,10 +218,10 @@ def _changed(now: Settings, field: str, value: str, offered: dict[str, dict[str,
         if not (value.isascii() and value.isdigit() and len(value) < 4 and int(value)):
             raise Wrong("Give a whole number, 1 or more.")
         return replace(now, agents_at_once=int(value))
-    if field == "look_at_screens":
-        if value not in ALLOWED["look_at_screens"]:
+    if field in ("look_at_screens", "reviewers", "review_out"):
+        if value not in ALLOWED[field]:
             raise Wrong("Choose one of these.")
-        return replace(now, look_at_screens=value)
+        return replace(now, **{field: value})
     name, _, what = field.partition(".")
     if name not in offered or field not in _values(name, ToolSettings(), _terminal(name) is not None):
         raise AeError("There's no such setting.")

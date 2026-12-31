@@ -337,3 +337,12 @@ def test_a_tool_that_the_page_shows_as_chosen_is_saved_with_the_rest(served):
     assert laptop(served)["values"]["tool"] == "claude"
     assert save(served, {"agents_at_once": "4"})[1]["saved"] is True
     assert settings.load_settings().tool == "claude"
+
+
+def test_who_reviews_and_what_to_do_when_out_of_usage_are_saved(served):  # ticket 327
+    values = laptop(served)["values"]
+    assert (values["reviewers"], values["review_out"]) == ("codex,claude", "next")
+    assert save(served, {"reviewers": "claude,codex", "review_out": "wait"})[1]["saved"]
+    now = settings.load_settings()
+    assert (now.reviewers, now.review_out) == ("claude,codex", "wait")
+    assert set(save(served, {"reviewers": "codex", "review_out": "later"})[1]["wrong"]) == {"reviewers", "review_out"}

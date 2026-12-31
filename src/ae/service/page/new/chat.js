@@ -23,6 +23,7 @@ const fetching = new Set(), stale = new Set(); // the tasks asked for now, and t
 const shots = new Map(); // task and picture -> its address, '' if it's gone, null while it's fetched
 let gone = ''; // a chat that ae couldn't give
 let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
+let tried = null, trying = false; // the review that was just tried again, with how often it had met a limit, and whether a press is on its way
 let onPage = null; // a phone's "Page" tab, of a builder's chat. null until it's known whether there's a picture to open on
 
 /** The newest picture ae took of the page that a builder is making, if there's one. */
@@ -58,7 +59,7 @@ export function forget() { talks.clear(); works.clear(); gone = ''; }
 async function fetchWork(task) {
   if (fetching.has(task)) { stale.add(task); return; }
   fetching.add(task);
-  const had = works.get(task)?.pictures?.at(-1)?.picture;
+  const had = works.get(task)?.pictures?.at(-1)?.picture, said = JSON.stringify(works.get(task)?.review);
   try {
     do { stale.delete(task); works.set(task, { ...flat(await api.get('work', { id: task })), asked: Date.now() }); } while (stale.has(task));
   } catch {
@@ -68,8 +69,8 @@ async function fetchWork(task) {
   // A builder's chat that's just been opened, with no picture: its talk it is, also once one comes.
   const undecided = onPage === null && look()?.task?.id === task;
   if (undecided) onPage = Boolean(works.get(task)?.pictures?.length);
-  // A first or a newer picture changes the tabs too.
-  if (undecided || works.get(task)?.pictures?.at(-1)?.picture !== had) draw();
+  // A first or a newer picture changes the tabs too, and news of the review changes the talk and what's under it.
+  if (undecided || works.get(task)?.pictures?.at(-1)?.picture !== had || JSON.stringify(works.get(task)?.review) !== said) draw();
   else drawSteps(look());
 }
 
@@ -94,6 +95,34 @@ function drawSteps(it) {
   ]);
 }
 
+/* ---- a review that isn't simply the first one's ---- */
+
+/** Why, as ae words it, and whether it waits: nothing once the work is over, or while ae isn't running. */
+function reviewOf(it) {
+  const one = it.task && works.get(it.task.id);
+  return one && !ctx.down && !over(one) && one.review?.line ? one.review : null;
+}
+
+/** While it waits: try whoever it waits for now, or have the other tool do it, if there is one. */
+function waitingFor(it) {
+  const review = reviewOf(it);
+  if (!review?.waits) return null;
+  const task = it.task.id, hand = { claude: 'Claude', codex: 'Codex' }[review.other];
+  const until = /waits until (.+)$/.exec(review.step)?.[1];
+  const ask = (act, given, after) => async () => {
+    trying = true; tried = null; draw();
+    const done = await ctx.tell(() => api.post(act, given));
+    trying = false; tried = done ? after : null;
+    fetchWork(task);
+    draw();
+  };
+  const choice = (f, run, words) => h('button', { type: 'button', class: 'btn', 'data-f': f, disabled: trying, onclick: run }, words);
+  const again = tried?.stage === review.stage && review.tries > tried.tries; // only once the new try has met a limit too
+  return [again && h('p', { class: 'quietline', role: 'status' }, `Tried just now: still no usage${until ? `, until ${until}` : ''}.`),
+    h('div', { class: 'do' }, choice('trynow', ask('try_now', { task }, { stage: review.stage, tries: review.tries }), 'Try now'),
+      hand && choice('handover', ask('review_with', { task, tool: review.other, stage: review.stage }, null), `Have ${hand} review this one`))];
+}
+
 // What ae itself is doing isn't kept, so nothing tells of it: as today's page does, it's asked.
 setInterval(() => {
   const it = id && ctx && !ctx.down && !document.hidden && look(), one = it && it.task && works.get(it.task.id);
@@ -107,7 +136,7 @@ setInterval(() => {
 export async function show(conversation, context, plan = '') {
   ctx = context;
   const changed = conversation !== id;
-  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = ''; asking.stir(); }
+  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = ''; asking.stir(); }
   id = conversation;
   wanted = plan;
   if (!changed && talks.get(id)?.there) {
@@ -349,6 +378,7 @@ function talkOf(it) {
     it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
     says.inShort(it.list).map((one) => item(it, one)),
+    reviewOf(it) && h('p', { class: 'quietline' }, h('b', {}, reviewOf(it).line)),
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       h('span', { class: 'quietline' }, 'Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')))),
@@ -479,7 +509,7 @@ export function draw() {
   redraw(parts.talk, talkOf(it));
   // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
   const talked = talkedIn(it), atSide = paned(it);
-  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), asking.cards(
+  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it), asking.cards(
     it.waits.filter((w) => !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
     (w) => it.answeredHere.includes(w) && !talked.has(w.decision) && !(atSide && (it.isPlans(w) || it.pinnedSaid.includes(w))),
     ctx.forCards(id, { phone: narrow.matches })));

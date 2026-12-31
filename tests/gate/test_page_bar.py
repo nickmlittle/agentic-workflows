@@ -467,3 +467,9 @@ def test_no_row_can_become_higher_than_another():
     [bar_] = [one for one in look.splitlines() if one.startswith(".tiny {")]
     assert "display: block" in lines and "white-space: nowrap" in lines and "overflow: hidden" in lines and "height: 8px" in bar_
     assert ".job .title { font: 700 13px/20px" in look and ".job .step1 { font: 13px/18px" in look
+
+
+def test_a_review_that_waits_for_its_reviewer_says_so_in_the_bar():
+    this = work("first review", [attempt("build")])
+    this["review"] = {"waits": True, "step": "waits for usage", "row": "First review · waits for Codex", "line": "", "other": ""}
+    assert bar(this)["stage"] == "First review · waits for Codex"

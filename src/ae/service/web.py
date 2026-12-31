@@ -111,6 +111,8 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "close_folder": ({"project": TEXT, "folder": TEXT}, {}),
     "hold": ({"task": TEXT}, {}),
     "carry_on": ({"task": TEXT}, {}),
+    "try_now": ({"task": TEXT}, {}),
+    "review_with": ({"task": TEXT, "tool": TEXT, "stage": TEXT}, {}),
     "pause": ({}, {"task": TEXT, "stream": TEXT, "now": SWITCH}),
     "resume": ({}, {"task": TEXT, "stream": TEXT}),
     "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT, "stream": TEXT}),
@@ -513,6 +515,7 @@ class Requests:
         return {
             "work": asdict(work), "worker_conversations": self.store.talks(id),
             "next": {"do": now.do, "stage": now.stage, "why": now.why}, "waits": workflow.why_it_waits(work),
+            "review": workflow.review_now(work),
             "doing": doing, **self._checks(work.task),
             "landing": self._landing(work),
             # The newest that ae took of the page as it's being built, which the new page shows on a phone.
@@ -561,6 +564,14 @@ class Requests:
 
     def carry_on(self, task: str) -> dict:
         self.runner.carry_on(task)
+        return {}
+
+    def try_now(self, task: str) -> dict:
+        self.runner.try_now(task)
+        return {}
+
+    def review_with(self, task: str, tool: str, stage: str) -> dict:
+        self.runner.review_with(task, tool, stage)
         return {}
 
     def pause(self, task: str = "", stream: str = "", now: bool = False) -> dict:
