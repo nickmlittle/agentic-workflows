@@ -11,8 +11,8 @@ from typing import Any, Mapping, Sequence
 
 from ae.errors import AeError
 from ae.rules import backlog, flows, planning, streams, switch, workflow
-from ae.rules.decisions import CANT, FAILED, HELD, PLAN, QUESTION, SWITCH, TICKETS, seeing, tried
-from ae.rules.going import PAUSE, STOPPED_BY_OWNER
+from ae.rules.decisions import CANT, FAILED, HELD, MERGE, PLAN, QUESTION, SWITCH, TICKETS, seeing, tried
+from ae.rules.going import PAUSE, STOPPED_BY_OWNER, TESTS
 
 Row = Mapping[str, Any]
 
@@ -301,8 +301,47 @@ def _flight(task: Row, stages: Sequence[Row], records: Mapping[str, Any]) -> dic
     state, why = _how(task, records, paused, name)
     its = [one["id"] for one in records["attempts"] if one["task"] == task["id"]]
     chat = next((one["id"] for attempt in reversed(its) for one in records["worker_conversations"] if one["attempt"] == attempt), None)
+    stands = _stands(task, records, state, paused)
     return {"task": task["id"], "ticket": task["ticket"], "title": task["title"], "step": step, "of": of, "name": name,
-            "state": state, "why": why, "chat": chat, "paused": paused}
+            "state": state, "why": why, "chat": chat, "paused": paused, "stands": stands,
+            "until": records.get("limits", {}).get(task["id"]) if stands == "limit" else None,
+            "tool": work.last["tool"] if (work := records["works"].get(task["id"])) and _quiet(work) == "limit" else ""}
+
+
+def _stands(task: Row, records: Mapping[str, Any], state: str, paused: bool) -> str:
+    """How it stands in one word, which the new screens have a mark and words for: `off`, `stopped`, `refused`, `limit`,
+    `stuck`, `asked`, `pausing` once its step is done, `paused`, `turn`, `ready` while it gets its copy, or `running`."""
+    work = records["works"].get(task["id"])
+    if work:
+        if workflow.is_off(work):
+            return "off"
+        if quiet := _quiet(work):
+            return quiet
+    if state in ("stuck", "waits"):
+        return "asked" if state == "waits" else state
+    if work and (review := workflow.review_now(work)) and review["waits"]:
+        return "limit"
+    going = bool(work and work.going)
+    if paused:
+        return "pausing" if going else "paused"
+    if state == "queued" and not going and task["turn"]["for"] != TESTS:
+        return "turn"
+    return "ready" if task["state"] == workflow.PROPOSED else "running"
+
+
+def _quiet(work: workflow.Work) -> str:
+    """Why it only waits, and asks nothing that the owner doesn't know already: they stopped it or said no to its merge,
+    or its AI tool is out of usage. Empty if it's something else. As `whyHeld` on the page has it."""
+    held = work.task["held"]
+    if held == STOPPED_BY_OWNER:
+        return "stopped"
+    if not held and work.stage and workflow.at_limit(work) and work.stage["plan"]["role"] != workflow.REVIEWER:
+        return "limit"
+    merge = next((one for one in reversed(work.decisions) if one["kind"] == MERGE), None)
+    if merge and merge["state"] == "answered" and merge["choices"][:1] == ["no"] \
+            and workflow.why_it_waits(work).startswith("You said"):
+        return "refused"
+    return ""
 
 
 def _is_paused(task: Row, records: Mapping[str, Any]) -> bool:
@@ -355,7 +394,9 @@ def _waits(records: Mapping[str, Any], asked: Sequence[Row]) -> list[dict[str, A
         # A plan to agree to, and any question in a chat of a stream that nobody has begun, which is about its plan.
         plan = one["kind"] == PLAN or (not task and bool(stream) and stream["state"] == streams.PLANNED and one["kind"] in (QUESTION, TICKETS))
         title = task["title"] if task else stream["title"] if stream else (talks.get(one["conversation"]) or {}).get("title", "")
+        work = records["works"].get(task["id"]) if task and one["kind"] == HELD else None
         found.append({
+            **({"quiet": quiet} if work and (quiet := _quiet(work)) else {}),
             **{name: one[name] for name in ("kind", "project", "conversation", "question", "about", "options", "pick", "pick_why",
                                             "many", "asked")},
             "decision": one["id"], "plan": plan, "stream": stream["id"] if stream else None,
