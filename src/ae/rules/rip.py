@@ -75,6 +75,8 @@ def why_no_yes(found: Sequence[Row]) -> str:
         return "There's no such message of the owner's in this conversation. Give what's after “message” in the line before their words."
     if said["state"] == "waiting":
         return "That message is on its way to you. Read it first, and then try again."
+    if "start" in said["data"]:
+        return "That's their press of Start it, which asks you to ask them. Leave `yes` out."
     if said["data"].get("looking"):
         return "The owner wrote that beside a design that they were trying, so it's no yes to anything else. Leave `yes` out, and they're asked."
     return ""

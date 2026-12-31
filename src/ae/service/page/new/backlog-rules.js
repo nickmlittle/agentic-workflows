@@ -21,6 +21,8 @@ export function factsOf(project, now) {
     waits: new Map((now?.waits || []).filter((w) => w.project === project && w.ticket).map((w) => [w.ticket, w])),
     flights: new Map(flights.map((f) => [f.ticket, f])),
     lined: new Map(streams.filter((s) => s.state !== 'planned').flatMap((s) => (s.next || []).filter((one) => one.ticket).map((one) => [one.ticket, s.title]))),
+    starts: new Map((now?.starts || []).filter((one) => one.project === project).map((one) => [one.ticket, one])),
+    worked: new Set((now?.worked || []).filter((one) => one.project === project).map((one) => one.ticket)),
     since: new Set((now?.done || []).filter((one) => one.project === project).map((one) => one.ticket)),
   };
 }
@@ -38,10 +40,19 @@ export const waitsFor = (t, byId) => t.blocked_by.map((id) => byId.get(id)).filt
 
 export const day = (at) => (at ? new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
 
+/** Whether it's the usual question about starting one ticket, with no design. */
+export const asksToStart = (wait) => wait.kind === 'work' && !wait.about.agreed?.design;
+
+/** Only one that nobody works on, and that isn't done or waiting for the owner, can be asked to start. */
+export const canBeStarted = (t, facts) => ['ready', 'idea', 'later'].includes(groupOf(t, facts)) && !facts.lined.has(t.id) && !facts.worked.has(t.id);
+
 /** The few words beside a ticket's name. `strong` needs them, and `bad` is stuck. */
 export function words(t, facts, byId) {
   const group = groupOf(t, facts), wait = facts.waits.get(t.id), going = facts.flights.get(t.id);
-  if (group === 'needs') return { says: wait ? need(wait) : 'Needs a decision', strong: true };
+  if (group === 'needs') return { says: wait ? asksToStart(wait) ? 'Start it? Needs your yes' : need(wait) : 'Needs a decision', strong: true };
+  const start = facts.starts.get(t.id);
+  if (start?.state === 'asking') return { says: 'Asking the lead…' };
+  if (start?.state === 'failed') return { says: 'Couldn\'t ask the lead', bad: true };
   if (group === 'progress') {
     if (!going) return { says: t.status === 'in review' ? 'In review' : 'In progress' };
     const its = flight(going);

@@ -13,7 +13,7 @@ const EMPTY = { asked: 0, answer: null };
 const lists = new Map(); // project -> what was asked for and when
 const chosen = new Map(); // project -> what the owner changed: `find`, `folded` groups and groups shown `all`
 const places = new Map(); // project -> how far the list was read
-const state = { picking: false, talking: null, focus: '', asking: new Set(), had: '' };
+const state = { picking: false, talking: null, focus: '', asking: new Set(), starting: new Set(), had: '', told: new Map() };
 
 const of = (project) => {
   if (!chosen.has(project)) chosen.set(project, { find: '', folded: {}, all: {} });
@@ -55,6 +55,37 @@ function listed(project, ctx) {
 
 const again = (project, ctx) => () => { read(project, ctx); say('Reading the tickets.'); };
 
+/* ---- "Start it" ---- */
+
+const WHAT_HAPPENED = {
+  asking: () => 'Asking the lead. Nothing has started.',
+  failed: () => 'The lead couldn\'t be asked. Nothing was started.',
+  answered: () => 'The lead replied without asking for your yes. Nothing has started.',
+  yes: (t) => `Build “${t.title}”? It needs your yes.`,
+};
+
+/** Asks the lead to get it ready. Nothing starts before the yes that comes of it. */
+async function start(t, project, ctx) {
+  if (state.starting.has(t.id)) return;
+  state.starting.add(t.id);
+  state.focus = 'status';
+  await ctx.tell(() => api.post('start_ticket', { project, ticket: t.id, once: crypto.randomUUID() }));
+  state.starting.delete(t.id);
+}
+
+async function cancel(entry, ctx) {
+  state.focus = 'start';
+  if (await ctx.tell(() => api.post('cancel_start', { entry }))) say('Cancelled. Nothing was started.');
+}
+
+/** Said aloud once, as it happens. */
+function readOut(t, facts) {
+  const wait = facts.waits.get(t.id), now = wait && says.asksToStart(wait) ? 'yes' : facts.starts.get(t.id)?.state || '';
+  const had = state.told.get(t.id);
+  state.told.set(t.id, now);
+  if (had !== undefined && had !== now && WHAT_HAPPENED[now]) say(WHAT_HAPPENED[now](t));
+}
+
 /* ---- the lead's chat ---- */
 
 /** Where "Talk about it" goes. `ticket` is put over the box, to go with what the owner writes: nothing is sent. */
@@ -87,7 +118,7 @@ function row(t, group, facts, byId, project, open) {
     : its.bad ? h('span', { class: 'bang', role: 'img', 'aria-label': 'stuck' }, '!')
       : group === 'done' ? h('span', { class: facts.since.has(t.id) ? 'tick2' : 'tick2 old', role: 'img', 'aria-label': facts.since.has(t.id) ? 'done since you left' : 'done' }, '✓') : null;
   // What still says why, also while a ticket is open beside the list.
-  const why = group === 'needs' || group === 'progress' || wait || facts.lined.has(t.id) || says.waitsFor(t, byId).length > 0;
+  const why = group === 'needs' || group === 'progress' || wait || facts.lined.has(t.id) || ['asking', 'failed'].includes(facts.starts.get(t.id)?.state) || says.waitsFor(t, byId).length > 0;
   return h('li', { class: `nr${says.closed(t) ? ' closed' : ''}` },
     h('a', { class: `nl line${on ? ' on' : ''}${why ? ' why' : ''}`, href: address(project, t.id), 'data-f': `t:${t.id}`, 'data-row': t.id, 'aria-current': on ? 'true' : null,
       // Going from one to another takes its place, so that Back closes what's open.
@@ -129,7 +160,10 @@ function inList(project, ctx, answer, open) {
       press('clear', () => { mine.find = ''; state.focus = 'find'; ctx.draw(); }, 'underlined', 'Clear search'))];
   }
   const facts = says.factsOf(project, ctx.now);
-  return [!find && !open_.length && said('muted', 'All of it is done. Tell the lead what\'s next.'),
+  for (const one of rows) readOut(one, facts);
+  const answeredHere = !open && (ctx.now?.pressed || []).some((w) => rows.some((one) => one.id === w.ticket))
+    && asking.receipt({ now: ctx.now, tell: ctx.tell, draw: ctx.draw, down: ctx.down, words: (w) => w.title, undone: () => stale(project) });
+  return [answeredHere, !find && !open_.length && said('muted', 'All of it is done. Tell the lead what\'s next.'),
     !find && open_.length > 0 && !open_.some((t) => says.groupOf(t, facts) === 'needs') && said('saidline', 'Nothing here needs you.'),
     ...found];
 }
@@ -210,8 +244,10 @@ function reading(t, ctx, project, tickets) {
 function asked(t, ctx, project) {
   const wait = says.factsOf(project, ctx.now).waits.get(t.id);
   if (!wait) return null;
-  const [question, answers] = asking.card(wait, ctx.forCards('backlog', { panel: true, hinted: ctx.hinted, sending() {}, answered: () => stale(project), lost() {} }));
-  return { question: question.querySelector('div.asked'), answers };
+  const toStart = says.asksToStart(wait);
+  const [question, answers] = asking.card(wait, ctx.forCards('backlog', { panel: true, hinted: ctx.hinted, sending() {}, answered: () => stale(project), lost() {},
+    bare: toStart, said: toStart ? (id) => ({ yes: 'You approved it', no: 'Not now' })[id] : null }));
+  return { question: question.querySelector('div.asked'), answers, toStart, decision: wait.decision };
 }
 
 /** What can be done with it, at the panel's foot. */
@@ -221,17 +257,54 @@ function foot(t, ctx, project, card) {
   // What was just answered about it, with Undo.
   const answered = (ctx.now?.pressed || []).some((w) => w.ticket === t.id) && asking.receipt({ now: ctx.now, tell: ctx.tell, draw: ctx.draw, down: ctx.down, words: (w) => w.title, undone: () => stale(project) });
   if (card) {
-    card.answers.querySelector('div.do')?.append(talkIt());
+    const buttons = card.answers.querySelector('div.do');
+    if (card.toStart && buttons) return startAsked(card, buttons, talkIt());
+    buttons?.append(talkIt());
     return card.answers;
   }
   const lined = facts.lined.get(t.id);
   const builder = going?.chat && (() => { fromHere(going.chat, project, t.id); location.hash = chatOf(going.chat); });
+  if (says.canBeStarted(t, facts)) return toStart(t, ctx, project, facts, answered, talkIt());
   return h('div', { class: 'foot' },
     answered,
     ctx.down && h('p', { class: 'bad' }, 'ae isn\'t running, so nothing can be answered.'),
     t.status === 'needs decision' && h('p', {}, 'This needs a decision before it can be built.'),
+    facts.worked.has(t.id) && !lined && !going && !answered && h('p', {}, 'Work on it is lined up already.'),
     lined && h('p', {}, `It starts by itself in “${lined}”, as you agreed with that plan.`),
     h('div', { class: 'acts' }, builder && press('builder', builder, 'btn', 'Open its builder\'s chat'), talkIt()));
+}
+
+/** The usual yes, as it's asked here. "Not now" stands where "Start it" was, so a second press of that starts nothing. */
+function startAsked(card, buttons, talkIt) {
+  const its = (id) => buttons.querySelector(`[data-f="${card.decision}:${id}"]`);
+  const yes = its('yes'), no = its('no');
+  if (no) no.textContent = 'Not now';
+  if (yes && !yes.disabled) yes.textContent = 'Approve and start building';
+  const rest = [...buttons.children].filter((one) => one !== yes && one !== no);
+  buttons.replaceChildren(...[no, talkIt, yes, ...rest].filter(Boolean));
+  return card.answers;
+}
+
+/** The foot of one that nobody works on: "Start it", and what has come of pressing it. */
+function toStart(t, ctx, project, facts, answered, talkIt) {
+  const asked = facts.starts.get(t.id), byId = new Map((lists.get(project)?.answer?.tickets || []).map((one) => [one.id, one]));
+  const waits = says.waitsFor(t, byId), asking = asked?.state === 'asking', failed = asked?.state === 'failed';
+  const off = Boolean(ctx.down) || waits.length > 0 || asking;
+  const why = ctx.down ? h('p', { class: 'bad', id: 'why' }, 'ae isn\'t running, so nothing can be started or answered.')
+    : waits.length > 0 ? h('p', { id: 'why' }, `It waits for ${waits.map((one) => `${one.id} “${one.title}”`).join(' and ')}, which ${waits.length === 1 ? 'isn\'t' : 'aren\'t'} done.`)
+      : failed ? h('p', { class: 'bad', id: 'why' }, `The lead couldn't be asked: ${asked.why} Nothing was started.`)
+        : asked?.state === 'answered' ? h('p', { id: 'why' }, 'The lead replied without asking for your yes. Nothing has started. ',
+          link(chatOf(asked.conversation), 'reply', 'underlined', 'Read it'))
+          : null;
+  const go = h('button', { type: 'button', class: `btn${t.status === 'ready' ? ' go' : ''}`, 'data-f': 'start', disabled: off, 'aria-describedby': why ? 'why' : null,
+    onkeydown: (e) => { if (e.repeat) e.preventDefault(); }, onclick: () => start(t, project, ctx) }, failed ? 'Try again' : 'Start it');
+  return h('div', { class: 'foot' },
+    answered,
+    asking && h('p', {}, h('span', { class: 'working', 'data-f': 'status', tabindex: '-1' }, 'Asking the lead to get it ready. Nothing has started.'), ' ',
+      press('cancel', () => cancel(asked.entry, ctx), 'underlined', 'Cancel')),
+    why,
+    ctx.hinted && h('p', { class: 'bad' }, ctx.hinted),
+    h('div', { class: 'acts' }, go, talkIt));
 }
 
 /** The open ticket, for beside the list, or beside the chat that's about it. Nothing if none is open. */

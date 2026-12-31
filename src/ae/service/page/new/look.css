@@ -25,6 +25,7 @@ button:disabled { cursor: default; opacity: .6; }
 
 /* What moves. `moves.js` says how far along each one is. If the computer asks for less movement, none of it is there. */
 @media (prefers-reduced-motion: no-preference) {
+  .working::before { animation: turn 1.6s linear infinite; }
   .mark.work svg { animation-name: turn; animation-duration: 1.6s; animation-timing-function: linear; animation-iteration-count: infinite; }
   .just { animation-name: arrive; animation-duration: var(--t-arrive); animation-timing-function: var(--ease-out); }
   .chev { transition: rotate var(--t-fade) var(--ease-move); }
@@ -193,6 +194,12 @@ header.looked .back { display: inline-flex; }
 .did dt { color: var(--quiet); font-size: var(--fs-small); }
 .did dd { margin: 0 0 var(--space-sm); }
 .did .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.beside > .foot .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.beside > .foot > p { margin-bottom: var(--space-xs); font-size: var(--fs-small); }
+/* Where the yes doesn't fit beside the others it goes above, never to where "Start it" was. */
+.beside > .foot.asked .do { flex-wrap: wrap-reverse; }
+.beside > .foot .btn:disabled, .beside > .foot .btn.go:disabled { background: transparent; border-color: var(--line); color: var(--quiet); }
+.working::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: var(--space-sm); border: 1.6px solid var(--quiet); border-top-color: transparent; border-radius: 50%; }
 /* A card with all that its yes covers: the buttons come after it, and nothing in it scrolls by itself. */
 .asked.whole { grid-template-columns: minmax(0, 1fr); }
 .asked.whole .do { justify-content: flex-start; max-width: none; }
