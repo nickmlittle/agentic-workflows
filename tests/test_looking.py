@@ -25,7 +25,7 @@ from typer.testing import CliRunner
 from ae import cli, settings
 from ae.errors import AeError
 from ae.rules import going, looked, workflow
-from ae.service import leads, looking, merging, screens_tried
+from ae.service import leads, looking, screens_tried
 from ae.service.work import Works
 
 PNG = looking.PNG + b"made up"
