@@ -116,6 +116,10 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT, "stream": TEXT}),
     "start_chat": ({"project": TEXT, "words": TEXT, "once": TEXT}, {}),
     "start_flow": ({"project": TEXT, "kind": TEXT, "words": TEXT, "mode": TEXT, "once": TEXT}, {}),
+    "flow_skip": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {}),
+    "flow_back": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {"undo": SWITCH}),
+    "flow_pause": ({"flow": TEXT}, {}),
+    "flow_resume": ({"flow": TEXT}, {}),
     "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
@@ -579,6 +583,20 @@ class Requests:
         made = self.store.start_flow(project, kind, words, mode, once)
         self._tell(self.runner.said, made["id"])
         return made
+
+    # The owner's presses on a flow. No tool of a lead or a worker leads to these.
+
+    def flow_skip(self, flow: str, block: str, once: str) -> dict:
+        return self.store.flow_skip(flow, block, once)
+
+    def flow_back(self, flow: str, block: str, once: str, undo: bool = False) -> dict:
+        return self.store.flow_back(flow, block, once, undo)
+
+    def flow_pause(self, flow: str) -> dict:
+        return self.store.flow_pause(flow)
+
+    def flow_resume(self, flow: str) -> dict:
+        return self.store.flow_resume(flow)
 
     def put_away(self, conversation: str, away: bool) -> dict:
         return self.store.put_away(conversation, away)

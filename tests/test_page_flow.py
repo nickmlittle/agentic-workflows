@@ -1,0 +1,159 @@
+"""A flow's chat: the steps along the top, what's said of the step, and the presses (run in Node where that's installed)."""
+
+import json
+import subprocess
+
+from test_page_copy import BROWSER
+from test_page_new import SETUP
+from test_page_now import NEW, js as now_js, needs_node
+from test_page_rules import NODE, NODE_MAY_TAKE
+
+TITLES = [("investigate", "Investigate", "A developer makes it happen and finds why."), ("fix", "Fix", "A builder fixes it and adds a test."),
+          ("review", "Review", "A second model reads the change. Tests must pass."), ("check", "Your check", "You try the fix before it merges.")]
+
+
+def flow(at="fix", states=("done", "now", "todo", "todo"), skippable=True, paused=False, undo="", signs=()):
+    return {"flow": "f", "conversation": "c", "project": "p", "kind": "bug", "mode": "prove", "at": at, "face": "",
+            "paused": paused, "skippable": skippable, "undo": undo,
+            "steps": [{"block": block, "title": title, "note": note, "state": state, "signs": block in signs,
+                       "changed": "2026-12-31T12:00:00Z"} for (block, title, note), state in zip(TITLES, states)]}
+
+
+def js(expression, **given):
+    return now_js(expression, rules=NEW / "flow-rules.js", **given)
+
+
+def said(notes):
+    return [(one["text"], [each["words"] for each in one["acts"]]) for one in notes]
+
+
+@needs_node
+def test_the_steps_show_where_the_flow_is_and_only_what_it_has_been_through_opens():
+    bar = js("r.bar(f, 1)", f=flow(at="review", states=("skipped", "done", "now", "todo")))
+    assert [(one["label"], one["state"], one["words"], one["reachable"], one["shown"]) for one in bar] == [
+        ("Investigate, skipped", "skip", "skipped", True, False), ("Fix", "done", "done", True, True),
+        ("Review", "now", "where it is", True, False), ("Your check", "", "not yet", False, False)]
+
+
+@needs_node
+def test_the_step_its_at_says_what_it_is_and_can_be_skipped():
+    assert said(js("r.notes(f, 1)", f=flow())) == [("A builder fixes it and adds a test.", ["Skip this step"])]
+
+
+@needs_node
+def test_no_skip_is_offered_where_it_isnt_allowed():
+    signing = flow(skippable=False, signs=("fix",))
+    assert said(js("r.notes(f, 1)", f=signing)) == [("A builder fixes it and adds a test. It can't be skipped.", [])]
+    check = flow(at="check", states=("done", "done", "done", "now"), skippable=False)
+    assert said(js("r.notes(f, 3)", f=check)) == [("You try the fix before it merges.", [])]
+
+
+@needs_node
+def test_an_earlier_step_can_be_gone_back_to_and_a_skipped_one_done_after_all():
+    past = js("r.notes(f, 0)", f=flow())
+    assert said(past) == [("Looking back at Investigate. Work goes on at Fix.", ["Go back to this step", "Back to Fix"])]
+    assert [(one["does"], one["block"]) for one in past[0]["acts"]] == [("back", "investigate"), ("see", "fix")]
+    skipped = js("r.notes(f, 0)", f=flow(states=("skipped", "now", "todo", "todo")))
+    assert said(skipped) == [("You skipped Investigate on 31 Dec. It's noted.", ["Do it after all", "Back to Fix"])]
+    assert skipped[0]["acts"][0]["does"] == "back"
+
+
+@needs_node
+def test_after_going_back_there_is_an_undo():
+    notes = js("r.notes(f, 1)", f=flow(undo="fix"))
+    assert said(notes)[0] == ("Back at Fix. The steps after it are done again. What's built stays until then.", ["Undo"])
+    assert (notes[0]["acts"][0]["does"], notes[0]["acts"][0]["block"]) == ("undo", "fix")
+
+
+@needs_node
+def test_each_step_has_its_write_up_beside_the_talk():
+    now = flow()
+    assert [js("r.pane(f, i)", f=now, i=at)["title"] for at in range(4)] == ["What was wrong", "The change", "The change", "Try it"]
+    assert js("r.pane(f, 0)", f=flow(states=("skipped", "now", "todo", "todo")))["tag"] == "Skipped"
+
+
+def page(scenario, shown, phone=False):
+    given = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
+                    {"stored": {}, "at": "#chat/c", "phone": phone, "the_flow": shown}.items())
+    code = f"""{BROWSER}{given}{SETUP}
+answers.state = () => ({{ ...none(), rev, problem: '', projects: [{{ id: 'p', rev: 1, name: 'trail-notes', folders: [], settings: '' }}],
+  conversations: [{{ id: 'c', rev: 1, project: 'p', made: '1', title: 'Map is grey', seen: 99 }}] }});
+// The stand-in's elements can't say what classes they have, which the chat asks.
+Object.defineProperty(El.prototype, 'classList', {{ get() {{ const el = this; return {{ toggle() {{}}, add() {{}}, remove() {{}}, contains: (one) => el.className.split(' ').includes(one) }}; }} }});
+const before = answers.now;
+answers.now = () => ({{ ...before(), flows: [the_flow] }});
+answers.conversation = () => ({{ entries: [{{ id: 'e', conversation: 'c', place: 1, kind: 'note', by: 'owner', data: {{ how: 'flow' }}, state: 'done', made: '2026-12-31T12:00:00Z', text: 'You skipped Investigate, 31 Dec' }}], decisions: [], earlier: 0, more: false }});
+const out = [];
+await import({(NEW / 'page.js').as_uri()!r}); await settle();
+const chat = () => document.getElementById('chat');
+const text = () => chat().textContent;
+const button = (words) => chat().querySelectorAll('button').find((one) => one.textContent.startsWith(words));
+const pressed = async (words) => {{ button(words).onclick(); await settle(); }};
+{scenario}
+process.stdout.write(JSON.stringify(out)); process.exit(0);"""
+    done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
+                          encoding="utf-8", timeout=NODE_MAY_TAKE)
+    assert done.returncode == 0 and done.stdout, done.stderr
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_a_flows_chat_has_its_header_steps_note_and_write_up_and_what_was_skipped_is_in_the_talk():
+    seen, = page("out.push(text());", flow())
+    for words in ("Map is grey", "Quick bug fix, trail-notes", "Investigate", "Your check", "Pause", "Skip this step",
+                  "A builder fixes it and adds a test.", "The change", "You skipped Investigate, 31 Dec"):
+        assert words in seen
+
+
+@needs_node
+def test_skipping_and_pausing_are_the_owners_presses():
+    skipped, paused = page("""
+        await pressed('Skip this step'); out.push(posted.filter(([name]) => name === 'flow_skip').map(([, body]) => body));
+        await pressed('Pause'); out.push(posted.filter(([name]) => name === 'flow_pause').map(([, body]) => body));
+    """, flow())
+    assert [(one["flow"], one["block"], bool(one["once"])) for one in skipped] == [("f", "fix", True)]
+    assert paused == [{"flow": "f"}]
+
+
+@needs_node
+def test_a_paused_flow_says_so_and_is_continued():
+    seen, sent = page("""
+        out.push(text()); await pressed('Continue'); out.push(posted.filter(([name]) => name === 'flow_resume').map(([, body]) => body));
+    """, flow(paused=True))
+    assert "Paused. Nothing new starts until you continue." in seen and sent == [{"flow": "f"}]
+
+
+@needs_node
+def test_looking_back_then_going_back_and_undo():
+    looked, back, undone = page("""
+        await pressed('Investigate'); out.push(text());
+        await pressed('Go back to this step'); out.push(posted.filter(([name]) => name === 'flow_back').map(([, body]) => body));
+        await pressed('Back to Fix'); await pressed('Undo'); out.push(posted.filter(([name]) => name === 'flow_back').at(-1)[1]);
+    """, flow(undo="fix"))
+    assert "Looking back at Investigate. Work goes on at Fix." in looked
+    assert [(one["flow"], one["block"], "undo" in one) for one in back] == [("f", "investigate", False)]
+    assert (undone["block"], undone["undo"]) == ("fix", True)
+
+
+@needs_node
+def test_going_back_on_a_phone_opens_that_steps_write_up():
+    talking, gone_back = page("""
+        const of = () => chat().className;
+        await pressed('Investigate'); out.push(of()); await pressed('Go back to this step'); out.push(of());
+    """, flow(), phone=True)
+    assert "on-pane" not in talking and "on-pane" in gone_back
+
+
+@needs_node
+def test_a_step_not_reached_yet_cant_be_opened():
+    seen, = page("await pressed('Your check'); out.push(text());", flow())
+    assert "A builder fixes it and adds a test." in seen and "Looking back" not in seen
+
+
+@needs_node
+def test_a_phone_shows_the_talk_or_the_write_up_by_its_tabs():
+    first, then = page("""
+        const of = () => chat().className;
+        out.push(of()); await pressed('The change'); out.push(of());
+    """, flow(), phone=True)
+    assert "on-pane" not in first and "on-pane" in then
