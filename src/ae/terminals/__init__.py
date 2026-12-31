@@ -10,7 +10,7 @@ from ae.errors import AeError
 from ae.modules import Module, load
 from ae.tools import Launch
 
-NAMES = ("cmux", "vscode", "plain")  # in the order setup suggests them
+NAMES = ("cmux", "plain")  # in the order setup suggests them
 
 # What a terminal may say it `cannot` do.
 SEND = "send a message"
@@ -80,4 +80,8 @@ class Terminal(Module):
 
 
 def get(name: str) -> Terminal:
+    if name == "vscode":  # gone, but settings and agents' records may still say it
+        from ae.terminals.vscode_gone import VSCodeGone
+
+        return VSCodeGone()
     return load(__name__, NAMES, name, "a terminal")()

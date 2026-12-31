@@ -273,6 +273,7 @@ function Install-Ae {
     if (-not $ae -or -not (Test-Run $ae '--help' -Quiet)) {
         Stop-Install "ae was installed, but this laptop wouldn't run it from $bin."
     }
+    $null = Test-Run $ae 'remove-vscode'  # VS Code support is gone: the extension goes too
 
     if ($updating) { # update.ps1 does the rest, and what's remembered stays as it is
         $itsPython = Join-Path $env:UV_TOOL_DIR 'agentic-workflows\Scripts\python.exe'
