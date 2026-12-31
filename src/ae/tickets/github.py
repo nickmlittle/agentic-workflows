@@ -25,6 +25,7 @@ WHY_RISKY = "**Risky:** "
 REASONS = {"done": "completed", "dropped": "not_planned"}  # GitHub's, for closing an issue
 PATIENCE = 60.0  # seconds to wait for another ae to finish changing a ticket
 A_LOOK = 4.0  # seconds to look for tickets that are there already
+A_LONG_LOOK = 60  # seconds, to read every ticket, hundreds of them at times
 
 ISSUE = """
     id number title body state stateReason repository { nameWithOwner }
@@ -206,7 +207,7 @@ class GitHubIssues(tickets.Store):
         return [self._commented(issue) for issue in issues]
 
     def every_ticket(self) -> list[tickets.Kept]:
-        issues = self._every(EVERY_ISSUE, lambda repository: repository["issues"])
+        issues = self._every(EVERY_ISSUE, lambda repository: repository["issues"], until=time.monotonic() + A_LONG_LOOK)
         return [tickets.Kept(self._commented(issue), issue["createdAt"] or "", issue["closedAt"] or "") for issue in issues]
 
     def _commented(self, issue: dict[str, Any]) -> tickets.Ticket:

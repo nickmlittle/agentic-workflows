@@ -855,3 +855,4 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
   .ticket .links a { min-height: 44px; min-width: 44px; }
   body[data-view="chat"].opened .beside { display: none; }
 }
+.beside > .read > .ticket + .asked { margin-top: var(--space-xl); }

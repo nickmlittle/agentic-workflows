@@ -241,5 +241,8 @@ def test_a_ticket_with_a_question_of_its_own_can_be_answered_there():
     question = {"decision": "d", "project": "p", "ticket": "70", "kind": "question", "question": "Which service?", "conversation": "talk",
                 "about": {}, "options": [{"id": "a", "label": "Use ours", "detail": ""}], "pick": [], "pick_why": "", "many": False,
                 "title": "Gift notes", "stream": None, "task": "t", "asked": "1"}
-    got, = page("out.push(beside().textContent);", at="#backlog/p/70", waits=[question])
-    assert "Which service?" in got and "Use ours" in got
+    read, foot = page("out.push(beside().querySelector('div.read').textContent, beside().querySelector('div.foot').textContent);",
+                      at="#backlog/p/70", waits=[question])
+    # What's read scrolls above, and the answers stay pinned at the foot, as beside Now.
+    assert "Which service?" in read and "A note on the slip." in read
+    assert "Use ours" in foot and "Talk about it" in foot and "Which service?" not in foot

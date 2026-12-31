@@ -206,18 +206,23 @@ function reading(t, ctx, project, tickets) {
     t.comments.length > 0 && [h('h4', {}, `${t.comments.length} ${t.comments.length === 1 ? 'comment' : 'comments'}`), h('ul', {}, t.comments.map((c) => h('li', { class: 'c' }, c)))]);
 }
 
+/** The same card as beside Now for a question about it: what's read of it, and what's pinned under that. */
+function asked(t, ctx, project) {
+  const wait = says.factsOf(project, ctx.now).waits.get(t.id);
+  if (!wait) return null;
+  const [question, answers] = asking.card(wait, ctx.forCards('backlog', { panel: true, hinted: ctx.hinted, sending() {}, answered: () => stale(project), lost() {} }));
+  return { question: question.querySelector('div.asked'), answers };
+}
+
 /** What can be done with it, at the panel's foot. */
-function foot(t, ctx, project) {
-  const facts = says.factsOf(project, ctx.now), wait = facts.waits.get(t.id), going = facts.flights.get(t.id);
+function foot(t, ctx, project, card) {
+  const facts = says.factsOf(project, ctx.now), going = facts.flights.get(t.id);
   const talkIt = () => press('talk', () => talk(project, ctx, t), 'btn quiet', 'Talk about it');
   // What was just answered about it, with Undo.
   const answered = (ctx.now?.pressed || []).some((w) => w.ticket === t.id) && asking.receipt({ now: ctx.now, tell: ctx.tell, draw: ctx.draw, down: ctx.down, words: (w) => w.title, undone: () => stale(project) });
-  if (wait) {
-    // The same card as beside Now, with its question in the foot, and the ticket above it to read.
-    const [question, answers] = asking.card(wait, ctx.forCards('backlog', { panel: true, hinted: ctx.hinted, sending() {}, answered: () => stale(project), lost() {} }));
-    answers.prepend(...question.querySelector('div.what').childNodes);
-    answers.querySelector('div.do')?.append(talkIt());
-    return answers;
+  if (card) {
+    card.answers.querySelector('div.do')?.append(talkIt());
+    return card.answers;
   }
   const lined = facts.lined.get(t.id);
   const builder = going?.chat && (() => { fromHere(going.chat, project, t.id); location.hash = chatOf(going.chat); });
@@ -236,14 +241,15 @@ export function panel(ctx, at) {
   if (!project || !id) return [];
   const tickets = lists.get(project)?.answer?.tickets || [], t = tickets.find((one) => one.id === id);
   if (!t) return [];
+  const card = !talking && asked(t, ctx, project);
   const up = address(project), shut = (e) => { if (talking) { e.preventDefault?.(); state.talking.ticket = ''; ctx.draw(); } };
   const name = ctx.kept.projects.get(project)?.name || '';
   return [
     h('header', {}, h('a', { class: 'back', href: up, 'data-f': 'panelback', 'aria-label': 'Back to the backlog', onclick: shut }, '‹'),
       h('h2', {}, `${name}, ticket ${t.id}`), h('a', { class: 'underlined shut', href: up, 'data-f': 'panelshut', onclick: shut }, 'Close')),
-    h('div', { class: 'read', tabindex: '-1', 'data-id': `ticket:${t.id}` }, reading(t, ctx, project, tickets)),
+    h('div', { class: 'read', tabindex: '-1', 'data-id': `ticket:${t.id}` }, reading(t, ctx, project, tickets), card && card.question),
     // Beside the chat it's there to be read, and the chat is what's done with it.
-    !talking && foot(t, ctx, project),
+    !talking && foot(t, ctx, project, card),
   ].filter(Boolean);
 }
 
