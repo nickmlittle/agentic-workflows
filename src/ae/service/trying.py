@@ -50,6 +50,7 @@ class Trials:
         self._one, self._lock = threading.Lock(), threading.Lock()
         self._going: dict[str, tuple[threading.Thread, threading.Event]] = {}  # by the yes
         self._closed = False
+        self._again: set[str] = set()  # asked for while its thread was still finishing
         self._left = threading.Thread(target=self._clear_what_was_left, daemon=True)
         if runs:
             self._left.start()
@@ -102,6 +103,9 @@ class Trials:
             self.store.outcome(decision, "try", {"state": decisions.TRYING})
         if app_failed:
             self.store.outcome(decision, "see", {"state": decisions.TRYING, **_planned(yes)})
+        with self._lock:
+            if decision in self._going:
+                self._again.add(decision)  # it begins once that one has let go
         self.begin(decision)
 
     def tell_to_stop(self, project: str) -> None:
@@ -197,6 +201,11 @@ class Trials:
                 how, done = None, False
             finally:
                 self._going.pop(decision, None)
+                again = decision in self._again
+                self._again.discard(decision)
+        if again and not stop.is_set():
+            with suppress(AeError):  # ae is stopping
+                self.begin(decision)
         if (how or done) and not stop.is_set():
             with suppress(AeError):  # the same
                 self._over(self.store.decision(decision))

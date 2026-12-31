@@ -308,7 +308,7 @@ def _held(records: Mapping[str, Any], project: str) -> str:
     """Why a plan there can't be agreed yet."""
     offers = [one for one in records["decisions"] if one["kind"] == SWITCH and one["project"] == project]
     on = {yes["about"]["repo"]: yes for yes in records["switches"] if yes["project"] == project}
-    return switch.why_plan_waits(on, () if records.get("no_pictures") else offers)
+    return "" if records.get("no_pictures") else switch.why_plan_waits(on, offers)
 
 
 def _seeing(records: Mapping[str, Any]) -> list[dict[str, Any]]:

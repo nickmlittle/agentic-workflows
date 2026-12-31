@@ -705,8 +705,9 @@ class Store:
             return self._why_plan_waits(project)
 
     def _why_plan_waits(self, project: str) -> str:
-        offers = [] if looking.never() else self._open_offers(project)
-        return switch.why_plan_waits(self._switched(project), offers)
+        if looking.never():  # nothing here can be seen, also while a check waits its turn
+            return ""
+        return switch.why_plan_waits(self._switched(project), self._open_offers(project))
 
     def switch_off(self, project: str) -> None:
         """The owner's own button. Nothing of any work there goes on from here. Whoever runs it has to be

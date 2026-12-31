@@ -142,3 +142,43 @@ def test_now_says_that_planning_waits_and_the_plans_card_says_why(office, chat, 
     got = now.answer(office.store)
     assert [one["state"] for one in got["seeing"]] == ["failed"]
     assert "can't see" in next(one for one in got["waits"] if one["kind"] == decisions.PLAN)["held"]
+
+
+# What the review found.
+
+
+def test_try_again_pressed_while_the_check_is_still_finishing_runs_once_more(office, chat, ran):  # noqa: F811
+    camera = Camera()
+    lead, asked = planning(office, chat, camera, **APP_GIVEN)
+    trials = office.team.works.trials
+    camera.came = FAILS
+
+    def over(yes, ended=trials._over):  # not reached before the worker lets go
+        ended(yes)
+
+    def presses(decision, about, folder, step, stop, taken=camera.__call__):
+        came = taken(decision, about, folder, step, stop)
+        if len(camera.asked) == 1:  # the failure is on record and the worker still has its place
+            office.store.outcome(decision, "see", {**came, "planning": chat})
+            camera.came = {"state": "passed", "task": "setup-x", "picture": "p.png"}
+            trials.again(decision)
+            return {"state": decisions.TRYING}
+        return came
+
+    trials.see = presses
+    plans(office, lead)
+    office.until(lambda: seen(office, asked)["state"] == "passed", "the second picture")
+
+
+def test_a_laptop_that_cant_take_pictures_holds_nothing_even_before_the_check_has_run(desk, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(looking, "never", lambda: True)
+    yes(desk, {**OFFER, **APP})
+    assert desk.store.why_plan_waits(desk.store.project_of(desk.chat)["id"]) == ""
+
+
+def test_the_no_screen_line_is_for_a_project_that_has_no_app_also_in_its_settings(office, chat, ran):  # noqa: F811
+    from ae.service import now
+
+    camera = Camera()
+    planning(office, chat, camera)
+    assert now.answer(office.store)["noscreen"] == [office.store.state()["projects"][0]["id"]]

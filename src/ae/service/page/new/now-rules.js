@@ -8,7 +8,15 @@ const SETTLES = 500; // ms in which a press was meant for what was there before
 const open = (stream) => stream.total - stream.done;
 const busy = (p) => p.streams.some((s) => open(s) > 0 || s.flight.length) || Boolean(p.fixes && (p.fixes.flight.length || p.fixes.next.length));
 
-export function heading({ waits, projects }) {
+/** What they can answer now. A plan that waits for the app isn't, where something else says so: the line that planning
+ *  waits, or the question about the app. */
+export function answerable({ waits, seeing = [] }) {
+  const told = new Set([...seeing.filter((one) => one.state === 'failed'), ...waits.filter((w) => w.kind === 'switch')].map((one) => one.project));
+  return waits.filter((w) => !(w.kind === 'plan' && w.held && told.has(w.project)));
+}
+
+export function heading(now) {
+  const { projects } = now, waits = answerable(now);
   if (waits.length) return `${waits.length} ${waits.length === 1 ? 'waits' : 'wait'} for you`;
   return projects.length && !projects.some(busy) ? 'All of it is done' : 'Nothing waits for you';
 }
@@ -190,10 +198,11 @@ export function rows(now, projects = [], apart = new Set()) {
   const names = new Map([...projects.map((p) => [p.id, p.name]), ...planned.map((p) => [p.project, p.name]), ...now.projects.map((p) => [p.project, p.name])]);
   // What waits is that wait's own row. What was just answered isn't shown as being built, as it would look refused.
   const busy = new Set([...now.waits, ...pressed].map((w) => w.task).filter(Boolean));
+  const asks = answerable(now);
   const seeing = now.seeing || [];
   const ids = new Set([...now.projects, ...planned, ...now.waits, ...pressed, ...now.settled || [], ...seeing].map((one) => one.project));
   return [...ids].map((id) => {
-    const its = now.projects.find((p) => p.project === id), waits = now.waits.filter((w) => w.project === id);
+    const its = now.projects.find((p) => p.project === id), waits = asks.filter((w) => w.project === id);
     const streams = [...its?.streams || [], ...(planned.find((p) => p.project === id)?.streams || []).map((s) => ({ ...s, planned: true }))];
     const known = new Set(streams.map((s) => s.id));
     const looks = seeing.filter((one) => one.project === id).map((one) => ({ type: 'planning', name: 'Planning', conversation: one.conversation,

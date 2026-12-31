@@ -12,7 +12,7 @@ import * as flows from './flow.js';
 import * as flowSays from './flow-rules.js';
 import * as setup from './setup.js';
 import { bring, working } from './moves.js';
-import { need, today, work } from './now-rules.js';
+import { answerable, need, today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
 import { isLong } from './sheet.js';
@@ -298,7 +298,7 @@ function header(it) {
   ].filter(Boolean);
   if (narrow.matches) {
     // As drawn for a phone: the name and how many wait, then where it's from and what can be done, then the tabs.
-    const waiting = ctx.now?.waits.length || 0;
+    const waiting = ctx.now ? answerable(ctx.now).length : 0;
     const asks = says.planCount(it.planAsks, it.pinned);
     const shot = shotOf(it), viewing = sheet || onRead || (onPage && shot);
     // The tab of this chat goes back to its talk from the plan or the page.
@@ -411,8 +411,7 @@ function lookedAt(it) {
   const yeses = rules.switched(ctx.kept.decisions.values(), it.conv.project);
   const found = yeses.filter((yes) => yes.about.page_command && yes.outcome.see?.planning === id)
     .map((yes) => ({ at: Date.parse(yes.outcome.see.since), block: setup.planning(yes, { down: ctx.down, tell: ctx.tell, draw }) }));
-  // Not for one that was given its app in the settings, before there was a yes for that.
-  if (it.plan && yeses.length && !yeses.some((yes) => yes.about.page_command) && !ctx.kept.projects.get(it.conv.project)?.settings) {
+  if (it.plan && ctx.now?.noscreen?.includes(it.conv.project)) {
     found.push({ at: Date.parse(it.plan.made), block: setup.noScreen() });
   }
   return found;

@@ -325,7 +325,7 @@ function side() {
     h('h1', { class: 'first' }, 'Chats'),
     h('ul', { class: 'top' },
       h('li', {}, link('#new', 'new', `row new${view === 'new' ? ' on' : ''}`, icon('plus'), h('span', { class: 'name' }, 'New'))),
-      h('li', {}, h('a', { class: `row gonow${quiet ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now'), quiet && now?.waits.length > 0 && h('span', { class: 'tail' }, String(now.waits.length))))),
+      h('li', {}, h('a', { class: `row gonow${quiet ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now'), quiet && now && says.answerable(now).length > 0 && h('span', { class: 'tail' }, String(says.answerable(now).length))))),
     projects.map((p) => {
       const streams = listedStreams.filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
       const inside = [
@@ -511,7 +511,7 @@ function header() {
   const words = says.heading(now), first = () => $('main').querySelector('a.line')?.dataset.line;
   const jump = () => { const id = first(); if (id) location.hash = `#now/${id}`; };
   return h('header', { class: 'nowhead' },
-    h('h1', {}, now.waits.length ? press('jump', jump, 'jump', h('span', { class: 'needsdot', 'aria-hidden': 'true' }), words) : words),
+    h('h1', {}, says.answerable(now).length ? press('jump', jump, 'jump', h('span', { class: 'needsdot', 'aria-hidden': 'true' }), words) : words),
     receiptNow(),
     h('p', { class: 'asides' },
       now.done.length > 0 && opener('since', 'quiet', `${now.done.length} done since you left`),
@@ -645,7 +645,7 @@ function draw() {
   redraw($('tabs'), tabs());
   redraw($('more'), sheet());
   asking.drawn();
-  document.title = now?.waits.length ? `(${now.waits.length}) ae` : 'ae';
+  document.title = now && says.answerable(now).length ? `(${says.answerable(now).length}) ae` : 'ae';
 }
 
 /* ---- leaving, coming back, and the start ---- */

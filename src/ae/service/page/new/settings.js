@@ -308,7 +308,7 @@ function howSetUp(id, at) {
   const look = () => setup.tell(ctx, lead, 'Please look at how the project is set up again.');
   const line = (...words) => h('p', {}, words);
   const go = (f, run, cls, words) => h('button', { type: 'button', class: cls, 'data-f': f, disabled: page.down || !lead, onclick: run }, words);
-  const open = (words, cls = 'btn') => go('openchat', () => { location.hash = says.talk((asked || yes).conversation); }, cls, words);
+  const open = (words, cls = 'btn') => go('openchat', () => { location.hash = says.talk(asked?.conversation || yes.outcome.see?.planning || yes.conversation); }, cls, words);
   if (asked) return [line('The lead has found how. ', h('b', {}, 'It waits for your yes.')), open('Read and answer', 'btn yes')];
   if (!yes) return [line('Not set up yet. The lead does it when you next plan here: it finds how the project is run and checked, and asks you once.'), go('setup', () => setup.tell(ctx, lead, 'I\'d like to set this project up. Look up how it\'s run and checked, and ask me.'), 'btn', 'Set it up now')];
   const { about, outcome } = yes, app = seeing(yes), checks = tried(yes), see = outcome.see || {};

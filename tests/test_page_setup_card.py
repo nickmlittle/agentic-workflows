@@ -108,3 +108,13 @@ def test_the_warning_isnt_told_twice_where_the_checks_failed_too():
     """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";",
                 yes_={**yes({"state": "cant", **PLANNED}), "outcome": {"see": {"state": "cant", **PLANNED}, "try": {"state": "failed"}}})
     assert got == [True]
+
+
+def test_a_plan_that_cant_be_agreed_isnt_counted_as_waiting_for_you():
+    got = play("""
+        const { rows, heading } = await import(new URL('new/now-rules.js', here));
+        const got = { projects: [], waits: [{ project: 'p', kind: 'plan', held: 'x', decision: 'd', title: '' }],
+            seeing: [{ project: 'p', conversation: 'talk', state: 'failed' }] };
+        out.push(heading(got), rows(got, [{ id: 'p', name: 'shop' }])[0].rows.map((r) => r.type));
+    """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";")
+    assert got == ["Nothing waits for you", ["planning"]]
