@@ -177,7 +177,6 @@ def test_getting_ready_only_fetches_things():
         "Get the code": "uses: actions/checkout@",
         "Get uv": "uses: astral-sh/setup-uv@",
         "Get what the tests need": "run: uv sync\n",
-        "Get VS Code": "run: choco install vscode --yes --no-progress\n",
     }
     assert set(fetches) == ready["GETTING_READY"]
     seen = set()
@@ -208,7 +207,7 @@ def test_everything_leaves_out_no_test():
     assert options["linux"] == ['tests --durations=15 -m "not old"'] and options["mac"] == ["tests --durations=15"]
     assert options["windows-tests"] == ["--durations=15 ${{ matrix.files }}"]
     assert options["timing"] == ['tests -m "$WHICH"; done']
-    for name in ("linux", "windows-tests", "install", "vscode"):
+    for name in ("linux", "windows-tests", "install"):
         assert "\n    if:" not in EVERYTHING[name]
 
 

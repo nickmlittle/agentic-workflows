@@ -196,7 +196,7 @@ function general() {
   box('What\'s elsewhere', h('dl', {},
     h('dt', {}, 'Alerts on your desktop'), h('dd', {}, 'At the top right of the first page. Each browser keeps its own.'),
     h('dt', {}, 'Whether work is on'), h('dd', {}, 'At the top of each project.'),
-    h('dt', {}, 'cmux, VS Code and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It changes the same settings as these pages, but doesn\'t know Codex.'))))];
+    h('dt', {}, 'cmux and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It changes the same settings as these pages, but doesn\'t know Codex.'))))];
 }
 
 const isOpen = (one) => ['starting', 'ready', 'working'].includes(one.state);

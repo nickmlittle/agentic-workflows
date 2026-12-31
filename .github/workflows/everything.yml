@@ -164,24 +164,3 @@ jobs:
     uses: ./.github/workflows/install.yml
     with:
       macs: ${{ inputs.thorough == true }}
-
-  vscode:
-    name: The real VS Code (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - name: Get the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Get uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: "3.10"
-          enable-cache: false
-      - name: Get what the tests need
-        run: uv sync
-      - name: Get VS Code
-        run: choco install vscode --yes --no-progress
-      - name: Try it
-        run: uv run --no-sync python scripts/try_vscode.py

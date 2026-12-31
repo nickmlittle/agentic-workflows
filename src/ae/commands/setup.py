@@ -11,6 +11,7 @@ from ae import setup as laptop_setup
 from ae.checks import Laptop, Look, tick
 from ae.errors import AeError
 from ae.settings import Settings, load_project, load_settings, save_settings, settings_path
+from ae.terminals import vscode_gone
 
 LOOKING = "Looking at what's on this laptop..."
 
@@ -56,7 +57,7 @@ def setup(
             laptop_setup.add(chosen, laptop, owner.agree, typer.echo)
             break
         except AeError as error:
-            # Such as a policy that blocks the extension: another terminal can be chosen.
+            # Such as a policy that blocks what's added: another terminal can be chosen.
             message = f"Not saved yet. {error} {error.next_step}".strip()
             start = "terminal"
     _save(chosen, laptop)
@@ -85,6 +86,11 @@ def doctor() -> None:
         typer.echo("\nLooking at screens")
         why = looking.why_not()
         typer.echo(f"  {tick(not why)} {why or 'ae can take pictures.'}")
+
+
+def remove_vscode() -> None:
+    """Take ae's old extension out of VS Code. The installer runs this."""
+    vscode_gone.remove(typer.echo)
 
 
 def screens_set_up() -> None:
