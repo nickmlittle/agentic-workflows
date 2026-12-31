@@ -33,16 +33,12 @@ code { font-family: var(--mono); font-size: .92em; }
 .few input:checked + span { background: var(--selected); border-color: var(--edge); color: var(--ink-strong); font-weight: var(--fw-find); }
 .few input:focus-visible + span { outline: 2px solid var(--ink-strong); outline-offset: 2px; }
 .few .off span { color: var(--faint); border-style: dashed; }
-.order { display: grid; gap: 2px; padding: 0; margin: 0; list-style: none; justify-self: stretch; max-width: 420px; }
-.order li { display: flex; align-items: center; gap: var(--space-sm); min-height: 36px; padding: 0 var(--space-md) 0 var(--space-xs); border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--raised); touch-action: pan-y; }
-.order li.lift { position: relative; z-index: 1; box-shadow: var(--shadow-2); }
-.order li b { color: var(--ink-strong); font-weight: var(--fw-press); }
-.grip { width: 28px; min-height: 28px; text-align: center; color: var(--quiet); cursor: grab; touch-action: none; }
 .tool { display: grid; gap: var(--space-sm); }
 .tool h3 { color: var(--ink-strong); font-weight: var(--fw-find); }
-.grid { display: grid; grid-template-columns: minmax(0, 1fr) 128px 112px; gap: var(--space-xs) var(--space-sm); align-items: center; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 168px 168px; gap: var(--space-xs) var(--space-sm); align-items: center; }
 .grid select { width: 100%; }
 .settings select.edited { border-color: var(--ink-strong); }
+.under { grid-column: 1 / -1; margin-bottom: var(--space-sm); }
 .col { color: var(--quiet); font-size: var(--fs-mini); }
 .about { display: grid; gap: 2px; margin: 0; }
 .about dt { color: var(--ink-strong); font-size: var(--fs-small); font-weight: var(--fw-press); margin-top: var(--space-sm); }
@@ -54,10 +50,11 @@ code { font-family: var(--mono); font-size: .92em; }
 /* Something not saved: a small ink dot and the words. Indigo stays for what waits on you. */
 .mine { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--quiet); font-size: var(--fs-mini); font-weight: var(--fw-read); white-space: nowrap; }
 .mine i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-strong); }
-.twoup { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: var(--space-2xl); align-items: start; }
+.twoup { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: var(--space-2xl); align-items: start; }
 .plist { position: sticky; top: 0; padding-top: var(--space-xl); }
 .plist ul { list-style: none; margin: 0; padding: 0; }
-.plist .row { padding-left: var(--space-sm); }
+.plist .row { padding: 4px var(--space-sm); }
+.plist small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--quiet); font-size: var(--fs-mini); font-weight: var(--fw-read); line-height: 16px; }
 .plist .row:hover { background: var(--hover); }
 .plist .row.on { background: var(--selected); }
 .savebar { flex: none; border-top: 1px solid var(--line); background: var(--page); padding: var(--space-md) var(--space-2xl); max-height: 45vh; overflow-y: auto; }
@@ -69,6 +66,8 @@ code { font-family: var(--mono); font-size: .92em; }
 .ask2 .in { display: grid; justify-items: start; gap: var(--space-sm); max-width: 640px; padding: 10px 14px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); }
 .ask2 h3 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
 
+.bar > * { position: relative; }
+.undot { position: absolute; top: 7px; left: calc(50% + 9px); width: 6px; height: 6px; border-radius: 50%; background: var(--ink-strong); }
 @media (max-width: 899px) {
   body[data-view="settings"] .tabs { display: none; }
   body[data-view="settings"] #main { padding: 0; }
@@ -79,10 +78,9 @@ code { font-family: var(--mono); font-size: .92em; }
   .sethead .chattabs button { min-height: 44px; }
   .settings .scroll { padding: 0 var(--space-lg) var(--space-2xl); }
   .settings input[type="text"], .settings select { min-height: 44px; font-size: 16px; }
-  .few span, .order li, .grip, .banner .btn { min-height: 44px; }
-  .grip { width: 44px; }
+  .few span, .banner .btn { min-height: 44px; }
   .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .grid > span:first-child, .grid > .col { display: none; }
+  .grid > .col, .grid > .none { display: none; }
   .grid > .name { grid-column: 1 / -1; margin-top: var(--space-sm); }
   .plist { position: static; padding-top: var(--space-sm); }
   .plist .row { min-height: 48px; font-size: 16px; }
@@ -91,5 +89,4 @@ code { font-family: var(--mono); font-size: .92em; }
   .savebar .in { flex-direction: column; align-items: stretch; gap: var(--space-sm); }
   .savebar .in > .acts { justify-content: flex-end; }
   .ask2 .in { display: grid; }
-  .savebar.idle .in { flex-direction: row; align-items: center; justify-content: space-between; }
 }

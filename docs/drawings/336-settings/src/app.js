@@ -1,4 +1,4 @@
-const KEEP = 'ae-336-v2';
+const KEEP = 'ae-336-v3';
 const $ = (id) => document.getElementById(id), narrow = matchMedia('(max-width: 899px)');
 function h(tag, props = {}, ...inside) {
   const el = document.createElement(tag);
@@ -41,7 +41,7 @@ function change(scope, field, value) {
   draw();
 }
 
-const NAMES = { tool: 'The leads\' AI tool', reviewers: 'Who reviews, in this order', review_out: 'When the reviewer is out of usage', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', look_at_screens: 'How agents look at a screen', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', page_command: 'Command that starts its page', page_address: 'Where its page answers', page_files: 'Files its page needs', page_setup: 'Command that fetches what its page needs', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes' };
+const NAMES = { tool: 'The leads\' AI tool', reviewers: 'Reviews by', review_out: 'When the reviewer is out of usage', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', look_at_screens: 'How agents look at a screen', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', page_command: 'Command that starts its page', page_address: 'Where its page answers', page_files: 'Files its page needs', page_setup: 'Command that fetches what its page needs', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes' };
 function called(field) {
   if (NAMES[field]) return NAMES[field];
   const [tool, work, part] = field.split('.');
@@ -49,7 +49,7 @@ function called(field) {
 }
 function inWords(scope, field, value) {
   if (field === 'tool') return TOOLS[value].label;
-  if (field === 'reviewers') return value.split(',').map((t) => TOOLS[t].label).join(', then ');
+  if (field === 'reviewers') return TOOLS[value.split(',')[0]].label;
   if (field === 'review_out') return value === 'next' ? 'use the next one' : 'wait for it';
   if (field === 'stays') return value === 'yes' ? 'stays on this laptop' : PROJECTS[scope].at.on_github ? 'goes to GitHub' : 'may be pushed';
   if (field === 'tickets') return value === 'github' ? 'GitHub Issues' : 'files on this laptop';
@@ -87,6 +87,12 @@ function whenItCounts(list) {
   const now = list.filter((o) => AT_ONCE.includes(o.field)), later = [...new Set(list.filter((o) => o.scope !== L && PROJECTS[o.scope]?.at.on && ['stays', 'main', 'check_command', 'install_dependencies'].includes(o.field)).map((o) => o.scope))];
   const rest = list.some((o) => !AT_ONCE.includes(o.field) && !later.includes(o.scope));
   return [now.length && `This counts at once, also for what's open: ${now.map((o) => o.what).join('; ')}.`, later.length && `Work is on in ${later.join(' and ')}, and goes by your yes from then. What you changed about how it's done there counts once you switch work off and on again.`, rest && `${now.length || later.length ? 'The rest' : 'It'} counts for what starts from now on.`].filter(Boolean).join(' ');
+}
+function after(list) {
+  const did = (f) => list.some((o) => o.field === f), tool = list.find((o) => o.field === 'tool');
+  return [did('agents_at_once') && 'Nothing that goes on is stopped.', did('projects_folder') && 'ae doesn\'t move your repos there.', did('tickets') && 'Tickets it has now stay where they are.',
+    tool && 'These leads are open and keep what they began with: harbor-shop, tide-tables. For a new one, go there and type /fresh. Work you approved keeps what you approved.',
+    tool?.now === 'Codex' && 'ae in a terminal can\'t open agents with Codex yet, and saving in ae setup puts Claude Code back.'].filter(Boolean).join(' ');
 }
 function save(agreed = []) {
   if (S.saving || down()) return;
@@ -144,58 +150,55 @@ let forced = ''; // the index's Light and Dark button
 const showMode = () => { document.documentElement.dataset.mode = forced || (S.laptop.mode === 'system' ? (computer.matches ? 'light' : 'dark') : S.laptop.mode); };
 
 /* ---- the three tabs ---- */
-function order() {
-  const gone = noCodex(), list = gone ? ['claude', 'codex'] : valueOf(L, 'reviewers').split(','), out = valueOf(L, 'review_out');
-  const label = (t) => TOOLS[t].label;
-  const swap = (tool) => { const next = [...list].reverse(); $('tell').textContent = `${label(tool)} is now ${next.indexOf(tool) + 1} of 2.`; change(L, 'reviewers', next.join(',')); document.querySelector(`[data-f="grip${tool}"]`)?.focus(); };
-  const rows = list.map((tool, i) => {
-    const off = gone && tool === 'codex';
-    const grip = !gone && h('button', { type: 'button', class: 'grip', 'data-f': `grip${tool}`, 'aria-label': `Move ${label(tool)}, ${i + 1} of 2. Drag, or press the up and down arrows.`, onkeydown: (e) => { if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return; e.preventDefault(); if ((e.key === 'ArrowUp') === (i === 1)) swap(tool); } }, h('span', { 'aria-hidden': 'true' }, '≡'));
-    const row = h('li', { onpointerdown: gone ? null : (e) => drag(row, rows.find((o) => o !== row), e, () => swap(tool)) }, grip, h('b', {}, off ? '' : `${i + 1}. `, label(tool)), h('span', { class: 'muted' }, off ? 'not on this laptop' : i === 0 ? 'reviews' : out === 'wait' && !gone ? 'not used' : 'if it\'s out'));
-    return row;
-  });
-  const [a, b] = list.map(label);
-  return [h('fieldset', { class: 'set' }, h('legend', { class: 'name' }, NAMES.reviewers, changed(L, 'reviewers')), h('ol', { class: 'order' }, rows), !gone && hint('Drag to change the order, or pick a row’s ≡ and press the up and down arrows.')),
-    choose(L, 'review_out', [['next', 'Use the next one', gone], ['wait', 'Wait for it', gone]], gone ? 'Codex isn\'t on this laptop, so Claude Code reviews, in a new session. There is no one to wait for.' : out === 'wait' ? `A review waits until ${a}'s usage limit resets, then goes on by itself.` : `${a} reviews. While its usage limit is reached, ${list[1] === 'claude' ? `a new ${b}` : b} reviews instead, one that didn't build the work, with its Reviews model and effort below. Risky work waits for ${a}.`)];
+function reviews() {
+  const gone = noCodex(), list = gone ? ['claude', 'codex'] : valueOf(L, 'reviewers').split(','), out = valueOf(L, 'review_out'), [a, b] = list.map((t) => TOOLS[t].label);
+  const who = gone ? 'claude,codex' : valueOf(L, 'reviewers');
+  return [h('fieldset', { class: 'set' }, h('legend', { class: 'name' }, NAMES.reviewers, changed(L, 'reviewers')), h('div', { class: 'few' }, [['codex,claude', gone ? 'Codex (not on this laptop)' : 'Codex', gone], ['claude,codex', 'Claude Code']].map(([value, words, off]) => h('label', { class: off ? 'off' : '' }, h('input', { type: 'radio', name: 'reviewers', value, checked: value === who, disabled: off || false, 'data-f': `reviewers${value}`, onchange: () => change(L, 'reviewers', value) }), h('span', {}, words))))),
+    choose(L, 'review_out', [['next', 'Use the next one', gone], ['wait', 'Wait for it', gone]], gone ? 'Only Claude Code is here, so there is no one to wait for.' : out === 'wait' ? `Reviews wait for ${a}, then go on by themselves.` : `${b} reviews instead. Risky work waits for ${a}.`)];
 }
-function drag(row, other, e, done) {
-  if (e.button !== 0 || (e.pointerType !== 'mouse' && !e.target.closest('.grip'))) return;
-  const gap = other.offsetTop - row.offsetTop, from = e.clientY;
-  let past = false;
-  row.setPointerCapture?.(e.pointerId);
-  row.onpointermove = (m) => { const by = Math.max(Math.min(0, gap), Math.min(Math.max(0, gap), m.clientY - from)); past = Math.abs(by) > Math.abs(gap) / 2; row.classList.add('lift'); row.style.transform = `translateY(${by}px)`; other.style.transform = past ? `translateY(${-gap}px)` : ''; };
-  row.onpointerup = row.onpointercancel = (u) => { row.onpointermove = row.onpointerup = row.onpointercancel = null; if (past && u.type === 'pointerup') return done(); row.classList.remove('lift'); row.style.transform = other.style.transform = ''; };
+const USUAL = { claude: { everyday: { model: 'sonnet', effort: 'medium' }, risky: { model: 'opus', effort: 'high' } } };
+function autoReads(tool, work, part) {
+  if (work === 'reviews') return 'auto (by level)';
+  return `auto (${USUAL[tool]?.[work]?.[part] || 'its own'})`;
 }
-function pick(field, options, label) {
-  const box = h('select', { 'aria-label': label, 'data-f': `${L}${field}`, class: S.edits[L]?.[field] != null ? 'edited' : '', onchange: () => change(L, field, box.value) }, options.map((o) => h('option', { value: o }, o)));
+function pick(tool, work, part, label) {
+  const field = `${tool}.${work}.${part}`;
+  const box = h('select', { 'aria-label': `${TOOLS[tool].label}, ${label}, ${part}`, 'data-f': `${L}${field}`, class: S.edits[L]?.[field] != null ? 'edited' : '', onchange: () => change(L, field, box.value) }, TOOLS[tool][`${part}s`].map((o) => h('option', { value: o }, o === 'auto' ? autoReads(tool, work, part) : o)));
   box.value = valueOf(L, field);
   return box;
 }
 function models() {
   const names = Object.keys(TOOLS).filter((t) => !(noCodex() && t === 'codex'));
-  return names.map((t) => h('div', { class: 'tool' }, h('h3', {}, TOOLS[t].label),
-    h('div', { class: 'grid' }, h('span', {}), h('span', { class: 'col' }, 'model'), h('span', { class: 'col' }, 'effort'),
-      WORK.map(([id, label]) => [h('span', { class: 'name' }, label, (changed(L, `${t}.${id}.model`) || changed(L, `${t}.${id}.effort`))), pick(`${t}.${id}.model`, TOOLS[t].models, `${TOOLS[t].label}, ${label}, model`), pick(`${t}.${id}.effort`, TOOLS[t].efforts, `${TOOLS[t].label}, ${label}, effort`)])),
-    hint(t === 'claude' ? 'With auto, everyday work gets sonnet and risky work gets opus.' : 'With auto, Codex chooses itself. ae can\'t look up which models it has, so there\'s nothing else to choose.')));
+  return names.map((t) => {
+    const chooses = TOOLS[t].models.length > 1;
+    return h('div', { class: 'tool' }, h('h3', {}, TOOLS[t].label),
+      h('div', { class: 'grid' }, h('span', { class: 'col' }), h('span', { class: 'col' }, chooses && 'model'), h('span', { class: 'col' }, 'effort'),
+        WORK.map(([id, label, about]) => [h('span', { class: 'name' }, label, (changed(L, `${t}.${id}.model`) || changed(L, `${t}.${id}.effort`))), chooses ? pick(t, id, 'model', label) : h('span', { class: 'none' }), pick(t, id, 'effort', label), t === 'claude' && h('p', { class: 'hint under' }, about)])),
+      !chooses && hint(`ae can't list ${TOOLS[t].label}'s models, so it picks its own.`));
+  });
 }
 function aiTools() {
   const gone = noCodex();
-  return [group('Reviews', order()),
-    group('Models and effort', models(), h('dl', { class: 'about' }, WORK.map(([, label, about]) => [h('dt', {}, label), h('dd', {}, about)]))),
-    group('Leads', choose(L, 'tool', [['claude', 'Claude Code'], ['codex', gone ? 'Codex (not on this laptop)' : 'Codex', gone]], ['Leads run on it, and whoever builds, unless the lead proposes another. Who reviews is set above.',
-      valueOf(L, 'tool') === 'codex' && ['With this, ', code('ae'), ' in a terminal can\'t open agents: it has no Codex yet. And saving in ', code('ae setup'), ' puts Claude Code back here.'],
-      ['It all counts for what starts from now on. These leads are open and keep what they began with: ', h('b', {}, 'harbor-shop, tide-tables'), '. For a new one, go there and type ', code('/fresh'), '. Work you approved keeps what you approved.']]))];
+  return [group('Reviews', reviews()),
+    group('Models and effort', models()),
+    group('Leads', choose(L, 'tool', [['claude', 'Claude Code'], ['codex', gone ? 'Codex (not on this laptop)' : 'Codex', gone]], 'Leads and builders run on it.'))];
 }
 function general() {
-  return [group('How ae looks', choose(L, 'mode', [['dark', 'dark'], ['light', 'light'], ['system', 'like this computer']], `${S.laptop.mode === 'system' ? `It's ${computer.matches ? 'light' : 'dark'} now, as this computer is, and changes when that does.` : 'It counts at once, without saving.'} Each browser keeps its own.`, 'Light or dark')),
+  return [group('How ae looks', choose(L, 'mode', [['dark', 'dark'], ['light', 'light'], ['system', 'like this computer']], S.laptop.mode === 'system' ? `${computer.matches ? 'Light' : 'Dark'} now, as this computer is. Counts at once.` : 'Counts at once. Each browser keeps its own.', 'Light or dark')),
     group('This laptop',
-      text(L, 'agents_at_once', 'How many pieces of work go on at once, over all projects. More than 6 counts as 6 here. It counts at once, and nothing that goes on is stopped. In a terminal it\'s for each project.', { inputmode: 'numeric', class: 'short' }),
-      choose(L, 'look_at_screens', SCREENS, 'For the leads, and the agents that design, build and review screens. ae takes the pictures in a shut Docker container, which only a Mac can have here. Where it can\'t, it says so and work goes on. It never tries another way.'),
-      text(L, 'projects_folder', 'Where your repos are. The whole path, or one that starts with ~. It counts at once, also for work that\'s going, and ae doesn\'t move your repos there.'))];
+      text(L, 'agents_at_once', 'Over all projects. 6 at most.', { inputmode: 'numeric', class: 'short' }),
+      choose(L, 'look_at_screens', SCREENS, 'Only works on a Mac with Docker.'),
+      text(L, 'projects_folder', 'Where your repos are. A whole path, or one starting with ~.'))];
 }
 const projectNames = () => (S.special === 'noprojects' ? [] : Object.keys(PROJECTS));
+function standing(id) {
+  const { at } = PROJECTS[id], goes = (lands) => (lands === 'laptop' || lands === 'yes' ? 'stays on this laptop' : at.on_github ? 'goes to GitHub' : 'may be pushed');
+  if (at.why_not) return 'no folder';
+  if (at.first && !S.answered[id]) return 'no answers yet';
+  return at.on ? `work on, ${goes(at.on.lands)}` : `work off, ${goes(S.projects[id].stays)}`;
+}
 function projectList() {
-  return h('nav', { class: 'plist', 'aria-label': 'Projects' }, h('ul', {}, projectNames().map((id) => h('li', {}, h('button', { type: 'button', 'data-f': `set${id}`, class: `row${id === S.project && !narrow.matches ? ' on' : ''}`, 'aria-current': id === S.project && 'true', onclick: () => go('projects', id) }, h('span', { class: 'name' }, id), S.edits[id] && h('span', { class: 'tail mine' }, h('i', { 'aria-hidden': 'true' }), 'not saved'), narrow.matches && h('span', { class: 'fwd', 'aria-hidden': 'true' }, '›'))))));
+  return h('nav', { class: 'plist', 'aria-label': 'Projects' }, h('ul', {}, projectNames().map((id) => h('li', {}, h('button', { type: 'button', 'data-f': `set${id}`, class: `row${id === S.project && !narrow.matches ? ' on' : ''}`, 'aria-current': id === S.project && 'true', onclick: () => go('projects', id) }, h('span', { class: 'name' }, id, h('small', {}, standing(id))), S.edits[id] && h('span', { class: 'tail mine' }, h('i', { 'aria-hidden': 'true' }), 'not saved'), narrow.matches && h('span', { class: 'fwd', 'aria-hidden': 'true' }, '›'))))));
 }
 function projectForm(id) {
   const { at } = PROJECTS[id];
@@ -205,17 +208,17 @@ function projectForm(id) {
   return h('div', { class: 'form' }, !narrow.matches && h('h2', { class: 'pn' }, id),
     at.first && !S.answered[id] && h('div', { class: 'banner' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'), button('Use them as they are', () => { S.edits[id] = S.edits[id] || {}; S.answered[id] = 'asis'; draw(); }, 'btn')),
     on && h('div', { class: 'banner' }, h('p', {}, h('b', {}, 'Work is on here, and goes by your yes from then: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}, checked with `, code(on.checks), ', got ready with ', code(on.setup), '. What you change here about its work, its main branch, its checks or its dependencies counts once you switch work off and on again, at the top of the project. Only one thing counts at once: if it stays on this laptop, ae pushes nothing.')),
-    group('', text(id, 'check_command', 'Such as its tests. Saving it runs nothing. The lead proposes it when it asks you to switch work on.'),
-      choose(id, 'stays', [['yes', 'stays on this laptop'], ['no', at.on_github ? 'goes to GitHub' : 'may be pushed', !at.may_leave]], !at.may_leave && 'It has no copy anywhere else, so it can only stay here.'),
+    group('', text(id, 'check_command', 'Such as its tests. Saving it runs nothing.'),
+      choose(id, 'stays', [['yes', 'stays on this laptop'], ['no', at.on_github ? 'goes to GitHub' : 'may be pushed', !at.may_leave]], !at.may_leave && 'It has no copy anywhere else.'),
       stays && h('div', { class: 'set' }, h('label', {}, h('span', { class: 'name' }, NAMES.main), h('select', { 'data-f': `${id}main`, onchange: (e) => change(id, 'main', e.target.value) }, ['main', 'release'].map((b) => h('option', { value: b, selected: b === valueOf(id, 'main') }, b)))), hint('Finished work goes there.')),
-      choose(id, 'tickets', [['files', 'files on this laptop'], ['github', 'GitHub Issues']], 'Tickets it has now stay where they are. They don\'t move along. It counts at once, also for a lead that\'s open. It can\'t be changed while work or ticket changes go by the ones it has.'),
-      github && text(id, 'tickets_repo', 'As owner/name. Saving tries it, and asks you before agents use it.', { placeholder: `someone/${id}` }),
-      tick(id, 'install_dependencies', 'Install dependencies in each new worktree', 'The lead proposes that too when it asks you to switch work on.')),
+      choose(id, 'tickets', [['files', 'files on this laptop'], ['github', 'GitHub Issues']], ''),
+      github && text(id, 'tickets_repo', 'As owner/name.', { placeholder: `someone/${id}` }),
+      tick(id, 'install_dependencies', 'Install dependencies in each new worktree')),
     group('Its page, so agents can see it',
-      text(id, 'page_command', 'It starts the page, so agents can see and click it. It runs in a shut container that has Python, Node and git, with a copy of the files that you name below. Saving it runs nothing.', { placeholder: 'python3 demo.py' }),
-      text(id, 'page_address', 'On the laptop itself, with its port.', { placeholder: 'http://127.0.0.1:8000/' }),
-      text(id, 'page_files', 'Files and folders in the project, with a comma between them, data too. What you name goes in also where git doesn\'t track it, and nothing else of the project does. Files that usually hold secrets stay out.', { placeholder: 'demo.py, web, fixtures' }),
-      text(id, 'page_setup', ['Only if its page needs packages. It runs when you type ', code('ae screens set-up'), ', with the internet, over what\'s committed in its main folder. What it puts in node_modules, .venv or the system is there for the page later.'], { placeholder: 'npm ci' })));
+      text(id, 'page_command', 'Starts the page in a shut container. Saving it runs nothing.', { placeholder: 'python3 demo.py' }),
+      text(id, 'page_address', 'On this laptop, with its port.', { placeholder: 'http://127.0.0.1:8000/' }),
+      text(id, 'page_files', 'With commas, untracked data too. Files that usually hold secrets stay out.', { placeholder: 'demo.py, web, fixtures' }),
+      text(id, 'page_setup', ['For packages. Runs with the internet when you type ', code('ae screens set-up'), '.'], { placeholder: 'npm ci' })));
 }
 function projects() {
   if (!projectNames().length) return h('p', { class: 'muted' }, 'There are no projects yet.');
@@ -236,15 +239,16 @@ function saveBar() {
       h('div', { class: 'acts' }, button('Yes, and save', () => save([...agreed, head]), 'btn yes', { disabled: down() }), button('No, go back', () => { S.asking = null; draw(); }, 'btn'))));
   }
   const list = pending(), faults = Object.values(S.wrong).reduce((n, o) => n + Object.keys(o).length, 0);
-  return h('div', { class: `savebar${!list.length && !S.saved && !S.trouble && !S.failed && !S.elsewhere && !down() ? ' idle' : ''}` }, h('div', { class: 'in' }, h('div', { class: 'said' },
+  if (!list.length && !S.saved && !S.trouble && !S.failed && !S.elsewhere && !down()) return null;
+  return h('div', { class: 'savebar' }, h('div', { class: 'in' }, h('div', { class: 'said' },
     down() && h('p', { class: 'bad' }, 'ae isn\'t running. What you changed stays here, and can be saved once it\'s back.'),
     S.failed && !down() && h('p', { class: 'bad', role: 'alert' }, `Not saved. ${S.failed}`),
     S.trouble && !down() && h('p', { class: 'bad', role: 'alert' }, `ae couldn't read them. ${S.trouble}`),
     S.elsewhere && h('p', { class: 'bad', role: 'alert' }, 'These settings were changed elsewhere since this page read them, so nothing was saved. ', button('Read them again', () => { S.elsewhere = false; S.edits = {}; draw(); }, 'underlined')),
     faults > 0 && h('p', { class: 'bad' }, 'Not saved. Put right what\'s marked, and save again.'),
-    S.saved && [h('p', { role: 'status' }, h('b', {}, 'Saved.'), ` ${whenItCounts(S.saved.list.filter((o) => o.field))}`), lines(S.saved.list)],
-    list.length ? [h('p', { class: 'muted' }, 'Not saved yet:'), lines(list)] : !S.saved && !S.trouble && !S.failed && !down() && h('p', { class: 'muted' }, 'Nothing changed.')),
-  h('div', { class: 'acts' }, list.length > 0 && button('Put it back', putBack, 'btn quiet', { disabled: S.saving }), button(S.saving ? 'Saving...' : 'Save', () => save(), 'btn go', { disabled: S.saving || down() || !list.length || S.elsewhere, 'data-f': 'save' }))));
+    S.saved && [h('p', { role: 'status' }, h('b', {}, 'Saved.'), ` ${whenItCounts(S.saved.list.filter((o) => o.field))} ${after(S.saved.list)}`), lines(S.saved.list)],
+    list.length > 0 && [h('p', { class: 'muted' }, 'Not saved yet:'), lines(list)]),
+  list.length > 0 && h('div', { class: 'acts' }, button('Put it back', putBack, 'btn quiet', { disabled: S.saving }), button(S.saving ? 'Saving...' : 'Save', () => save(), 'btn go', { disabled: S.saving || down() || S.elsewhere, 'data-f': 'save' }))));
 }
 function settings() {
   const deep = narrow.matches && S.tab === 'projects' && S.project;
@@ -275,8 +279,8 @@ function side() {
     h('div', { class: 'foot' }, h('ul', {}, h('li', {}, settingsRow(`row${S.place === 'settings' ? ' on' : ''}`))), h('div', { class: 'menubox' }, h('div', { class: 'headed' }, h('div', { class: 'allwork' }, h('button', { type: 'button', class: 'underlined' }, 'Pause all work'), h('button', { type: 'button', class: 'underlined' }, 'Stop all work')), menu('foot', 'Projects menu', [stub('New project'), stub('Backlog and the rest')])))) ];
 }
 function tabs() {
-  const tab = (label, ico, on, run) => h('button', { type: 'button', class: on ? 'on' : '', 'data-f': `p${label}`, onclick: run }, icon(ico), h('span', {}, label));
-  return [h('div', { class: 'bar' }, tab('Now', 'now', !ui.more && !ui.side, () => { ui.side = false; leave(); }), tab('Chats', 'chats', ui.side && !ui.more, () => { ui.side = true; ui.more = false; S.place = 'now'; draw(); }), tab('Backlog', 'backlog', false, () => {}), tab('More', 'more', ui.more, () => { ui.more = !ui.more; draw(); })), h('button', { type: 'button', class: 'fab' }, icon('plus'), h('span', { class: 'unseen' }, 'New'))];
+  const tab = (label, ico, on, run, mark) => h('button', { type: 'button', class: on ? 'on' : '', 'data-f': `p${label}`, onclick: run }, icon(ico), h('span', {}, label), mark && h('i', { class: 'undot', 'aria-hidden': 'true' }), mark && h('span', { class: 'unseen' }, ', Settings not saved'));
+  return [h('div', { class: 'bar' }, tab('Now', 'now', !ui.more && !ui.side, () => { ui.side = false; leave(); }), tab('Chats', 'chats', ui.side && !ui.more, () => { ui.side = true; ui.more = false; S.place = 'now'; draw(); }), tab('Backlog', 'backlog', false, () => {}), tab('More', 'more', ui.more, () => { ui.more = !ui.more; draw(); }, unsaved())), h('button', { type: 'button', class: 'fab' }, icon('plus'), h('span', { class: 'unseen' }, 'New'))];
 }
 const sheet = () => ui.more && [h('button', { type: 'button', class: 'scrim', onclick: () => { ui.more = false; draw(); } }, h('span', { class: 'unseen' }, 'Close')), h('div', { class: 'sheet', role: 'dialog', 'aria-label': 'More' }, button('Decided without you', () => {}, ''), button('New project', () => {}, ''), settingsRow(''), button('Backlog and the rest', () => {}, ''))];
 const nowScreen = () => [h('header', { class: 'nowhead' }, h('h1', {}, 'Nothing waits for you')), h('p', { class: 'muted' }, 'Nothing is under way.')];

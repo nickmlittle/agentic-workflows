@@ -5,7 +5,7 @@ const TOOLS = { claude: { label: 'Claude Code', models: ['auto', 'opus', 'sonnet
 const SCREENS = [['steer', 'they steer a browser'], ['screenshots', 'they only take screenshots'], ['none', 'none']];
 const LAPTOP = {
   reviewers: 'codex,claude', review_out: 'next', tool: 'claude',
-  'claude.everyday.model': 'sonnet', 'claude.everyday.effort': 'medium', 'claude.risky.model': 'opus', 'claude.risky.effort': 'high', 'claude.reviews.model': 'auto', 'claude.reviews.effort': 'auto',
+  'claude.everyday.model': 'auto', 'claude.everyday.effort': 'medium', 'claude.risky.model': 'auto', 'claude.risky.effort': 'high', 'claude.reviews.model': 'auto', 'claude.reviews.effort': 'auto',
   'codex.everyday.model': 'auto', 'codex.everyday.effort': 'auto', 'codex.risky.model': 'auto', 'codex.risky.effort': 'high', 'codex.reviews.model': 'auto', 'codex.reviews.effort': 'medium',
   'claude.permissions': 'ask', agents_at_once: '3', look_at_screens: 'screenshots', projects_folder: '~/Projects', mode: 'system',
 };
