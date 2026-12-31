@@ -28,6 +28,11 @@ export function never() {
   return true;
 }
 
+/** What ending it does, as it's said where it's asked a second time. */
+export const endWords = (task) => (task.base
+  ? `Nothing is merged, and its files are kept in ${homeless(task.worktree)}.`
+  : `Nothing was built. The ticket stays in the backlog.${task.worktree ? ` Its folder ${homeless(task.worktree)} and its branch are kept.` : ''}`);
+
 /** Does something with the work, then shows how it stands now, with the keyboard on what comes next. */
 async function act(ctx, task, doing, said, next) {
   if (!await ctx.tell(doing)) return;
@@ -65,9 +70,7 @@ export function line(one, ctx, { chatless = false, talk = null } = {}) {
   const at = its.state === 'ended' && task.worktree && homeless(task.worktree);
   const words = off ? 'Everything is kept, and it can go on once that\'s on again.' : at ? ['Nothing was merged. Its files are kept in ', h('code', {}, at), ', on its own branch.'] : its.words;
   const asked = ending === id && buttons.includes('end') && h('div', { class: 'sure2 endask', role: 'group', 'aria-label': 'End this work?' },
-    h('p', {}, h('b', {}, 'End this work? '), task.base
-      ? `Nothing is merged, and its files are kept in ${homeless(task.worktree)}.`
-      : `Nothing was built. The ticket stays in the backlog.${task.worktree ? ` Its folder ${homeless(task.worktree)} and its branch are kept.` : ''}`),
+    h('p', {}, h('b', {}, 'End this work? '), endWords(task)),
     button('endit', 'End it', () => { ending = ''; act(ctx, id, () => api.post('drop', { task: id }), 'You ended this work.', '.chathead h1'); }));
   return [asked, h('div', { class: 'stands' },
     h('p', {}, bold && h('b', {}, `${bold} `), words),
