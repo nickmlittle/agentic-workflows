@@ -24,7 +24,7 @@ from typer.testing import CliRunner
 
 from ae import cli, settings
 from ae.errors import AeError
-from ae.rules import looked, workflow
+from ae.rules import going, looked, workflow
 from ae.service import leads, looking, merging, screens_tried
 from ae.service.work import Works
 
@@ -759,5 +759,5 @@ def test_what_leaves_the_laptop_has_only_what_ae_counts():
 def test_the_pull_request_has_what_was_looked_at_without_anyones_words(here):
     looking.record(settings.data_dir(), here.task, a_look([ADD]), PNG)
     here.go("ask done")
-    about = merging._about(here.work)
+    about = going.pull_request(here.work)
     assert "Looked at on a screen:\n- Clicked: 1 click, 0 texts typed and 0 keys pressed." in about and "#add" not in about
