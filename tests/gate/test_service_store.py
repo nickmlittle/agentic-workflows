@@ -1029,6 +1029,22 @@ def test_work_already_queued_in_a_flows_chat_is_of_that_flow_after_the_update(pa
     store.close()
 
 
+def test_a_flow_from_before_the_update_has_no_fix_ticket_yet(path, monkeypatch):
+    now = schema.STEPS
+    added = next(at for at, step in enumerate(now) if any("flow ADD COLUMN ticket" in str(one) for one in step))
+    monkeypatch.setattr(schema, "STEPS", now[:added])
+    with closing(schema.connect(path)) as old:
+        old.execute("INSERT INTO project (id, name, folders, made, rev) VALUES ('p', 'Garden', '[]', 'then', 1)")
+        old.execute("INSERT INTO conversation (id, project, title, made, rev) VALUES ('c', 'p', 'Beds', 'then', 1)")
+        old.execute("INSERT INTO flow (id, conversation, kind, mode, at, face, face_why, made, rev) "
+                    "VALUES ('f', 'c', 'bug', 'prove', 'fix', '', '', 'then', 2)")
+        old.commit()
+    monkeypatch.setattr(schema, "STEPS", now)
+    store = Store(path)
+    assert (store.flow_row("f")["at"], store.flow_row("f")["ticket"], store.flow_row("f")["draft"]) == ("fix", "", None)
+    store.close()
+
+
 def copies_of(path):
     return sorted((path.parent / "older").glob("*.db"))
 

@@ -42,6 +42,9 @@ class StandIn(service.Runner):
     def flow_moved(self):
         self._note("flow_moved")
 
+    def file_fix(self, flow, text):
+        self._note("file_fix", flow, text)
+
     def answered(self, decision):
         self._note("answered", decision["id"], decision["choices"], decision["words"])
 
@@ -232,6 +235,7 @@ EVERY_REQUEST = [
     ("POST", "flow_pause", {"flow": "{flow}"}),
     ("POST", "flow_resume", {"flow": "{flow}"}),
     ("POST", "flow_read_again", {"flow": "{flow}", "reading": "r"}),
+    ("POST", "flow_file", {"flow": "{flow}", "text": "What the owner saw"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),

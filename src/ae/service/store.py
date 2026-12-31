@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, commands, decisions, designs, flows, going, lead, planning, prototypes, rip, streams, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, fixing, flows, going, lead, planning, prototypes, rip, streams, switch, workflow
 from ae.rules import now as now_rules
 from ae.service import schema
 
@@ -74,7 +74,7 @@ TOLD = {
         "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
-    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "rev"),
+    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
 }
@@ -107,6 +107,7 @@ UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped')
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
     "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
+    "draft",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -1729,6 +1730,7 @@ class Store:
             # Nothing says yet that this work isn't about money, data, security or sign-in, so it's taken to be.
             moved = self.move_flow(flow, lambda run: flows.skip(run, {"sensitive": True}), once)
             self._note_move(found, moved, "skip", block, once)
+            self._close_flows_questions(flow)
             return self._with_steps(self._one("flow", flow))
 
     def flow_back(self, flow: str, block: str, once: str, undo: bool = False) -> Row:
@@ -1743,6 +1745,7 @@ class Store:
                 raise AeError("The flow is already at that step.")
             moved = self.move_flow(flow, lambda run: flows.back(run, block), once)
             self._note_move(found, moved, "back", block, once)
+            self._close_flows_questions(flow)
             return self._with_steps(self._one("flow", flow))
 
     def _undo_back(self, found: Row, block: str, once: str) -> Row:
@@ -1756,6 +1759,7 @@ class Store:
         self._put_if_new("flow", found, at=last["at"])
         moved = self._with_steps(self._one("flow", found["id"]))
         self._note_move(found, moved, "undo", block, once)
+        self._close_flows_questions(found["id"])
         return self._with_steps(self._one("flow", found["id"]))
 
     def flow_pause(self, flow: str) -> Row:
@@ -1915,6 +1919,131 @@ class Store:
         """`more` can hold what the developer `said`, which the talk shows as theirs."""
         self._add_entry(flow["conversation"], "note", "ae", words,
                         data={"how": FLOW_NOTE, "move": "read", "block": step["block"], "press": "", **more})
+
+    # A quick bug fix's own work, which ae makes of the finding: see `ae.rules.fixing`, and `ae.service.fixing`.
+
+    def flows_with_fixes(self) -> list[str]:
+        """The bug flows that are at a step that has work to follow."""
+        with self._reading():
+            return [one["id"] for one in self._all("flow", "kind = 'bug'") if one["at"] in fixing.FOLLOWED]
+
+    def follow_flow(self, flow: str) -> bool:
+        """Move a bug flow on by what its fix's stages show. Whether it moved."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            task = self._fix_of(flow)
+            if found["kind"] != "bug" or not task or found["paused"] or found["at"] not in fixing.FOLLOWED:
+                return False
+            work, back = self._work(task["id"]), self._went_back(found)
+            run = flows.run_of(found)
+            after = fixing.moves(run, work, back)
+            if after == run:
+                return False
+            self.move_flow(flow, lambda run: after)
+            merged = work.task["state"] == workflow.DONE
+            words = {"fix": "The builder fixed it", "review": "Review and tests passed",
+                     "check": "Merged, after your check" if merged else "Checked"}
+            for block, state in after.states.items():
+                if state == "done" and run.states[block] != "done":
+                    self._add_entry(found["conversation"], "note", "ae", words[block],
+                                    data={"how": FLOW_NOTE, "move": "followed", "block": block, "press": ""})
+            return True
+
+    def fix_of(self, flow: str) -> Row | None:
+        """All that ae makes a bug flow's fix from. None if it isn't at a step for that, or it's paused."""
+        with self._reading():
+            found = self._with_steps(self._one("flow", flow))
+            if found["kind"] != "bug" or found["at"] not in fixing.FOLLOWED or found["paused"] or self.all_stopped():
+                return None
+            first = found["steps"][0]
+            reports = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", flow, first["block"])
+                       if one["report"] and one["report"]["found"]]
+            read = first["state"] == "done"
+            chat = self._one("conversation", found["conversation"])
+            return {
+                "flow": found, "conversation": chat["id"], "project": self._one("project", chat["project"]),
+                "title": chat["title"].rstrip("…") or "A fix", "task": self._fix_of(flow), "back": self._went_back(found),
+                "words": list(self._owners_messages(found).values()), "found": first["write_up"] if read else "",
+                "sensitive": reports[-1]["sensitive"] if read and reports else "unsaid",
+            }
+
+    def brief_fix(
+        self, flow: str, back: int, agreed: Row, title: str, ticket: str, agents: Mapping[str, Mapping[str, str]],
+    ) -> None:
+        """Make the fix, or brief it again, and approve it on the owner's own press: the one that started the flow, or
+        the one that went back. In one change, so that nothing else can be approved by it."""
+        with self._change():
+            made_of = self.fix_of(flow)
+            if not made_of or made_of["back"] != back:
+                return  # it has moved since
+            task = made_of["task"]
+            if task and task["state"] in (workflow.PROPOSED, workflow.GOING):
+                # Who does it stays as the owner last had it, unless it has turned out risky.
+                moved = task["agreed"].get(workflow.LEVEL) != agreed[workflow.LEVEL]
+                self.change(task["id"], agreed=agreed, agents=agents if moved else None)
+            else:
+                task = self.propose(made_of["conversation"], ticket=ticket, title=title, agreed=agreed, agents=agents,
+                                    once=f"fix:{flow}:{back}")
+            self._start_fix(task["id"], self._flows_press(made_of["flow"], back))
+            self.wait_fix(flow, "")
+
+    def wait_fix(self, flow: str, why: str) -> None:
+        """Why the fix can't be made yet, which stands where the change will. "" once it can."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            step = next(one for one in found["steps"] if one["block"] == "fix")
+            self._put_if_new("flow_step", step, write_up=why)
+            self._put_if_new("flow", self._one("flow", flow), draft=None)
+
+    def draft_fix(self, flow: str, draft: Row) -> None:
+        """The ticket that the owner is asked to have made, word for word."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            step = next(one for one in found["steps"] if one["block"] == "fix")
+            self._put_if_new("flow_step", step, write_up="")
+            self._put_if_new("flow", self._one("flow", flow), draft=dict(draft))
+
+    def filed_fix(self, flow: str, ticket: str) -> None:
+        with self._change():
+            self._put_if_new("flow", self._one("flow", flow), ticket=ticket, draft=None)
+
+    def flow_row(self, flow: str) -> Row:
+        with self._reading():
+            return self._one("flow", flow)
+
+    def _fix_of(self, flow: str) -> Row | None:
+        """The latest piece of building of a bug flow."""
+        its = [one for one in self._all("task", "flow = ?", flow) if not workflow.is_design(one)]
+        return its[-1] if its else None
+
+    def _start_fix(self, task: str, press: Row) -> None:
+        work = self._work(task)
+        if workflow.approved(work):
+            return
+        _refuse(workflow.why_not_about(work, decisions.WORK))
+        asked = next((one for one in work.decisions if one["kind"] == decisions.WORK and one["state"] == "open"
+                      and one["about"] == workflow.about(work, decisions.WORK)), None) or self.ask_about(task, decisions.WORK)
+        now = _now()
+        self._put("decision", asked["id"], state="answered", choices=[decisions.YES], words="", answered=now, pending=None,
+                  told=now, outcome={**asked["outcome"], "flow": press})
+
+    def _flows_press(self, flow: Row, back: int) -> Row:
+        """The owner's press that the fix is made on."""
+        if back:
+            found = self._all("entry", "conversation = ? AND kind = 'note'", flow["conversation"], order="place")
+            last = [one for one in found if one["data"].get("how") == FLOW_NOTE and one["data"].get("move") == "back"][-1]
+        else:
+            last = self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message'",
+                             flow["conversation"], order="place LIMIT 1")[0]
+        return {"entry": last["id"], "words": last["text"][:LONGEST_YES], "said": last["made"]}
+
+    def _went_back(self, flow: Row) -> int:
+        """How often the owner went back in it."""
+        return sum(note["move"] == "back" for note in self._flow_notes(flow))
+
+    def _close_flows_questions(self, flow: str) -> None:
+        for task in self._all("task", "flow = ? AND state NOT IN (?, ?)", flow, workflow.DONE, workflow.DROPPED):
+            self._close_questions(task["id"])
 
     def take_as_its_chat(self, conversation: str, stream: str) -> None:
         """A quick chat that a new stream was planned in becomes its chat. One of another stream stays as it is."""
@@ -3058,6 +3187,7 @@ class Store:
                 "replaced": {one["id"]: one for asked in state["decisions"] if asked["replaces"]
                              for one in self._all("decision", "id = ?", asked["replaces"])},
                 "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"])} for one in self._all("flow")],
+                "fixes": self._fixes_shown(),
                 # The builder's latest chat of each piece of work, also of work that's over.
                 "built": {one["task"]: one["id"] for one in self._db.execute(
                     "SELECT attempt.task, conversation.id FROM conversation JOIN attempt ON conversation.attempt = attempt.id "
@@ -3067,6 +3197,17 @@ class Store:
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (
                               one["held"] or one["paused"] or one["flow"]))},
             }
+
+    def _fixes_shown(self) -> dict[str, Row]:
+        """Bug flow -> what its page says of its fix."""
+        found = {}
+        for flow in self._all("flow", "kind = 'bug'"):
+            if task := self._fix_of(flow["id"]):
+                work = self._work(task["id"])
+                found[flow["id"]] = fixing.shown(work)
+                if work.task["agreed"].get("lands") == "github" and work.task["state"] != workflow.DONE:
+                    found[flow["id"]]["pull_request"] = f"{work.task['title']}\n\n{going.pull_request(work)}"
+        return found
 
     @property
     def closed(self) -> bool:
@@ -3264,15 +3405,30 @@ class Store:
             unread=bool(new and its) and self._is_unread(task, its["conversation"], chosen["name"]),
             broken=bool(new and its and chosen["key"] in its["failed"]),
         )
-        waits = self._flow_waits(found["flow"], work.stage)
-        return replace(work, task={**found, "flow_waits": waits}) if waits else work  # only when there's something to say
+        says = self._flow_says(work)
+        return replace(work, task={**found, **says}) if says else work  # only when there's something to say
 
-    def _flow_waits(self, flow: str | None, stage: Row | None) -> str:
-        """Why the work of this flow doesn't begin its next stage. Empty if it may, or it's of no flow."""
-        if not flow or not stage:
-            return ""
-        found = {**self._one("flow", flow), "steps": self._all("flow_step", "flow = ?", flow)}
-        return workflow.flow_waits(flows.run_of(found), bool(found["paused"]), stage["plan"]["role"])
+    def _flow_says(self, work: workflow.Work) -> Row:
+        """What the flow of this work says of it: `flow_waits`, why its next stage doesn't begin, and for a bug flow's
+        fix, `flow_asks`, that it never merges by itself, and `went_back`."""
+        task = work.task
+        if not task["flow"]:
+            return {}
+        flow = {**self._one("flow", task["flow"]), "steps": self._all("flow_step", "flow = ?", task["flow"])}
+        run, own, says = flows.run_of(flow), flow["kind"] == "bug" and not workflow.is_design(task), {}
+        back = self._went_back(flow) if own else 0
+        if back:
+            says["went_back"] = back
+        if own:
+            says["flow_asks"] = "You chose to try it first." if flow["mode"] == "prove" else "ae asks before a fix merges."
+        if not work.stage:
+            return says
+        waits = workflow.flow_waits(run, bool(flow["paused"]), workflow.flow_role(work, own), own)
+        if not waits and own and run.at == "fix" and task["agreed"].get(fixing.BRIEFED, 0) != back:
+            waits = "It waits to be briefed again, as you went back."
+        if waits:
+            says["flow_waits"] = waits
+        return says
 
     def _is_unread(self, task: str, conversation: str, name: str) -> bool:
         """Whether the owner wrote something beside this design that its lead isn't done with: it doesn't have it yet, or got it
