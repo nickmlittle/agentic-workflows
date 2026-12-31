@@ -8,15 +8,15 @@
 
 **Tech Stack:** Python 3.12, SQLite (`ae/service/schema.py` steps), plain browser JavaScript in `ae/service/page/new/`, pytest.
 
-**Spec:** tickets 305, 306, 304 and 307, with the owner's decisions on 308 (31 December 2026); drawings `docs/drawings/306-flows/` on branch `306-flows` at commit `43471bc`. Where a decision and the drawing differ, the decision wins.
+**Spec:** tickets 305, 306, 304 and 307, with the owner's decisions on 308 (31 December 2026, including their answers to this plan's five questions); drawings `docs/drawings/306-flows/` on branch `306-flows` at commit `43471bc`. Where a decision and the drawing differ, the decision wins.
 
 **Nothing here is built until the owner has seen this plan and said so.**
 
 ## Global Constraints
 
-- Skipping a step, signing off a design or example, and approving happen only by the owner's press: a web POST with no lead or worker tool behind it. Words in a chat don't count.
+- Skipping a step and signing off a design or example happen only by the owner's press: a web POST with no lead or worker tool behind it. Words in a chat don't count.
 - Going back is always allowed. Developers who are building finish their current step and wait. Nothing is deleted; the steps after it are to be done again.
-- For front end work, signing off the design is the approval. There is no second yes.
+- Signing off the design (front end) or the example (back end) is the approval. There is no second yes, and no "Approve it" step.
 - A walkthrough uses a practice copy of the owner's real data, so tapping changes nothing real.
 - A block that signs something off can't be skipped. Nor can the money, data, security or sign-in question.
 - `src/ae/rules/` stays free of I/O (`tests/gate/test_rules_apart.py`).
@@ -143,11 +143,11 @@ F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `wor
 - **Level:** risky: it decides what gets built and merged.
 - **Right when:** front-end work can't reach "Can it be built" without the press.
 
-### F11. Can it be built, and back end's approval
-- **Delivers:** a reader (F5) looks only for what's impossible, costly or missing. A finding that changes what was signed is shown as a question with its pick, and the answer makes a new version to sign. Otherwise front end goes straight to the build plan; back end shows "Approve it" (the drawing's approval step, kept for back end only until the owner says otherwise).
-- **Files:** `rules/flows.py`, `rules/worker.py`, `service/work.py`, `store.py`, `web.py` (`flow_approve`), `flow.js`; `tests/gate/test_service_work.py`.
+### F11. Can it be built
+- **Delivers:** a reader (F5) looks only for what's impossible, costly or missing. A finding that changes what was signed is shown as a question with its pick, and the answer makes a new version to sign. Otherwise it goes straight to the build plan, front end or back end. The drawing's approval step is left out.
+- **Files:** `rules/flows.py`, `rules/worker.py`, `service/work.py`, `store.py`, `flow.js`; `tests/gate/test_service_work.py`.
 - **Waits for:** F10.
-- **Tests:** front end has no approval step; a change returns to Design and unsigns; no approval while a question is open.
+- **Tests:** no flow has an approval step; a change returns to Design or Example and unsigns; no build plan while a question is open.
 - **Level:** everyday: uses F5 and F10's gates.
 - **Right when:** both endings work.
 
@@ -175,10 +175,11 @@ F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `wor
 - **Level:** risky: it makes tickets and starts builders on one press.
 - **Right when:** a made-up feature with three tickets goes from New to "It's right".
 
-### F14. App walkthrough by screenshots
-Two tickets, written once S1 has answered; both after F13.
+### F14. App walkthrough by screenshots, and trying the result
+Three tickets, written once S1 has answered; all after F13, in this order.
 - **F14a, pictures (risky: runs a project's app on a practice copy of real data):** the way S1 found; "Take again"; screens as tabs; failure shown with "Try again". Files: create `service/pictures.py`; `rules/worker.py`, `service/work.py`, `web.py`, `flow.js`; `tests/test_pictures.py`. Right when a made-up app's screens show without Docker, it can't read a secret file, and the real data is unchanged.
 - **F14b, pins, answers, picks (risky: the picks are built from what's signed here):** tap a picture to pin a spot; the designer and developer each answer (F5 readers); "Choose" → Your pick, front or back end each, or left out; "Make N tickets" into the backlog, with Undo. As drawn, the picks stay on the walkthrough's Tickets step: sign off each design or example there, then start the first ticket, with F12a's order. Files: `rules/flows.py`, `schema.py`, `store.py`, `desk.py`, `web.py`, create `page/new/walk.js`, `flow.js`; `tests/test_page_walk.py`. Right when a pin keeps its place at any width and a pick can't be built before sign-off.
+- **F14c, try it at "Your check" (risky: runs unmerged code on a practice copy of real data):** on a computer without Docker, once both reviews pass, ae starts a practice copy of the branch on the owner's computer, for a bug fix and a feature, and the check step says where to open it. It stops when the step is left. If it can't start, the step says why and how to run it. Uses S1's way and F14a's starting code. Files: `service/pictures.py`, `service/work.py`, `store.py`, `web.py`, `flow.js`; `tests/test_pictures.py`. Right when a made-up fix can be tried before the press, nothing of it starts before both reviews, and the real data is unchanged. Until then, the owner runs it themself.
 
 ## What ae can enforce, and what it can't
 
@@ -200,7 +201,7 @@ Two tickets, written once S1 has answered; both after F13.
 
 ## Order
 
-As the lead proposed: bug fix (F1–F8), new feature (F9–F13), walkthrough (F14). The code agrees: the bug fix builds the flow tables, page and gates on the smallest flow. "Merge it" (F8) comes after sign-off (F7), so nothing changes a screen unseen. S1 runs at the start, because walkthrough pictures without Docker may not work, and today ae takes none that way.
+As the lead proposed: bug fix (F1–F8), new feature (F9–F13), walkthrough and trying the result (F14). The code agrees: the bug fix builds the flow tables, page and gates on the smallest flow. "Merge it" (F8) comes after sign-off (F7), so nothing changes a screen unseen. S1 runs at the start, because walkthrough pictures without Docker may not work, and today ae takes none that way.
 
 ## Not in phase one
 
