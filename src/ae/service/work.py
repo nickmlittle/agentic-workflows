@@ -366,13 +366,17 @@ class Works:
 
     def files(self, task: str, stage: str = "", since: str = "") -> Row:
         """What changed: at one stage, or in all of the work as a reviewer sees it. At a stage that isn't
-        over it's what is there now. With `since`, a commit that the owner was asked to merge, it's what
+        over it's what is there now, and so it is for all of it while a builder is at work. With `since`, a commit that the owner was asked to merge, it's what
         this work changed after that."""
         work = self.store.work(task)
         if since:
             if stage or since not in going.asked_to_merge(work):
                 raise AeError("You weren't asked about that commit.")
             return changed.apart(self.merging._main(work.task), since, work.sha, going._main_of(work))
+        now = work.stage
+        if not stage and now and now["plan"]["role"] == worker.BUILDER and going.is_changing(work, now["name"]):
+            tree = self.merging._tree(work)
+            return changed.all_so_far(tree.main, tree.folder, going._main_of(work))
         if going.is_changing(work, stage):
             tree = self.merging._tree(work)
             return changed.so_far(tree.main, tree.folder, work.tried[0]["sha"])
