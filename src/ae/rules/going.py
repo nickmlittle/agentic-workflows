@@ -207,7 +207,7 @@ BRIEFS = {
         "for what's impossible, costly or missing. Don't plan it, and don't suggest improvements. Give `found` as true "
         "only for something that the owner would have to change what they signed to avoid: then say what and what it "
         "costs in `summary`, and ask the one most important such thing, with choices to pick from, the one that you'd "
-        "take as `pick`, and as `keeps` the one that leaves what they signed as it is, if one does. Anything else, which "
+        "take as `pick` (say why you'd take it at the end of `summary`), and as `keeps` the one that leaves what they signed as it is, if one does. Anything else, which "
         "whoever plans it can deal with, goes in `items`, with `found` false."
     ),
 }

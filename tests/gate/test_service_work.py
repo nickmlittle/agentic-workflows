@@ -2815,3 +2815,20 @@ def test_what_the_developer_says_in_the_talk_is_the_drawings_words(world, git, f
     clear = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "read"][-1]
     assert clear["data"]["said"] == f"I found nothing that changes your {signed}."
     assert world.store.flow_of(chat)["steps"][2]["write_up"].startswith(f"Nothing that changes your {signed}.")
+
+
+def test_the_lead_sees_the_question_that_it_is_asked_to_talk_over(world, git):
+    chat, _ = to_be_read(world, "back", ONE_THING)
+    told = uses(world.store, chat, "step")
+    assert all(words in told for words in ("Keep picking the day?", "nightly job", "Send when bought"))
+    assert "why you'd take it" in readers(world)[0].got[0]
+
+
+def test_a_change_pressed_after_the_sign_off_stopped_counting_says_so(world, git):
+    chat, flow = to_be_read(world, "front", ONE_THING)
+    (drawn,) = world.store.state()["design_sets"]
+    world.store.flow_pause(flow)
+    a_moment_later()
+    world.store.drop_idea(chat, drawn["name"])
+    with pytest.raises(AeError, match="signed off"):
+        world.store.flow_choose(flow, last_reading(world.store, chat)["id"], "Send when bought", "late")

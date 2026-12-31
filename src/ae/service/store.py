@@ -1916,6 +1916,7 @@ class Store:
         newest = [*self._all("flow_sign", "flow = ?", flow["id"])[-1:],
                   *self._all("design_set", "conversation = ?", flow["conversation"])[-1:]]
         found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": signed, "turned": turned, "to_change": to_change,
+                 "asked": self._asked_of(flow),
                  "screens": screens, "seen": [*screens, *(one["id"] for one in newest)]}
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
@@ -2027,6 +2028,8 @@ class Store:
                 self._add_entry(found["conversation"], "note", "owner", f"You chose: {choice}", data=note)
                 return self._with_steps(self._one("flow", flow))
             signed = found["signed"]
+            if not signed and found["face"] == "front":
+                raise AeError("What you signed off has changed since, so it isn't signed off any more.", "Go back to Design.")
             note |= {"move": "change", "block": "design",
                      "aside": [one["id"] for one in self._all("flow_sign", "flow = ?", flow)],
                      "sets": [one["id"] for one in self._all("design_set", "conversation = ?", found["conversation"])],
@@ -2247,6 +2250,17 @@ class Store:
         return {one["id"]: one["text"] for one in self._all(
             "entry", "conversation = ? AND by = 'owner' AND kind = 'message'", flow["conversation"], order="place",
         ) if one["data"].get("how") != TAKEN_BACK}
+
+    def _asked_of(self, flow: Row) -> str:
+        """The question that a developer's reading left open for the owner, with why and its choices. "" if none is."""
+        if (flow["kind"], flow["at"]) not in workflow.ASKS:
+            return ""
+        step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], flow["at"])[0]
+        last = self.readings(flow["id"], step)[-1:] if step["state"] == "stuck" else []
+        report = (last[0]["report"] if last else None) or {}
+        if not report.get("found"):
+            return ""
+        return f"{report['summary']} {report['question']['ask']} The choices: {'; '.join(report['question']['choices'])}."
 
     def _signed_words(self, flow: Row) -> str:
         """What the owner signed off for a feature, for whoever reads whether it can be built."""
