@@ -224,9 +224,9 @@ MAKING = ("propose_work", "offer_work", "plan", "propose_tickets", "start_design
     ("feature", "interview", ()),
     ("feature", "design", ("start_designs", "change_designs", "show_designs")),
     ("feature", "buildable", ()),
-    ("feature", "plan", ("plan", "propose_tickets")),
-    # The rules allow planning at Plan review, for the one round of fixes. That's ae's to do, not the lead's `plan`.
-    ("feature", "review", ("propose_tickets",)),
+    ("feature", "plan", ()),
+    # The rules allow planning at both, which is for ae's own developer to do, not the lead.
+    ("feature", "review", ()),
     ("feature", "build", ("propose_work", "offer_work")),
     ("feature", "check", ()),
     ("walk", "tickets", ("plan", "propose_tickets", "start_designs", "change_designs", "show_designs")),

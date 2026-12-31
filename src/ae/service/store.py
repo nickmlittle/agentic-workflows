@@ -74,7 +74,7 @@ TOLD = {
         "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
-    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "rev"),
+    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "plan", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
     "flow_sign": ("id", "flow", "design", "version", "key", "sha", "files", "happened", "press", "made", "rev"),
@@ -1718,8 +1718,8 @@ class Store:
 
     def flow_step_by_lead(self, conversation: str, at: str, write_up: str, done: bool,
                           interview: Mapping[str, Any] | None = None, example: Mapping[str, str] | None = None) -> Row:
-        """Write up the step that the flow is at, and with `done` move on. `at` is the step that's meant, so that an old
-        picture of the flow writes nothing. This never skips and signs nothing: see `lead.why_not_done`. `interview` is
+        """Write up the step that the flow is at. `at` is the step that's meant, so that an old picture of the flow writes
+        nothing. `done` is always refused, with why: see `lead.why_not_done`. `interview` is
         what a new feature's interview takes besides: `agreed`, `still_open`, `face` and `face_why`. `example` is any of
         `flows.EXAMPLE_PARTS` of a back end only feature's worked example, each in place of what's there."""
         with self._change():
@@ -1743,8 +1743,7 @@ class Store:
                 step = next(one for one in found["steps"] if one["block"] == run.at)
                 self._put_if_new("flow_step", step, write_up=write_up)
             if done:
-                _refuse(lead.why_not_done(run, write_up, bool(found["paused"])))
-                self.move_flow(found["id"], lambda run: flows.advance(run, dict.fromkeys(lead.WRITTEN, True)))
+                _refuse(lead.why_not_done(run))
             return self.flow_of(conversation)
 
     def _interviewed(self, found: Row, run: flows.Run, said: Mapping[str, Any]) -> None:
@@ -1916,7 +1915,7 @@ class Store:
         newest = [*self._all("flow_sign", "flow = ?", flow["id"])[-1:],
                   *self._all("design_set", "conversation = ?", flow["conversation"])[-1:]]
         found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": signed, "turned": turned, "to_change": to_change,
-                 "asked": self._asked_of(flow),
+                 "asked": self._asked_of(flow), "planned": _reviewed_plan(flow),
                  "screens": screens, "seen": [*screens, *(one["id"] for one in newest)]}
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
@@ -2172,7 +2171,8 @@ class Store:
                 step = next((one for one in found["steps"] if one["block"] == run.at), None)
                 readings = self.readings(flow, step)
                 more = bool(readings) and not set(self._owners_messages(found)) <= set(readings[-1]["heard"])
-                do = workflow.next_reading(run, bool(found["paused"]) or self.all_stopped(), readings, more)
+                do = workflow.next_reading(run, bool(found["paused"]) or self.all_stopped(), readings, more,
+                                           _reviewed(found, step))
                 if do == workflow.MOVE:
                     self._read_found(found, step, readings[-1]["report"])
                 elif do == workflow.STICK:
@@ -2194,7 +2194,7 @@ class Store:
                 return None
             found = self._with_steps(self._one("flow", flow))
             step = next(one for one in found["steps"] if one["block"] == found["at"])
-            said = self._owners_messages(found)
+            said = {} if (found["kind"], step["block"]) in workflow.PLANS else self._owners_messages(found)
             for one in said:  # it can't be taken back from here on
                 self._put("entry", one, data={**self._one("entry", one)["data"], "developer": True})
             return self._add("reading", flow=flow, block=step["block"], since=step["changed"], heard=list(said),
@@ -2202,8 +2202,15 @@ class Store:
 
     def end_reading(self, reading: str, state: str, how: str = "", why: str = "", report: Row | None = None) -> None:
         with self._change():
-            if self._one("reading", reading)["state"] == workflow.GOING:
-                self._put("reading", reading, state=state, how=how, why=why, report=report, ended=_now())
+            its = self._one("reading", reading)
+            if its["state"] != workflow.GOING:
+                return
+            self._put("reading", reading, state=state, how=how, why=why, report=report, ended=_now())
+            # What a review of a plan found is kept at once, so that its round of fixes is never lost to a Try again.
+            if its["block"] == "review" and (report or {}).get("findings"):
+                flow = self._one("flow", its["flow"])
+                if flow["plan"]:
+                    self._put("flow", flow["id"], plan={**flow["plan"], "findings": report["findings"], "reviewed": ""})
 
     def lose_readings(self) -> list[tuple[str, str]]:
         """Those that were going as ae was killed. None of that is a try. Gives each with its chat, for its copy."""
@@ -2238,12 +2245,30 @@ class Store:
             found = self._one("flow", its["flow"])
             before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", its["flow"], its["block"]) if one["report"]]
             asks = (found["kind"], its["block"]) in workflow.ASKS
+            plans = (found["kind"], its["block"]) in workflow.PLANS
+            gives, more = "", []
+            if plans:
+                gives, more = self._to_plan(found, its)
             return {
-                "kind": found["kind"], "block": its["block"], "conversation": found["conversation"],
-                "signed": self._signed_words(found) if asks else "",
+                "kind": found["kind"], "block": its["block"], "conversation": found["conversation"], "gives": gives,
+                "signed": "\n\n".join([self._signed_words(found), *more]) if asks or plans else "",
                 "chosen": [note["choice"] for note in self._flow_notes(found) if note["move"] in ("choose", "change")],
                 "words": [self._one("entry", one)["text"] for one in its["heard"]], "before": before[-1] if before else None,
             }
+
+    def _to_plan(self, flow: Row, reading: Row) -> tuple[str, list[str]]:
+        """What the reader of a build plan's step is asked for, and what it's told besides what was signed."""
+        if reading["block"] == "plan":
+            looked = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", flow["id"], "buildable")
+                      if one["report"]][-1:]
+            notes = [*looked[0]["items"], *([looked[0]["summary"]] if looked[0]["found"] else [])] if looked else []
+            return "plan", [("A developer who looked whether it can be built said this, for the plan to deal with:\n"
+                             + "\n".join(f"- {one}" for one in notes))] if notes else []
+        kept = flow["plan"]
+        told = [f"The plan:\n{planning.listed(kept['content'])}"]
+        if kept["reviewed"] or not kept["findings"]:
+            return "review", told
+        return "fix", [*told, "What was found:\n" + "\n".join(f"- {one}" for one in kept["findings"])]
 
     def _owners_messages(self, flow: Row) -> dict[str, str]:
         """What they wrote in its chat, by the entry's id, in order. Not what they took back."""
@@ -2277,7 +2302,34 @@ class Store:
             parts.append(f"The screens that they signed off, option {signed['key']} of version {signed['version']}:\n{files}")
         return "\n\n".join(filter(None, parts))
 
+    def _read_plan(self, flow: Row, step: Row, report: Row) -> None:
+        """A build plan was written, or read by someone new, or put right after that. No ticket is made of it here."""
+        if report["changes_screen"] == "yes" and self.screen_needed(flow["id"], "developer", report["summary"]):
+            return
+        if step["block"] == "plan":
+            outcome = next((one["write_up"] for one in self._with_steps(flow)["steps"] if one["block"] == "interview"), "")
+            content = planning.built(report, outcome, flow["conversation"], _now())
+            self._put("flow", flow["id"], plan={"content": content, "outcome_changed": report["outcome_changed"],
+                                                 "findings": [], "reviewed": ""})
+            self._put_if_new("flow_step", step, write_up=report["summary"])
+            self.move_flow(flow["id"], lambda run: flows.advance(run, {"planned": True}))
+            return self._note_read(flow, step, "The developer wrote the build plan",
+                                   said="The plan is written. Someone who hasn't seen our talk reads it next.")
+        kept = flow["plan"]
+        fixed = "tickets" in report
+        content = planning.built(report, kept["content"]["outcome"], flow["conversation"], _now()) if fixed else kept["content"]
+        changed = report["outcome_changed"] or kept["outcome_changed"]
+        self._put("flow", flow["id"], plan={"content": content, "outcome_changed": changed, "findings": kept["findings"],
+                                             "reviewed": step["changed"]})
+        self._put_if_new("flow_step", step, write_up=report["summary"])
+        said = "What was found is put right in the plan." if fixed else "Nothing is missing."
+        said += (" It changes what you approved, so look at that beside the talk." if planning.changes_approved(content, changed)
+                 else " Nothing you approved changes.")
+        self._note_read(flow, step, "Someone new read the plan", said=said, who="Reviewer")
+
     def _read_found(self, flow: Row, step: Row, report: Row) -> None:
+        if (flow["kind"], step["block"]) in workflow.PLANS:
+            return self._read_plan(flow, step, report)
         asks = (flow["kind"], step["block"]) in workflow.ASKS
         signed = "example" if flow["face"] == "back" else "design"
         written = going.write_up({**report, "summary": f"Nothing that changes your {signed}."} if asks else report)
@@ -2298,7 +2350,8 @@ class Store:
             return
         self._put("flow_step", step["id"], state="stuck")
         if not report:
-            return self._note_read(flow, step, "The developer couldn't finish looking")
+            words = {"plan": "The developer couldn't write the plan", "review": "The plan couldn't be reviewed"}
+            return self._note_read(flow, step, words.get(step["block"], "The developer couldn't finish looking"))
         if (flow["kind"], step["block"]) in workflow.ASKS:
             signed = "example" if flow["face"] == "back" else "design"
             return self._note_read(flow, step, "The developer checked it can be built",
@@ -4184,6 +4237,19 @@ def _same_but_who(one: Row, other: Row) -> bool:
     first, second = ({name: value for name, value in each["about"]["agreed"].items() if name not in ("network", "changed", workflow.AS_OF, workflow.DRAWN)}
                      for each in (one, other))
     return first == second and one["about"]["title"] == other["about"]["title"]
+
+
+def _reviewed(flow: Row, step: Row | None) -> bool:
+    """Whether this time's Plan review is done."""
+    return bool(step and step["block"] == "review" and flow["plan"] and flow["plan"]["reviewed"] == step["changed"])
+
+
+def _reviewed_plan(flow: Row) -> str:
+    """The plan that was reviewed, for the lead, with what of it changes what was approved."""
+    plan = flow["plan"] if flow["at"] == "review" else None
+    if not plan or not plan["reviewed"]:
+        return ""
+    return "\n".join([planning.listed(plan["content"]), *planning.changes_approved(plan["content"], plan["outcome_changed"])])
 
 
 def _refuse(why: str) -> None:

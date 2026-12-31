@@ -38,7 +38,7 @@ export function items(entries, decisions, working = false) {
       if (before?.decision.state === 'withdrawn' && sameProposal(before.decision, decision)) before.decision = decision;
       else if (decision && !(decision.kind === 'plan' && decision.state === 'withdrawn')) list.push({ ...base, k: { tickets: 'set', said: 'kept', work: 'work' }[decision.kind] || 'ask', decision });
       if (decision?.kind === 'work' && list.at(-1)?.decision === decision) proposed.set(decision.task, list.at(-1));
-    } else if (one.data.how === FLOW) list.push({ ...base, k: 'flow', text: one.text, ...(one.data.said && { said: one.data.said }) });
+    } else if (one.data.how === FLOW) list.push({ ...base, k: 'flow', text: one.text, ...(one.data.said && { said: one.data.said, ...(one.data.who && { who: one.data.who }) }) });
     else if (NOTED[one.data.how] && (one.design_set || one.data.task)) list.push({ ...base, k: NOTED[one.data.how], set: one.design_set, by: one.by, ...one.data });
     else if (one.design_set) list.push({ ...base, k: 'designs', set: one.design_set });
     else if (one.data.how === 'asked') list.push({ ...base, k: 'asked', text: one.text });

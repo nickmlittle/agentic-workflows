@@ -405,7 +405,7 @@ function item(it, one) {
   }
   if (one.k === 'fresh') return h('p', { class: 'quietline' }, 'A new lead starts here.');
   // What a developer of a flow's step says is kept with the line that says what came of it.
-  if (one.k === 'flow' && one.said) return [h('p', { class: 'quietline' }, one.text), h('div', { class: 'reply' }, h('p', { class: 'who' }, 'Developer'), prose(one.said))];
+  if (one.k === 'flow' && one.said) return [h('p', { class: 'quietline' }, one.text), h('div', { class: 'reply' }, h('p', { class: 'who' }, one.who || 'Developer'), prose(one.said))];
   return h('p', { class: 'quietline' }, one.text || (one.how === 'interrupted' ? 'You stopped it.' : one.how === 'ae stopped' ? 'Cut off when ae stopped.' : 'It stopped before it had answered.'));
 }
 

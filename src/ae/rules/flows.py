@@ -208,6 +208,8 @@ def skip(run: Run, facts: Mapping[str, bool]) -> Run:
         raise AeError(f"{block.title} is where you sign it off, so it can't be skipped.")
     if _unsigned(run):
         raise AeError(f"{block.title} can't be skipped: the {_to_sign(run)} isn't signed off yet.")
+    if run.kind == "feature" and block.name == "plan":
+        raise AeError(f"{block.title} can't be skipped, as there would be no tickets to review or build.")
     if _unmarked(run):
         raise AeError(f"{block.title} can't be skipped: {UNMARKED}.")
     if block.name == "check" and facts.get("sensitive"):

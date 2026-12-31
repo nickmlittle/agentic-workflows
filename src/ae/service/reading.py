@@ -167,12 +167,15 @@ class _Reading:
         """None if it was stopped before anyone began."""
         if self._stop.is_set():
             return None
-        choice = usual_choice(self.tool, workflow.BUILDER, tickets.EVERYDAY)
-        asked = going.asked_to_read(given["kind"], given["block"], given["words"], given["before"], given["signed"], given["chosen"])
+        gives = given["gives"]
+        choice = usual_choice(self.tool, workflow.REVIEWER if gives == "review" else workflow.BUILDER, tickets.EVERYDAY)
+        asked = going.asked_to_read(
+            given["kind"], "fix" if gives == "fix" else given["block"], given["words"], given["before"], given["signed"],
+            given["chosen"])
         job = workers.Job(
             role=worker.READER, name=f"read-{given['block']}-{self.id[:8]}", folder=copy.folder, asked=asked, tool=self.tool,
             model=choice.model, effort=choice.effort, most=MOST, copy_of=main, python_path=copy.python_path,
-            must_ask=(given["kind"], given["block"]) in workflow.ASKS)
+            must_ask=(given["kind"], given["block"]) in workflow.ASKS, gives=gives)
         self._worker = workers.Worker(job, self._hear, self._readings._tool)
         self._there.set()
         while (outcome := self._worker.wait(0.1)) is None:
