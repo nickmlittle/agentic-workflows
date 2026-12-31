@@ -939,3 +939,6 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
 .chathead h1.placed span:not(.sep) { flex: 0 1 auto; min-width: 0; }
 .chathead h1.placed .sep { flex: none; }
 .chathead h1.placed .sep.in { flex: 0 100 auto; min-width: 6ch; }
+.stands code { font-family: var(--mono); font-size: .92em; }
+/* On a phone the header has room for the work's own name alone, and for its two buttons. */
+@media (max-width: 899px) { .chathead h1.placed .sep, .chathead .tools > .muted { display: none; } }

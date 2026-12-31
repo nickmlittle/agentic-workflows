@@ -96,7 +96,7 @@ async function fetchNow(task) {
 
 export function stepsInto(box, task, trouble) {
   const one = task && works.get(task);
-  const question = one && ctx.now?.waits.filter((w) => w.task === task && (w.kind !== 'work' || one.task.base)).at(-1);
+  const question = one && ctx.now?.waits.filter((w) => w.task === task && !w.quiet && (w.kind !== 'work' || one.task.base)).at(-1);
   const until = trouble?.how === 'limit' && trouble.until ? clock(trouble.until * 1000) : '';
   const shown = one ? says.steps(one, { down: ctx.down, question, until, clock: when }) : null;
   const skipped = shown?.list.filter((step) => step.how === 'skipped') || [];
@@ -508,7 +508,7 @@ function foot() {
   if (!it) return;
   const reader = flowSays.box(it.flow);
   const to = it.task ? 'Builder' : reader?.to || 'Lead';
-  parts.box.placeholder = canSend(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
+  parts.box.placeholder = canSend(it) || ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
   const ref = backlog.about(id);
   redraw(parts.about, ref && h('p', { class: 'aboutline' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
     h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));

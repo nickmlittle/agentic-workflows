@@ -58,7 +58,8 @@ export function line(one, ctx, { chatless = false, talk = null } = {}) {
   };
   const off = its.state === 'off' && ctx.kept.projects.get(task.project)?.name;
   const bold = off ? `You switched work off in ${off}.` : its.bold;
-  const words = off ? 'Everything is kept, and it can go on once that\'s on again.' : its.words;
+  const at = its.state === 'ended' && task.worktree && homeless(task.worktree);
+  const words = off ? 'Everything is kept, and it can go on once that\'s on again.' : at ? ['Nothing was merged. Its files are kept in ', h('code', {}, at), ', on its own branch.'] : its.words;
   const asked = ending === id && buttons.includes('end') && h('div', { class: 'sure2 endask', role: 'group', 'aria-label': 'End this work?' },
     h('p', {}, h('b', {}, 'End this work? '), task.base
       ? `Nothing is merged, and its files are kept in ${homeless(task.worktree)}.`

@@ -2,7 +2,7 @@
 // before a builder began, or a small fix that the lead merged. Once a builder has a chat, that opens in its place.
 
 import * as api from '../api.js';
-import { h, homeless, prose, redraw, when } from '../kit.js';
+import { clock, h, homeless, prose, redraw, when } from '../kit.js';
 import * as work from '../work-rules.js';
 import * as asking from './ask.js';
 import { talk as leadChat } from './backlog.js';
@@ -58,18 +58,27 @@ function files() {
 
 const cap = (words) => (words ? words[0].toUpperCase() + words.slice(1) : '');
 
+/** Who builds and who reviews, in the drawing's words where the ticket has it as everyday work. */
+function who({ workflow, agreed }) {
+  const [build, review] = work.whoDoes(workflow);
+  if (agreed?.level !== 'everyday' || !workflow.some((one) => one.name === 'build') || !review) return work.whoLine(workflow, agreed);
+  const model = build.model && build.model !== 'auto' ? `, ${cap(build.model)},` : '';
+  return `${work.toolName(build.tool)}${model} builds. ${work.toolName(review.tool)} reviews once.`;
+}
+
 /** What the owner approved, or what was done, and what it waits for. */
 function agreed(one) {
   const { task } = one, done = task.state === 'done';
-  const asked = one.decisions.findLast((each) => each.kind === 'work')?.about || {};
+  const approval = one.decisions.findLast((each) => each.kind === 'work');
+  const asked = approval?.about || {}, since = approval?.answered;
   const built = one.stages.some((each) => each.name === 'build');
   const ran = one.evidence.findLast((each) => each.kind === 'checks');
   const state = stands.stateOf(one, ctx);
   const rows = [
     ['Level', cap(task.agreed.level)],
-    [done ? 'Built by' : 'Who does it', done ? (built ? '' : 'The lead, as a small fix') : asked.workflow && work.whoLine(asked.workflow, asked.agreed)],
+    [done ? 'Built by' : 'Who does it', done ? (built ? '' : 'The lead, as a small fix') : asked.workflow && who(asked)],
     done && ['Checked', [ran && `ae ran the checks: ${work.gave(ran)}.`, task.ended && `Merged ${when(Date.parse(task.ended))}.`].filter(Boolean).join(' ')],
-    state === 'ready' && ['Now', [working(), ` ${one.doing || 'Getting its copy ready'}`, task.worktree && h('small', {}, `In ${homeless(task.worktree)}`)]],
+    state === 'ready' && ['Now', [working(), ` ${one.doing || 'Getting its copy ready'}`, task.worktree && h('small', {}, `In ${homeless(task.worktree)}${since ? `, since ${clock(Date.parse(since))}` : ''}`)]],
   ].filter((row) => row && row[1]);
   return [h('div', { class: 'agreed' },
     h('h2', {}, done ? 'What was done' : 'What you approved'),
