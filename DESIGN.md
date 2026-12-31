@@ -183,7 +183,7 @@ What is ae's own is how work is shown: one block for each ticket in a stream, a 
 Greys with a hint of blue, indigo and red.
 
 ### Meaning
-- **Needs you** (`needs`, indigo): a question, a plan or a draft that waits for your answer, the button that gives your yes to it, the dot by the headline that counts them, the mark in the list, the dot on the phone's bar. `on-needs` is the text on a filled button. `needs-tint` is for the map's dot and nothing larger.
+- **Needs you** (`needs`, indigo): a question, a plan or a draft that waits for your answer, the button that gives your yes to it, the dot by the headline that counts them, the mark in the list, the dot on the phone's bar. `on-needs` is the text on a filled button. `needs-tint` is for small marks and nothing larger.
 - **Stuck or broken** (`bad`, red): a ticket that can't go on, Claude out of reach, a field that's wrong.
 - **Done** is `ink-strong`: black in light, white in dark. Done since you left is `ink-strong`, done before that is `edge`.
 
@@ -200,7 +200,7 @@ A preset changes `needs` and its three companions, and the greys. Nothing else. 
 
 ### Lines and text
 - `line` only separates. `line-strong` frames a button, a question or the message box.
-- `edge` is for shapes that themselves say something (progress, the backlog's map): it has 3:1 against the page.
+- `edge` is for shapes that themselves say something (progress, a find box's edge): it has 3:1 against the page.
 - `ink-strong` for headings and names, `ink` for text, `quiet` for second-rank text. All have 4.5:1 or more where they're used.
 - `faint` is only for what's switched off. Never text to read.
 
@@ -240,7 +240,7 @@ Steps of 4, with 2 between the blocks of a progress bar. On Now, rows are flat a
 - Now: one flat list grouped by project, each thing once. A row for each stream, with a short thin bar and its count at the right; its one wait stands on that row, and more waits and tickets in flight are indented under it. New work and a project's checks sit under their project. A line that waits opens beside the list (over the whole screen on a phone) with its answers pinned at its foot.
 - A stream: the talk, and the plan 372 wide beside it (300 under 1200), with one `line` between. Talk and box never wider than 780.
 - A builder: the six steps across the top, the talk, and the page it's making as the larger half.
-- Backlog: the map, the rows beneath, and a narrow talk that can be closed.
+- Backlog: one project's tickets as one list, grouped by status: what needs you, in progress, ready, ideas, and later, done and dropped folded away. A ticket opens beside the list. "Talk about it" goes to the lead's chat with that ticket named over the box; nothing is sent until you send it.
 - Rows in the list are 28 high, buttons 32.
 
 **Phone, under 900**
@@ -249,7 +249,7 @@ Steps of 4, with 2 between the blocks of a progress bar. On Now, rows are flat a
 - A page has a back button and a "more" button. A first-level page has a large bold title.
 - A stream has two tabs, Talk and Plan. An open question also stands above the message box.
 - A ticket in flight is a row: its name and its step in words. Beside a plan it has one thin line too.
-- The backlog's rows are the map: a dot for each stream.
+- The backlog is the same list, with the project picked under its title. A ticket opens over the whole screen.
 - Everything to press is at least 44 high.
 
 ## Elevation & Depth
@@ -267,7 +267,7 @@ In dark: `0 1px 2px rgba(0,0,0,.4)`, `0 12px 32px rgba(0,0,0,.6), 0 0 0 1px rgba
 
 ## Shapes
 
-Corners come from one short scale: 4, 6, 8, 10 and 12. 6 for keys and chips, 8 for buttons, rows and tabs, 10 for menus and questions, 12 for the message box, your own messages, sheets, the map's bubbles and the phone's bar. There are no pills. Only dots and avatars are fully round. Lines of progress are square.
+Corners come from one short scale: 4, 6, 8, 10 and 12. 6 for keys and chips, 8 for buttons, rows and tabs, 10 for menus and questions, 12 for the message box, your own messages, sheets and the phone's bar. There are no pills. Only dots and avatars are fully round. Lines of progress are square.
 
 ## Components
 
@@ -276,7 +276,6 @@ A new kind of control needs a reason. These cover Now, the chats and the backlog
 ### Buttons
 - **Go** (ink fill): what you start yourself, such as "Start chat", or "Keep". One on a screen.
 - **Needs** (indigo fill): the yes that ae is waiting for: the recommended answer to a question, agreeing a plan that's ready ("Agree and start 5 tickets"), sending a draft. While a plan still has a question open, its start is a plain button.
-- **Soon** (a button with an indigo dot): on the backlog, something waits for you and holds nothing up yet ("Answer a question", "Look at the design").
 - **Button** (raised, `line-strong` frame): every other choice.
 - **Quiet** (no frame): a third way out, such as "Talk about it".
 - **Link** (underlined): goes somewhere, or takes something back ("Undo").
@@ -286,7 +285,7 @@ A new kind of control needs a reason. These cover Now, the chats and the backlog
 12 px, one shape for each state, with its word for a screen reader: working (a turning arc), needs you (indigo dot), something new (small ink dot), stuck (red !), done (tick), not started (ring), stopped (two bars).
 
 ### List row
-A mark, a name, a count. Selected: `ground-selected`. A stream that needs you is 600 with an indigo dot, except on Now, which says that itself: there the list has no dots or counts, only the number beside "Now". "…" beside a project's name opens a menu with Backlog and Project settings, by pointer, keyboard or touch. A backlog item that waits shows as a dot without opening it. Chats that belong to no project are under "Quick chats". "Finished" and "Stop all work" stay at the bottom.
+A mark, a name, a count. Selected: `ground-selected`. A stream that needs you is 600 with an indigo dot, except on Now, which says that itself: there the list has no dots or counts, only the number beside "Now". A project's name opens its backlog, and "…" beside it a menu with New stream, Settings and Backlog, by pointer, keyboard or touch. A project that needs you has a dot by its name. Chats that belong to no project are under "Quick chats". "Finished" and "Stop all work" stay at the bottom.
 
 ### Progress
 - **A stream, beside its chat:** one block for each ticket. `edge` done earlier, `ink-strong` done since you left, half for being built, red stuck, outline to come, dashed held off.
@@ -310,7 +309,7 @@ On Now, no frame: the indigo dot (a red ! if stuck), the name, and in a few word
 One decision at a time: what was decided in the heading, what it changed, then Keep (go), Undo and Talk about it, with a picture of the page beside it on a laptop.
 
 ### Backlog row
-A chevron, the stream, how far it is and what it comes after, its number of tickets, and a soon or needs button when it waits for you. It opens in place to its tickets.
+A mark (needs you, stuck, done), the ticket's name, a few words on why it stands there, and its number. One line on a laptop. Beside an open ticket the words go under the name, only where there's a reason. Groups have a name, a count and a chevron, and their name stays at the top while its rows scroll by.
 
 ### Talk
 Yours is a bubble on the right, only as wide as its words, filled with `mine`, no border. Replies are plain text on the page, bold used sparingly. Steps are one grey line that opens ("Wrote 12 tickets"). "Since you left" is a ruled line. Working: the turning mark and a word.
@@ -323,9 +322,6 @@ Tall: your words on top, and under them who you're talking to and send, at the r
 - **Menu:** 32 px rows with an icon. On a phone it's a sheet from the bottom, with 48 px rows.
 - **Banner:** across the top of the content, on `mine`: what's wrong in a few bold words, what happens, and a button if you can do something. Claude out of reach, Claude's limit reached, all work stopped.
 - **Empty:** what there is (nothing), and the one thing to do about it.
-
-### Bubble
-A stream on the backlog's map, all one height. It fills as it's built. Ink frame: being built. Dashed: later. Grey fill: done. An indigo dot and words: it has a question. A dot and a heavier name: only you are holding it up. A line means "comes after".
 
 ### Icons
 16 px grid, 1.5 stroke, round ends, `currentColor`. 22 on the phone's bar.

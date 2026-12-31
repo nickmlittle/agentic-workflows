@@ -8,6 +8,8 @@ export function route(hash) {
   const [view, id, plan, at] = hash.slice(1).split('/');
   try {
     if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }), ...(at && { at: decodeURIComponent(at) }) };
+    // `#backlog/<project>`, and `#backlog/<project>/<ticket>` with one open.
+    if (view === 'backlog' && id) return { view, project: decodeURIComponent(id), id: plan ? decodeURIComponent(plan) : '' };
     if (view === 'now' && id) return { view, id: decodeURIComponent(id) };
     // `#settings`, `#settings/tools`, `#settings/projects/<id>`.
     if (view === 'settings') return { view, id: id === 'tools' || id === 'projects' ? id : 'general', project: plan ? decodeURIComponent(plan) : '' };

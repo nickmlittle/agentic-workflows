@@ -25,6 +25,7 @@ WHY_RISKY = "**Risky:** "
 REASONS = {"done": "completed", "dropped": "not_planned"}  # GitHub's, for closing an issue
 PATIENCE = 60.0  # seconds to wait for another ae to finish changing a ticket
 A_LOOK = 4.0  # seconds to look for tickets that are there already
+A_LONG_LOOK = 60  # seconds, to read every ticket, hundreds of them at times
 
 ISSUE = """
     id number title body state stateReason repository { nameWithOwner }
@@ -55,6 +56,8 @@ OPEN_ISSUES = """query($owner: String!, $name: String!, $after: String) {
   }
 }""" % ISSUE
 OPEN_WITH_COMMENTS = OPEN_ISSUES.replace(ISSUE, ISSUE + "    comments(last: 100) { totalCount nodes { body createdAt } }\n")
+EVERY_ISSUE = OPEN_WITH_COMMENTS.replace("states: OPEN", "states: [OPEN, CLOSED]").replace(
+    "stateReason ", "stateReason createdAt closedAt ")
 BENEATH = """
     subIssues(first: 100) { nodes {
       number title state stateReason repository { nameWithOwner } labels(first: 50) { nodes { name } }
@@ -201,12 +204,17 @@ class GitHubIssues(tickets.Store):
 
     def open_with_comments(self) -> list[tickets.Ticket]:
         issues = self._every(OPEN_WITH_COMMENTS, lambda repository: repository["issues"])
-        found = []
-        for issue in issues:
-            ticket, comments = _ticket(issue), issue["comments"]
-            more = comments["totalCount"] > len(comments["nodes"])
-            found.append(self.show(ticket.id) if more else replace(ticket, comments=_comments(comments["nodes"])))
-        return found
+        return [self._commented(issue) for issue in issues]
+
+    def every_ticket(self) -> list[tickets.Kept]:
+        issues = self._every(EVERY_ISSUE, lambda repository: repository["issues"], until=time.monotonic() + A_LONG_LOOK)
+        return [tickets.Kept(self._commented(issue), issue["createdAt"] or "", issue["closedAt"] or "") for issue in issues]
+
+    def _commented(self, issue: dict[str, Any]) -> tickets.Ticket:
+        ticket, comments = _ticket(issue), issue["comments"]
+        if comments["totalCount"] > len(comments["nodes"]):
+            return self.show(ticket.id)
+        return replace(ticket, comments=_comments(comments["nodes"]))
 
     def epics(self) -> list[tickets.Epic]:
         closed: list[dict[str, Any]] = []

@@ -72,6 +72,15 @@ class Epic(Ticket):
 
 
 @dataclass(frozen=True)
+class Kept:
+    """A ticket with when it was written and closed. Either is empty where the store doesn't say."""
+
+    ticket: Ticket
+    made: str = ""  # as 2030-01-31T09:30:00Z
+    closed: str = ""
+
+
+@dataclass(frozen=True)
 class Changes:
     """What to change in a ticket. What's None stays as it is."""
 
@@ -131,6 +140,10 @@ class Store(ABC):
     def open_with_comments(self) -> list[Ticket]:
         """The same, each with its comments."""
         return self.open_tickets()
+
+    @abstractmethod
+    def every_ticket(self) -> list[Kept]:
+        """All of them, done and dropped too, with their comments, oldest first."""
 
     @abstractmethod
     def epics(self) -> list[Epic]:

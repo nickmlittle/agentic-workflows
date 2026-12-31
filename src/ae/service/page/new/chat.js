@@ -2,6 +2,7 @@
 // so that what's being typed stays. Whatever an agent wrote goes in as text, never as HTML.
 
 import * as api from '../api.js';
+import * as backlog from './backlog.js';
 import { clock, draft, drafts, h, homeless, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
 import { many } from '../rules.js';
@@ -200,14 +201,14 @@ function build() {
     e.preventDefault();
     if (!e.repeat) send();
   });
-  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
+  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), about: h('div', {}), box, foot: h('div', { class: 'to' }) };
   // A phone's plan takes the talk's place, so what's asked goes elsewhere there.
   if (!narrow) {
     narrow = matchMedia('(max-width: 899px)');
     narrow.addEventListener?.('change', draw);
     addEventListener('resize', () => sheet && draw()); // the header above a phone's plan may wrap anew
   }
-  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)), parts.writeup);
+  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, parts.about, box, parts.foot)), parts.writeup);
 }
 function grow() {
   parts.box.style.height = 'auto';
@@ -276,7 +277,8 @@ function header(it) {
   // A chat in which a new stream is being planned goes by the plan's outcome, as in the list.
   const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || says.namesApart(it.conversations, [...ctx.kept.streams.values()]).get(conv.id) || conv.title || 'New chat';
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
-  const back = h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹');
+  const from = backlog.back(id); // a chat that was opened from a ticket goes back to it
+  const back = h('a', { class: 'back', href: from || '#chats', 'data-f': 'back', 'aria-label': from ? 'Back to the backlog' : 'Chats' }, '‹');
   const up = it.home && { href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' };
   // The open chat says it in its talk.
   const label = (one, n) => [one.id !== id && atWork(one.id) && [working(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'];
@@ -328,6 +330,7 @@ function header(it) {
   }
   return [
     back,
+    from && h('a', { class: 'underlined frombacklog', href: from, 'data-f': 'frombacklog' }, '‹ Backlog'),
     h('h1', {}, up && [h('a', { class: 'crumb', ...up }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
     kind && h('span', { class: 'kind' }, kind),
     which,
@@ -462,12 +465,16 @@ async function send() {
   const it = look(), typed = parts.box.value.trim(), at = id;
   if (!it || !typed || sending || !canSend(it)) return;
   if (says.refusesYes(typed, [...it.waits, ...it.planAsks, ...it.pinned])) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
-  if (!once.has(at)) once.set(at, crypto.randomUUID());
+  const ref = backlog.about(at);
+  const text = ref ? `About ticket ${ref.ticket}, “${ref.title}”: ${typed}` : typed;
+  // The same key for the same words, so that a second try isn't a second message.
+  if (once.get(at)?.[0] !== text) once.set(at, [text, crypto.randomUUID()]);
   sending = true;
-  const sent = await ctx.tell(() => api.post('say', { conversation: at, text: typed, once: once.get(at) }));
+  const sent = await ctx.tell(() => api.post('say', { conversation: at, text, once: once.get(at)[1] }));
   sending = false;
   if (!sent) return;
   once.delete(at);
+  if (ref && backlog.about(at)?.ticket === ref.ticket) draft(`about:${at}`, '');
   if (drafts[at]?.trim() === typed) draft(at, '');
   if (at === id && parts.box.value.trim() === typed) { parts.box.value = ''; grow(); parts.talk.scrollTop = parts.talk.scrollHeight; }
   draw();
@@ -479,6 +486,9 @@ function foot() {
   const reader = flowSays.box(it.flow);
   const to = it.task ? 'Builder' : reader?.to || 'Lead';
   parts.box.placeholder = canSend(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
+  const ref = backlog.about(id);
+  redraw(parts.about, ref && h('p', { class: 'aboutline' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
+    h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));
   redraw(parts.foot, h('span', {}, to), press('send', send, 'send', h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')));
   parts.foot.querySelector('button').disabled = !canSend(it) || !parts.box.value.trim();
 }
