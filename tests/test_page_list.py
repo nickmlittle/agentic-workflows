@@ -150,3 +150,30 @@ def test_talk_about_it_keeps_the_keyboard_on_the_question_when_the_chat_is_drawn
         await says(); out.push(on());
     """)
     assert first == again == "d2"
+
+
+def test_the_opened_panel_marks_its_question_once_so_a_redraw_doesnt_look_like_a_move():
+    # Two marked boxes made every redraw look like the card had moved, and a press was then dropped.
+    marked = screen("await opened('d1'); out.push(beside().all().filter((el) => el.getAttribute('data-ask')).length);")
+    assert marked == [1]
+
+
+def test_the_one_small_fix_being_built_is_linked_from_its_row():
+    found = screen("""
+        const real_ = answers.now;
+        answers.now = () => { const a = real_(); a.projects[0].fixes = { next: [], done_since: 0, flight: [{ task: 'f1', ticket: '1',
+          title: 'A typo', step: 1, of: 6, name: 'Build', state: 'working', why: '', chat: null, paused: false }] }; return a; };
+        await says();
+        main().querySelectorAll('button').find((b) => b.getAttribute('data-f') === 'next:fixes:p').onclick(); await settle();
+        out.push(main().querySelectorAll('a').map((a) => a.getAttribute('data-f')));
+    """)
+    assert "t:f1" in found[0]
+
+
+def test_on_a_phone_the_keyboard_cant_reach_what_the_panel_covers():
+    for phone, covered in ((True, True), (False, False)):
+        seen = screen("""
+            const held = () => [main(), document.getElementById('side')].map((el) => Boolean(el.inert));
+            await opened('d1'); out.push(held()); await opened(''); location.replace('#now'); await settle(); out.push(held());
+        """, phone=phone)
+        assert seen == [[covered, covered], [False, False]]

@@ -1,5 +1,6 @@
 // What Now says, from the answer of /api/now. No page in here: see `tests/test_page_now.py`.
 
+import { waitsHere } from './chat-rules.js';
 import { whoDoes } from '../work-rules.js';
 
 const NAMES = 8; // of files that a yes would delete, that fit in a question
@@ -168,9 +169,11 @@ export function doneBy({ projects, done }) {
 export const talk = (conversation, plan, at) => `#chat/${[conversation, ...(plan || at ? [plan || ''] : []), ...(at ? [at] : [])].map(encodeURIComponent).join('/')}`;
 /** Where "Talk about it" goes: the stream's own chat if that has the question, and otherwise the one it was asked in,
  *  such as a builder's. */
-export function talkAbout(wait, opens, conversations) {
-  const its = wait.stream && opens[wait.stream]?.chat, find = (id) => conversations.find((c) => c.id === id);
-  const to = its && !find(wait.conversation)?.attempt && find(its)?.stream === wait.stream ? its : wait.conversation;
+export function talkAbout(wait, opens, conversations, plans = []) {
+  const its = wait.stream && conversations.find((c) => c.id === opens[wait.stream]?.chat);
+  // A builder asked in its own chat, which is where it's talked over.
+  const asker = conversations.find((c) => c.id === wait.conversation);
+  const to = its && !asker?.attempt && waitsHere([wait], its, conversations, plans).length ? its.id : wait.conversation;
   return talk(to, wait.kind === 'plan' ? wait.about.plan : '', wait.decision);
 }
 /** Today's page, for what isn't drawn here yet. */
@@ -205,22 +208,27 @@ export const lookAt = (wait) => (wait.task && wait.kind !== 'work' ? work(wait.t
 const beingBuilt = (f) => ({ type: 'flight', name: f.title, says: flight(f).says, stuck: flight(f).kind === 'stuck', flight: f });
 
 /** One stream's row and the rows under it. A single wait of its own stands on the row, and so does a single thing being
- *  built while nothing waits there. */
-function streamRows(s, waits, busy) {
+ *  built while nothing waits there. What has once been under a row stays there, as noted in `apart`: moved up onto the
+ *  row when what was above it is answered, it'd make the list jump. */
+function streamRows(s, waits, busy, apart, answered) {
   const flights = (s.flight || []).filter((f) => !busy.has(f.task));
-  const own = waits.length === 1 && !waits[0].task ? waits[0] : null;
-  const lone = !waits.length && flights.length === 1 ? beingBuilt(flights[0]) : null;
+  const asks = `waits:${s.id}`, builds = `flights:${s.id}`;
+  if (waits.length > 1 || waits.some((w) => w.task)) apart.add(asks);
+  if (waits.length && flights.length) apart.add(builds);
+  if (!waits.length && !flights.length && !answered) { apart.delete(asks); apart.delete(builds); }
+  const own = !apart.has(asks) && waits.length === 1 ? waits[0] : null;
+  const lone = !apart.has(builds) && !waits.length && flights.length === 1 ? beingBuilt(flights[0]) : null;
   const paused = s.state === 'paused' && (finishing(s) ? 'Pausing after this step' : 'Paused');
   const says = s.planned ? 'Not started' : paused || (lone ? `${lone.name}: ${lone.says}` : '');
   return [
-    { type: 'stream', name: s.title, stream: s, wait: own, says: own ? '' : says, stuck: Boolean(lone?.stuck) },
+    { type: 'stream', name: s.title, stream: s, wait: own, says: own ? '' : says, stuck: Boolean(lone?.stuck), lone: lone?.flight },
     ...own ? [] : waits.map((wait) => ({ type: 'wait', sub: true, name: wait.task && wait.title !== s.title ? wait.title : '', wait })),
     ...lone ? [] : flights.map((f) => ({ ...beingBuilt(f), sub: true })),
   ];
 }
 
 /** The list, from the answer of /api/now and the `projects` the page knows: for each project its name and its rows. */
-export function rows(now, projects = []) {
+export function rows(now, projects = [], apart = new Set()) {
   const planned = now.planned || [], pressed = now.pressed || [];
   const names = new Map([...projects.map((p) => [p.id, p.name]), ...planned.map((p) => [p.project, p.name]), ...now.projects.map((p) => [p.project, p.name])]);
   // What waits is that wait's own row. What was just answered isn't shown as being built, as it would look refused.
@@ -230,11 +238,11 @@ export function rows(now, projects = []) {
     const its = now.projects.find((p) => p.project === id), waits = now.waits.filter((w) => w.project === id);
     const streams = [...its?.streams || [], ...(planned.find((p) => p.project === id)?.streams || []).map((s) => ({ ...s, planned: true }))];
     const known = new Set(streams.map((s) => s.id));
-    const out = streams.flatMap((s) => streamRows(s, waits.filter((w) => w.stream === s.id), busy));
+    const out = streams.flatMap((s) => streamRows(s, waits.filter((w) => w.stream === s.id), busy, apart, pressed.some((w) => w.stream === s.id)));
     out.push(...waits.filter((w) => !known.has(w.stream)).map((wait) => ({ type: 'wait', name: wait.title, wait })));
     if (its?.fixes) {
       const flights = its.fixes.flight.filter((f) => !busy.has(f.task)), lone = flights.length === 1 ? beingBuilt(flights[0]) : null;
-      out.push({ type: 'fixes', name: 'Small fixes', says: lone ? `${lone.name}: ${lone.says}` : '', stuck: Boolean(lone?.stuck), fixes: its.fixes });
+      out.push({ type: 'fixes', name: 'Small fixes', says: lone ? `${lone.name}: ${lone.says}` : '', stuck: Boolean(lone?.stuck), lone: lone?.flight, fixes: its.fixes });
       if (!lone) out.push(...flights.map((f) => ({ ...beingBuilt(f), sub: true })));
     }
     return { project: id, name: names.get(id) || '', rows: out };

@@ -19,7 +19,7 @@ const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
 // `project` is the one whose chat was open last, until they go to Now.
 // `shown` is the line that's open beside Now. `lost` are those whose answer didn't get through.
-const ui = { down: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set() };
+const ui = { down: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set(), apart: new Set() };
 const scrolled = new Map(); // how far each opened one was read
 let settling = null; // the timer of the newest opened line's half second
 let now = null, rev = 0, round = 0;
@@ -238,7 +238,7 @@ const context = {
 /** What a question beside Now needs besides: where to talk it over, and what's next once it's answered. */
 const forPanel = () => context.forCards('', {
   panel: true, hinted: ui.hint,
-  talkHref: (w) => says.talkAbout(w, now.opens, [...kept.conversations.values()]),
+  talkHref: (w) => says.talkAbout(w, now.opens, [...kept.conversations.values()], [...kept.plans.values()]),
   /** The lines as they stand before an answer of `w` is sent, to know what comes after it. */
   sending(w) {
     ui.answering = w.decision;
@@ -447,12 +447,15 @@ function named(project, row, cls, ...inside) {
 }
 
 /** What a stream's count opens. */
-function inside(s, next) {
+const beingBuiltLink = (f) => f && [h('h3', {}, 'Being built'), h('p', {}, h('a', { class: 'underlined', href: builder(f.task), 'data-f': `t:${f.task}` }, f.title))];
+
+function inside(s, next, lone) {
   // What was done since they left also has the chat that asked for it, for a piece that has no builder's chat.
   const since = new Map((now.done || []).map((one) => [one.task, one]));
   const done = (s.finished || []).map((one) => ({ ...since.get(one.task), ...one }));
   const paused = s.state === 'paused';
   return h('li', { class: 'inside' },
+    beingBuiltLink(lone),
     s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', {}, next)],
     done.length > 0 && [h('h3', {}, 'Done'), h('ul', {}, done.map((one) => h('li', {}, doneLink(one, `was:${one.ticket}`))))],
     !ui.down && h('p', {},
@@ -475,7 +478,7 @@ function listRow(group, row) {
       h('li', { class: `${cls}${row.says ? ' making' : ''}` },
         h('button', { type: 'button', class: 'nl', 'data-f': key, 'aria-expanded': String(open), onclick: toggle(`in:fixes:${group.project}`) }, mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)),
         count(`in:fixes:${group.project}`, row.name, 0, 0)),
-      open && h('li', { class: 'inside' }, its.next.length > 0 && [h('h3', {}, `${its.next.length} lined up`), h('ul', {}, next)],
+      open && h('li', { class: 'inside' }, beingBuiltLink(row.lone), its.next.length > 0 && [h('h3', {}, `${its.next.length} lined up`), h('ul', {}, next)],
         its.done_since > 0 && h('p', {}, `${its.done_since} done since you left`)),
     ];
   }
@@ -484,7 +487,7 @@ function listRow(group, row) {
   const tail = s.planned ? h('span', { class: 'more gap', 'aria-hidden': 'true' }) : count(key, s.title, s.done, s.total);
   const top = row.wait ? waitLine({ wait: row.wait, name: row.name }, tail)
     : h('li', { class: `${cls}${row.says ? ' making' : ''}` }, named(group.project, row, 'nl', mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)), tail);
-  return [top, !s.planned && ui.open.has(key) && inside(s, next)];
+  return [top, !s.planned && ui.open.has(key) && inside(s, next, row.lone)];
 }
 
 function header() {
@@ -504,7 +507,7 @@ const receiptNow = () => asking.receipt({ now, tell, draw, down: Boolean(ui.down
 function list() {
   // A project with no small fixes yet is told of too, so that its first one is new.
   for (const p of now.projects) if (!p.fixes) arrivals(`next:fixes:${p.project}`, []);
-  return says.rows(now, [...kept.projects.values()]).map((group) => h('section', { class: 'group' },
+  return says.rows(now, [...kept.projects.values()], ui.apart).map((group) => h('section', { class: 'group' },
     h('h2', {}, group.name), h('ul', { class: 'rowlist' }, group.rows.map((row) => listRow(group, row)))));
 }
 
@@ -533,6 +536,9 @@ function drawPanel() {
   const had = ui.shown, at = route(location.hash);
   ui.shown = at.view === 'now' ? at.id : '';
   document.body.classList.toggle('opened', Boolean(ui.shown));
+  // A phone's panel is the whole screen, so the keyboard mustn't get to what's under it.
+  const covered = Boolean(ui.shown) && matchMedia('(max-width: 899px)').matches;
+  for (const id of ['main', 'side']) $(id).inert = covered;
   redraw(box, ui.shown ? panel() : []);
   const now_ = box.querySelector('.read');
   if (now_) now_.scrollTop = scrolled.get(now_.dataset.id) || 0;
@@ -620,6 +626,9 @@ function draw() {
 /* ---- leaving, coming back, and the start ---- */
 
 const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
+
+// What's covered goes by the width of the window.
+matchMedia('(max-width: 899px)').addEventListener?.('change', () => draw());
 
 // From one screen to another inside this page. What was seen on Now is said as it's left.
 addEventListener('hashchange', async (e) => {

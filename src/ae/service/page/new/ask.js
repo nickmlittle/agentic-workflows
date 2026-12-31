@@ -203,7 +203,7 @@ export function card(w, ctx) {
   const named = { 'data-ask': w.decision, role: 'group', 'aria-label': w.question };
   if (panel) {
     return [
-      h('div', { class: 'read', tabindex: '-1', 'data-f': `read:${w.decision}`, 'data-id': w.decision }, h('div', { class: 'asked whole', ...named }, h('div', { class: 'what' }, what))),
+      h('div', { class: 'read', tabindex: '-1', 'data-f': `read:${w.decision}`, 'data-id': w.decision }, h('div', { class: 'asked whole', role: 'group', 'aria-label': w.question }, h('div', { class: 'what' }, what))),
       h('div', { class: 'foot asked whole', ...named },
         ctx.hinted && h('p', { class: 'trouble', role: 'alert' }, ctx.hinted),
         advised && h('p', {}, advised),

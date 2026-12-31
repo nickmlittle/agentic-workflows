@@ -503,6 +503,31 @@ def test_talk_about_it_goes_to_the_streams_own_chat_where_the_question_can_be_se
 
 
 @needs_node
+def test_talk_about_it_from_a_streams_second_chat_goes_to_that_chat():
+    chats = [{"id": "first", "stream": "s1", "attempt": None, "made": "1"},
+             {"id": "second", "stream": "s1", "attempt": None, "made": "2"}]
+    got = js("r.talkAbout(w, o, c)", w={**asked("d1"), "conversation": "second"}, o={"s1": {"chat": "first"}}, c=chats)
+    assert got == "#chat/second//d1"
+
+
+@needs_node
+def test_answering_one_of_two_leaves_the_other_where_it_was():
+    one = {"task": "t9", "title": "The gate", "step": 1, "of": 6, "name": "Build", "state": "working", "why": "",
+           "chat": None, "paused": False, "ticket": "9"}
+    for flight, waits in (([], [asked("d1"), asked("d2")]), ([one], [asked("d1")])):
+        given = now([stream(flights=flight)], waits=waits)
+        after = {**given, "waits": waits[1:], "pressed": [waits[0]]}
+        later = {**after, "pressed": []}  # and when Undo is past, nothing moves either
+        shapes = js("""(() => { const apart = new Set();
+            return [a, b, c].map((n) => r.rows(n, [], apart)[0].rows.map((row) => [row.type, row.name, row.wait?.decision ?? ''])); })()""",
+                    a=given, b=after, c=later)
+        first, then, last = shapes
+        # The answered one's own line goes. A stream's row stays, without its words.
+        left = [[kind, name, "" if wait == "d1" else wait] for kind, name, wait in first if (kind, wait) != ("wait", "d1")]
+        assert then == left and last == left
+
+
+@needs_node
 def test_the_address_of_an_opened_line_and_of_a_question_in_a_chat():
     route = lambda hash: js("r.route(h)", rules=NEW / "chat-rules.js", h=hash)
     assert route("#now/d1") == {"view": "now", "id": "d1"}
