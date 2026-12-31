@@ -355,7 +355,7 @@ def test_a_design_is_signed_off_by_the_owners_press_and_one_that_cant_be_shown_i
     def shown():
         return next(one for one in api(served, "now")[1]["flows"] if one["flow"] == flow)["design"]
 
-    assert shown() == {"wanted": True, "why": "You said that it changes how the screen looks.", "making": True, "signed": None,
+    assert shown() == {"wanted": True, "found": [], "making": True, "signed": None,
                        "set": {"id": drawn, "name": "The map", "version": 1,
                                "keys": [{"key": "A", "name": "Way A", "line": "Bigger."}]}}
     body = {"flow": flow, "set": drawn, "key": "A", "once": "s1"}

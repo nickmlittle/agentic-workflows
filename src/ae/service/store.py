@@ -1801,35 +1801,42 @@ class Store:
         return last if last and last["move"] == "back" and last["after"] == there else None
 
     def _with_steps(self, flow: Row) -> Row:
-        """With its steps in order, `signed`: the owner's sign-off of a design that counts, and `undo`: the step that
-        going back to can still be undone. "" if none can."""
-        found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": self._signed(flow)}
+        """With its steps in order, `signed`: the owner's sign-off of a design that counts, `screens`: the reviews that
+        found a screen change, and `undo`: the step that going back to can still be undone. "" if none can."""
+        found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": self._signed(flow),
+                 "screens": self._screens_found(flow)}
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
 
     # A bug fix that changes how a screen looks or works is designed first, and the owner signs one version off. Only
     # their press does either: see `ae.rules.flows`.
 
-    def flow_design(self, flow: str, first: bool, once: str) -> Row:
+    def flow_design(self, flow: str, first: bool, once: str, seen: Sequence[str] = ()) -> Row:
         """The owner says that the fix changes how a screen looks or works, so it's designed first, or with `first` not,
-        that it only puts the screen back. Not once they've signed a design off: that's what's built."""
+        that it only puts the screen back. Not once they've signed a design off: that's what's built.
+
+        `seen` is which reviews their page said had found a screen change. A press from before one did sets nothing
+        aside."""
         with self._change():
             found = self._with_steps(self._one("flow", flow))
             if self._pressed(found, once):
                 return found
             if found["kind"] != "bug" or not found["at"]:
                 raise AeError("This flow takes no design any more.")
-            screen = not found["signed"] and self._screen_found(found)
-            if first == (found["face"] == "front" or screen):
+            screens = [] if found["signed"] else found["screens"]
+            if first == (found["face"] == "front" or bool(screens)):
                 return found
             if not first and found["signed"]:
                 raise AeError("You signed a design off, so that's what is built.")
+            if not first and sorted(seen) != sorted(screens):
+                raise AeError("A review has said something of the screen that this page hadn't shown you.",
+                              "Look again, and press once more.")
             if first:
                 self._design_first(found, "You said that it changes how the screen looks.", "owner",
                                    "You asked for the design first", once)
             else:
                 self._put("flow", flow, face="", face_why="")
-                self._note_design(found, "restore", "owner", "You said that it only puts the screen back", once)
+                self._note_design(found, "restore", "owner", "You said that it only puts the screen back", once, seen=screens)
             return self._with_steps(self._one("flow", flow))
 
     def flow_sign(self, flow: str, drawn: str, key: str, once: str) -> Row:
@@ -1865,7 +1872,7 @@ class Store:
             if found["kind"] != "bug" or found["at"] not in fixing.FOLLOWED or found["signed"]:
                 return False
             if found["face"] != "front":
-                if not self._screen_found(found):
+                if not found["screens"]:
                     return False
                 self._design_first(found, "A review found that it changes how a screen looks or works.", "ae",
                                    "A review found that it changes a screen, so you sign off a design first", "")
@@ -1887,9 +1894,9 @@ class Store:
         self._note_design(flow, "design", by, words, press)
         self._close_flows_questions(flow["id"])
 
-    def _note_design(self, flow: Row, move: str, by: str, words: str, press: str) -> None:
+    def _note_design(self, flow: Row, move: str, by: str, words: str, press: str, **more: Any) -> None:
         self._add_entry(flow["conversation"], "note", by, words,
-                        data={"how": FLOW_NOTE, "move": move, "block": "fix", "press": press})
+                        data={"how": FLOW_NOTE, "move": move, "block": "fix", "press": press, **more})
 
     def _drawn_in(self, conversation: str) -> Row:
         """The designs in a flow's chat that there's to sign off, the newest if any, and whether one is being drawn."""
@@ -1912,17 +1919,16 @@ class Store:
         idea = self._idea(flow["conversation"], name)
         return {**last[0], "name": name} if not idea.dropped and idea.happened == last[0]["happened"] else None
 
-    def _screen_found(self, flow: Row) -> bool:
-        """Whether a review says that the fix changes how a screen looks or works, since the owner last said that it
-        only puts it back."""
+    def _screens_found(self, flow: Row) -> list[str]:
+        """The reviews, by their names, that say that the fix changes how a screen looks or works, and that the owner
+        hasn't set aside since, by saying that it only puts the screen back."""
         task = self._fix_of(flow["id"])
         if not task:
-            return False
-        said = [one["made"] for one in self._all("entry", "conversation = ? AND kind = 'note'", flow["conversation"])
-                if one["data"].get("how") == FLOW_NOTE and one["data"].get("move") == "restore"]
-        since = max(said, default="")
-        return any((one["said"] or {}).get("changes_screen") == "yes" and one["ended"] > since for one in self._all(
-            "attempt", "task = ? AND role = ? AND state = ?", task["id"], workflow.REVIEWER, workflow.FINISHED))
+            return []
+        aside = {one for note in self._flow_notes(flow) if note["move"] == "restore" for one in note["seen"]}
+        return [one["id"] for one in self._all(
+            "attempt", "task = ? AND role = ? AND state = ?", task["id"], workflow.REVIEWER, workflow.FINISHED)
+            if (one["said"] or {}).get("changes_screen") == "yes" and one["id"] not in aside]
 
     # What a developer reads for a step: see `ae.service.reading`, and `workflow.next_reading` for what comes of it.
 
@@ -3542,7 +3548,7 @@ class Store:
             return {}
         flow = self._with_steps(self._one("flow", task["flow"]))
         run, own, says = flows.run_of(flow), flow["kind"] == "bug" and not workflow.is_design(task), {}
-        if own and not run.signed and self._screen_found(flow):
+        if own and not run.signed and flow["screens"]:
             run = replace(run, face="front")  # also before ae has moved the flow
         back = self._went_back(flow) if own else 0
         # A yes to merging counts no more once they've gone back, or said or signed anything about its screen.

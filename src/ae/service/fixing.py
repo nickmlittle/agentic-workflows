@@ -113,7 +113,7 @@ class Fixes:
         agreed, agents = desk.fix_piece(
             what=fixing.brief(words, found, bool(back), bool(signed)),
             right=[*([fixing.AS_SIGNED] if signed else []), *fixing.RIGHT], repo=self._repo(project), level=level,
-            design=signed, without=bool(task and task["agreed"].get("design")))
+            design=signed, without=made_of["asked"])  # it was to be drawn, so say that it's built without
         agreed[fixing.BRIEFED] = back
         ticket = task["ticket"] if task else flow["ticket"]
         if not ticket:

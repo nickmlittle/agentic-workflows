@@ -36,7 +36,7 @@ function answer(flow, act, ctx) {
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
   if (act.does === 'merge') return move(ctx, 'answer', { decision: act.decision, choices: [act.choice] });
   if (act.does === 'wrong') return move(ctx, 'flow_back', { flow: flow.flow, block: 'investigate', once: crypto.randomUUID() });
-  if (act.does === 'design') return move(ctx, 'flow_design', { flow: flow.flow, first: act.first, once: crypto.randomUUID() });
+  if (act.does === 'design') return move(ctx, 'flow_design', { flow: flow.flow, first: act.first, seen: act.seen, once: crypto.randomUUID() });
   if (act.does === 'sign') return move(ctx, 'flow_sign', { flow: flow.flow, set: act.set, key: act.key, once: crypto.randomUUID() });
   if (act.does === 'try') return tryIt(ctx.kept.design_sets.get(act.set), act.key);
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });

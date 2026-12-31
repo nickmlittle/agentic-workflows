@@ -342,13 +342,13 @@ def test_a_pull_request_is_shown_before_it_is_opened():
 # A fix that's designed first. The words are the signed drawing's.
 
 
-def designed(at="fix", wanted=True, signed=None, making=False, keys="A", why="You said that it changes how the screen looks.", **more):
+def designed(at="fix", wanted=True, signed=None, making=False, keys="A", found=(), **more):
     """A bug flow with what `now` says of its design."""
     shown = fixed(at=at, merge=None, **more)
     shown["skippable"] = not (wanted and not signed)
     drawn = {"id": "s1", "name": "The map", "version": 2,
              "keys": [{"key": key, "name": f"Way {key}", "line": f"What {key} is."} for key in keys]} if keys else None
-    shown["design"] = {"wanted": wanted, "why": why if wanted else "", "making": making, "set": drawn if wanted else None,
+    shown["design"] = {"wanted": wanted, "found": list(found), "making": making, "set": drawn if wanted else None,
                        "signed": signed}
     return shown
 
@@ -378,10 +378,19 @@ def test_at_fix_the_design_waits_to_be_signed_off_and_the_step_cant_be_skipped()
 
 
 @needs_node
-def test_what_a_review_found_is_said_beside_the_link_that_goes_on_without_a_design():
-    seen, = page("out.push(text());", designed(why="A review found that it changes how a screen looks or works."))
-    assert "A review found that it changes how a screen looks or works." in seen and "It only puts it back" in seen
-    assert "You said it changes" not in seen
+def test_what_a_review_found_is_said_beside_the_link_and_the_press_says_that_it_was_shown():
+    seen, sent = page("""
+        out.push(text()); await pressed('It only puts it back'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
+    """, designed(found=["r1"]))
+    assert "A review found that it changes how a screen looks or works." in seen and "You said it changes" not in seen
+    assert [one["seen"] for one in sent] == [["r1"]]
+
+
+@needs_node
+def test_a_chat_whose_design_waits_for_you_has_the_dot_in_the_list():
+    waiting = "out.push(document.getElementById('side').querySelectorAll('a').some((one) => one.className.split(' ').includes('needs')));"
+    assert page(waiting, designed()) == [True]
+    assert page(waiting, designed(signed={"name": "The map", "version": 2, "key": "A"})) == [False]
 
 
 def kept_set(**more):

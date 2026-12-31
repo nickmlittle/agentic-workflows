@@ -123,7 +123,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "flow_pause": ({"flow": TEXT}, {}),
     "flow_read_again": ({"flow": TEXT, "reading": TEXT}, {}),
     "flow_file": ({"flow": TEXT, "text": TEXT}, {}),
-    "flow_design": ({"flow": TEXT, "first": SWITCH, "once": TEXT}, {}),
+    "flow_design": ({"flow": TEXT, "first": SWITCH, "once": TEXT}, {"seen": TEXTS}),
     "flow_sign": ({"flow": TEXT, "set": TEXT, "key": TEXT, "once": TEXT}, {}),
     "flow_resume": ({"flow": TEXT}, {}),
     "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
@@ -614,8 +614,8 @@ class Requests:
         self.runner.file_fix(flow, text)
         return self.store.flow_row(flow)
 
-    def flow_design(self, flow: str, first: bool, once: str) -> dict:
-        return self._moved(self.store.flow_design(flow, first, once))
+    def flow_design(self, flow: str, first: bool, once: str, seen: list[str] | None = None) -> dict:
+        return self._moved(self.store.flow_design(flow, first, once, seen or ()))
 
     def flow_sign(self, flow: str, set: str, key: str, once: str) -> dict:
         if problem := designs.problem(self.store, set, key):

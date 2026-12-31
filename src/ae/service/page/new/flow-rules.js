@@ -21,6 +21,9 @@ const day = (when) => { const at = new Date(when); return `${at.getDate()} ${MON
 /** Whether the fix is designed first and nothing is signed off yet. */
 const unsigned = (flow) => Boolean(flow.design?.wanted && !flow.design.signed);
 
+/** Whether its chat waits for the owner to sign a design off. */
+export const waitsToSign = (flow) => flow.at === 'fix' && Boolean(unsigned(flow) && flow.design.set && !flow.design.making);
+
 /** The lines under the steps, each with what can be pressed there. `bold` is how its `text` begins. */
 export function notes(flow, see) {
   const step = flow.steps[see], now = atStep(flow), over = !flow.at;
@@ -76,11 +79,11 @@ function reading(step, empty) {
 function front(flow, step) {
   const design = flow.design;
   if (!design || !['fix', 'review'].includes(step.block)) return [];
-  const press = (first, words) => (flow.at === step.block && !design.signed ? { does: 'design', first, words } : null);
+  const press = (first, words) => (flow.at === step.block && !design.signed ? { does: 'design', first, words, seen: design.found } : null);
   if (!design.wanted) {
     return [{ aside: true, head: 'Front end, no design', text: 'It puts the screen back how it was meant to be.', link: press(true, 'It changes how it looks: design it first') }];
   }
-  const why = design.why.startsWith('A review') ? `${design.why} You sign that off before anything is built.`
+  const why = design.found.length ? 'A review found that it changes how a screen looks or works. You sign that off before anything is built.'
     : 'You said it changes how the screen looks, so you sign that off before anything is built.';
   return [{ aside: true, head: 'Front end, with a design', text: why, link: press(false, 'It only puts it back') }];
 }

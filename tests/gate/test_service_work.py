@@ -2056,7 +2056,9 @@ def screen_bug(world, git, **found):
 
 
 def design_first(world, flow, first=True, once="design first"):
-    world.store.flow_design(flow, first, once)
+    """The owner's press, on a page that shows all that reviews have found."""
+    seen = next(one for one in now.answer(world.store.records_of_now())["flows"] if one["flow"] == flow)["design"]["found"]
+    world.store.flow_design(flow, first, once, seen)
     world.works.wake()
 
 
@@ -2189,7 +2191,7 @@ def test_a_review_that_found_a_screen_change_holds_the_merge(world, git):
     found = world.store.flow_of(chat)
     assert (found["at"], found["face"]) == ("fix", "front")
     assert not world.open_questions() and world.main() == world.first and len(designers(world, chat)) == 1
-    assert "review found" in shown(world, chat)["design"]["why"]
+    assert len(shown(world, chat)["design"]["found"]) == 1
 
     design_first(world, flow, False, "only back")  # the owner's press, knowing what the review found
     world.goes_on()
@@ -2205,6 +2207,43 @@ def test_a_later_review_that_says_so_asks_again(world, git):
     world.goes_on()
     assert not world.screens  # both have been
     assert world.store.flow_of(chat)["at"] == "fix" and not world.open_questions() and world.main() == world.first
+
+
+def test_a_press_from_before_a_review_said_so_waives_nothing(world, git):
+    """An old tab's "It only puts it back" says nothing of what its owner never saw."""
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    world.screens, world.finds = ["yes"], [[], []]
+    design_first(world, flow, False, "only back")
+    world.goes_on()
+    assert shown(world, chat)["design"]["found"]
+    with pytest.raises(AeError, match="hadn't shown"):
+        world.store.flow_design(flow, False, "an old tab")
+    world.goes_on()
+    assert world.store.flow_of(chat)["face"] == "front" and not world.open_questions() and world.main() == world.first
+
+
+def test_a_later_review_asks_again_even_in_the_same_millisecond_as_the_press(world, git, monkeypatch):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    design_first(world, flow, False, "only back")
+    (pressed,) = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "restore"]
+    monkeypatch.setattr("ae.service.store._now", lambda: pressed["made"])
+    world.screens, world.finds = ["yes"], [[], []]
+    world.goes_on()
+    assert world.store.flow_of(chat)["face"] == "front" and not world.open_questions() and world.main() == world.first
+
+
+def test_it_only_puts_it_back_before_anything_was_built_and_the_fix_is_made(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()  # drawn, and nothing to build yet
+    design_first(world, flow, False, "only back")
+    world.goes_on()
+    assert world.store.flow_of(chat)["at"] == "check" and world.question("merge")
+    assert "design" not in its_fix(world, chat).task["agreed"]
 
 
 def test_a_review_holds_the_merge_even_before_the_flow_has_moved(world, git, monkeypatch):
