@@ -2792,7 +2792,8 @@ class Store:
             found = []
             for one in self._all("shoot", "state = ?", "wanted"):
                 flow = self._one("flow", one["flow"])
-                if flow["at"] == "walk" and not flow["paused"] and self._last_shoot(flow)["id"] == one["id"]:
+                last = flow["at"] == "walk" and not flow["paused"] and self._last_shoot(flow)
+                if last and last["id"] == one["id"]:  # there's none once the step was left and gone back to
                     found.append(one)
             return found
 

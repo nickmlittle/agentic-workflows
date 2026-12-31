@@ -969,6 +969,8 @@ def test_the_pictures_show_with_take_again_and_a_failure_with_try_again():
     title, text, acts, pictures = pane(walking(take("done")))
     assert (title, text, acts) == ("Screenshots", "Two screens.", [("retake", "Take again")])
     assert [one["name"] for one in pictures["screens"]] == ["Recipes", "A step"]
+    nothing = take("done", screens=(("Recipes", "", "Nothing matches."),))
+    assert pane(walking(nothing))[2] == [("retake", "Try again")]
     title, text, acts, pictures = pane(walking(take("failed", "The app didn't start.")))
     assert (text, acts, pictures) == ("No pictures. The app didn't start.", [("retake", "Try again")], None)
 

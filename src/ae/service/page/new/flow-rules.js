@@ -202,7 +202,8 @@ function walking(flow, step) {
     const count = taken.screens.length === 1 ? '1 screen' : `${taken.screens.length} screens`;
     return doc(flow.paused ? 'Paused' : '', `Taking pictures of ${count}.`);
   }
-  return doc('', step.write_up, { pictures: { task: taken.task, screens: taken.screens }, acts: again('Take again') });
+  const some = taken.screens.some((one) => one.picture);
+  return doc('', step.write_up, { pictures: { task: taken.task, screens: taken.screens }, acts: again(some ? 'Take again' : 'Try again') });
 }
 
 const BUSY = { walk: { walk: 'The developer is choosing the screens' }, bug: { investigate: 'The developer is making it happen' }, feature: { buildable: 'A developer is checking it can be built',

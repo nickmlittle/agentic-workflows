@@ -1,10 +1,12 @@
 """The pictures of a walkthrough: what goes into the run, what holds the app and the browser, and what's left after."""
 
+import io
 import os
 import socket
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 from contextlib import closing
@@ -205,8 +207,13 @@ def made_up(tmp_path, git, commit, monkeypatch, home):
     there.bind(("127.0.0.1", 0))
     there.listen()
 
+    for place in ("node_modules/made-up-lib", ".venv/lib"):  # what was fetched for it, with a secret file in there
+        (main / place).mkdir(parents=True)
+        (main / place / ".env").write_text("KEY=not-for-the-run\n", encoding="utf-8")
+
     def app(child="", bind="", **more):
-        shut = [str(main / ".env"), str(main / "data" / "shop.db"), str(home / ".ssh" / "id_made_up")]
+        shut = [str(main / ".env"), str(main / "data" / "shop.db"), str(home / ".ssh" / "id_made_up"),
+                "node_modules/made-up-lib/.env", str(main / ".venv" / "lib" / ".env")]
         servers = [there.getsockname(), ("192.0.2.1", 80)]
         commit(main, "server.py", APP % (child, bind, shut, servers))
         return pictures.App(main.resolve(), f"python3 server.py {app.token}", "http://127.0.0.1:8000/", ["server.py"],
@@ -265,6 +272,25 @@ def test_what_the_app_started_is_stopped_also_a_child_with_a_session_of_its_own(
     child = f"{700 + os.getpid() % 100}.5"
     assert pictures.take(made_up(child=child), [screen()], made_up.data, docker=False)[0].picture
     assert not running(f"sleep {child}") and not running(made_up.token)
+
+
+@pytest.mark.unheld
+def test_where_ae_cannot_list_what_runs_it_still_stops_what_it_started_and_looks_again_later(made_up, monkeypatch):
+    app = made_up()
+    until = pictures._Until(threading.Event(), time.monotonic() + 60)
+    run = pictures._Started(app, app.main, made_up.data.resolve(), until, real=True).__enter__()
+
+    def fails(mark, other):
+        raise subprocess.TimeoutExpired("ps", 1)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(pictures, "_sandboxed", fails)
+        with pytest.raises(AeError, match="couldn't be sure"):
+            run.__exit__(None, None, None)
+    soon(lambda: not running(made_up.token))
+    assert not run.folder.exists() and list((made_up.data / "walk-runs").glob(f"{run.folder.name}.mark"))
+    pictures.sweep(made_up.data)
+    assert [one.name for one in (made_up.data / "walk-runs").iterdir()] == ["none.mark"]
 
 
 @pytest.mark.unheld
@@ -335,6 +361,26 @@ def test_with_docker_each_screen_is_a_phones_in_the_shut_container_and_one_that_
     assert docker.screens == [(390, 844, "/", ["#open"], True), (390, 844, "/cart", [], True)]
     assert [(shot.picture.startswith(looking.PNG), shot.why) for shot in shots] == [
         (True, ""), (False, "Step 1 couldn't be done: it isn't there")]
+
+
+@posix
+def test_docker_is_given_a_practice_copy_with_the_databases_newest_rows(docker, shop, tmp_path, monkeypatch):
+    live = database(shop / "data" / "shop.db", ("mug", 3))
+    sent, screen_of = [], looking.Screen
+
+    def kept(packed, *given, **more):
+        sent.append(packed)
+        return screen_of(packed, *given, **more)
+
+    monkeypatch.setattr(looking, "Screen", kept)
+    app = pictures.App(shop, "python3 server.py", "http://127.0.0.1:8000/", ["server.py"], ["data/shop.db"])
+    pictures.take(app, [screen()], tmp_path / "ae", docker=True)
+    live.close()
+    with tarfile.open(fileobj=io.BytesIO(sent[0])) as inside:
+        assert sorted(inside.getnames()) == ["data/shop.db", "server.py"]
+        (tmp_path / "sent.db").write_bytes(inside.extractfile("data/shop.db").read())
+    assert stock(tmp_path / "sent.db") == [("mug", 3)]
+    assert not list((tmp_path / "ae" / "walk-runs").iterdir())
 
 
 @posix
@@ -513,6 +559,15 @@ def test_a_paused_walkthrough_takes_no_picture_until_it_goes_on(walk):
     walk.store.flow_resume(walk.flow)
     walk.goes_on()
     assert len(walk.taken) == 1
+
+
+def test_going_back_to_a_walkthrough_that_was_skipped_before_its_pictures_were_taken_begins_anew(walk):
+    names_the_screens(walk)
+    walk.store.flow_skip(walk.flow, "walk", "enough")
+    walk.store.flow_back(walk.flow, "walk", "back")
+    walk.goes_on()
+    assert not walk.taken and shown(walk)["walk"] is None
+    assert walk.store.next_reading(walk.flow) == workflow.BEGIN
 
 
 def test_going_on_past_the_walkthrough_stops_the_take_that_runs(walk):

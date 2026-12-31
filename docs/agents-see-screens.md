@@ -126,7 +126,7 @@ For the `look` tool `ae` never tries another way. If the container can't be had 
 
 In a walkthrough, a developer of `ae`'s reads the code and names up to 8 screens, with what to click to get to each. Then `ae` takes a picture of each itself, outside any worker, at 390 by 844 points as on a phone. The screens show as tabs beside the talk, with "Take again", and why there's none where one couldn't be taken.
 
-**Where Docker is installed, they're taken in it,** as above. If it's stopped or not set up, `ae` says so.
+**Where Docker is installed, they're taken in it,** as above, with a practice copy of your data. If it's stopped or not set up, `ae` says so.
 
 **On a Mac with no Docker installed, `ae` takes them another way.** Ticket 189 chose never to do that. Ticket 330 reverses that choice for the walkthrough, and only for it: the `look` tool is as it was. The owner accepted it, with what's less tight, below. [What was tried first](superpowers/specs/pictures-without-docker.md) has the findings it rests on.
 
@@ -160,7 +160,7 @@ What holds it:
 - **The app and the browser share that sandbox,** so an app could spoil or fake its own pictures.
 - **The browser has no WebGL.**
 
-**Windows and Linux without Docker** take no pictures, and `ae` says so.
+**On Windows and Linux** `ae` takes none, with Docker or without, as its Docker way is for a Mac only, and it says so.
 
 ## What was built
 

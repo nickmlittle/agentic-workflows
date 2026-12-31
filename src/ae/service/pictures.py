@@ -33,7 +33,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import process, settings
 from ae.errors import AeError
-from ae.rules import worker
+from ae.rules import secrets, worker
 from ae.service import app_of, checks, looking, shut
 from ae.service.store import Store
 
@@ -50,7 +50,7 @@ FLAGS = ("--headless", "--remote-debugging-pipe", "--single-process", "--no-sand
          "--disable-crash-reporter", "--no-first-run", "--hide-scrollbars")
 PLAYWRIGHT = "Library/Caches/ms-playwright"
 
-NOWHERE = "ae takes no pictures here: without Docker it can only on a Mac."
+NOWHERE = "ae takes no pictures here: it takes a walkthrough's on a Mac only."
 NO_BROWSER = ("ae needs chrome-headless-shell to take pictures without Docker. Install it once: "
               "`playwright install --only-shell chromium`")
 NO_APP = ("This project's app isn't set up for pictures. Give the command that starts its page, where that answers and "
@@ -60,6 +60,8 @@ NO_LISTEN = ("Say in the project's settings how its app takes the address and po
 BEYOND = ("The app listens beyond this Mac, on %s, so ae stopped it and took no picture. Others on your network could "
           "have reached it. Its command has to make it listen on 127.0.0.1 only.")
 STOPPED = "The pictures were stopped before they were done."
+UNSURE = ("ae couldn't be sure that all the app started is stopped, so there are no pictures. Stop ae and start it "
+          "again, which stops what's left.")
 DIDNT_START = "The app didn't start: nothing answered at its address."
 NEVER_HAD_DATA = ("The app didn't start without your data: nothing answered at its address. It's first started without "
                   "it, to see what it listens on, so its command has to start it with made-up data then.")
@@ -291,15 +293,15 @@ def take(app: App, screens: Sequence[Mapping[str, Any]], data: Path, stop: threa
     if not (app.command and app.address and app.files):
         raise AeError(NO_APP)
     if has_docker() if docker is None else docker:
-        return _in_docker(app, screens, stop)
+        return _in_docker(app, screens, data, stop)
     return _on_the_mac(app, screens, data, stop)
 
 
-def _in_docker(app: App, screens: Sequence[Mapping[str, Any]], stop: threading.Event) -> list[Shot]:
+def _in_docker(app: App, screens: Sequence[Mapping[str, Any]], data: Path, stop: threading.Event) -> list[Shot]:
     if why := looking.why_not(image=app.image):
         # `looking` goes by the `docker` program. Where that's missing and Docker is there, it isn't running.
         raise AeError(looking.NOT_RUNNING if why == looking.NO_DOCKER else why)
-    packed, _ = looking.pack(app.main, (), list(dict.fromkeys([*app.files, *app.data])))
+    packed = _snapshot(app, data)
     shots = []
     for one in screens:
         if stop.is_set():
@@ -317,6 +319,18 @@ def _in_docker(app: App, screens: Sequence[Mapping[str, Any]], stop: threading.E
         finally:
             screen.close()
     return shots
+
+
+def _snapshot(app: App, data: Path) -> bytes:
+    """The page's files and a practice copy of the data, to send into each container. Not the files as they're in use: a
+    database's newest rows can be in a file beside it, and it can change between two reads."""
+    runs = data.resolve() / RUNS
+    runs.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(dir=runs) as folder:
+        here = Path(folder)
+        practice_copy(app.main, app.files, app.data, here, True)
+        packed, _ = looking.pack(here, [one.relative_to(here).as_posix() for one in here.rglob("*") if one.is_file()])
+    return packed
 
 
 # On a Mac without Docker.
@@ -347,6 +361,8 @@ def profile(read: Sequence[Path], run: Path, port: int) -> str:
         f"(allow file-write* {checks._in(run)})",
         *(f'(allow {what} ({end} ip "localhost:{port}"))' for what, end in (
             ("network-bind", "local"), ("network-inbound", "local"), ("network-outbound", "remote"))),
+        # Also in what was fetched for the app, as for the checks.
+        *(f"(deny file-read* {checks._named(name)})" for name in secrets.ENV_FILES),
     ])
 
 
@@ -449,11 +465,13 @@ class _Started:
 
     def __exit__(self, *_: object) -> None:
         try:
-            _end(self._mark, self._other, self._mine)
+            sure = _end(self._mark, self._other, self._mine)
         finally:
             self._log.close()
             _delete(self.folder)
-            self._mark.unlink(missing_ok=True)
+        if not sure:
+            raise AeError(UNSURE)  # and the mark stays, by which `sweep` finds them when ae starts again
+        self._mark.unlink(missing_ok=True)
 
     def _start(self) -> None:
         app = self._app
@@ -562,19 +580,22 @@ def _sandboxed(mark: Path, other: Path) -> list[int]:
             if pid != os.getpid() and check(pid, None, 0) == 1 and reads(pid, mark) and not reads(pid, other)]
 
 
-def _end(mark: Path, other: Path, mine: Sequence[subprocess.Popen]) -> None:
-    """Stop all that's in a run's sandbox. Frozen first, so that none of them starts another meanwhile."""
-    for _ in range(100):
-        for one in mine:
-            one.poll()  # or one that's over still counts
-        found = _sandboxed(mark, other)
-        if not found:
-            break
-        for number in (signal.SIGSTOP, signal.SIGKILL):
-            for pid in found:
-                with suppress(OSError):
-                    os.kill(pid, number)
-        time.sleep(0.05)
+def _end(mark: Path, other: Path, mine: Sequence[subprocess.Popen]) -> bool:
+    """Stop all that's in a run's sandbox, and say whether it's sure that nothing is left. Frozen first, so that none of
+    them starts another meanwhile."""
+    found = None
+    with suppress(OSError, subprocess.SubprocessError):  # what ae started itself is stopped all the same, below
+        for _ in range(100):
+            for one in mine:
+                one.poll()  # or one that's over still counts
+            found = _sandboxed(mark, other)
+            if not found:
+                break
+            for number in (signal.SIGSTOP, signal.SIGKILL):
+                for pid in found:
+                    with suppress(OSError):
+                        os.kill(pid, number)
+            time.sleep(0.05)
     for one in mine:
         with suppress(OSError):
             os.killpg(one.pid, signal.SIGKILL)  # also where the sandbox couldn't be asked
@@ -584,6 +605,7 @@ def _end(mark: Path, other: Path, mine: Sequence[subprocess.Popen]) -> None:
             if pipe:
                 with suppress(OSError):
                     pipe.close()
+    return found == []
 
 
 def _delete(folder: Path) -> None:
@@ -605,9 +627,11 @@ def sweep(data: Path) -> None:
     for mark in runs.glob("*.mark"):
         if mark.name != NONE:
             (runs / NONE).touch()
-            _end(mark, runs / NONE, [])
-            _delete(runs / mark.stem)
-            mark.unlink(missing_ok=True)
+            if _end(mark, runs / NONE, []):
+                mark.unlink(missing_ok=True)
+    for one in runs.glob("*/"):
+        if one.is_dir():
+            _delete(one)
 
 
 def _on_port(port: int) -> set[int]:
