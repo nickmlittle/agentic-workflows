@@ -148,7 +148,8 @@ while True:
 try:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as play:
-        page = play.chromium.launch().new_page(viewport={"width": asked["width"], "height": asked["height"]})
+        phone = {"device_scale_factor": 3, "is_mobile": True, "has_touch": True} if asked.get("phone") else {}
+        page = play.chromium.launch().new_page(viewport={"width": asked["width"], "height": asked["height"]}, **phone)
         page.set_default_timeout(10000)
         answered = [0]  # how its server answered for the page that's shown
 
@@ -639,14 +640,15 @@ class Screen:
 
     def __init__(self, packed: bytes, command: str, address: str, width: int, height: int, path: str = "/",
                  steps: Sequence[Mapping[str, str]] = (), live: bool = False, within: float = WITHIN,
-                 image: str = IMAGE, frames: int = 0, every: int = 0, stop: threading.Event | None = None) -> None:
+                 image: str = IMAGE, frames: int = 0, every: int = 0, stop: threading.Event | None = None,
+                 phone: bool = False) -> None:
         words, why = _local(shutil.which, subprocess.run, None)
         if why:
             raise AeError(why)
         self._docker, self._name = words, f"ae-look-{uuid.uuid4().hex[:12]}"
         asked = {"command": command, "address": address, "path": path, "width": width, "height": height,
                  "steps": list(steps), "size": len(packed), "open": IDLE if live else 0, "frames": frames,
-                 "every": every}
+                 "every": every, **({"phone": True} if phone else {})}
         self._program = subprocess.Popen(
             [*words, "run", "--rm", "--interactive", "--init", "--pull", "never", "--log-driver", "none",
              "--name", self._name, "--label", LABEL, *SHUT, image, "python3", "-I", "-c", SCRIPT],
