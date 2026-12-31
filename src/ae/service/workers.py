@@ -112,6 +112,7 @@ class Job:
     makes: Sequence[Path] = ()  # the files that a designer is asked for. Their folder is there, and it writes nothing else
     design: bytes = b""  # the page that the work is built from, exactly as the owner said yes to it. It gets a copy to read
     looks: looking.Looks | None = None  # its `look`, if the owner lets agents look at screens
+    fix: bool = False  # a quick bug fix's builder, which says what the owner should try
     shown: Sequence[tuple[str, bytes]] = ()  # pictures that ae took for this work, and what each shows. For a reviewer
 
 
@@ -259,7 +260,7 @@ class Worker:
     def _run(self, temporary: Path) -> Outcome:
         job, tool = self.job, self._tool(self.job.tool)
         gets = [sessions.Tool(
-            "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role, bool(job.design)),
+            "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role, bool(job.design), job.fix),
             self._reports, "report", "summary")]
         if job.ticks:
             gets.append(sessions.Tool(
@@ -348,7 +349,7 @@ class Worker:
             self._end(FAILED, event.why or "It didn't say why.")
 
     def _reports(self, given: Mapping[str, Any]) -> str:
-        found, wrong = worker.read(self.job.role, given, len(self.job.makes), bool(self.job.design))
+        found, wrong = worker.read(self.job.role, given, len(self.job.makes), bool(self.job.design), self.job.fix)
         if wrong:
             raise AeError(f"ae can't read this report: {'; '.join(wrong)}.", "Put that right, and call it again.")
         with self._lock:

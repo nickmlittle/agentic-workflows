@@ -91,12 +91,19 @@ COUNTS = (1, 3)  # designs to try at once. Two would be neither one that's good 
 _DOES = {BUILDER: "build", REVIEWER: "review", AE: "merge", DESIGNER: "design"}
 
 
-def flow_waits(run: flows.Run, paused: bool, role: str) -> str:
+def flow_waits(run: flows.Run, paused: bool, role: str, own: bool = False) -> str:
     """Why no stage of this role begins in the work of a flow, as the owner reads it. Empty if one may."""
     if paused:
         return "It waits until you continue its flow."
-    why = flows.why_not_do(run, _DOES[role])
+    why = flows.why_not_do(run, _DOES[role], own)
     return why and f"It waits, as {why[0].lower()}{why[1:]}"
+
+
+def flow_role(work: "Work", own: bool) -> str:
+    """The role that a flow is asked about for this work's next stage. A bug flow's own fix that can't merge as it is
+    has to go back to a builder first, so it's that which is asked about."""
+    role = work.stage["plan"]["role"]
+    return BUILDER if own and role == AE and _why_not_fit(work) else role
 
 
 # Steps of a flow that a developer reads for, by the flow's kind and the step: see `ae.service.reading`. A reading is
@@ -508,6 +515,8 @@ def about(work: Work, kind: str) -> dict[str, Any]:
     reviewed, _, came_in = _reviewed(work)
     mine = {one["id"] for one in work.stages}
     return {
+        # A yes from before the owner went back in its flow is none any more.
+        **({"went_back": task["went_back"]} if task.get("went_back") else {}),
         **this, "sha": work.sha, "checked": bool(task["agreed"]["checks"]), "fits": not _why_not_fit(work),
         "reviewed": reviewed,
         "main": came_in, "rounds": work.reviews,
@@ -1147,6 +1156,11 @@ def _said_yes(work: Work) -> bool:
     return _chose(work, MERGE) == _merges(work)["id"]
 
 
+def yes_is_gone(work: Work) -> bool:
+    """For a bug flow's fix, which only a yes lets merge: whether that yes stopped counting, as when the owner went back."""
+    return bool(work.task.get("flow_asks")) and not _said_yes(work)
+
+
 def goes_by_itself(work: Work) -> bool:
     """Whether what would let it merge now is that all of it is surely fine, and not a yes of the owner's to this."""
     return not _said_yes(work) and not why_not_by_itself(work)
@@ -1160,8 +1174,9 @@ def merged_by_itself(work: Work) -> bool:
 
 def why_not_by_itself(work: Work) -> str:
     """Why the owner is asked before this merges, as it can't go by itself. That main isn't broken, and that no word of theirs is
-    unheard, isn't on record here: `ae.service.work` looks at those."""
-    return _why_ask(work) or ("" if _reviewed(work)[1] else "Nobody reviewed the last changes.")
+    unheard, isn't on record here: `ae.service.work` looks at those. A bug flow's fix always asks: the store says so in
+    the task's `flow_asks`."""
+    return work.task.get("flow_asks") or _why_ask(work) or ("" if _reviewed(work)[1] else "Nobody reviewed the last changes.")
 
 
 def _why_ask(work: Work) -> str:

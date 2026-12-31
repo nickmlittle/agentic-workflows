@@ -28,7 +28,7 @@ from typing import Any, Callable, Mapping, NoReturn, Sequence
 from ae import process, worktrees
 from ae.errors import AeError
 from ae.rules import designs as designs_rules
-from ae.rules import workflow
+from ae.rules import going, workflow
 from ae.service import checks, copies, designs, drawn, looking, shut, workers
 from ae.service.known import with_folders
 from ae.service.sharing import Locks, Tests
@@ -734,7 +734,8 @@ class Merging:
             raise checks.Stopped
         work = self.store.work(task)
         why = workflow.why_not_here(work) or work.task.get("flow_waits", "") or (
-            work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else "")
+            work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else
+            "You went back since you said yes." if workflow.yes_is_gone(work) else "")
         if why:
             raise checks.Stopped(why)
 
@@ -763,7 +764,7 @@ class Merging:
         now = self._base(task, main)
         if not _contains(main, sha, now.main_ref):
             raise Moved(base.main)
-        address, about = _address(main), _about(self.store.work(task["id"]))
+        address, about = _address(main), going.pull_request(self.store.work(task["id"]))
         if _by_itself(self.store.work(task["id"])):
             try:
                 why = self._look_at_main(task["id"], repo, main, now).broken
@@ -781,7 +782,7 @@ class Merging:
 
     def _open(self, repo: str, task: Row, main: Path) -> Row:
         done = _gh(main, "pr", "create", "--repo", repo, "--head", task["branch"], "--base", task["agreed"]["into"],
-                   "--title", task["title"], "--body-file", "-", text=_about(self.store.work(task["id"])))
+                   "--title", task["title"], "--body-file", "-", text=going.pull_request(self.store.work(task["id"])))
         until = self._clock() + SHOWS_WITHIN
         while True:
             # Asked for, whatever `gh` said: it may have been opened all the same.
@@ -874,16 +875,6 @@ def _name(task: Row) -> str:
         name += f"-{word}"
     version = designs_rules.version_of(task["agreed"]) if design else 1
     return name[:LONGEST_NAME] + ("-design" if design and task["ticket"] else "") + (f"-v{version}" if version > 1 else "")
-
-
-def _about(work: workflow.Work) -> str:
-    """The text of the pull request and of its commit: what the owner agreed to, and where ae looked at it on a screen,
-    what was clicked, seen and not checked."""
-    agreed = work.task["agreed"]
-    said = [agreed["what"].strip(), "", "It's right when:", *(f"- {one}" for one in agreed["right"])]
-    if screens := workflow.on_screen(work, public=True):
-        said += ["", "Looked at on a screen:", *screens]
-    return "\n".join(said)
 
 
 # git, in the worktree and in the main checkout.

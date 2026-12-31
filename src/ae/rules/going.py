@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import designs, worker, workflow
+from ae.rules import designs, fixing, worker, workflow
 from ae.rules.decisions import ABOUT_WORK, FOLDER, HELD, MERGE, SKIP, WORK, answer_to, taken_for_yes
 from ae.rules.workflow import FAILED, FINISHED, FIXED, LEFT, STOPPED, Work
 
@@ -222,6 +222,16 @@ def cause(flow: Row) -> str:
     """What was found in the step that's read for, once that's done. `flow` is as it's kept, with its steps."""
     return next((one["write_up"] for one in flow["steps"]
                  if (flow["kind"], one["block"]) in workflow.READS and one["state"] == "done"), "")
+
+
+def pull_request(work: Work) -> str:
+    """The text of the pull request and of its commit: what the owner agreed to, and where ae looked at it on a screen,
+    what was clicked, seen and not checked. Not the brief of a quick bug fix, which the owner never agreed to send."""
+    agreed = work.task["agreed"]
+    said = [fixing.IN_PUBLIC if fixing.BRIEFED in agreed else agreed["what"].strip(), "", "It's right when:", *(f"- {one}" for one in agreed["right"])]
+    if screens := workflow.on_screen(work, public=True):
+        said += ["", "Looked at on a screen:", *screens]
+    return "\n".join(said)
 
 
 def write_up(report: Row) -> str:

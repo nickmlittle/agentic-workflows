@@ -272,6 +272,8 @@ def test_an_answered_question_is_one_plain_line():
     assert js("r.answeredLine(d)", d=plan) == "You chose “Yes, start it”: A second harbour."
     words = answered(kind="said", question="Which card?", choices=[], words="the blue one ")["decision"]
     assert js("r.answeredLine(d)", d=words) == "You wrote “the blue one”: Which card?"
+    fix = answered(title="The gate squeaks", outcome={"flow": {"words": "It squeaks."}})["decision"]
+    assert js("r.answeredLine(d)", d=fix) == "ae started the fix, as you asked: The gate squeaks"
 
 
 @needs_node

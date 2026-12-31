@@ -175,13 +175,16 @@ def skip(run: Run, facts: Mapping[str, bool]) -> Run:
     return _leave(run, "skipped")
 
 
-def why_not_do(run: Run, action: str) -> str:
-    """Empty when this kind of work may happen where the run is now."""
+def why_not_do(run: Run, action: str, own: bool = False) -> str:
+    """Empty when this kind of work may happen where the run is now. `own` says that it's a bug flow's fix, the work
+    that ae made of the finding."""
     if action not in _DOING:
         raise AeError(f"There's no kind of work called {action}.", f"Use one of: {', '.join(_DOING)}.")
     allowed = _ALLOWS[run.kind].get(run.at, ())
     if run.kind == "bug" and run.mode == "merge" and run.at == "review":
         allowed += ("merge",)  # there's no check to wait for
+    if own and run.kind == "bug" and run.at in ("review", "check"):
+        allowed += ("build",)  # what a review found, or a moved main, goes back to a builder
     if action in allowed:
         return ""
     if not run.at:

@@ -85,11 +85,20 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "flow": flow["id"], "conversation": flow["conversation"], "project": projects[flow["conversation"]],
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face,
             "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
+            "fix": _fix(flow, records["fixes"].get(flow["id"])),
             "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
                        "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"], "reading": _read(flow, step)}
                       for one, step in zip(flows.blocks(run), _in_order(flow, run))],
         })
     return found
+
+
+def _fix(flow: Row, shown: Row | None) -> dict[str, Any] | None:
+    """A bug flow's fix, or the ticket that waits for the owner's press before there is one."""
+    draft = flow["draft"] if flow["at"] == "fix" else None  # or the owner skipped it
+    if not shown and not draft:
+        return None
+    return {**(shown or {}), "draft": draft}
 
 
 def _read(flow: Row, step: Row) -> dict[str, Any] | None:
