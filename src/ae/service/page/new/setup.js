@@ -79,7 +79,7 @@ export function fails(see, about) {
 /** The warning on a laptop that can't take pictures at all. `again` is the button, where there's something to check. */
 export const warning = (again) => h('div', { class: 'banner' },
   h('p', {}, h('b', {}, 'Agents can\'t look at screens on this laptop. '), 'ae needs Docker on a Mac for that. Planning and building go on. Each merge that changes a screen says that no agent has seen it, so try those yourself.'),
-  h('details', {}, h('summary', {}, 'How to set it up'), h('ol', { class: 'how' }, h('li', {}, 'On a Mac, install and start Docker Desktop.'), h('li', {}, 'On Windows there is no way yet. Nothing for you to do.'))),
+  h('details', {}, h('summary', {}, 'How to set it up'), h('ol', { class: 'how' }, h('li', {}, 'On a Mac, install and start Docker Desktop.'), h('li', {}, 'On Windows there is no way yet. Nothing for you to do.'), again && h('li', {}, 'Then press Check again. ae does the rest.'))),
   again);
 
 /** Why there's no picture: what it said, what to do, and the two ways on. `talk` is the chat that hears of it. */
@@ -109,7 +109,7 @@ export function planning(yes, ctx) {
   const open = unfolded.has(yes.id);
   const turn = () => { if (!unfolded.delete(yes.id)) unfolded.add(yes.id); ctx.draw(); };
   return h('div', { class: 'act' },
-    press(`${yes.id}seen`, turn, 'quiet', 'Checked that the app can be seen', { 'aria-expanded': String(open) }),
+    press(`${yes.id}seen`, turn, 'quiet', ['Checked that the app can be seen', h('span', { 'aria-hidden': 'true' }, open ? ' ▴' : ' ▾')], { 'aria-expanded': String(open) }),
     open && [picture(see, ctx.draw, true), h('p', { class: 'quietline' }, `Taken ${when(see.at)}, as planning began.`)]);
 }
 
@@ -120,7 +120,7 @@ export function card(yes, ctx) {
   const { about, outcome } = yes, repo = about.repo, see = outcome.see || {}, app = rules.seeing(yes), checks = rules.tried(yes);
   const again = tryAgain(yes, ctx);
   // A picture that was taken as planning began is told of there, not a second time here.
-  if (see.planning && !['going', 'failed'].includes(checks)) return null;
+  if (see.planning && checks !== 'going' && !(app === 'passed' && checks === 'failed')) return null;
   if (app === 'going' || checks === 'going') return progress(repo, yes);
   if (app === 'cant') return warning(again('Check again'));
   if (app === 'failed') return failure(yes, ctx, again, yes.conversation);

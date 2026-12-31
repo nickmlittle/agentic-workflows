@@ -68,7 +68,7 @@ def planning(see, about=ABOUT):
 
 def test_the_check_that_passed_is_one_line_in_the_chat_that_planning_began_in():
     said, where = planning(SEEN)
-    assert said == "Checked that the app can be seen"  # its picture is a press away
+    assert said == "Checked that the app can be seen ▾"  # its picture is a press away
     assert where == ""  # it isn't told a second time where the question was
 
 
@@ -99,3 +99,12 @@ def test_now_has_a_row_that_says_planning_waits():
     """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";")
     assert got == [[["shop", [["Planning", "Waits: agents can't see the app", True]]],
                     ["api", [["Planning", "Goes on, though no agent can look at screens here", False]]]]]
+
+
+def test_the_warning_isnt_told_twice_where_the_checks_failed_too():
+    got = play("""
+        const { card } = await import(new URL('new/setup.js', here));
+        out.push(card(yes_, { tell: async () => null, draw: () => {}, down: false }) === null);
+    """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";",
+                yes_={**yes({"state": "cant", **PLANNED}), "outcome": {"see": {"state": "cant", **PLANNED}, "try": {"state": "failed"}}})
+    assert got == [True]
