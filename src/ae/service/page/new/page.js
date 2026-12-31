@@ -22,6 +22,7 @@ import * as piecework from './work.js';
 import { arrived, never } from './standing.js';
 
 const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets', 'decisions'].map((name) => [name, new Map()]));
+const wasOn = new Map(); // project -> the last yes to work there, where it was off as the page was opened
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
@@ -42,13 +43,14 @@ const askNow = says.newest(() => api.get('now'));
 
 function merge(given) {
   for (const [name, map] of Object.entries(kept)) for (const one of [...given[name] || [], ...given[ALSO[name]] || []]) map.set(one.id, one);
+  for (const one of given.was_on || []) wasOn.set(one.project, one);
   // Where work was switched on before the page was opened: `decisions` then has only what's still open.
-  for (const one of given.switches || []) kept.decisions.set(one.id, one);
+  for (const one of [...given.switches || [], ...given.opened || []]) kept.decisions.set(one.id, one);
 }
 
 async function load() {
   const state = await api.get('state');
-  for (const map of Object.values(kept)) map.clear();
+  for (const map of [...Object.values(kept), wasOn]) map.clear();
   merge(state); rev = state.rev;
   alreadyThere(kept.plans.values()); // before the wait, so that nothing is drawn first
   now = await askNow() || now;
@@ -241,7 +243,7 @@ function newProject() {
 }
 
 const context = {
-  kept, tell, draw, start, merge, newProject,
+  kept, wasOn, tell, draw, start, merge, newProject,
   get now() { return now; },
   get down() { return Boolean(ui.down); },
   get hinted() { return ui.hint; },
@@ -258,7 +260,7 @@ health.begin(context);
 /** Where the arrow of a screen goes: where it was opened from, or `usual` when it was opened by its address. */
 function backFrom(view, usual) {
   const had = came.get(view);
-  return had && (view !== 'settings' || had.at === location.hash || !route(location.hash).project) ? had.from : usual;
+  return had ? had.from : usual;
 }
 function wentBack() { goingBack = true; }
 /** Called at each move. Going back to a screen isn't opening it, so it keeps where it was opened from: the browser
@@ -788,7 +790,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && never()) { draw(); return; }
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
-  if (e.key === 'Escape' && !ui.more && route(location.hash).view === 'settings') { location.hash = '#now'; return; }
+  if (e.key === 'Escape' && !ui.more && route(location.hash).view === 'settings') { if (!settings.shutAsk()) location.hash = '#now'; return; }
   if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.open.has('since'))) return;
   ui.open.delete('since');
   shutSheet();
