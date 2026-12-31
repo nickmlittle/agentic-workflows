@@ -25,7 +25,7 @@ import time
 import traceback
 from contextlib import suppress
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -36,6 +36,7 @@ from ae import settings
 from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import designs, known, looking, preferences, prototypes, screens_tried, shut_in
+from ae.service.desk import as_row, tickets_of
 from ae.service.store import Store, with_pictures
 
 HERE = "127.0.0.1"
@@ -88,6 +89,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "prototypes": ({"project": TEXT}, {}),
     "prototype": ({"project": TEXT, "place": TEXT}, {}),
     "health": ({"project": TEXT}, {}),
+    "backlog": ({"project": TEXT}, {}),
     "settings": ({}, {}),
     "project_settings": ({"project": TEXT}, {}),
     "worktrees": ({"project": TEXT}, {}),
@@ -217,6 +219,7 @@ class Requests:
         self._screens = screens_tried.Screens(store)
         self._preferences = preferences.Preferences(store, lambda: runner.tools())
         self._clears, self._making, self._looking_over = None, threading.Lock(), threading.Lock()
+        self._backlogs: dict[str, dict] = {}  # project -> the last list of its tickets that was read
         self._looked: dict[str, float] = {}  # project -> when its epics were last looked at
         self._looks: list[threading.Thread] = []
         self._stopping = threading.Event()
@@ -252,7 +255,6 @@ class Requests:
         """In the background, as GitHub can be slow. What changed comes with `changes`, and a failed look is made up for
         by a later one."""
         from ae.service import streams
-        from ae.service.desk import tickets_of
 
         def look(project: dict) -> None:
             try:
@@ -296,6 +298,22 @@ class Requests:
     def changes(self, after: int) -> dict:
         changes = with_pictures(self.store.changes(after, WAIT), _taken)
         return {**changes, "projects": known.with_folders(changes["projects"])[0]}
+
+    def backlog(self, project: str) -> dict:
+        """All its tickets. If they can't be read, the last list that was, with when that was."""
+        found = next((one for one in self.store.state()["projects"] if one["id"] == project), None)
+        if found is None:
+            raise AeError("There's no such project.")
+        try:
+            kept = tickets_of(found).every_ticket()
+        except AeError as error:
+            last = self._backlogs.get(project, {"project": project, "at": "", "tickets": None})
+            return {**last, "problem": f"{error} {error.next_step}".strip()}
+        answer = self._backlogs[project] = {
+            "project": project, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "problem": "",
+            "tickets": [{**as_row(one.ticket), "comments": [each.text for each in one.ticket.comments],
+                         "blocked_by": list(one.ticket.blocked_by), "made": one.made, "closed": one.closed} for one in kept]}
+        return answer
 
     def project(self, name: str, folders: list[str], once: str) -> dict:
         # As people write them. From `~` on, it's this laptop's own user.
@@ -345,7 +363,6 @@ class Requests:
         if how not in ("kept", "undone", "again"):
             raise AeError("It's kept or undone, or looked at again.")
         from ae.service import planning
-        from ae.service.desk import tickets_of
 
         with self._looking_over:  # one at a time, so nothing is kept while it's being undone
             if how == "kept":

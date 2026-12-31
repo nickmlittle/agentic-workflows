@@ -40,6 +40,18 @@ class Files(tickets.Store):
         found = [self.show(str(number)) for number in self._numbers()]
         return [ticket for ticket in found if ticket.status not in tickets.CLOSED]
 
+    def every_ticket(self) -> list[tickets.Kept]:
+        return [self._kept(str(number)) for number in self._numbers()]
+
+    def _kept(self, ticket: str) -> tickets.Kept:
+        """A file says no dates. When it was last written is when it was closed, near enough."""
+        found = self.show(ticket)
+        if found.status not in tickets.CLOSED:
+            return tickets.Kept(found)
+        with _reported(self.folder):
+            at = self._path(ticket).stat().st_mtime
+        return tickets.Kept(found, closed=datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
     def epics(self) -> list[tickets.Epic]:
         every = [self.show(str(number)) for number in self._numbers()]
         found = [tickets.Epic(**vars(one), tickets=[each for each in every if each.parent == one.id])

@@ -177,6 +177,9 @@ class MemoryStore(tickets.Store):
     def open_tickets(self):
         return [ticket for ticket in self.tickets.values() if ticket.status not in tickets.CLOSED]
 
+    def every_ticket(self):
+        return [tickets.Kept(one, closed="2030-01-02T00:00:00Z" if one.status in tickets.CLOSED else "") for one in self.tickets.values()]
+
     def epics(self):
         found = [tickets.Epic(**vars(one), tickets=[each for each in self.tickets.values() if each.parent == one.id])
                  for one in self.tickets.values() if one.type == "epic"]
