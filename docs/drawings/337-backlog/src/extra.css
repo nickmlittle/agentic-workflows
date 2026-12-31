@@ -1,20 +1,25 @@
 /* ---- The backlog. Only what the app's own sheets don't have. ---- */
 .side .foot .row { padding-left: var(--space-sm); }
-.side .pname.on { color: var(--ink-strong); background: var(--ground-selected); border-radius: var(--r); margin-left: calc(var(--space-sm) * -1); padding-inline: var(--space-sm); }
+.side .pname { display: inline-flex; align-items: center; gap: 6px; }
+:focus-visible { outline-color: var(--ink-strong); }
 body[data-view="backlog"] #main { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding-bottom: 0; }
 .backhead { flex: none; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: var(--space-md); min-height: 44px; margin: 0 calc(var(--space-2xl) * -1); padding: 0 var(--space-2xl); border-bottom: 1px solid var(--line); }
 .backhead h1 { flex: none; color: var(--ink-strong); font-size: var(--fs-title); line-height: 20px; white-space: nowrap; }
 .backhead .of { color: var(--quiet); font-weight: var(--fw-read); }
 .backhead .gap { flex: 1; }
-.backhead .find { width: 220px; min-width: 0; min-height: 30px; padding: 0 var(--space-sm); border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--raised); color: var(--ink-strong); font: inherit; }
+.backhead .find { width: 220px; min-width: 0; min-height: 32px; padding: 0 var(--space-sm); border: 1px solid var(--edge); border-radius: var(--r); background: var(--raised); color: var(--ink-strong); font: inherit; }
 .backhead .find::placeholder { color: var(--quiet); }
-.backhead .btn { min-height: 30px; white-space: nowrap; }
+.backhead .btn { min-height: 32px; white-space: nowrap; }
+.findbox { position: relative; display: flex; min-width: 0; }
+.findbox kbd { position: absolute; right: 8px; top: 7px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: var(--r-chip); color: var(--quiet); font: inherit; font-size: var(--fs-mini); line-height: 16px; pointer-events: none; }
 .pickproject { display: none; }
 .scrolls { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(var(--space-2xl) * -1); padding: var(--space-xs) var(--space-2xl) var(--space-3xl); }
 body.opened .backhead, body.opened .scrolls { margin-inline: calc(var(--space-md) * -1); padding-inline: var(--space-md); }
-.group.bl { padding: var(--space-xs) 0; max-width: 900px; }
+.group.bl { padding: var(--space-xs) 0; max-width: none; }
 .group.bl:first-of-type { border-top: 0; }
-.group.bl > h2 { margin: 0; padding: 0; }
+.group.bl > h2 { position: sticky; top: calc(var(--space-xs) * -1); z-index: 1; margin: 0; padding: 0; background: var(--page); }
+.since { margin-left: var(--space-sm); color: var(--ink-strong); }
+.tick2 { color: var(--ink-strong); } .tick2.old { color: var(--edge); }
 .gh { display: inline-flex; align-items: center; gap: var(--space-sm); min-height: 32px; padding: 0 var(--space-sm); color: var(--quiet); font-size: var(--fs-small); border-radius: var(--r); }
 .gh:hover { color: var(--ink-strong); }
 .gh b { color: var(--ink-strong); font-weight: var(--fw-find); }
@@ -31,14 +36,20 @@ body.opened .backhead, body.opened .scrolls { margin-inline: calc(var(--space-md
 .scrolls > .muted, .scrolls > .nothingyet { padding: var(--space-lg) var(--space-sm); }
 .nothingyet { display: grid; justify-items: start; gap: var(--space-md); }
 .nothingyet h2 { color: var(--ink-strong); font-size: var(--fs-heading); font-weight: var(--fw-find); }
-.scrolls > .trouble { padding: var(--space-md) var(--space-sm) 0; }
+.banner2 { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-lg); margin: 0 calc(var(--space-2xl) * -1); padding: var(--space-sm) var(--space-2xl); background: var(--mine); }
+.banner2 b { color: var(--ink-strong); }
+body.opened .banner2 { margin-inline: calc(var(--space-md) * -1); padding-inline: var(--space-md); }
 .saidline { display: flex; flex-wrap: wrap; gap: var(--space-sm); padding: var(--space-sm) var(--space-sm) 0; color: var(--quiet); font-size: var(--fs-small); }
 .saidline b { color: var(--ink-strong); }
 @media (min-width: 900px) {
   body.opened .bl .nl { grid-template-columns: 14px minmax(0, 1fr) 40px; }
-  body.opened .bl .nl > .nw { display: none; }
+  /* Beside an open ticket a row that has a reason keeps it, under its name. */
+  body.opened .bl .nl > .nw { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  body.opened .bl .nl.why { height: auto; }
+  body.opened .bl .nl.why > .nw { position: static; width: auto; height: auto; clip-path: none; grid-area: 2 / 2; }
   body.opened .bl .nl > .num { grid-area: 1 / 3; }
-  body.opened .backhead .talklead { display: none; }
+  body[data-view="chat"].opened .chat { margin-right: 420px; }
+  body[data-view="chat"].opened .beside { width: 420px; }
   body.opened .backhead .find { width: 140px; }
 }
 @media (min-width: 900px) and (max-width: 1199px) {
@@ -61,6 +72,29 @@ body.opened .backhead, body.opened .scrolls { margin-inline: calc(var(--space-md
 .sixparts .c i { background: linear-gradient(90deg, var(--ink-strong) 50%, var(--raised) 50%); }
 .sixparts .c { color: var(--ink-strong); font-weight: var(--fw-find); }
 .sixparts .s i { background: linear-gradient(90deg, var(--bad) 50%, var(--raised) 50%); }
+.sixparts .s { color: var(--bad); font-weight: var(--fw-find); }
+.sixparts .off i { background: none; border-style: dashed; }
+.sixparts small { display: block; font-size: var(--fs-mini); line-height: 14px; }
+.ticket .tt:focus-visible, .backhead h1:focus-visible { border-radius: var(--r-tiny); }
+.beside .btn.go:disabled, .beside .btn.yes:disabled, .btn:disabled { background: none; border-color: var(--line); color: var(--faint); opacity: 1; }
+.beside .btn.quiet:disabled { border-color: transparent; }
+.beside > header .shut, .ticket .links button, .chathead > .underlined { min-height: 32px; }
+.beside > header .shut { padding-inline: var(--space-sm); }
+.foot .saidline { padding: 0 0 var(--space-sm); }
+.foot > p .underlined { color: var(--ink); }
+.foot.settling .btn.yes { opacity: .4; }
+/* Where the yes doesn't fit beside them it goes above, never to where "Start it" was. */
+.foot.asked .acts { flex-wrap: wrap-reverse; }
+/* The buttons stay in sight also when the question is taller than the room for it. */
+.beside > .foot.asked .acts { position: sticky; bottom: 0; padding-top: var(--space-xs); background: var(--page); }
+.beside > .foot.asked { max-height: 82vh; padding-bottom: 0; } /* all that the yes covers is in sight */
+.beside > .foot.asked .acts { padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom)); }
+.receipt2 { flex-wrap: nowrap; align-items: center; justify-content: space-between; }
+.saidline.receipt2 > span { flex: 0 1 auto; }
+.receipt2 > button { flex: none; margin-right: auto; }
+.aboutline { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: 0 var(--space-xs); color: var(--quiet); font-size: var(--fs-small); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.aboutline button { flex: none; min-width: 32px; min-height: 32px; text-align: center; color: var(--ink); }
+.sheet .needsdot, .projects .row .needsdot { position: static; }
 .beside > .foot > * { max-width: 720px; }
 .foot .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 .foot > p { margin-bottom: var(--space-sm); font-size: var(--fs-small); color: var(--quiet); }
@@ -87,9 +121,17 @@ body.opened .backhead, body.opened .scrolls { margin-inline: calc(var(--space-md
   .backhead .gap { flex: 1; }
   .backhead .talklead { min-height: 44px; }
   .pickproject { display: inline-flex; align-items: center; gap: var(--space-xs); order: 3; flex-basis: 100%; min-height: 44px; font-size: var(--fs-title); color: var(--ink); }
-  .backhead .find { order: 4; flex-basis: 100%; width: auto; min-height: 44px; font-size: 16px; }
+  .findbox { order: 4; flex-basis: 100%; }
+  .backhead .find { width: 100%; min-height: 44px; font-size: 16px; }
+  .findbox kbd { display: none; }
   .scrolls { overflow: visible; margin: 0; padding: 0; }
+  .banner2 { margin: 0 calc(var(--space-lg) * -1); padding-inline: var(--space-lg); }
+  .banner2 .btn, .chathead > .underlined, .aboutline button { min-height: 44px; }
+  .aboutline button { min-width: 44px; }
+  .group.bl > h2 { top: 0; }
+  .bl .nl { scroll-margin: 48px 0 100px; } /* clear of the group's name and the bar */
   body.opened .backhead, body.opened .scrolls { margin: 0; padding-inline: 0; }
+  body.opened .banner2 { margin-inline: calc(var(--space-lg) * -1); padding-inline: var(--space-lg); }
   .gh { min-height: 44px; padding-inline: 0; }
   .bl .nl, body.opened .bl .nl { grid-template-columns: 14px minmax(0, 1fr) 36px; }
   .bl .nl > .nn { grid-area: 1 / 2; }
@@ -97,6 +139,6 @@ body.opened .backhead, body.opened .scrolls { margin-inline: calc(var(--space-md
   .bl .nl > .num { grid-area: 1 / 3; }
   .showall { min-height: 44px; margin-left: 20px; }
   .ticket .links button, .saidline button { min-height: 44px; min-width: 44px; }
-  .ticket .saidline, .beside .saidline { padding-inline: 0; align-items: center; }
+  .beside .saidline { padding-inline: 0; }
   body[data-view="chat"] .chat { height: 100dvh; }
 }

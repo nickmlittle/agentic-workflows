@@ -17,13 +17,14 @@ const HARBOR = [
   T(63, 'ready', 'Returns page in the account', 'feature', 'medium', { stream: 'Returns', lined: true, text: 'A buyer starts a return from the order.' }),
   T(72, 'ready', 'Return labels as a file to print', 'feature', 'medium', { waits: ['63'], text: 'Once a return is started, the buyer can print its label.' }),
   T(59, 'ready', 'Faster product pictures on phones', 'improvement', 'low', { level: 'everyday', text: 'They are sent at full size.' }),
+  T(65, 'ready', 'Move saved cards to the new payment service', 'improvement', 'low', { level: 'risky', text: 'Cards that buyers saved are moved over. A mistake could lose them or charge the wrong one.' }),
   ...[['Wish lists', 'feature'], ['Tell me when it\'s back', 'feature'], ['A dark look for the shop', 'improvement'], ['Gift cards', 'feature'], ['Reviews with pictures', 'feature'], ['Sort search by newest', 'improvement'], ['Bundles of three at a lower price', 'feature'], ['Recently viewed goods', 'improvement'], ['Print all packing slips at once', 'improvement'], ['Pay in three parts', 'feature'], ['A page for wholesale buyers', 'feature'], ['Shorter product addresses', 'improvement'], ['Warn when stock is low', 'feature'], ['Say when the shop is closed for holidays', 'feature'], ['A map of delivery areas', 'feature'], ['Remember the chosen size', 'improvement']]
     .map(([title, type], i) => T(73 + i, 'idea', title, type, i % 5 ? 'medium' : 'low')),
   T(31, 'later', 'A second language', 'feature', 'medium'),
   T(34, 'later', 'An app for phones', 'feature', 'low'),
   T(40, 'later', 'Ship abroad', 'feature', 'high'),
   ...[[57, 'Guest basket kept for a week', '30 Dec'], [55, 'Wrong total with two vouchers', '29 Dec'], [50, 'Order history in the account', '28 Dec'], [47, 'Product pages load slowly', '22 Dec'], [44, 'Search by product code', '18 Dec']]
-    .map(([id, title, done]) => T(id, 'done', title, 'feature', 'medium', { done })),
+    .map(([id, title, done]) => T(id, 'done', title, 'feature', 'medium', { done, since: id > 54 })),
   ...[[42, 'Chat with a helper bot', 'Too much upkeep for one person.'], [36, 'Loyalty points', 'Gift cards do the job.']]
     .map(([id, title, why]) => T(id, 'dropped', title, 'feature', 'low', { why })),
 ];
@@ -31,6 +32,7 @@ const TIDE = [
   T(12, 'in progress', 'Show the tide for tomorrow too', 'feature', 'medium', { step: 'Build', about: 'about 10 min left', part: 0 }),
   T(9, 'ready', 'Pick a harbour by name', 'feature', 'high', {}),
   T(14, 'idea', 'A widget for the home screen', 'feature', 'low'),
+  T(15, 'needs decision', 'Which harbour opens first?', 'feature', 'medium'),
   T(4, 'done', 'Times in local time', 'bug', 'high', { done: '26 Dec' }),
 ];
 const START = { 'harbor-shop': HARBOR, 'tide-tables': TIDE, 'recipe-box': [] };
@@ -43,12 +45,13 @@ const CASES = [
   ['blocked', 'Waits for another ticket', 'Start it is off, and says why.'],
   ['closed', 'Done and dropped opened', 'Folded away until you open them.'],
   ['talk', 'Talking about a ticket', 'The lead\'s chat, with the ticket in the box.'],
-  ['lead', 'State: failed, the lead can\'t be asked', 'Press "Start it" again.'],
+  ['lead', 'State: failed, the lead can\'t be asked', 'Press "Try again".'],
+  ['undecided', 'Needs a decision, with no question yet', 'It can only be talked about.'], ['risky', 'A yes for risky work', ''],
   ['quiet', 'State: nothing needs you', ''],
   ['done', 'State: all of it is done', ''],
   ['empty', 'State: no tickets yet', ''],
   ['loading', 'State: still reading', ''],
-  ['unread', 'State: tickets couldn\'t be read', 'Such as GitHub Issues with no network.'],
+  ['unread', 'State: tickets couldn\'t be read again', 'Such as GitHub Issues with no network.'], ['unreadfirst', 'State: tickets never read', ''],
   ['down', 'State: ae isn\'t running', 'The list is as it was. Nothing can be started.'],
   ['nomatch', 'State: nothing found', ''],
   ['switch', 'Another project (a phone picks it at the top)', ''],

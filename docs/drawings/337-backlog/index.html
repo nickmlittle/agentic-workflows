@@ -27,6 +27,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; heigh
 'use strict';
 // Newest first. Once handed over, a version is never changed.
 const VERSIONS = [
+  { file: 'v2.html', name: '2, after the critique (chosen)', what: 'Signed off in advance by the owner on 31 December 2026, as version 1 with all the changes of its critique. A second press can\'t approve, "Approve and start building", a decision can\'t be built past, your place is kept, Back works, and the rest is on ticket 337.' },
   { file: 'v1.html', name: '1, a list by status', what: 'A project\'s tickets as one list, grouped by status. Press one: it opens beside the list, as a line on Now does, with "Start it" and "Talk about it".' },
 ];
 const CASES = [
@@ -36,19 +37,20 @@ const CASES = [
   ['blocked', 'Waits for another ticket', 'Start it is off, and says why.'],
   ['closed', 'Done and dropped opened', 'Folded away until you open them.'],
   ['talk', 'Talking about a ticket', 'The lead\'s chat, with the ticket in the box.'],
-  ['lead', 'State: failed, the lead can\'t be asked', 'Press "Start it" again.'],
+  ['lead', 'State: failed, the lead can\'t be asked', 'Press "Try again".'],
+  ['undecided', 'Needs a decision, with no question yet', 'It can only be talked about.'], ['risky', 'A yes for risky work', ''],
   ['quiet', 'State: nothing needs you', ''],
   ['done', 'State: all of it is done', ''],
   ['empty', 'State: no tickets yet', ''],
   ['loading', 'State: still reading', ''],
-  ['unread', 'State: tickets couldn\'t be read', 'Such as GitHub Issues with no network.'],
+  ['unread', 'State: tickets couldn\'t be read again', 'Such as GitHub Issues with no network.'], ['unreadfirst', 'State: tickets never read', ''],
   ['down', 'State: ae isn\'t running', 'The list is as it was. Nothing can be started.'],
   ['nomatch', 'State: nothing found', ''],
   ['switch', 'Another project (a phone picks it at the top)', ''],
 ];
 
 const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
-const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-337-index-1';
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-337-index-2';
 let at = { which: 0, look: 'normal', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
 try { at = { ...at, ...JSON.parse(localStorage.getItem(INDEX) || '{}') }; } catch { /* it begins with the first */ }
 const save = () => { try { localStorage.setItem(INDEX, JSON.stringify(at)); } catch { /* it forgets */ } };
