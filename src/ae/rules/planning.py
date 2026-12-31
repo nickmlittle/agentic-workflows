@@ -14,6 +14,7 @@ A ticket may name the files that it changes, and which tickets earlier in the pl
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import AbstractSet as Set, Any, Mapping
@@ -118,18 +119,19 @@ def as_words(about: Mapping[str, Any]) -> str:
                                       f"The tickets we talked about:\n{listed['tickets']}"]))
 
 
-def started(content: Mapping[str, Any], agreed: list[str], title: str, chat: str, now: str) -> Row:
-    """A build plan as the stream's plan that "Start building" keeps, with what the owner agreed at the interview."""
-    said = [{"what": " ".join(one.split())[:LONGEST_LINE]} for one in agreed if one.strip()][:MOST]
+def started(content: Mapping[str, Any], title: str, chat: str, now: str) -> Row:
+    """A build plan as the stream's plan that "Start building" keeps. Nothing said at the interview goes in, as the
+    stream's plan is put in the project's tracker, which may be public."""
     outcome = {} if content["outcome"] else {"outcome": " ".join(title.split())[:LONGEST_OUTCOME] or "A new feature"}
-    return change(content, {**outcome, "agreed": said}, chat, now)[0]
+    return change(content, outcome, chat, now)[0]
 
 
-def same_build(yes: Mapping[str, Any], content: Mapping[str, Any]) -> bool:
-    """Whether a build plan is the one that building began from, by what's to be built. A new rough time changes nothing."""
-    of = lambda tickets: [[one.get(name) or None for name in ("title", "text", "files", "after", "level", "spike", *MARKS)]
-                          for one in tickets]
-    return (not content["outcome"] or yes["outcome"] == content["outcome"]) and of(yes["tickets"]) == of(content["tickets"])
+def approval(content: Mapping[str, Any], signed: Any) -> str:
+    """A mark of what "Start building" approves: what's to be built by the plan, and what the owner signed off. A new
+    rough time changes nothing."""
+    built = [[one.get(name) or None for name in ("title", "text", "files", "after", "level", "spike", *MARKS)]
+             for one in content["tickets"]]
+    return hashlib.sha256(json.dumps([content["outcome"], built, signed], sort_keys=True).encode()).hexdigest()
 
 
 def changes_approved(content: Mapping[str, Any], outcome_changed: str) -> list[str]:

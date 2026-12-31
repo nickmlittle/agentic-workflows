@@ -258,10 +258,11 @@ function interview(flow, step) {
 
 const hoursWords = (hours) => `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
 
-const EARLIER = 'Building began from an earlier plan, and this one differs. Changing a feature that\'s being built isn\'t possible yet.';
+const EARLIER = 'Building began from an earlier plan or sign-off, and this one differs. Changing a feature that\'s being built isn\'t possible yet.';
 
-/** "Start building", where building can begin: the only press that makes tickets and starts builders. */
-const starts = () => ({ does: 'start', words: 'Start building', go: true });
+/** "Start building", where building can begin: the only press that makes tickets and starts builders. It says which
+ *  plan and sign-off were shown. */
+const starts = (flow) => ({ does: 'start', words: 'Start building', go: true, seen: flow.plan.seen });
 
 const COLUMNS = [['lined', 'Lined up', 'Nothing waits.'], ['building', 'Building', 'Nothing is being built.'],
   ['review', 'In review', 'Nothing in review.'], ['merged', 'Merged', 'Nothing yet.']];
@@ -281,23 +282,23 @@ function building(flow, step) {
   const columns = COLUMNS.map(([key, name, none]) => ({ name, none, items: tickets.filter((one) => one.column === key).map((one) => ({
     number: one.number, title: one.title, status: status(one), stuck: one.state === 'stuck', chat: one.chat,
     along: key === 'merged' || !one.of || !one.chat ? null : Math.round((100 * one.step) / one.of) })) }));
-  const acts = failed && flow.at === step.block ? [{ does: 'start', words: 'Try again' }] : [];
-  return { title: 'Build', tag: '', text: why, written: false, columns, parts: [], acts };
+  const other = flow.started && !flow.started.same && flow.at === step.block;
+  const acts = failed && !other && flow.at === step.block ? [{ does: 'start', words: 'Try again', seen: flow.plan?.seen }] : [];
+  return { title: 'Build', tag: '', text: why, written: false, columns, parts: other ? [{ none: EARLIER }] : [], acts };
 }
 
 /** A new feature's Your check: a developer tries it first, then the owner says of each thing whether it works. */
 function trying(flow, step) {
   const read = step.reading, now = flow.at === step.block, marks = flow.check?.marks || {};
   const doc = (tag, text, more = {}) => ({ title: 'Try it', tag, text, written: false, parts: [], acts: [], ...more });
-  const right = { does: 'right', words: 'It\'s right, finish', yes: true };
-  if (now && step.state === 'stuck') return doc('Stuck', read.why, { acts: [{ does: 'retry', reading: read.id, words: 'Try again' }, right] });
+  if (now && step.state === 'stuck') return doc('Stuck', read.why, { acts: [{ does: 'retry', reading: read.id, words: 'Try again' }] });
   if (now && read?.state === 'limit') return doc('Waiting', `${read.why} It goes on once that's over.`);
   if (!read || read.state !== 'done') return doc('Being tried', 'A developer is trying it against what you signed off. Then you do.');
   const items = read.items || [], wrong = now && Object.values(marks).includes('not');
   const tries = items.map((text, i) => ({ text, n: String(i), reading: read.id, mark: marks[i] || '', open: now }));
   const count = items.length === 1 ? '1 thing to try.' : `${items.length} things to try.`;
   const parts = wrong ? [{ none: 'Changing what was built isn\'t possible here yet. Say in the talk what wasn\'t right.' }] : [];
-  return doc(now ? 'Waits for you' : 'Finished', now ? (items.length ? count : 'Try it.') : 'Finished.', { lead: true, tries, parts, acts: now && !wrong ? [right] : [] });
+  return doc(now ? 'Waits for you' : 'Finished', now ? (items.length ? count : 'Try it.') : 'Finished.', { lead: true, tries, parts, acts: now && !wrong ? [{ does: 'right', words: 'It\'s right, finish', yes: true, reading: read.id }] : [] });
 }
 
 /** A new feature's build plan, at Build plan and Plan review: being written or read, stuck, or there to read. Also at
@@ -311,17 +312,18 @@ function planned(flow, step) {
   const done = !reviewing || !now || plan?.reviewed;
   if (!plan) return doc(read ? 'Being written' : 'Nothing yet', read ? 'The developer is writing the tickets from what you signed off.' : 'Nothing yet.');
   const count = plan.tickets.length;
-  const list = plan.tickets.map((one) => ({ head: `${one.number}. ${one.title}`, text: [
+  // Each with its text, which the press approves and the tracker gets.
+  const list = plan.tickets.map((one) => ({ head: `${one.number}. ${one.title}`, text: [one.text, [
     one.files.join(', '), one.after.length ? `after ${one.after.join(', ')}` : '', one.level === 'risky' ? 'risky' : '',
-    one.spike ? 'spike' : '', ...one.marks].filter(Boolean).join(' · ') }));
+    one.spike ? 'spike' : '', ...one.marks].filter(Boolean).join(' · ')].filter(Boolean).join('\n\n') }));
   const changed = done && plan.findings.length ? [{ head: 'Changed after the review', list: plan.findings }] : [];
-  const asks = plan.reviewed && plan.asks.length ? [{ head: 'This changes what you approved', list: plan.asks },
+  const ready = now && (reviewing ? plan.reviewed : step.block === 'build'), other = flow.started && !flow.started.same;
+  const asks = (plan.reviewed || ready) && plan.asks.length ? [{ head: 'This changes what you approved', list: plan.asks },
     { none: 'Say what you think in the talk, or go back to an earlier step.' }] : [];
   const tag = !done ? (plan.fixing ? 'Being fixed' : 'Being reviewed')
     : plan.reviewed ? (asks.length ? 'Waits for you' : 'Reviewed') : 'Written';
-  const ready = now && (reviewing ? plan.reviewed : step.block === 'build'), other = flow.started && !flow.started.same;
   return doc(tag, `${count} ${count === 1 ? 'ticket' : 'tickets'}, in this order. ${hoursWords(plan.hours)[0].toUpperCase()}${hoursWords(plan.hours).slice(1)}.`,
-    { lead: true, parts: [...asks, ...list, ...changed, ...(ready && other ? [{ none: EARLIER }] : [])], acts: ready && !other ? [starts()] : [] });
+    { lead: true, parts: [...asks, ...list, ...changed, ...(ready && other ? [{ none: EARLIER }] : [])], acts: ready && !other ? [starts(flow)] : [] });
 }
 
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */

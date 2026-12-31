@@ -54,8 +54,8 @@ function answer(flow, act, ctx) {
   if (act.does === 'try') return tryIt(ctx.kept.design_sets.get(act.set), act.key);
   if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
   if (act.does === 'agree') return move(ctx, 'flow_agree', { flow: flow.flow, once: crypto.randomUUID() });
-  if (act.does === 'start') return move(ctx, 'flow_start', { flow: flow.flow, once: crypto.randomUUID() });
-  if (act.does === 'right') return move(ctx, 'flow_right', { flow: flow.flow, once: crypto.randomUUID() });
+  if (act.does === 'start') return move(ctx, 'flow_start', { flow: flow.flow, seen: act.seen, once: crypto.randomUUID() });
+  if (act.does === 'right') return move(ctx, 'flow_right', { flow: flow.flow, reading: act.reading, once: crypto.randomUUID() });
   if (act.does === 'tried') return move(ctx, 'flow_tried', { flow: flow.flow, reading: act.reading, item: act.item, how: act.how });
   if (act.does === 'face') {
     // After the interview that goes back to what's signed off, and that's where they are taken.

@@ -2012,15 +2012,20 @@ class Store:
         newest = [*self._all("flow_sign", "flow = ?", flow["id"])[-1:],
                   *self._all("design_set", "conversation = ?", flow["conversation"])[-1:]]
         found = {**flow, "steps": self._all("flow_step", "flow = ?", flow["id"]), "signed": signed, "turned": turned, "to_change": to_change,
-                 "asked": self._asked_of(flow), "planned": _reviewed_plan(flow), "started": self._started(flow),
+                 "asked": self._asked_of(flow), "planned": _reviewed_plan(flow),
                  "screens": screens, "seen": [*screens, *(one["id"] for one in newest)]}
+        sign = flow["example"] if flow["face"] == "back" else signed and {name: signed[name] for name in ("design", "key", "sha")}
+        found["approval"] = planning.approval(flow["plan"]["content"], signed and sign) if flow["plan"] else ""
+        yes = self._started(flow)
+        # Whether what that press approved is still what's there. Until it is, nothing more of it is made or built.
+        found["started"] = yes and {**yes, "same": yes["about"]["approval"] == found["approval"]}
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
 
     # "Start building" on a feature's plan. It's the only thing that has its tickets made and anything of them built.
 
-    def flow_start(self, flow: str, once: str) -> Row:
-        """The owner's press. It keeps the reviewed plan as a stream's plan, with their yes to it, and gives that yes:
+    def flow_start(self, flow: str, once: str, seen: str) -> Row:
+        """The owner's press, with the mark of the plan and sign-off that their page showed. It keeps the reviewed plan as a stream's plan, with their yes to it, and gives that yes:
         whoever calls has the stream and its tickets made of it, as of any yes to a plan. ae then makes the work: see
         `build_of`. Pressed again for the plan that building began from, it goes on."""
         with self._change():
@@ -2031,20 +2036,23 @@ class Store:
             run = flows.run_of(found)
             step = next((one for one in found["steps"] if one["block"] == "review"), None)
             _refuse(flows.why_not_start_building(run, _reviewed(found, step)))
+            if seen != found["approval"]:
+                raise AeError("The plan or what you signed off changed since this page showed it.", "Look again, and press once more.")
             kept, chat = found["plan"], found["conversation"]
             if started:
-                if not planning.same_build(started["about"], kept["content"]):
-                    raise AeError("Building began from an earlier plan, and this one differs.",
+                if not started["same"]:
+                    raise AeError("Building began from an earlier plan or sign-off, and this one differs.",
                                   "Changing a feature that's being built isn't possible yet.")
             else:
                 project = self._one("conversation", chat)["project"]
                 if not self._switched(project):
                     raise AeError("Work is switched off in this project, so nothing would be built.",
                                   "Ask the lead to switch it on, then press again.")
-                content = planning.started(kept["content"], found["agreed"] or [], self._one("conversation", chat)["title"], chat, _now())
+                content = planning.started(kept["content"], self._one("conversation", chat)["title"], chat, _now())
                 its = self._add("plan", project=project, conversation=chat, content=content, stream=None, made=_now())
                 asked = self.ask(chat, f"Start building: {content['outcome']}", kind=decisions.PLAN,
-                                 about={**planning.asked_about(content, None), "plan": its["id"], "flow": flow},
+                                 about={**planning.asked_about(content, None), "plan": its["id"], "flow": flow,
+                                        "approval": found["approval"]},
                                  options=[{"id": decisions.YES, "label": "Start building"}])
                 started = self.answer(asked["id"], [decisions.YES])
             if run.at == "review":
@@ -2067,7 +2075,7 @@ class Store:
                 return None
             yes = found["started"]
             made = (yes or {}).get("outcome", {}).get("made", {})
-            if made.get("state") != backlog.MADE:
+            if made.get("state") != backlog.MADE or not yes["same"]:
                 return None
             chat = self._one("conversation", found["conversation"])
             tasks = self._all("task", "flow = ?", flow)
@@ -2124,15 +2132,18 @@ class Store:
             self._put_if_new("flow", self._one("flow", flow), tried={"reading": reading, "marks": {**marks, item: how}})
             return self._with_steps(self._one("flow", flow))
 
-    def flow_right(self, flow: str, once: str) -> Row:
-        """"It's right, finish": the owner's word that the feature works. Not while something is marked "Not right"."""
+    def flow_right(self, flow: str, reading: str, once: str) -> Row:
+        """"It's right, finish": the owner's word that the feature works, on the try that the page showed them. Not while
+        something is marked "Not right"."""
         with self._change():
             found = self._with_steps(self._one("flow", flow))
             if self._pressed(found, once):
                 return found
             last = self._last_trial(found)
-            if not last:
+            if not last or last["state"] != workflow.DONE or not last.get("report"):
                 raise AeError("A developer is still to try it.", "Look again once that's done.")
+            if last["id"] != reading:
+                raise AeError("A newer try has taken the place of that try.", "Look again, and press once more.")
             tried = found["tried"] or {}
             if tried.get("reading") == last["id"] and "not" in tried["marks"].values():
                 raise AeError("You marked something “Not right”, so it isn't finished.")
@@ -2669,7 +2680,9 @@ class Store:
         if not all(one["ticket"] in over for one in made_of["tickets"]):
             return False
         self.move_flow(flow, lambda run: flows.advance(run, {"all_merged": True}))
-        self._add_entry(made_of["conversation"], "note", "ae", "Every ticket is merged",
+        dropped = any(one["status"] == streams.DROPPED and one["ticket"] in {its["ticket"] for its in made_of["tickets"]}
+                      for one in self._all("stream_ticket", "project = ?", made_of["project"]["id"]))
+        self._add_entry(made_of["conversation"], "note", "ae", "Every ticket is merged or dropped" if dropped else "Every ticket is merged",
                         data={"how": FLOW_NOTE, "move": "followed", "block": "build", "press": ""})
         return True
 
@@ -4240,9 +4253,11 @@ class Store:
         return says
 
     def _why_agreed_anew(self, flow: Row, task: Row) -> str:
-        """Why a feature's work waits to be agreed again: a screen was found that the feature needs, and this isn't agreed
+        """Why a feature's work waits: building began from another plan or sign-off. Or to be agreed again: a screen was found that the feature needs, and this isn't agreed
         with the one that's signed off, or it's agreed from an older version of the design. New work goes for it too, or
         what waits could be proposed once more without it."""
+        if flow["started"] and not flow["started"]["same"]:
+            return "It waits: building began from an earlier plan or sign-off, and this one differs."
         signed, named = flow["signed"] if flow["face"] == "front" else None, task["agreed"].get("design")
         older = bool(signed and named) and named["name"] == signed["name"]
         if not (flow["turned"] or older) or signed and fixing.is_signed(signed, task["agreed"]):

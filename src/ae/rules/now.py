@@ -91,7 +91,7 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
             "fix": _fix(flow, records["fixes"].get(flow["id"])),
             "design": _design(flow, run),
-            "started": flow["started"] and {"same": bool(flow["plan"]) and planning.same_build(flow["started"]["about"], flow["plan"]["content"])},
+            "started": flow["started"] and {"same": flow["started"]["same"]},
             "build": _build(flow, run, records), "check": _marked_to_try(flow, run),
             "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
                        "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"], "reading": _read(flow, step)}
@@ -110,7 +110,7 @@ def _plan(flow: Row, run: flows.Run) -> dict[str, Any] | None:
     # Gone back to, Plan review is to be done again.
     step = next(one for one in flow["steps"] if one["block"] == "review")
     reviewed = bool(kept["reviewed"]) and (run.at != "review" or kept["reviewed"] == step["changed"])
-    return {"hours": content["hours"], "tickets": planning.build_tickets(content), "reviewed": reviewed,
+    return {"seen": flow["approval"], "hours": content["hours"], "tickets": planning.build_tickets(content), "reviewed": reviewed,
             "findings": kept["findings"],
             "fixing": not kept["reviewed"] and bool(kept["findings"]), "asks": planning.changes_approved(content, kept["outcome_changed"])}
 
@@ -123,10 +123,14 @@ def _build(flow: Row, run: flows.Run, records: Mapping[str, Any]) -> dict[str, A
     project = flow["started"]["project"]
     over = {one["ticket"] for one in records["stream_tickets"] if one["project"] == project and one["status"] in streams.OVER}
     works = {one["ticket"]: one for one in records["tasks"] if one["flow"] == flow["id"] and not workflow.is_design(one)}
-    rows = []
+    dropped = {one["ticket"] for one in records["stream_tickets"] if one["project"] == project and one["status"] == streams.DROPPED}
+    rows, gone = [], []
     for number, item in enumerate(flow["started"]["about"]["tickets"], 1):
         ticket = made.get("tickets", {}).get(item["id"])
         work, column, more = works.get(ticket), "lined", {}
+        if ticket in dropped:
+            gone.append(item["title"])
+            continue
         if ticket in over or work and work["state"] == workflow.DONE:
             column = "merged"
         elif work and _in_flight(work, records):
@@ -138,6 +142,7 @@ def _build(flow: Row, run: flows.Run, records: Mapping[str, Any]) -> dict[str, A
                      "number": number, "title": item["title"], "ticket": ticket, "column": column})
     write_up = next(one["write_up"] for one in flow["steps"] if one["block"] == "build")
     why = made.get("why", "") if made.get("state") == backlog.FAILED else write_up if run.at == "build" else ""
+    why = " ".join(filter(None, [why, gone and f"Dropped, so not built: {', '.join(gone)}."]))
     return {"tickets": rows, "why": why, "failed": made.get("state") == backlog.FAILED}
 
 

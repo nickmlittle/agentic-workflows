@@ -123,9 +123,9 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "start_chat": ({"project": TEXT, "words": TEXT, "once": TEXT}, {}),
     "start_flow": ({"project": TEXT, "kind": TEXT, "words": TEXT, "mode": TEXT, "once": TEXT}, {}),
     "flow_skip": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {}),
-    "flow_start": ({"flow": TEXT, "once": TEXT}, {}),
+    "flow_start": ({"flow": TEXT, "once": TEXT, "seen": TEXT}, {}),
     "flow_tried": ({"flow": TEXT, "reading": TEXT, "item": TEXT, "how": TEXT}, {}),
-    "flow_right": ({"flow": TEXT, "once": TEXT}, {}),
+    "flow_right": ({"flow": TEXT, "reading": TEXT, "once": TEXT}, {}),
     "flow_back": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {"undo": SWITCH}),
     "flow_pause": ({"flow": TEXT}, {}),
     "flow_read_again": ({"flow": TEXT, "reading": TEXT}, {}),
@@ -648,16 +648,16 @@ class Requests:
     def flow_skip(self, flow: str, block: str, once: str) -> dict:
         return self._moved(self.store.flow_skip(flow, block, once))
 
-    def flow_start(self, flow: str, once: str) -> dict:
-        decision = self.store.flow_start(flow, once)
+    def flow_start(self, flow: str, once: str, seen: str) -> dict:
+        decision = self.store.flow_start(flow, once, seen)
         self._answered(decision)  # which makes the tickets
         return self._moved(self.store.flow_of(decision["conversation"]))
 
     def flow_tried(self, flow: str, reading: str, item: str, how: str) -> dict:
         return self.store.flow_tried(flow, reading, item, how)
 
-    def flow_right(self, flow: str, once: str) -> dict:
-        return self._moved(self.store.flow_right(flow, once))
+    def flow_right(self, flow: str, reading: str, once: str) -> dict:
+        return self._moved(self.store.flow_right(flow, reading, once))
 
     def flow_back(self, flow: str, block: str, once: str, undo: bool = False) -> dict:
         return self._moved(self.store.flow_back(flow, block, once, undo))

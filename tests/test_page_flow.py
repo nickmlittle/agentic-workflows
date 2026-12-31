@@ -761,10 +761,10 @@ def test_a_phones_tab_is_the_look_until_there_is_a_question():
     assert js("r.pane(f, 2)", f=checking("stuck", reading()))["tab"] == "The question"
 
 
-PLAN = {"hours": 6, "reviewed": True, "findings": ["Guessing of codes has no ticket."], "asks": [], "tickets": [
+PLAN = {"seen": "m1", "hours": 6, "reviewed": True, "findings": ["Guessing of codes has no ticket."], "asks": [], "tickets": [
     {"number": 1, "title": "Keep gift cards", "text": "", "files": ["shop/store.py"], "after": [], "level": "risky",
      "spike": False, "marks": []},
-    {"number": 2, "title": "Sell one", "text": "", "files": ["shop/checkout.py"], "after": [1], "level": "everyday",
+    {"number": 2, "title": "Sell one", "text": "At checkout.", "files": ["shop/checkout.py"], "after": [1], "level": "everyday",
      "spike": True, "marks": ["costs money"]}]}
 
 
@@ -781,7 +781,7 @@ def test_a_reviewed_plan_shows_its_tickets_and_what_the_review_changed():
     pane = js("r.pane(f, 4)", f=planned())
     assert (pane["title"], pane["tag"], pane["text"]) == ("Plan review", "Reviewed", "2 tickets, in this order. About 6 hours.")
     assert [one["head"] for one in pane["parts"]] == ["1. Keep gift cards", "2. Sell one", "Changed after the review"]
-    assert pane["parts"][1]["text"] == "shop/checkout.py · after 1 · spike · costs money"
+    assert pane["parts"][1]["text"] == "At checkout.\n\nshop/checkout.py · after 1 · spike · costs money"
     assert buttons(pane) == ["Start building"]
 
 
@@ -863,14 +863,14 @@ def test_your_check_takes_works_or_not_right_on_each_thing_and_then_its_right():
 def test_the_presses_on_the_flow_page_are_sent_as_they_are():
     sent, = page("""
         await pressed('Works'); await pressed('Not right'); await pressed("It's right, finish");
-        out.push(posted.filter(([name]) => name.startsWith('flow_')).map(([name, body]) => [name, body.flow, body.item ?? '', body.how ?? '']));
+        out.push(posted.filter(([name]) => name.startsWith('flow_')).map(([name, body]) => [name, body.flow, body.item ?? body.reading, body.how ?? '']));
     """, tried({}))
-    assert sent == [["flow_tried", "f", "0", "works"], ["flow_tried", "f", "0", "not"], ["flow_right", "f", "", ""]]
+    assert sent == [["flow_tried", "f", "0", "works"], ["flow_tried", "f", "0", "not"], ["flow_right", "f", "t1", ""]]
     sent, = page("""
         await pressed('Start building');
-        out.push(posted.filter(([name]) => name.startsWith('flow_')).map(([name, body]) => [name, body.flow, Boolean(body.once)]));
+        out.push(posted.filter(([name]) => name.startsWith('flow_')).map(([name, body]) => [name, body.flow, Boolean(body.once), body.seen]));
     """, planned())
-    assert sent == [["flow_start", "f", True]]
+    assert sent == [["flow_start", "f", True, "m1"]]
 
 
 @needs_node
@@ -901,3 +901,24 @@ answers.conversation = () => ({ entries: [{ id: 'e', conversation: 'c', place: 1
                  None, first=answered)
     assert "You chose “Start it as a new feature”: Gift cards" in seen[0]
     assert ["Open it", "#chat/c2"] in seen[1]
+
+
+@needs_node
+def test_where_building_can_start_what_changes_the_approval_is_shown_also_unreviewed():
+    skipped = planned(at="build", reviewed=False, asks=["The outcome would change: it sends them out."])
+    skipped["steps"][4]["state"], skipped["started"] = "skipped", None
+    pane = js("r.pane(f, 5)", f=skipped)
+    assert pane["parts"][0]["list"] == ["The outcome would change: it sends them out."]
+
+
+@needs_node
+def test_a_started_build_whose_plan_now_differs_says_so():
+    shown = planned(at="build") | {"started": {"same": False}, "build": BUILT}
+    assert "differs" in js("r.pane(f, 5)", f=shown)["parts"][0]["none"]
+
+
+@needs_node
+def test_a_try_that_didnt_report_offers_no_finish():
+    shown = tried({}, state="failed")
+    shown["steps"][6]["state"] = "stuck"
+    assert buttons(js("r.pane(f, 6)", f=shown)) == ["Try again"]
