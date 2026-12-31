@@ -356,7 +356,7 @@ def designed(at="fix", wanted=True, signed=None, making=False, keys="A", why="Yo
 @needs_node
 def test_a_fix_that_puts_a_screen_back_offers_to_design_it_first_and_only_the_press_says_so():
     seen, sent = page("""
-        out.push(text()); await pressed('design it first'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
+        out.push(text()); await pressed('It changes how it looks'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
     """, designed(wanted=False))
     assert "Front end, no design" in seen and "It puts the screen back how it was meant to be." in seen
     assert [(one["flow"], one["first"], bool(one["once"])) for one in sent] == [("f", True, True)]
@@ -370,7 +370,7 @@ def test_at_fix_the_design_waits_to_be_signed_off_and_the_step_cant_be_skipped()
         await pressed('It only puts it back'); out.push(posted.filter(([name]) => name === 'flow_design').map(([, body]) => body));
     """, designed())
     for words in ("The design", "Waits for you", "With the change, version 2", "Way A: What A is.", "Open it to try",
-                  "Front end, with a design", "You said it changes how the screen looks", "It can't be skipped.", "The hinge is dry."):
+                  "Front end, with a design", "You said it changes how the screen looks", "It can't be skipped."):
         assert words in seen
     assert "Skip this step" not in seen
     assert [(one["flow"], one["set"], one["key"]) for one in signed] == [("f", "s1", "A")]
@@ -382,6 +382,27 @@ def test_what_a_review_found_is_said_beside_the_link_that_goes_on_without_a_desi
     seen, = page("out.push(text());", designed(why="A review found that it changes how a screen looks or works."))
     assert "A review found that it changes how a screen looks or works." in seen and "It only puts it back" in seen
     assert "You said it changes" not in seen
+
+
+def kept_set(**more):
+    """The designs themselves, as `state` hands them over: the viewer draws from these."""
+    one = {"id": "s1", "rev": 1, "conversation": "c", "name": "The map", "version": 2, "failed": {},
+           "designs": [{"key": "A", "name": "Way A", "line": "What A is.", "file": "a.html"}], **more}
+    return f"const was = answers.state; answers.state = () => ({{ ...was(), design_sets: [{json.dumps(one)}] }});\n"
+
+
+@needs_node
+def test_its_opened_to_try_on_the_new_screens():
+    over, = page("""
+        await pressed('Open it to try'); out.push(document.getElementById('tryview').textContent);
+    """, designed(), first=kept_set())
+    assert "The map, version 2" in over
+
+
+@needs_node
+def test_one_that_doesnt_open_is_offered_no_sign_off():
+    seen, = page("out.push(text());", designed(), first=kept_set(failed={"A": "Nothing came up."}))
+    assert "It doesn't open, so it can't be signed off" in seen and "Sign off the design" not in seen
 
 
 @needs_node
@@ -399,10 +420,10 @@ def test_of_several_designs_each_is_signed_off_by_its_letter():
 
 
 @needs_node
-def test_once_signed_off_its_said_and_nothing_takes_it_back():
+def test_once_signed_off_nothing_takes_it_back_and_theres_nothing_left_to_press():
     shown = designed(signed={"name": "The map", "version": 2, "key": "A"})
     seen, = page("out.push(text());", shown)
-    assert "You signed off version 2." in seen and "It only puts it back" not in seen and "Sign off the design" not in seen
+    assert "Front end, with a design" in seen and "It only puts it back" not in seen and "Sign off the design" not in seen
 
 
 @needs_node

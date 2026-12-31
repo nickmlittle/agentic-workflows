@@ -8,12 +8,14 @@ import * as chat from './chat.js';
 import { loose, namesApart, route } from './chat-rules.js';
 import { alreadyThere } from './covered.js';
 import * as decided from './decided.js';
+import * as designs from './design.js';
 import { arrivals, chevron, moving } from './moves.js';
 import * as says from './now-rules.js';
+import { hasDraft } from './sheet.js';
 import * as starter from './starter.js';
 import * as stopping from './stop.js';
 
-const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts'].map((name) => [name, new Map()]));
+const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets'].map((name) => [name, new Map()]));
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
@@ -43,7 +45,7 @@ async function load() {
   fetchTools(); // not waited for, as only a question about work needs them
 }
 
-/** Until they're known, a question about work is answered in today's page. */
+/** Until they're known, a question about work has no buttons. */
 async function fetchTools() {
   try { ({ tools } = await api.get('tools')); } catch { tools = []; }
   draw();
@@ -60,7 +62,7 @@ async function listen() {
       if (changes.rev !== rev) {
         rev = changes.rev; merge(changes); chat.merge(changes); now = await askNow() || now; draw();
         // A tool may have come or gone since the page was opened.
-        if (changes.decisions.some((one) => ['work', 'switch'].includes(one.kind) && one.state === 'open')) fetchTools();
+        if (changes.decisions.some((one) => ['work', 'switch', 'held'].includes(one.kind) && one.state === 'open')) fetchTools();
       }
     } catch (error) {
       if (mine !== round) return;
@@ -427,7 +429,8 @@ function waitLine(row, tail) {
   return h('li', { class: `nr waits${sub ? ' sub' : ''}${name ? '' : ' lone'}` },
     h('a', { class: `nl line${on ? ' on' : ''}`, href: `#now/${w.decision}`, 'data-line': w.decision, 'data-f': `line:${w.decision}`, 'aria-current': on ? 'true' : null },
       mark(w), name && h('span', { class: 'nn' }, name),
-      h('span', { class: lost ? 'nw bad' : 'nw' }, lost ? 'Your answer didn\'t get through. ' : '', needs(w))),
+      h('span', { class: lost ? 'nw bad' : 'nw' }, lost ? 'Your answer didn\'t get through. ' : '', needs(w)),
+      hasDraft(w) && h('span', { class: 'draft' }, ' · draft')),
     tail || h('span', { class: 'more gap', 'aria-hidden': 'true' }));
 }
 
@@ -515,6 +518,11 @@ function list() {
 function panel() {
   if (!ui.shown || !now) return [];
   const w = now.waits.find((one) => one.decision === ui.shown);
+  // When who does a piece of work changes, its question is asked anew: that one takes its place.
+  const anew = !w && ui.work?.shown === ui.shown && now.waits.find((one) => one.kind === 'work' && one.task === ui.work.task);
+  if (anew) queueMicrotask(() => { if (ui.shown === ui.work.shown) location.replace(`#now/${anew.decision}`); });
+  ui.work = w?.kind === 'work' ? { shown: ui.shown, task: w.task } : ui.work;
+  if (anew) return [];
   // One that was answered elsewhere, or that's gone, has no panel. One whose answer is on its way is left to `answered`.
   if (!w && ui.answering === ui.shown) return [];
   if (!w) { queueMicrotask(() => { if (ui.shown && !now.waits.some((one) => one.decision === ui.shown) && route(location.hash).view === 'now') location.replace('#now'); }); return []; }
@@ -635,6 +643,7 @@ addEventListener('hashchange', async (e) => {
   const from = route(new URL(e.oldURL).hash).view, to = route(location.hash).view;
   ui.more = false;
   ui.menu = ui.hint = '';
+  designs.close();
   asking.stir();
   if (from === 'now' && to === 'now') { draw(); return; } // a line was opened or shut: the list stays where it is
   if (from === 'decided' && to !== 'decided') decided.leave();
@@ -675,7 +684,8 @@ addEventListener('keyup', (e) => {
 });
 // Up and down, or J and K, go from line to line, and Esc from what's opened back to its line.
 addEventListener('keydown', (e) => {
-  if (route(location.hash).view !== 'now' || ui.menu || ui.more || e.metaKey || e.ctrlKey || e.altKey) return;
+  // What has the focus may have taken the key already, as a screen that's being tried does.
+  if (e.defaultPrevented || route(location.hash).view !== 'now' || ui.menu || ui.more || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape' && ui.shown) { location.replace('#now'); return; }
   const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
   if (!step || /^(TEXTAREA|SELECT|INPUT)$/.test(e.target.tagName)) return;
@@ -687,6 +697,7 @@ addEventListener('keydown', (e) => {
   if (ui.shown) location.replace(`#now/${next.dataset.line}`); else next.focus();
 });
 addEventListener('keydown', (e) => {
+  if (e.defaultPrevented) return;
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
   if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.open.has('since'))) return;
@@ -711,5 +722,6 @@ async function font() {
 font().catch(() => { /* the system's font does */ });
 
 api.onKey(() => listen());
+designs.begin(() => draw());
 draw();
 api.unlock().then(listen, () => { ui.down = 'locked'; draw(); });

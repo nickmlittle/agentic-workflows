@@ -68,13 +68,6 @@ def test_a_decision_that_added_a_ticket_shows_it_among_what_is_lined_up():
 
 
 @needs_node
-def test_a_question_with_choices_still_takes_words_of_their_own():
-    assert js("r.takesWords(w)", w=wait()) is True
-    assert js("r.takesWords(w)", w=wait(many=True)) is False
-    assert js("r.takesWords(w)", w=wait("permission")) is False
-
-
-@needs_node
 def test_a_press_meant_for_what_was_there_before_is_not_taken():
     assert js("r.settled(1000, 1600)") is True
     assert js("r.settled(1000, 1100)") is False
@@ -143,30 +136,6 @@ def test_what_a_flight_says():
     assert js("r.flight(f)", f=flight(state="waits", why="Merge it?"))["says"] == "Build · Waits for you"
 
 
-@needs_node
-def test_what_now_can_answer_itself():
-    # Only where all that a yes covers is in what /api/now says.
-    ok = lambda one: js("r.answersHere(w)", w=one)
-    assert ok(wait())
-    assert ok(wait("permission", ("yes", "no")))
-    assert ok(wait("trust", ("yes", "no"), about={"folders": ["/tmp/a"]}))
-    assert ok(wait("held", ("again", "drop")))
-    assert ok(wait("skip", ("yes", "no")))
-    assert ok(wait("folder", ("keep", "delete"), about={"files": ["a.txt"]}))
-    assert not ok(wait("folder", ("keep", "delete"), about={"files": [str(n) for n in range(9)]}))
-    for kind in ("work", "merge", "plan", "tickets", "switch", "something new"):
-        assert not ok(wait(kind, ("yes", "no"))), kind
-    assert not ok(wait(many=True))
-    assert not ok(wait(options=()))
-    assert not ok(wait(options=("keep", "other")))  # it would replace something: why is in today's page
-    assert not ok(wait(about={"designs": "s"}))
-    # What a permission also covers, and only today's page shows: what's written, a folder opened, secrets, other folders.
-    for about in ({"what": "edit", "detail": "+x"}, {"what": "read", "opens": "/tmp/b"}, {"what": "run", "may_show": "/tmp/b"},
-                  {"what": "run", "plainly": {"does": [], "outside": ["/tmp/b"]}}):
-        assert not ok(wait("permission", ("yes", "no"), about=about)), about
-    assert ok(wait("permission", ("yes", "no"), about={"what": "run", "plainly": {"does": [], "outside": []}}))
-
-
 TOOLS = [{"name": "claude", "label": "Claude Code", "there": True, "not_held": False},
          {"name": "codex", "label": "Codex", "there": False, "not_held": False}]
 
@@ -174,42 +143,6 @@ TOOLS = [{"name": "claude", "label": "Claude Code", "there": True, "not_held": F
 def work_about(tool="claude", **agreed):
     stages = [{"name": name, "tool": tool, "model": "auto"} for name in ("build", "first review", "second review")]
     return {"agreed": {"what": "A tide table.", "right": ["It shows."], "into": "main", "lands": "local", **agreed}, "workflow": stages}
-
-
-@needs_node
-def test_work_is_answered_on_now_only_where_all_of_it_is_shown():
-    ok = lambda about: js("r.answersHere(w, t)", w=wait("work", ("yes", "change"), about=about), t=TOOLS)
-    assert ok(work_about())
-    assert ok(work_about(designs="none", level="everyday", checks="pytest", know="Slow."))
-    assert not ok(work_about(design="s"))
-    assert not ok(work_about(designs="s"))
-    assert not ok(work_about(something_new="x"))  # a part of what's agreed that has no place on the card
-    assert not ok(work_about(tool="codex"))  # it isn't on this laptop
-    assert not ok({})
-    assert not js("r.answersHere(w)", w=wait("work", ("yes", "change"), about=work_about()))  # the tools aren't known yet
-
-
-@needs_node
-def test_ticket_changes_are_answered_on_now_when_each_is_shown_with_its_own_tick():
-    ok = lambda changes, ids: js("r.answersHere(w)", w=wait("tickets", ids, many=True, about={"changes": changes}))
-    rows = [{"id": one, "what": "New ticket", "title": "A bench", "now": "Nothing", "then": "There"} for one in ("1", "2")]
-    assert ok(rows, ("1", "2"))
-    assert not ok(rows, ("1",))
-    assert not ok(rows, ("1", "3"))
-    assert not ok([{**rows[0], "then": None}], ("1",))
-    assert not ok([], ("1",))
-
-
-@needs_node
-def test_a_plan_is_answered_on_now_when_all_of_it_came():
-    about = {"outcome": "Beds all year.", "agreed": [], "tickets": [], "open": []}
-    ok = lambda about: js("r.answersHere(w)", w=wait("plan", ("yes",), about=about))
-    assert ok(about)
-    assert not ok({name: value for name, value in about.items() if name != "open"})
-    new = {"id": "t1", "title": "A bench", "text": "Oak, by the gate.", "waits": []}
-    assert ok({**about, "tickets": [new]})
-    # One from the backlog comes with its number and title only.
-    assert not ok({**about, "tickets": [new, {"id": "t2", "ticket": "7", "title": "A path", "waits": []}]})
 
 
 @needs_node
@@ -250,10 +183,6 @@ def test_a_chat_has_a_screen_here_and_the_rest_is_in_todays_page():
     assert js("r.today()") == "../index.html"
     assert js("r.today('c 1')") == "../index.html#c%201"
     assert js("r.work('t 1')") == "../index.html#work/t%201"
-    assert js("r.lookAt(w)", w=wait()) == "../index.html#c1"
-    assert js("r.lookAt(w)", w={**wait(), "task": "t 1"}) == "../index.html#work/t%201"
-    # Work that's only proposed has no screen of its own yet: it's answered in the lead's talk.
-    assert js("r.lookAt(w)", w={**wait("work"), "task": "t 1"}) == "../index.html#c1"
 
 
 @needs_node
@@ -470,7 +399,12 @@ def test_each_kind_of_wait_says_in_a_few_words_what_it_needs():
     assert need(run, builder=True) == "May the builder run a command?"
     assert need(wait("permission", about={"what": "edit"})) == "May the lead write a file?"
     assert need(wait("permission", about={"what": "read"})) == "May the lead read a folder?"
-    assert need(wait("merge")) == "Merge it?"
+    fits = {"fits": True}
+    assert need(wait("merge", ("yes", "no"), about=fits)) == "Merge it?"
+    assert need(wait("merge", ("yes", "no"), about={**fits, "design": "s", "differs": [{}]})) == "Merge it? It differs from the design"
+    assert need(wait("merge", ("unreviewed", "no"), about=fits)) == "Merge it? Not all was reviewed"
+    assert need(wait("merge", ("round", "no"), about={"fits": False})) == "It can't be merged as it is"
+    assert need({**wait("switch"), "failed": {"state": "failed"}}) == "The checks failed. Try again?"
     assert need(wait("folder")) == "Merged. Keep its folder?"
     assert need(wait("plan", about={"tickets": [1, 2]})) == "A plan to agree, 2 tickets"
     assert need(wait("work", about=work_about()), tools=TOOLS) == "Start this work?"

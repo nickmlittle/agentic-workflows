@@ -535,7 +535,7 @@ class Desk:
             other = store.glance(ticket.parent)
             if other.type == stream_rules.EPIC and other.status not in stream_rules.OVER:
                 raise AeError(f"Ticket {ticket.id} is in the stream “{other.title}”.", "A ticket is in one stream at a time.")
-        return {**one, "ticket": ticket.id, "title": ticket.title}
+        return {**one, "ticket": ticket.id, "title": ticket.title, "as_written": ticket.text}
 
     def _planned(self, plan: Row) -> str:
         content = plan["content"]

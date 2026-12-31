@@ -82,22 +82,21 @@ function front(flow, step) {
   }
   const why = design.why.startsWith('A review') ? `${design.why} You sign that off before anything is built.`
     : 'You said it changes how the screen looks, so you sign that off before anything is built.';
-  return [{ aside: true, head: 'Front end, with a design', text: design.signed ? `You signed off version ${design.signed.version}.` : why, link: press(false, 'It only puts it back') }];
+  return [{ aside: true, head: 'Front end, with a design', text: why, link: press(false, 'It only puts it back') }];
 }
 
 /** What stands at Fix while there's a design to sign off. */
 function drawing(flow, step) {
   const { set, making } = flow.design, several = set?.keys.length > 1;
-  const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0].write_up : '';
   const parts = [set
     ? { head: `With the change, version ${set.version}`, list: set.keys.map((one) => `${several ? `${one.key}, ` : ''}${one.name}: ${one.line}`) }
     : { head: 'With the change', text: step.write_up || (making ? 'The designer is drawing it.' : 'Nothing yet. Ask for a design in the talk.') }];
   const named = (words, one) => (several ? `${words} ${one.key}` : words);
   const acts = !set ? [] : [
-    ...(making ? [] : set.keys.map((one) => ({ does: 'sign', words: several ? `Sign off design ${one.key}` : 'Sign off the design', go: true, set: set.id, key: one.key }))),
+    ...(making ? [] : set.keys.map((one) => ({ does: 'sign', words: several ? `Sign off design ${one.key}` : 'Sign off the design', yes: true, set: set.id, key: one.key }))),
     ...set.keys.map((one) => ({ does: 'try', words: several ? named('Open', one) : 'Open it to try', set: set.id, key: one.key })),
   ];
-  return { title: 'The design', tag: making ? 'Being made' : set ? 'Waits for you' : 'Waiting', text: '', written: false, cause: found, parts: [...parts, ...front(flow, step)], acts };
+  return { title: 'The design', tag: making ? 'Being made' : set ? 'Waits for you' : 'Waiting', text: '', written: false, parts: [...parts, ...front(flow, step)], acts };
 }
 
 /** What stands for Fix, Review and Your check once ae has made the fix, or has its ticket to show before it does. */

@@ -2,6 +2,7 @@
 // frame that the browser shuts in, and the page never sends it anything. See docs/designs-shut-in.md.
 
 import * as api from './api.js';
+import { shutFrame } from './frame.js';
 import { $, button, draft, drafts, fresher, h, marked, prose, redraw, say, small, spin, ui, when } from './kit.js';
 import { drawLooks, ticksOf } from './looked.js';
 import { likeAnAnswer, many, which } from './rules.js';
@@ -50,11 +51,6 @@ const workOf = (set, begun) => (ours(set) ? rules.builtFrom(page.kept.tasks.valu
 const isBuilding = (set) => { const its = workOf(set, true); return its && its.state !== 'done' ? its : null; };
 
 /* ---- a design in its frame ---- */
-
-/** The one place where the page makes a frame for a design, wherever it's shown. */
-export function shutFrame(address, title, onload, more) {
-  return h('iframe', { sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title, ...more, onload, src: address });
-}
 
 /** Opens it, or opens it anew. ae gives its address, or says why it can't be shown. */
 async function mount(holder, set, one, thumb) {
