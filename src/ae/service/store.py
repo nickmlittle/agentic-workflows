@@ -3994,6 +3994,11 @@ class Store:
                 "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"]),
                            "drawn": self._drawn_for_flow(one)} for one in self._all("flow")],
                 "fixes": self._fixes_shown(),
+                # When the limit is over that each piece of work's agent met last, where its tool said.
+                "limits": {one["task"]: one["until"] for one in self._db.execute(
+                    "SELECT attempt.task, json_extract(entry.data, '$.until') AS until FROM entry "
+                    "JOIN conversation ON entry.conversation = conversation.id JOIN attempt ON conversation.attempt = attempt.id "
+                    "WHERE entry.kind = 'note' AND json_extract(entry.data, '$.how') = 'limit' ORDER BY entry.rowid")},
                 # The builder's latest chat of each piece of work, also of work that's over.
                 "built": {one["task"]: one["id"] for one in self._db.execute(
                     "SELECT attempt.task, conversation.id FROM conversation JOIN attempt ON conversation.attempt = attempt.id "
