@@ -506,3 +506,67 @@ def test_its_still_wrong_on_a_merged_fix_goes_back_to_step_one(shown):
     """, shown)
     assert [(one["flow"], one["block"]) for one in sent] == [("f", "investigate")]
 
+
+
+FEATURE = [("interview", "Interview", "The lead asks, you answer."), ("design", "Design", "Back and forth."),
+           ("buildable", "Can it be built", "A developer looks."), ("plan", "Build plan", "Tickets.")]
+
+
+def feature(at="interview", face="front", why="You'll see a gift card page.", agreed=("Sent by email",), still_open=("The rest",),
+            write_up="People can buy a gift card."):
+    shown = flow(at=at, states=("now", "todo", "todo", "todo") if at == "interview" else ("done", "now", "todo", "todo"))
+    shown |= {"kind": "feature", "face": face, "face_why": why, "agreed": list(agreed),
+              "still_open": None if still_open is None else list(still_open)}
+    shown["steps"] = [{**one, "block": block, "title": title, "note": note, "write_up": write_up if block == "interview" else ""}
+                      for one, (block, title, note) in zip(shown["steps"], FEATURE)]
+    return shown
+
+
+@needs_node
+def test_the_interview_shows_so_far_with_what_is_agreed_still_open_and_the_mark():
+    pane = js("r.pane(f, 0)", f=feature())
+    assert (pane["title"], pane["tag"], pane["text"]) == ("So far", "The lead adds as you talk", "People can buy a gift card.")
+    agreed, unsettled, mark = pane["parts"]
+    assert (agreed["head"], agreed["list"], unsettled["head"], unsettled["list"]) == ("Agreed", ["Sent by email"], "Still open", ["The rest"])
+    assert mark["head"] == "Front end"
+    assert mark["text"] == "You'll see a gift card page. So you sign off a design before anything else happens."
+    assert (mark["link"]["does"], mark["link"]["face"], mark["link"]["words"]) == ("face", "back", "Change to back end only")
+    assert [(one["does"], one["words"], one["go"]) for one in pane["acts"]] == [("agree", "Start the design", False)]
+    assert pane["left"] == "One thing is still open. You can go on anyway."
+
+
+@needs_node
+def test_nothing_open_makes_start_the_main_button_and_back_end_only_starts_the_example():
+    done = js("r.pane(f, 0)", f=feature(face="back", why="Nobody sees it.", still_open=()))
+    assert done["parts"][1]["none"] == "Nothing." and done["parts"][1]["list"] == []
+    assert done["parts"][2]["head"] == "Back end only" and done["parts"][2]["link"]["face"] == "front"
+    assert [(one["words"], one["go"]) for one in done["acts"]] == [("Start the example", True)] and not done["left"]
+
+
+@needs_node
+def test_without_a_mark_there_is_no_way_to_start_and_later_the_mark_can_still_be_changed():
+    unmarked = js("r.pane(f, 0)", f=feature(face="", why="", agreed=(), still_open=None, write_up=""))
+    assert unmarked["acts"] == [] and unmarked["text"] == "Nothing yet. This fills in as you talk."
+    later = js("r.pane(f, 0)", f=feature(at="design"))
+    assert later["acts"] == [] and later["parts"][2]["link"]["face"] == "back"
+    over = feature(at="design") | {"at": ""}
+    assert not js("r.pane(f, 0)", f=over)["parts"][2]["link"]
+
+
+@needs_node
+def test_start_the_design_and_changing_the_mark_are_the_owners_presses():
+    started, changed = page("""
+        await pressed('Start the design'); out.push(posted.filter(([name]) => name === 'flow_agree').map(([, body]) => body));
+        await pressed('Change to back end only'); out.push(posted.filter(([name]) => name === 'flow_face').map(([, body]) => body));
+    """, feature())
+    assert [(one["flow"], bool(one["once"])) for one in started] == [("f", True)]
+    assert [(one["flow"], one["face"]) for one in changed] == [("f", "back")]
+
+
+@needs_node
+def test_after_the_interview_the_header_says_which_end_it_is_and_opens_the_interview():
+    before, after = page("""
+        out.push(Boolean(button('Front end')));
+        await pressed('Front end'); out.push(text());
+    """, feature(at="design"))
+    assert before is True and "So far" in after and "Change to back end only" in after

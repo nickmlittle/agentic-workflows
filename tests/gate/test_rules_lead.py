@@ -1,5 +1,7 @@
 """What a lead may do, what a new one is told, and what ae does next with it."""
 
+from dataclasses import replace
+
 import pytest
 
 from ae.rules import commands, flows, lead
@@ -205,6 +207,8 @@ def test_what_ae_says_comes_first_and_is_marked():
 def a_flow(kind, at):
     """One that has come as far as `at`."""
     run = flows.new(kind)
+    if kind == "feature":
+        run = flows.mark(run, "front", "A new page.")
     while run.at != at:
         run = flows.advance(run, {check: True for block in flows.FLOWS[kind] for check in block.needs})
     return run
@@ -245,3 +249,10 @@ def test_the_lead_is_told_the_flow_the_step_and_its_skill():
     assert flows.FLOWS["feature"][3].note in told and "paused" not in told.lower()
     bug = lead.flow_told(a_flow("bug", "investigate"), paused=True)
     assert "Quick bug fix" in bug and "Investigate" in bug and "paused" in bug and "skill" not in bug
+
+
+def test_the_lead_of_a_new_feature_is_told_what_the_interview_takes_and_what_the_mark_is():
+    told = lead.flow_told(a_flow("feature", "interview"), paused=False)
+    assert all(word in told for word in ("`agreed`", "`still_open`", "`face`", "`face_why`", "Start the design"))
+    marked = lead.flow_told(replace(a_flow("feature", "design"), face="back", face_why="No screen."), paused=False)
+    assert "back end only" in marked and "`still_open`" not in marked

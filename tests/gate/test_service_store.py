@@ -753,7 +753,7 @@ def test_a_press_that_made_a_plain_chat_makes_no_flow_of_it(store):
     assert store.flow_of(made["id"]) is None
 
 
-@pytest.mark.parametrize("given", [{"kind": "feature"}, {"kind": "walk"}, {"kind": "repo"}, {"mode": "now"}, {"words": "  "}])
+@pytest.mark.parametrize("given", [{"kind": "walk"}, {"kind": "repo"}, {"mode": "now"}, {"words": "  "}])
 def test_a_flow_that_cant_be_started_leaves_nothing_behind(store, given):
     project = store.make_project("Garden")["project"]["id"]
     before = store.state()
@@ -835,11 +835,11 @@ def test_your_check_cant_be_skipped_while_nothing_says_the_work_isnt_sensitive(s
     assert store.flow_of(chat) == before and len(said(store, chat)) == 3
 
 
-def test_a_step_thats_signed_off_cant_be_skipped(store, monkeypatch):
-    monkeypatch.setattr("ae.service.store.STARTED", ("feature",))
+def test_a_step_thats_signed_off_cant_be_skipped(store):
     project = store.make_project("Garden")["project"]["id"]
     chat = store.start_flow(project, "feature", "Gift cards.", "prove", "press")["id"]
     flow = store.flow_of(chat)["id"]
+    store.flow_step_by_lead(chat, "Interview", "", False, {"face": "front", "face_why": "A page."})
     store.flow_skip(flow, "interview", "skip")
     before = store.flow_of(chat)
     with pytest.raises(AeError, match="sign"):
@@ -1369,3 +1369,23 @@ def test_a_message_that_waited_comes_after_what_was_said_meanwhile(store, chat, 
     assert [one["text"] for one in entries(store, chat)] == ["One", "About one", "Two", "Three"]
     assert store.conversation(chat, most=2)["earlier"] == 2
     assert store.conversation(chat)["earlier"] == 0
+
+
+def test_one_from_before_a_new_feature_could_be_interviewed_keeps_its_flows(path, monkeypatch):
+    now = schema.STEPS
+    added = next(at for at, step in enumerate(now) if any("flow ADD COLUMN still_open" in str(one) for one in step))
+    monkeypatch.setattr(schema, "STEPS", now[:added])
+    with closing(schema.connect(path)) as old:
+        for statement in (
+            "INSERT INTO project (id, name, folders, made, rev) VALUES ('p', 'Garden', '[]', 'then', 1)",
+            "INSERT INTO conversation (id, project, title, made, rev) VALUES ('c', 'p', 'Beds', 'then', 1)",
+            "INSERT INTO flow (id, conversation, kind, mode, at, face, face_why, made, rev) "
+            "VALUES ('f', 'c', 'bug', 'prove', 'fix', '', '', 'then', 2)",
+        ):
+            old.execute(statement)
+    monkeypatch.setattr(schema, "STEPS", now)
+    store = Store(path)
+    flow = store.flow_of("c")
+    assert (flow["at"], flow["agreed"], flow["still_open"]) == ("fix", None, None)
+    store.close()
+    assert len(copies_of(path)) == 1

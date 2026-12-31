@@ -165,10 +165,29 @@ export function box(flow) {
   return { to: 'Developer', hint: step.state === 'stuck' && step.reading?.found === false ? 'Say what you saw' : 'Say something' };
 }
 
+/** A new feature's interview: what's agreed and still open so far, the front or back end mark with why, and the
+ *  owner's press that goes on. */
+function interview(flow, step) {
+  const now = flow.at === step.block, back = flow.face === 'back', unsettled = flow.still_open?.length || 0;
+  const signs = back ? 'So you sign off a worked example.' : 'So you sign off a design before anything else happens.';
+  const parts = [
+    { head: 'Agreed', list: flow.agreed },
+    { head: 'Still open', list: flow.still_open || [], none: flow.still_open ? 'Nothing.' : '' },
+    flow.face ? { mark: true, head: back ? 'Back end only' : 'Front end', text: `${flow.face_why} ${signs}`,
+      link: flow.at ? { does: 'face', face: back ? 'front' : 'back', words: `Change to ${back ? 'front end' : 'back end only'}` } : null }
+      : { mark: true, head: '', text: 'Not marked front end or back end yet.' },
+  ];
+  const acts = now && flow.face ? [{ does: 'agree', words: back ? 'Start the example' : 'Start the design', go: flow.still_open?.length === 0 }] : [];
+  const left = acts.length && unsettled ? `${unsettled === 1 ? 'One thing is' : `${unsettled} things are`} still open. You can go on anyway.` : '';
+  return { title: 'So far', tag: 'The lead adds as you talk', text: step.write_up || 'Nothing yet. This fills in as you talk.',
+    lead: Boolean(step.write_up), written: false, parts, acts, left };
+}
+
 /** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */
 export function pane(flow, see) {
   const step = flow.steps[see];
   if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
+  if (flow.kind === 'feature' && step.block === 'interview') return interview(flow, step);
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return reading(step, empty);
   if (flow.at === 'fix' && step.block === 'fix' && unsigned(flow)) return drawing(flow, step);

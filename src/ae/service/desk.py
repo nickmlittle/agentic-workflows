@@ -94,9 +94,16 @@ class Desk:
             "step", "This chat's flow. With nothing given, where it is. Give `at`, the name of the step it's at, with "
             "`write_up` to write that step up for the owner to read beside the talk, and `done` once the step is finished. "
             "ae moves on by that only where no press of the owner's is needed, and only with the `write_up` in the same call. "
-            "Nothing here skips a step or signs anything off.",
+            "At a new feature's interview, `write_up` is one line on the outcome, and `agreed`, `still_open`, `face` and "
+            "`face_why` say the rest. Nothing here skips a step or signs anything off.",
             _object({"at": TEXT, "write_up": {"type": "string", "description": "All of it, in place of what's there"},
-                     "done": {"type": "boolean"}}), self._step, "writes", "at"))
+                     "done": {"type": "boolean"},
+                     "agreed": {"type": "array", "items": TEXT, "description": "All that's agreed, in place of what's there"},
+                     "still_open": {"type": "array", "items": TEXT, "description": "All that's still open. [] for nothing"},
+                     "face": {"type": "string", "enum": list(flows.FACES), "description":
+                              "front: anything the owner will see or use, also if part of it is back end. back: back end only"},
+                     "face_why": {"type": "string", "description": "One sentence, to the owner, on why it's marked so"}}),
+            self._step, "writes", "at"))
 
     def _at_its_step(self, name: str, does: Callable[[Given], str]) -> Callable[[Given], str]:
         def held(given: Given) -> str:
@@ -108,8 +115,11 @@ class Desk:
     def _step(self, given: Given) -> str:
         at, write_up = str(given.get("at") or ""), str(given.get("write_up") or "").strip()[:LONGEST]
         done = bool(given.get("done"))
-        if at or write_up or done:
-            found = self._store.flow_step_by_lead(self._conversation, at, write_up, done)
+        interview: dict[str, Any] = {name: [line for one in given[name] if (line := str(one).strip()[:LONGEST])]
+                                     for name in ("agreed", "still_open") if isinstance(given.get(name), list)}
+        interview |= {name: str(given[name]).strip()[:LONGEST] for name in ("face", "face_why") if given.get(name)}
+        if at or write_up or done or interview:
+            found = self._store.flow_step_by_lead(self._conversation, at, write_up, done, interview)
             if done and self._works:
                 self._works.wake()
         else:

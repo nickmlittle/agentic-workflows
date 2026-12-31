@@ -42,7 +42,7 @@ const tries = (of = 'start_chat') => posted.filter(([name]) => name === of).map(
 // A flow: the choice that opens it, and what's asked under it.
 const picks = () => start().querySelectorAll('button.pick');
 const open = () => picks().find((one) => one.textContent.startsWith('Quick bug fix')).onclick();
-const setup = () => start().querySelector('form.setup');
+const setup = () => start().querySelectorAll('form.setup').find((one) => one.querySelector('textarea[id="new-what-bug"]'));
 const choose = (project) => { const where = setup().querySelector('select'); where.value = project; where.onchange(); };
 const describe = (words) => { const box = setup().querySelector('textarea'); box.value = words; box.oninput(); };
 const way = (value) => setup().querySelectorAll('input').find((one) => one.getAttribute('value') === value).onchange();
@@ -95,7 +95,7 @@ def test_new_is_drawn_without_waiting_for_the_read_receipt(phone):
     assert (before, on) == ("now", "new") and focused is not phone and asked == ["here"]
 
 
-def test_new_offers_the_drawings_flows_and_only_a_fix_can_be_opened():
+def test_new_offers_the_drawings_flows_and_those_that_can_be_started_open():
     kinds, offered, steer, shut, opened, shut_again = page("""
         out.push(start().querySelectorAll('h2').map((one) => one.textContent));
         out.push(picks().map((one) => [one.querySelector('b').textContent, one.querySelector('span').textContent, one.getAttribute('disabled') === null]));
@@ -106,7 +106,7 @@ def test_new_offers_the_drawings_flows_and_only_a_fix_can_be_opened():
     """)
     assert kinds == ["Shape", "Improve", "Fix", "Steer"]
     assert offered == [
-        ["New featureLater", "Talk it through, approve a design, then it's built.", False],
+        ["New feature", "Talk it through, approve a design, then it's built.", True],
         ["App walkthroughLater", "Point at what's wrong with your app, and pick what to change.", False],
         ["Repo reviewLater", "Find old history the repo doesn't need, and pick what goes.", False],
         ["Quick bug fix", "Find why, fix it, try it.", True]]
@@ -166,3 +166,20 @@ def test_the_next_fix_has_its_project_picked_anew():
         await go(); out.push(setup().querySelector('select').value);
     """)
     assert (before, after) == ("q", "")
+
+
+def test_a_new_feature_is_started_from_shape_with_its_project_and_words():
+    steps, missing, sent, at = page("""
+        picks().find((one) => one.textContent.startsWith('New feature')).onclick();
+        const form = start().querySelectorAll('form.setup').find((one) => !one.hidden);
+        out.push(form.querySelector('p.stepnames').textContent);
+        const send = async () => { form.onsubmit({ preventDefault() {} }); await settle(); };
+        const on = form.querySelector('select');
+        on.value = 'q'; on.onchange(); await send(); out.push(form.querySelector('p.missing').textContent);
+        const what = form.querySelector('textarea'); what.value = 'Gift cards'; what.oninput(); await send();
+        out.push(tries('start_flow'), location.hash);
+    """)
+    assert steps == "Steps: Interview, Design (or a worked example, if it's back end only), Can it be built, Build plan, Plan review, Build, Your check."
+    assert missing == "Say what people should be able to do."
+    assert sent == [{"project": "q", "kind": "feature", "words": "Gift cards", "mode": "prove", "once": sent[0]["once"]}]
+    assert at == "#chat/made"

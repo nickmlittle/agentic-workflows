@@ -74,7 +74,7 @@ TOLD = {
         "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
-    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "rev"),
+    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
     "flow_sign": ("id", "flow", "design", "version", "key", "sha", "files", "happened", "press", "made", "rev"),
@@ -108,7 +108,7 @@ UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped')
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
     "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
-    "draft", "files",
+    "draft", "files", "still_open",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -116,7 +116,7 @@ TURN = "session = ? AND kind = 'turn' AND how = 'going'"
 YES_OR_NO = ({"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"})
 LONGEST_NAME = 100
 LONGEST_ONCE = 100
-STARTED = ("bug",)  # the flows that can be started so far
+STARTED = ("bug", "feature")  # the flows that can be started so far
 FLOW_NOTE = "flow"  # a line in a chat's talk about a move of its flow. The page shows it as it is
 MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
@@ -1660,7 +1660,7 @@ class Store:
         press, which is kept with the first step."""
         run = flows.new(kind, mode=mode)
         if kind not in STARTED:
-            raise AeError("Only a quick bug fix can be started so far.", "Say it in your own words instead.")
+            raise AeError("Only a quick bug fix and a new feature can be started so far.", "Say it in your own words instead.")
         with self._change():
             before = self._said_once("conversation", once)
             made = self.start_chat(project, words, once)
@@ -1700,15 +1700,21 @@ class Store:
             self._put_if_new("flow", found, at=after.at, face=after.face, face_why=after.face_why)
             return self._with_steps(self._one("flow", flow))
 
-    def flow_step_by_lead(self, conversation: str, at: str, write_up: str, done: bool) -> Row:
+    def flow_step_by_lead(self, conversation: str, at: str, write_up: str, done: bool,
+                          interview: Mapping[str, Any] | None = None) -> Row:
         """Write up the step that the flow is at, and with `done` move on. `at` is the step that's meant, so that an old
-        picture of the flow writes nothing. This never skips and signs nothing: see `lead.why_not_done`."""
+        picture of the flow writes nothing. This never skips and signs nothing: see `lead.why_not_done`. `interview` is
+        what a new feature's interview takes besides: `agreed`, `still_open`, `face` and `face_why`."""
         with self._change():
             found = self.flow_of(conversation)
             if not found:
                 raise AeError("This chat has no flow.")
             run = flows.run_of(found)
             _refuse(lead.why_not_at(run, at))
+            if interview:
+                self._interviewed(found, run, interview)
+                found = self.flow_of(conversation)
+                run = flows.run_of(found)
             if write_up:
                 step = next(one for one in found["steps"] if one["block"] == run.at)
                 self._put_if_new("flow_step", step, write_up=write_up)
@@ -1716,6 +1722,20 @@ class Store:
                 _refuse(lead.why_not_done(run, write_up, bool(found["paused"])))
                 self.move_flow(found["id"], lambda run: flows.advance(run, dict.fromkeys(lead.WRITTEN, True)))
             return self.flow_of(conversation)
+
+    def _interviewed(self, found: Row, run: flows.Run, said: Mapping[str, Any]) -> None:
+        """What the lead says of a feature's interview. The mark is the lead's only until the owner has changed it."""
+        if run.kind != "feature" or run.at != "interview":
+            raise AeError("What's agreed, what's open and the front or back end mark are a new feature's interview's only.")
+        values = {name: list(said[name]) for name in ("agreed", "still_open") if name in said}
+        face, why = said.get("face", ""), said.get("face_why", "")
+        if face or why:
+            if not any(note["move"] == "face" for note in self._flow_notes(found)):
+                after = flows.mark(run, face, why)
+                values |= {"face": after.face, "face_why": after.face_why}
+            elif face != run.face:
+                raise AeError("The owner changed the mark, so it stays as they have it.")
+        self._put_if_new("flow", found, **values)
 
     # The owner's presses on a flow. Each move of a step is also a line in the talk, which is what keeps its history:
     # a step's own row only says where it stands now. A press that's in one of those lines moves nothing again.
@@ -1731,6 +1751,35 @@ class Store:
             # Nothing says yet that this work isn't about money, data, security or sign-in, so it's taken to be.
             moved = self.move_flow(flow, lambda run: flows.skip(run, {"sensitive": True}), once)
             self._note_move(found, moved, "skip", block, once)
+            self._close_flows_questions(flow)
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_agree(self, flow: str, once: str) -> Row:
+        """"Start the design", or the example: the owner says that the interview has what's agreed. Something may still be
+        open, and they go on anyway."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once):
+                return found
+            if found["kind"] != "feature" or found["at"] != "interview":
+                raise AeError("The flow isn't at its interview.")
+            self.move_flow(flow, lambda run: flows.advance(run, {"agreed": True}), once)
+            words = "example" if found["face"] == "back" else "design"
+            self._add_entry(found["conversation"], "note", "owner", f"You started the {words}",
+                            data={"how": FLOW_NOTE, "move": "agree", "block": "interview", "press": once})
+            self._close_flows_questions(flow)
+            return self._with_steps(self._one("flow", flow))
+
+    def flow_face(self, flow: str, face: str, once: str) -> Row:
+        """The owner changes the front or back end mark, which after the interview goes back to Design."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if self._pressed(found, once) or face == found["face"]:
+                return found
+            moved = self.move_flow(flow, lambda run: flows.mark(run, face, "You changed it."), once)
+            words = "back end only" if face == "back" else "front end"
+            self._add_entry(found["conversation"], "note", "owner", f"You changed it to {words}",
+                            data={"how": FLOW_NOTE, "move": "face", "block": moved["at"], "press": once})
             self._close_flows_questions(flow)
             return self._with_steps(self._one("flow", flow))
 
