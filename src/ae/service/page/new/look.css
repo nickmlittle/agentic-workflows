@@ -1001,3 +1001,5 @@ body[data-view="health"] #main { display: flex; flex-direction: column; height: 
 .stands code { font-family: var(--mono); font-size: .92em; }
 /* On a phone the header has room for the work's own name alone, and for its two buttons. */
 @media (max-width: 899px) { .chathead h1.placed .sep, .chathead .tools > .muted { display: none; } }
+/* While ae isn't running these can't be pressed, and look it. */
+.stands .btn:disabled, .stands .btn.go:disabled, .sure2 .btn:disabled, .banner2 .btn:disabled { background: none; border-color: var(--line); color: var(--quiet); opacity: 1; }
