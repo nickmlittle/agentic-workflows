@@ -1807,6 +1807,7 @@ def test_the_pull_request_of_a_fix_says_nothing_of_what_was_written_or_found(bug
     work, _ = fix_of(world, chat)
     text = going.pull_request(work)
     assert "squeaks" not in text and "hinge" not in text and "A quick bug fix." in text and "It's right when:" in text
+    assert "don't quote" in work.task["agreed"]["what"]  # as the builder's commits are pushed too
 
 
 def test_a_merge_under_way_does_not_land_once_the_yes_stopped_counting(bug):
@@ -1838,7 +1839,9 @@ def test_a_fix_that_turns_out_to_touch_money_is_risky_from_then_on(world, git):
     world.store.flow_back(flow, "investigate", "still wrong")
     world.works.wake()
     world.goes_on()
-    assert fix_of(world, chat)[0].task["agreed"]["level"] == "risky"
+    work, _ = fix_of(world, chat)
+    builder = next(one["plan"] for one in work.stages if one["plan"]["role"] == "builder")
+    assert work.task["agreed"]["level"] == "risky" and (builder["model"], builder["effort"]) == ("opus", "high")
 
 
 def test_a_stopped_fix_says_so(bug):

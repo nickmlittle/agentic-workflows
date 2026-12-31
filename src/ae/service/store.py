@@ -1978,7 +1978,9 @@ class Store:
                 return  # it has moved since
             task = made_of["task"]
             if task and task["state"] in (workflow.PROPOSED, workflow.GOING):
-                self.change(task["id"], agreed=agreed)
+                # Who does it stays as the owner last had it, unless it has turned out risky.
+                moved = task["agreed"].get(workflow.LEVEL) != agreed[workflow.LEVEL]
+                self.change(task["id"], agreed=agreed, agents=agents if moved else None)
             else:
                 task = self.propose(made_of["conversation"], ticket=ticket, title=title, agreed=agreed, agents=agents,
                                     once=f"fix:{flow}:{back}")
