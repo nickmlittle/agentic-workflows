@@ -35,7 +35,7 @@ from urllib.parse import parse_qsl
 from ae import settings
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import designs, known, looking, preferences, prototypes, screens_tried, shut_in
+from ae.service import designs, known, looking, preferences, prototypes, reviewed, screens_tried, shut_in
 from ae.service.desk import as_row, tickets_of
 from ae.service.store import Store, with_pictures
 
@@ -125,6 +125,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "flow_skip": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {}),
     "flow_start": ({"flow": TEXT, "once": TEXT, "seen": TEXT}, {}),
     "flow_tried": ({"flow": TEXT, "reading": TEXT, "item": TEXT, "how": TEXT}, {}),
+    "flow_wrong": ({"flow": TEXT, "reading": TEXT, "once": TEXT}, {}),
     "flow_right": ({"flow": TEXT, "reading": TEXT, "once": TEXT}, {}),
     "flow_back": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {"undo": SWITCH}),
     "flow_pause": ({"flow": TEXT}, {}),
@@ -649,12 +650,17 @@ class Requests:
         return self._moved(self.store.flow_skip(flow, block, once))
 
     def flow_start(self, flow: str, once: str, seen: str) -> dict:
+        reviewed.before_start(self.store, flow)
         decision = self.store.flow_start(flow, once, seen)
         self._answered(decision)  # which makes the tickets
         return self._moved(self.store.flow_of(decision["conversation"]))
 
     def flow_tried(self, flow: str, reading: str, item: str, how: str) -> dict:
         return self.store.flow_tried(flow, reading, item, how)
+
+    def flow_wrong(self, flow: str, reading: str, once: str) -> dict:
+        reviewed.wrong(self.store, flow, reading, once)
+        return self._moved(self.store.flow_of(self.store.flow_row(flow)["conversation"]))
 
     def flow_right(self, flow: str, reading: str, once: str) -> dict:
         return self._moved(self.store.flow_right(flow, reading, once))

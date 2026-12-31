@@ -88,7 +88,7 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "kind": run.kind, "mode": run.mode, "at": run.at, "face": run.face, "face_why": run.face_why,
             "agreed": flow["agreed"] or [], "still_open": flow["still_open"], "turned": flow["turned"], "to_change": flow["to_change"],
             "example": flow["example"], "example_signed": run.face == "back" and run.signed, "plan": _plan(flow, run),
-            "paused": bool(flow["paused"]), "skippable": _skippable(run), "undo": flow["undo"],
+            "paused": bool(flow["paused"]), "skippable": _skippable(run, bool(flow["started"])), "undo": flow["undo"],
             "fix": _fix(flow, records["fixes"].get(flow["id"])),
             "design": _design(flow, run),
             "started": flow["started"] and {"same": flow["started"]["same"]},
@@ -112,7 +112,7 @@ def _plan(flow: Row, run: flows.Run) -> dict[str, Any] | None:
     reviewed = bool(kept["reviewed"]) and (run.at != "review" or kept["reviewed"] == step["changed"])
     return {"seen": flow["shown"], "outcome": content["outcome"], "hours": content["hours"], "tickets": planning.build_tickets(content), "reviewed": reviewed,
             "findings": kept["findings"],
-            "fixing": not kept["reviewed"] and bool(kept["findings"]), "asks": planning.changes_approved(content, kept["outcome_changed"])}
+            "fixing": not kept["reviewed"] and bool(kept["findings"]), "asks": planning.changes_approved(content, kept["outcome_changed"], flow["approved"])}
 
 
 def _build(flow: Row, run: flows.Run, records: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -194,10 +194,10 @@ def _in_order(flow: Row, run: flows.Run) -> list[Row]:
     return [steps[one.name] for one in flows.blocks(run)]
 
 
-def _skippable(run: flows.Run) -> bool:
+def _skippable(run: flows.Run, started: bool) -> bool:
     """Whether the step it's at may be skipped. Nothing says yet that the work isn't sensitive."""
     try:
-        flows.skip(run, {"sensitive": True})
+        flows.skip(run, {"sensitive": True, "started": started})
     except AeError:
         return False
     return True

@@ -16,7 +16,7 @@ from typing import Any, Callable
 from ae import sessions, tickets, worktrees
 from ae.errors import AeError
 from ae.rules import going, rip, worker, workflow
-from ae.service import copies, workers
+from ae.service import copies, reviewed, workers
 from ae.service.desk import _usual_tool, usual_choice
 from ae.service.known import with_folders
 from ae.service.leads import LIMIT_AGAIN
@@ -168,9 +168,11 @@ class _Reading:
         if self._stop.is_set():
             return None
         gives = given["gives"]
+        if gives == "revise":
+            given["signed"] += f"\n\n{reviewed.told(self._store, self.flow)}"
         choice = usual_choice(self.tool, workflow.REVIEWER if gives == "review" else workflow.BUILDER, tickets.EVERYDAY)
         asked = going.asked_to_read(
-            given["kind"], "fix" if gives == "fix" else given["block"], given["words"], given["before"], given["signed"],
+            given["kind"], gives if gives in ("fix", "revise") else given["block"], given["words"], given["before"], given["signed"],
             given["chosen"])
         job = workers.Job(
             role=worker.READER, name=f"read-{given['block']}-{self.id[:8]}", folder=copy.folder, asked=asked, tool=self.tool,

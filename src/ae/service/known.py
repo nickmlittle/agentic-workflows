@@ -6,7 +6,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Sequence
 
-from ae import process, settings, worktrees
+from ae import process, settings, tickets, worktrees
 from ae.errors import AeError
 from ae.rules import commands
 
@@ -86,3 +86,10 @@ def aliases(folder: Path, never: Sequence[str]) -> tuple[str, ...]:
         told = process.run(["git", "config", "-z", "--get-regexp", "^alias\\."], folder, timeout=process.QUICK)
         return commands.aliases(told.stdout, never)
     return ()
+
+
+def tickets_of(project: dict[str, Any]) -> tickets.Store:
+    """A project that was made on the page has its tickets in files, under its own id."""
+    name = project["settings"] or project["id"]
+    chosen = settings.load_project(name) if project["settings"] else None
+    return tickets.open_store(name, chosen or settings.ProjectSettings())
