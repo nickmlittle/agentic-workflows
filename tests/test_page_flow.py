@@ -592,3 +592,104 @@ def test_changing_the_mark_after_the_interview_shows_the_step_it_went_back_to():
         await pressed('Front end'); await pressed('Change to back end only'); out.push(chat().className);
     """, feature(at="design"))
     assert "sofar" not in seen.split()
+
+
+STEPS = [("interview", "Interview", "The lead asks, you answer."), ("design", "Design", "You and the designer go back and forth."),
+           ("buildable", "Can it be built", "A developer looks."), ("plan", "Build plan", "The developer writes the tickets."),
+           ("review", "Plan review", "Someone new reads the plan."), ("build", "Build", "Builders do the tickets."),
+           ("check", "Your check", "ae tries it first.")]
+EXAMPLE = {"goes_in": "3 paid orders.", "comes_out": "A file at 02:00.", "failure": "It tries again each hour."}
+DRAWN = {"id": "s1", "name": "The card page", "version": 1, "keys": [{"key": "A", "name": "Way A", "line": "One page."}]}
+
+
+def signing(at="design", face="back", example=None, signed=False, turned=False, drawn=None, making=False):
+    """A New feature's flow, as `now` hands it over."""
+    now = [block for block, _, _ in STEPS].index(at)
+    steps = [{"block": block, "title": "Example" if block == "design" and face == "back" else title, "note": note,
+              "state": "done" if i < now else "now" if i == now else "todo", "signs": block == "design",
+              "changed": "2026-12-31T12:00:00Z", "write_up": "", "reading": None} for i, (block, title, note) in enumerate(STEPS)]
+    design = None if face != "front" else {
+        "wanted": True, "making": making, "set": drawn, "found": [], "seen": [],
+        "signed": {"name": "The card page", "version": 1, "key": "A"} if signed else None}
+    return {"flow": "f", "conversation": "c", "project": "p", "kind": "feature", "mode": "prove", "at": at, "face": face,
+            "face_why": "Nobody sees it.", "agreed": ["Overnight"], "still_open": [], "turned": turned, "example": example,
+            "example_signed": signed and face == "back", "paused": False, "skippable": at != "design", "undo": "", "fix": None,
+            "design": design, "steps": steps}
+
+
+def buttons(pane):
+    return [one["words"] for one in pane["acts"]]
+
+
+@needs_node
+def test_the_example_reads_as_drawn_and_waits_for_the_owner():
+    pane = js("r.pane(f, 1)", f=signing(example=EXAMPLE))
+    assert (pane["title"], pane["tag"], buttons(pane)) == ("Worked example", "Waits for you", ["Sign off the example"])
+    assert pane["parts"][0]["terms"] == [["Goes in", "3 paid orders."], ["Comes out", "A file at 02:00."],
+                                        ["A failure", "It tries again each hour."]]
+    assert "Nothing goes on until you sign it off." in pane["parts"][1]["none"]
+    assert page("out.push(Boolean(button('The example')));", signing(example=EXAMPLE), phone=True) == [True]
+
+
+@needs_node
+def test_an_example_missing_one_part_offers_no_sign_off():
+    pane = js("r.pane(f, 1)", f=signing(example={"goes_in": "3 paid orders.", "comes_out": "A file."}))
+    assert "Sign off the example" not in buttons(pane) and buttons(pane) == ["Write the example"]
+    assert any("a failure" in one.get("none", "") for one in pane["parts"])
+    none = js("r.pane(f, 1)", f=signing())
+    assert buttons(none) == ["Write the example"] and none["tag"] == "Not written yet"
+
+
+@needs_node
+def test_the_press_signs_the_example_that_is_on_the_page():
+    seen, sent = page("""
+        out.push(text());
+        await pressed('Sign off the example'); out.push(posted.filter(([name]) => name === 'flow_sign_example').map(([, body]) => body));
+    """, signing(example=EXAMPLE))
+    assert "Goes in" in seen and "3 paid orders." in seen and "It can't be skipped." in seen
+    assert [{name: one[name] for name in ("flow", *EXAMPLE)} for one in sent] == [{"flow": "f", **EXAMPLE}] and sent[0]["once"]
+
+
+@needs_node
+def test_a_signed_example_is_read_and_not_signed_again():
+    pane = js("r.pane(f, 1)", f=signing(at="buildable", example=EXAMPLE, signed=True))
+    assert (pane["tag"], buttons(pane)) == ("You signed it off", [])
+    again = js("r.pane(f, 1)", f=signing(example=EXAMPLE, signed=True))  # they went back to it
+    assert buttons(again) == ["Sign off the example"]
+
+
+@needs_node
+def test_the_screens_of_a_feature_are_signed_off_as_drawn():
+    pane = js("r.pane(f, 1)", f=signing(face="front", drawn=DRAWN))
+    assert (pane["title"], pane["tag"]) == ("The screens", "Version 1, waits for you")
+    assert buttons(pane) == ["Sign off the design", "Open it to try"]
+    assert any("Each round is a new version" in one.get("none", "") for one in pane["parts"])
+    making = js("r.pane(f, 1)", f=signing(face="front", drawn=DRAWN, making=True))
+    assert making["tag"] == "The designer is changing it" and buttons(making) == ["Open it to try"]
+    past = js("r.pane(f, 1)", f=signing(at="buildable", face="front", drawn=DRAWN, signed=True))
+    assert past["tag"] == "You said it's right" and buttons(past) == ["Open it to try"]
+
+
+@needs_node
+def test_its_chat_waits_for_the_sign_off_and_says_designer():
+    waiting = signing(face="front", drawn=DRAWN)
+    assert js("r.waitsToSign(f)", f=waiting) and js("r.box(f)", f=waiting)["to"] == "Designer"
+    assert js("r.waitsToSign(f)", f=signing(example=EXAMPLE)) is True
+    assert not js("r.waitsToSign(f)", f=signing())  # nothing is there to sign
+    assert not js("r.waitsToSign(f)", f=signing(at="buildable", example=EXAMPLE, signed=True))
+
+
+@needs_node
+def test_work_that_needed_a_screen_says_so_and_cant_be_made_back_end_again():
+    turned = signing(face="front", turned=True, drawn=DRAWN, example=EXAMPLE)
+    assert said(js("r.notes(f, 1)", f=turned))[0][0] == "Back at Design. It was marked back end only, and it needs a screen change."
+    mark = js("r.pane(f, 0)", f=turned)["parts"][-1]
+    assert mark["link"] is None and "can't be made back end only" in mark["text"]
+    screen = js("r.pane(f, 1)", f=turned)
+    assert screen["title"] == "The screen" and any(one.get("terms") for one in screen["parts"])  # what was signed before stays beside the screen
+
+
+@needs_node
+def test_a_features_plan_review_says_nothing_of_a_bug_fixs_design():
+    pane = js("r.pane(f, 4)", f=signing(at="review", face="front", drawn=DRAWN, signed=True))
+    assert not pane.get("parts")

@@ -114,6 +114,7 @@ class Bench:
         self.asked = []  # what each agent was asked, with its stage
         self.screens = []  # what each review of a flow's fix says of screens. "no" once these are used up
         self.sensitive = []  # and of money, data, security and sign-in, the same way
+        self.needs = []  # what each builder and reviewer of back end work says of needing a screen. No once used up
         self.open()
 
     def open(self):
@@ -269,6 +270,8 @@ class Bench:
 
     def reports(self, session, report):
         form = next(one for one in session.start.tools if one.name == "report").takes["properties"]
+        if "needs_screen" in form:
+            report = {"needs_screen": self.needs.pop(0) if self.needs else False, **report}
         if "differs" in form:  # it's built from a design
             report = {"differs": ["The latch is grey. The project has no blue."], **report}
         worked, told = session.uses("report", **report)

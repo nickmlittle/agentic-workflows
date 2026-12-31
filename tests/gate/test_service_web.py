@@ -196,6 +196,16 @@ def propose(served, chat):
         chat, ticket="7", title="The gate", agreed=AGREED, agents=AGENTS)["id"]
 
 
+def at_its_example(served, project):
+    """A back end only feature whose example waits for the owner's press. Its flow."""
+    talk = served.store.start_flow(project, "feature", "Orders overnight.", "prove", "exampled")["id"]
+    flow = served.store.flow_of(talk)["id"]
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "back", "face_why": "Nobody sees it."},
+                                   {"goes_in": "An order.", "comes_out": "A file.", "failure": "It waits."})
+    served.store.flow_agree(flow, "exampled, start")
+    return flow
+
+
 def to_sign_off(served, project, monkeypatch):
     """A Quick bug fix that waits for its design to be signed off, and the designs that there are. Its flow and their id."""
     bug = served.store.start_flow(project, "bug", "The map is small.", "prove", "drawn")["id"]
@@ -254,6 +264,7 @@ EVERY_REQUEST = [
     ("POST", "flow_file", {"flow": "{flow}", "text": "What the owner saw"}),
     ("POST", "flow_design", {"flow": "{flow}", "first": True, "once": "fd"}),
     ("POST", "flow_sign", {"flow": "{signing}", "set": "{drawn}", "key": "A", "once": "fg"}),
+    ("POST", "flow_sign_example", {"flow": "{example}", "goes_in": "An order.", "comes_out": "A file.", "failure": "It waits.", "once": "fx"}),
     ("POST", "flow_mode", {"flow": "{flow}", "mode": "merge", "once": "fm"}),
     ("POST", "flow_face", {"flow": "{feature}", "face": "back", "once": "ff"}),
     ("POST", "flow_agree", {"flow": "{feature}", "once": "fa"}),
@@ -294,6 +305,8 @@ def request_of(request, served, chat, monkeypatch):
     bug = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
     given["{flow}"] = served.store.flow_of(bug)["id"]
     served.store.flow_skip(given["{flow}"], "investigate", "first")  # so that there's a step to go back to
+    if request.param[1] == "flow_sign_example":
+        given["{example}"] = at_its_example(served, project)
     if request.param[1] in ("flow_face", "flow_agree"):
         talk = served.store.start_flow(project, "feature", "Gift cards.", "prove", "shaped")["id"]
         served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A page."})
@@ -1284,6 +1297,13 @@ def test_the_interview_is_left_only_by_start_the_design_and_only_with_a_mark_and
     assert "You started the design" in [one["text"] for one in served.store.conversation(talk)["entries"]]
 
 
+def signs_the_example(served, talk, flow):
+    """The lead writes it, and the owner presses."""
+    example = dict.fromkeys(flows.EXAMPLE_PARTS, "So.")
+    served.store.flow_step_by_lead(talk, "Example", "", False, example=example)
+    served.store.flow_sign_example(flow, example, "signed")
+
+
 def test_the_owner_changes_the_mark_and_after_the_interview_that_goes_back_to_design(served, chat):
     talk, shown = interview(served, chat)
     flow = shown()["flow"]
@@ -1295,7 +1315,7 @@ def test_the_owner_changes_the_mark_and_after_the_interview_that_goes_back_to_de
     with pytest.raises(AeError, match="The owner changed"):  # the lead doesn't change it back
         served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A button."})
     api(served, "flow_agree", {"flow": flow, "once": "a"})
-    served.store.move_flow(flow, lambda run: flows.advance(run, {"signed": True}))
+    signs_the_example(served, talk, flow)
     assert shown()["at"] == "buildable"
     assert api(served, "flow_face", {"flow": flow, "face": "front", "once": "c2"})[0] == 200
     assert (shown()["at"], shown()["face"], [one["state"] for one in shown()["steps"]][:3]) == (
@@ -1321,11 +1341,11 @@ def test_the_lead_says_why_for_the_mark_that_the_owner_chose(served, chat):
 def test_there_is_no_undo_of_going_back_once_the_mark_has_changed_since(served, chat):
     talk, shown = interview(served, chat)
     flow = shown()["flow"]
-    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A button."})
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "back", "face_why": "No screen."})
     api(served, "flow_agree", {"flow": flow, "once": "a"})
-    served.store.move_flow(flow, lambda run: flows.advance(run, {"signed": True}))
+    signs_the_example(served, talk, flow)
     api(served, "flow_back", {"flow": flow, "block": "interview", "once": "b"})
     assert shown()["undo"] == "interview"
-    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "back", "face_why": "No screen."})
+    served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A button."})
     assert shown()["undo"] == ""  # or a design that isn't signed for this mark would count as done
     assert api(served, "flow_back", {"flow": flow, "block": "interview", "once": "u", "undo": True})[0] == 400

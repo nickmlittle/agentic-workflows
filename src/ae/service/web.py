@@ -125,6 +125,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "flow_file": ({"flow": TEXT, "text": TEXT}, {}),
     "flow_design": ({"flow": TEXT, "first": SWITCH, "once": TEXT}, {"seen": TEXTS}),
     "flow_sign": ({"flow": TEXT, "set": TEXT, "key": TEXT, "once": TEXT}, {}),
+    "flow_sign_example": ({"flow": TEXT, "goes_in": TEXT, "comes_out": TEXT, "failure": TEXT, "once": TEXT}, {}),
     "flow_mode": ({"flow": TEXT, "mode": TEXT, "once": TEXT}, {}),
     "flow_agree": ({"flow": TEXT, "once": TEXT}, {}),
     "flow_face": ({"flow": TEXT, "face": TEXT, "once": TEXT}, {}),
@@ -624,6 +625,10 @@ class Requests:
         if problem := designs.problem(self.store, set, key):
             raise AeError(f"That design can't be shown, so it can't be signed off. {problem}")
         return self._moved(self.store.flow_sign(flow, set, key, once))
+
+    def flow_sign_example(self, flow: str, goes_in: str, comes_out: str, failure: str, once: str) -> dict:
+        return self._moved(self.store.flow_sign_example(
+            flow, {"goes_in": goes_in, "comes_out": comes_out, "failure": failure}, once))
 
     def flow_mode(self, flow: str, mode: str, once: str) -> dict:
         return self._moved(self.store.flow_mode(flow, mode, once))

@@ -597,6 +597,11 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         "ALTER TABLE flow ADD COLUMN agreed TEXT",
         "ALTER TABLE flow ADD COLUMN still_open TEXT",
     ),
+    # A back end only feature's worked example, and what of it the owner signed off, word for word.
+    (
+        "ALTER TABLE flow ADD COLUMN example TEXT",
+        "ALTER TABLE flow ADD COLUMN example_signed TEXT",
+    ),
 )
 
 
