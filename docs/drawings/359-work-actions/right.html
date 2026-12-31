@@ -11,40 +11,42 @@ window.work = {
   "title": "End, stop and carry on work from the new screens",
   "version": "v2",
   "page": "../355-todays-rest/v2.html",
-  "finished": "1145901",
+  "finished": "6044d45",
   "examples": [
     {
       "says": "A stopped piece of work can be carried on from the new screens.",
       "mark": "",
       "how": "a test, and pressed in a browser against ae with made-up agents",
-      "note": ""
+      "note": "The reviewer marked this same, and found that words typed before Carry on stayed behind in the old try's chat. Changed since: the screen moves to the new try's chat, with the words. Nobody has checked that."
     },
     {
       "says": "Ending work asks twice, and a double press does not end it.",
       "mark": "",
       "how": "a test, and pressed in a browser",
-      "note": ""
+      "note": "The reviewer marked this different: leaving the screen and coming back found \"End it\" still there. Changed since: leaving takes it back. Nobody has checked that."
     },
     {
       "says": "Work that is waiting its turn or getting ready opens without going to Today's page.",
       "mark": "",
       "how": "a test, and looked at in a browser",
-      "note": ""
+      "note": "The reviewer marked this different: a stream with one piece of work names it on Now but opens the lead's chat (left as it was, see below), and the first step was part filled (changed since). Nobody has checked the change."
     },
     {
       "says": "When ae is not running, it says so and keeps what you typed.",
       "mark": "",
       "how": "a test, and tried in a browser by stopping ae",
-      "note": ""
+      "note": "The reviewer marked this same. Changed since: what's typed to a builder is now kept with the piece of work, not with one chat. Nobody has checked that."
     }
   ],
   "others": [
     "The row of counts under the steps (changed files, tests) isn't there: it's ticket 363's.",
     "Now keeps its \"Small fixes\" line over work that has no stream. The drawing lists those pieces directly.",
     "A chat's header keeps its link to Today's page, and on a phone the stream's name under the title. Both were there before.",
-    "The steps under the header are as they were: their words are capitalised (\"Stopped\"), a phone says which are not needed, work that waits shows its first step part filled, and getting ready says \"starting\".",
     "\"Who does it\" has the drawing's words for everyday work only. Risky work, and work already on a branch, keep ae's longer words.",
-    "\"The lead, as a small fix\" is said of merged work that was already on a branch and never had a builder. That is the only merged work ae has with no builder's chat."
+    "\"The lead, as a small fix\" is said of merged work that was already on a branch and never had a builder. That is the only merged work ae has with no builder's chat.",
+    "The steps under the header are as they were: their words are capitalised (\"Stopped\"), a phone says which are not needed, and getting ready says \"starting\".",
+    "On Now, a stream with a single piece of work names it in the stream's row, which opens the stream's chat, as before. The work opens from the row once it's unfolded. The drawing lists each piece directly. The reviewer found this.",
+    "The reviewer had the drawing without \"Talk about it\" on merged work. The pictures of the drawing show it there, so it stays."
   ],
   "pictures": [
     {
@@ -136,7 +138,8 @@ window.work = {
   "unchecked": [
     "The pictures of the finished screens come from a stand-in server with the drawing's made-up data, not from ae itself.",
     "\"Ask me again\", \"Have Codex take over\", \"Settings\" with work switched off, and Pause were not pressed in a browser.",
-    "No screen reader was used."
+    "No screen reader was used.",
+    "Nobody has checked the changes made after the review, apart from their tests and, for Carry on and ended work, a try in a browser."
   ],
   "open": [
     "In the repo, run: uv run python scripts/try_page.py build",
