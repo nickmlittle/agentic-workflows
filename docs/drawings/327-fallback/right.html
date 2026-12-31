@@ -11,102 +11,103 @@ window.work = {
   "title": "Reviews go on when the reviewer is out of usage",
   "version": "v2",
   "page": "../327-review-fallback/v2.html",
-  "finished": "78c2ed1",
+  "finished": "ba0349d",
   "examples": [
     {
       "says": "Settings, AI tools: \"Who reviews, in this order\" has Codex and then Claude Code, changed by dragging or with the arrow keys.",
-      "mark": "",
-      "how": "a test",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
       "note": ""
     },
     {
       "says": "\"When the reviewer is out of usage\" is \"Use the next one\" unless changed to \"Wait for it\".",
-      "mark": "",
-      "how": "a test",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
       "note": ""
     },
     {
       "says": "Use the next one: everyday work goes to the next reviewer, in a new session that didn't build it.",
-      "mark": "",
-      "how": "a test",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
       "note": ""
     },
     {
       "says": "Use the next one: risky work waits for the first.",
-      "mark": "",
-      "how": "a test",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
       "note": ""
     },
     {
       "says": "Wait for it: the review waits for the first, and goes on by itself.",
       "mark": "",
       "how": "a test",
-      "note": ""
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: a review ended by a usage limit counted toward the start limit, so repeated limits would in the end have asked you."
     },
     {
       "says": "Both out: whichever is back first reviews it.",
       "mark": "",
       "how": "a test",
-      "note": ""
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: \"Try now\" cleared both tools' limits, so it could pick the one due back later. Its two pictures also had the other reset order; both were taken again."
     },
     {
       "says": "The reviewer's model and effort are that tool's \"Reviews\".",
-      "mark": "",
-      "how": "a test",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
       "note": ""
     },
     {
       "says": "A button lets you have the other tool review one waiting review.",
       "mark": "",
       "how": "a test",
-      "note": ""
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: the hand-over was also accepted when the review wasn't waiting, or from an old screen, and \"Try now\" said \"still no usage\" before the new try had answered."
     },
     {
       "says": "Settings says as is, not saved, saved, and when saving fails.",
-      "mark": "",
-      "how": "a test",
-      "note": "When ae doesn't answer a save, the page shows its own words for that, not \"Not saved. ae didn't answer. Try again.\""
+      "mark": "different",
+      "how": "a test, and the reviewer (Codex)",
+      "note": "The reviewer (Codex): when ae doesn't answer a save, the page shows its own words for that, not \"Not saved. ae didn't answer. Try again.\" Left as the rest of Settings says it."
     },
     {
       "says": "Settings with Codex not on this laptop.",
-      "mark": "",
-      "how": "a test",
-      "note": ""
+      "mark": "different",
+      "how": "a test, and the reviewer (Codex)",
+      "note": "The reviewer (Codex): the lead's tool choice and Codex's heading also say it isn't there, which moves the phone's layout. Left, as that is how Settings already marks a missing tool."
     },
     {
       "says": "The chat, Now and the ticket say who reviews and why, when it isn't simply the first one.",
       "mark": "",
       "how": "a test",
-      "note": "The ticket is told when the review begins or starts to wait. It has no \"Work started\" comment, and no \"Nothing to fix.\""
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: the ticket named the other reviewer before it had started, and had no \"Nothing to fix.\" Both are changed. The merge card in the builder's chat is still missing (see below), and the ticket still has no \"Work started\" comment."
     },
     {
       "says": "When the first is back while the other is reading, the other finishes it.",
       "mark": "",
       "how": "a test",
-      "note": ""
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: nothing woke ae when the first reviewer's usage came back, so the message could stay as it was until the other one finished."
     },
     {
       "says": "The other's review fails: it's said, and you can wait for the first.",
       "mark": "",
       "how": "a test",
-      "note": ""
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: after you had handed a review to Claude, \"Wait for Codex\" could pick Claude again."
     },
     {
       "says": "No reset time given: ae says so and tries again now and then.",
       "mark": "",
       "how": "a test",
-      "note": ""
+      "note": "Changed after the review, so nobody has checked it since. The reviewer (Codex) had found: repeated limits would in the end stop the automatic tries."
     },
     {
       "says": "Claude Code put first: a new Claude Code reviews what Claude Code built.",
-      "mark": "",
-      "how": "a test",
+      "mark": "same",
+      "how": "a test, and the reviewer (Codex)",
       "note": ""
     }
   ],
   "others": [
     "The merge question isn't a card in the builder's chat with \"Yes, merge it\". It's on Now and in the lead's chat, in ae's usual words with \"Look and answer\". It does say who reviewed and why.",
     "The builder's chat on the new page shows its real entries and its usual box and Pause link, where the drawing has one summary line.",
+    "Everyday work also shows \"Second review\" and \"Final fixes\", which are ae's usual steps. The drawing shortens them away.",
     "Settings, not saved: the usual mark on the tab and dash before the change, which the drawing doesn't have.",
     "Names of projects, times and counts in the pictures are made-up demo data."
   ],
