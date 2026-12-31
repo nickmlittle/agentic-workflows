@@ -29,7 +29,7 @@ answers.state = () => ({ ...none(), rev, problem: '', projects: [{ id: 'p', rev:
   design_sets: given.sets, conversations: [talked('talk')], worker_conversations: [talked('built', { attempt: 'a1' })],
   attempts: [{ id: 'a1', task: 't', role: 'builder', state: 'running', rev: 1 }],
   tasks: [{ id: 't', project: 'p', title: 'No plastic', state: 'going', base: 'abc', worktree: '/tmp/w', conversation: 'talk', stream: null, rev: 1,
-    agreed: { into: 'main', lands: 'github' } }] });
+    agreed: { into: 'main', lands: 'github' } }, ...given.tasks] });
 answers.conversation = () => ({ entries: [], decisions: [], earlier: 0, more: false, of: {} });
 const waits = given.waits, pressed = [];
 answers.now = () => ({ at: 'then', waits: waits.filter((w) => !pressed.some((one) => one.decision === w.decision)), planned: [], pressed, settled: [],
@@ -73,8 +73,8 @@ const sent = (name) => posted.filter(([one]) => one === name).map(([, body]) => 
 """
 
 
-def run(scenario, waits=(), works=None, tools=TOOLS, at="", phone=False, stored=None, sets=()):
-    given = {"waits": list(waits), "works": works or {}, "tools": tools, "sha": SHA, "sets": list(sets)}
+def run(scenario, waits=(), works=None, tools=TOOLS, at="", phone=False, stored=None, sets=(), tasks=()):
+    given = {"waits": list(waits), "works": works or {}, "tools": tools, "sha": SHA, "sets": list(sets), "tasks": list(tasks)}
     names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
                     {"stored": stored or {}, "at": at, "phone": phone, "given": given}.items())
     code = f"{BROWSER}{names}{SETUP}{PAGE}const out = [];\nawait import({(NEW / 'page.js').as_uri()!r}); await settle(); await settle();\n" \
@@ -366,7 +366,7 @@ def test_work_with_a_missing_ai_tool_waits_until_another_is_chosen():
 
 def test_work_shows_all_that_a_yes_covers():
     words, = run("await opening('work'); out.push(read());", [a_work(know="It's slow.", **{"not": ["A chart."]})])
-    for said in ("A table of the tides.", "It shows a week.", "It's slow.", "A chart.", "make check", "It goes into main on GitHub",
+    for said in ("A table of the tides.", "It shows a week.", "It's slow.", "A chart.", "make check", "It's merged into main on GitHub",
                  "Ticket #31", "One review"):
         assert said in words, said
 
@@ -506,4 +506,66 @@ def test_a_choice_between_designs_can_try_them_and_be_answered():
         await tap('tryback'); await tap('question:b'); out.push(answersSent());
     """, [pick], sets=[SET])[1:]
     assert src == "/design/B-word" and got == [{"decision": "question", "choices": ["b"], "undoable": True}]
+
+
+# What the review found.
+
+# The lead's talk has a line for each question in it, and a plan beside it: then nothing long opens by itself.
+TALKED = """answers.conversation = () => ({ entries: given.waits.filter((w) => w.kind !== 'plan').map((w, n) => ({ id: `e${n}`, place: n + 1,
+    kind: 'question', state: 'done', by: 'lead', made: w.asked, data: {}, text: '', decision: w.decision })),
+  decisions: given.waits.map((w) => ({ ...w, id: w.decision, state: w.failed ? 'answered' : 'open', choices: w.failed ? ['yes'] : null, words: '' })),
+  earlier: 0, more: false, of: {} });
+"""
+
+
+def test_in_a_chat_with_a_plan_beside_it_a_long_question_has_a_way_to_open_it():
+    merge, merged = a_merge()
+    got, = run(TALKED + """
+        await goes('#chat/talk'); await tap('read:merge'); out.push(chat().querySelector('section.writeup').textContent);
+    """, [PLAN, merge], {"t": merged})
+    assert "Merge a41c0de" in got
+
+
+def test_checks_that_didnt_pass_can_be_opened_from_the_chat_too():
+    """The talk already has that question, as an answered one."""
+    failed = wait("switch", about={**SWITCH["about"]}, options=SWITCH["options"], failed={"state": "failed", "why": "2 tests failed.", "said": ""})
+    got, = run(TALKED + """
+        await goes('#chat/talk'); await tap('read:switch'); out.push(chat().querySelector('section.writeup').textContent);
+    """, [PLAN, failed])
+    assert "Try it again" in got
+
+
+def test_a_work_card_says_one_thing_about_merging():
+    words, = run("await opening('work'); out.push(read());", [a_work()])
+    assert "It's merged into main on GitHub by itself if all is fine. Otherwise you're asked." in words
+    assert "only after your yes" not in words and words.count("by itself") == 1
+
+
+def test_a_key_that_was_taken_by_what_has_the_focus_moves_nothing_on_now():
+    """What's typed into a tried screen goes there, and not to Now as well."""
+    got, = run("""
+        await opening('question');
+        for (const key of ['Escape', 'j']) for (const hear of heard.keydown) hear({ key, defaultPrevented: true, preventDefault() {}, stopImmediatePropagation() {}, target: { tagName: 'DIV', closest: () => null } });
+        await settle(); out.push(location.hash);
+    """, [QUESTION, PERMISSION])
+    assert got == "#now/question"
+
+
+def test_a_design_that_others_also_build_or_ask_about_says_so():
+    design = a_design()
+    other = wait("work", id="other", about={**design["about"], "ticket": "44"}, options=design["options"], task="o")
+    built = {"id": "u", "project": "p", "title": "Another", "ticket": "52", "state": "going", "base": "abc", "worktree": "/tmp/x",
+             "conversation": "talk", "stream": None, "rev": 1, "agreed": {"design": design["about"]["agreed"]["design"]}}
+    words, = run("await opening('work'); out.push(read());", [design, other], sets=[SET], tasks=[built])
+    assert "This one is being built already, for ticket 52. A yes builds it for ticket 12 too." in words
+    assert "You're asked about A of version 1 for ticket 44 too." in words
+
+
+def test_checks_that_cant_be_tried_again_just_now_leave_the_line_saying_so():
+    failed = wait("switch", about={**SWITCH["about"]}, options=SWITCH["options"], failed={"state": "failed", "why": "2 tests failed.", "said": ""})
+    said, at = run("""
+        answers.retry = () => { throw new Error('gone'); };
+        await opening('switch'); out.push(foot()); await tap('switch:again'); out.push(line('switch'));
+    """, [failed])
+    assert "Work can fail on this too." in said and "Your answer didn't get through." in at
 

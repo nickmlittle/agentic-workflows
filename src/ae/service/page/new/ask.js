@@ -122,15 +122,15 @@ export function card(w, ctx) {
     const it = born.get(w.decision), press = make();
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
     sending.add(w.decision);
-    if (press.run) { await tell(press.run); sending.delete(w.decision); return; }
     const order = ctx.sending?.(w);
-    const sent = await tell(async () => {
+    // `run` does what's asked for, where that isn't an answer that could be taken back.
+    const sent = await tell(press.run || (async () => {
       const { choices, words, said } = press;
       const { decision } = await api.post('answer', { decision: w.decision, ...(choices && { choices }), ...(words && { words }), undoable: true });
       const written = words && its.boxes.find((one) => one.id === press.id);
       told.set(decision.pressed, [said, w.title || w.question, written && [written.draftKey, drafts[written.draftKey] || words]]);
       if (written) draft(written.draftKey, '');
-    });
+    }));
     sending.delete(w.decision);
     if (sent) ctx.answered?.(w, order); else ctx.lost?.(w);
   };

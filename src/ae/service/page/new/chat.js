@@ -361,8 +361,10 @@ function question(it, one) {
     if (!it.waits.some((w) => w.decision === d.id)) return h('p', { class: 'quietline' }, about, ' · waits for you');
     const planned = d.kind === 'plan' && !it.task;
     const atSide = paned(it) && [...it.pinned, ...it.planAsks].some((w) => w.decision === d.id);
-    const besideIt = atSide || (!narrow.matches && it.long.some((w) => w.decision === d.id));
-    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : besideIt ? 'waits beside' : 'waits below');
+    // On a laptop a long one is opened from here, as a plan can have the place beside the talk.
+    const long = !narrow.matches && it.long.find((w) => w.decision === d.id);
+    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you')
+      : long ? press(`read:${d.id}`, openIt(long), 'underlined needs', 'waits beside') : atSide ? 'waits beside' : 'waits below');
   }
   if (d.state === 'withdrawn') return h('p', { class: 'quietline' }, `Not answered: ${about}`);
   // Where they said no to the folder, there's no lead until they're asked again.
@@ -578,9 +580,10 @@ export function draw() {
   redraw(parts.talk, talkOf(it));
   // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
   const talked = talkedIn(it), atSide = !long && paned(it);
+  const linked = new Set(it.list.filter((one) => one.decision?.state === 'open').map((one) => one.decision.id));
   redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it),
-    // On a laptop, one that the talk already has a line for needs no second one.
-    it.long.filter((w) => narrow.matches || !talked.has(w.decision)).map(brief), asking.cards(
+    // On a laptop, one that the talk already has a way to needs no second one.
+    it.long.filter((w) => narrow.matches || !linked.has(w.decision)).map(brief), asking.cards(
     it.waits.filter((w) => !isLong(w) && !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
     (w) => it.answeredHere.includes(w) && !talked.has(w.decision) && !(atSide && (it.isPlans(w) || it.pinnedSaid.includes(w))),
     ctx.forCards(id, { phone: narrow.matches })));

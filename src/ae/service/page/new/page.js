@@ -684,7 +684,8 @@ addEventListener('keyup', (e) => {
 });
 // Up and down, or J and K, go from line to line, and Esc from what's opened back to its line.
 addEventListener('keydown', (e) => {
-  if (route(location.hash).view !== 'now' || ui.menu || ui.more || e.metaKey || e.ctrlKey || e.altKey) return;
+  // What has the focus may have taken the key already, as a screen that's being tried does.
+  if (e.defaultPrevented || route(location.hash).view !== 'now' || ui.menu || ui.more || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape' && ui.shown) { location.replace('#now'); return; }
   const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
   if (!step || /^(TEXTAREA|SELECT|INPUT)$/.test(e.target.tagName)) return;
@@ -696,6 +697,7 @@ addEventListener('keydown', (e) => {
   if (ui.shown) location.replace(`#now/${next.dataset.line}`); else next.focus();
 });
 addEventListener('keydown', (e) => {
+  if (e.defaultPrevented) return;
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
   if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.open.has('since'))) return;

@@ -3,6 +3,7 @@
 // same rules as in today's page. Text from agents and tickets only ever goes in as text.
 
 import * as api from '../api.js';
+import * as drawn from '../design-rules.js';
 import { askKey, changedLines, drafts, h, homeless, opens, prose } from '../kit.js';
 import { drawLooks } from '../looked.js';
 import * as rules from '../rules.js';
@@ -197,7 +198,12 @@ function tickets(w, ctx) {
 /** The design that a yes would build from, with all that's said of it. */
 function design(w, ctx, its, set) {
   const loose = its.loose.filter((one) => !one.said).length;
+  // The same design can be built already for another ticket, or be asked about for one.
+  const twice = set && [...ctx.kept.tasks.values()].find((one) => one.id !== w.task && one.base && one.state !== 'dropped' && drawn.isThis(one.agreed?.design, set, its.key));
+  const asks = set ? drawn.asksToBuild((ctx.now?.waits || []).map((one) => ({ ...one, state: 'open' })), set, (id) => ctx.kept.design_sets.get(id)).filter((one) => one.decision !== w.decision) : [];
   return [
+    asks.map((each) => h('p', {}, `You're asked about ${rules.which(each.about.agreed.design)} for ticket ${each.about.ticket} too. `, h('a', { class: 'underlined', href: `#now/${each.decision}`, 'data-f': `${w.decision}:other:${each.decision}` }, 'See that question'))),
+    twice && h('p', {}, h('b', {}, `This one is ${twice.state === 'done' ? 'built' : 'being built'} already`), `, for ticket ${twice.ticket}. A yes builds it for ticket ${w.about.ticket} too.`),
     h('p', { class: 'muted' }, 'Exactly this design, with what\'s said here: ', code(w.about.code), '. If either changes, you\'re asked again.'),
     set && h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `${w.decision}:try`, onclick: () => tryIt(set, its.key) }, 'Try it on the whole screen')),
     its.loose.length > 0 && section(loose ? `Still loose: ${loose}` : 'Nothing loose any more',
@@ -413,7 +419,7 @@ function unpassed(w) {
     body: [h('p', {}, `ae tried that once, before anything was changed, and it didn't pass. ${how.why || ''}`), how.said?.trim() && h('pre', {}, tail(how.said)),
       h('p', { class: 'muted' }, 'Nothing new is begun until this is settled. The lead knows, and can find out why.'), howDone(w.about)],
     presses: [{ id: 'again', label: 'Try it again', run: () => api.post('retry', { decision: w.decision, part: 'try' }) },
-      { id: 'anyway', label: 'Use it as it is', run: () => api.post('anyway', { decision: w.decision }) }],
+      { id: 'anyway', label: 'Use it as it is', detail: 'Work can fail on this too.', run: () => api.post('anyway', { decision: w.decision }) }],
     whole: true,
   };
 }

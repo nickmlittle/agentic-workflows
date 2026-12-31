@@ -84,11 +84,10 @@ function work(w, ctx) {
       h('p', { class: 'muted' }, 'They may use the network.'),
       free.map((one) => h('p', {}, `On this laptop, ae can't hold ${one.label} inside its folder. It's told to stay there, but nothing stops it.`))),
     section('Where it goes',
-      h('p', {}, there ? ['On a branch of its own, which begins at the last commit of ', h('code', {}, agreed.branch.name), ' that you see above'] : 'Built on a branch of its own', `. It goes into ${agreed.into} ${agreed.lands === 'github' ? 'on GitHub' : 'on this laptop'}, and only after your yes.`),
+      h('p', {}, there ? ['On a branch of its own, which begins at the last commit of ', h('code', {}, agreed.branch.name), ' that you see above'] : 'Built on a branch of its own', `. It's merged into ${agreed.into} ${agreed.lands === 'github' ? 'on GitHub' : 'on this laptop'} by itself if all is fine. Otherwise you're asked.`),
       agreed.repo && h('p', { class: 'muted' }, `In the folder ${agreed.repo}.`)),
     agreed.setup && section('What gets a fresh copy ready', h('pre', {}, agreed.setup)),
     agreed.checks && section('What ae checks itself', h('pre', {}, agreed.checks), h('p', { class: 'muted' }, 'After everything that\'s built or fixed.'), agreed.leaves_out && h('p', {}, `They leave something out: ${agreed.leaves_out}`)),
-    h('p', { class: 'muted' }, 'Once it\'s built it\'s merged by itself if all is fine.'),
   ];
 }
 
