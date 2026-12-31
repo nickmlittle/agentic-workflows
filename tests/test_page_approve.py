@@ -465,8 +465,9 @@ def test_a_design_is_shown_with_all_that_a_yes_to_it_covers():
     # As drawn: what's loose, what nobody checked, then the design.
     assert words.index("Still loose: 1") < words.index("Nobody checked") < words.index("The design: A. One page")
     assert "7c41e9" in by and "Nobody checked" in by
-    assert shown == ["Try it on the whole screen", "Build version 1", "Not yet", "Change something first"] or \
-        shown == ["Build version 1", "Not yet", "Change something first"]
+    # As drawn: the question heads the card, and the buttons come in the order that the server offers them.
+    assert words.startswith(a_design()["question"])
+    assert shown == ["Build version 1", "Change something first", "Not yet"]
     assert got == [{"decision": "work", "choices": ["yes"], "undoable": True}]
 
 

@@ -225,7 +225,7 @@ function work(w, ctx) {
   if (yes) presses.push(optionPress(w, yes, cant ? { label: cant, detail: '', off: true, yes: true } : { off: Boolean(waiting), yes: true }));
   if (its('no')) presses.push(optionPress(w, its('no')));
   return {
-    title: w.about.title || w.question,
+    title: w.question,
     body: [last && h('p', {}, last), chosen && design(w, ctx, chosen, set), covered(w, ctx)],
     covers: chosen && [code(w.about.code), chosen.look.length > 0 && h('span', { class: 'bad' }, ` · Nobody checked: ${chosen.look.join(' ')}`)],
     note: waiting && !cant && 'What you wrote in the message box isn\'t in it yet. Send it or clear it first.',

@@ -167,9 +167,17 @@ export function card(w, ctx) {
     return h('div', { class: 'own' }, h('label', {}, one.label, area), go);
   };
   const talkTo = ctx.talkHref ? ctx.talkHref(w) : says.talk(w.conversation, '', w.decision);
+  // "Change something first" stands where the server's choices have it.
+  const inOrder = () => {
+    const at = (id) => w.options.findIndex((one) => one.id === id), row = its.presses.map((one) => [at(one.id), press(one)]);
+    for (const one of its.boxes.filter((each) => each.toggle)) {
+      const before = one.id === 'change' ? row.findIndex(([place]) => place > at('change')) : -1;
+      row.splice(before < 0 ? row.length : before, 0, [w.options.length, toggle(one)]);
+    }
+    return row.map(([, button]) => button);
+  };
   const buttons = h('div', { class: 'do' },
-    its.presses.map(press),
-    its.boxes.filter((one) => one.toggle).map(toggle),
+    inOrder(),
     !here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it'),
     more && h('button', { type: 'button', class: 'underlined why', 'data-f': `why:${w.decision}`, 'aria-expanded': String(!shut), onclick: why }, shut ? 'Why' : 'Less'));
   const boxes = its.boxes.filter((one) => one.open).map(written);
