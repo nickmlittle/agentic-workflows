@@ -154,3 +154,10 @@ def test_one_that_the_yes_to_a_plan_covers_starts_by_itself(tmp_path, home):
     with pytest.raises(AeError, match="starts by itself"):
         starting.ask(talk.store, talk.project, talk.titled("Start and end by date").id, "p1")
     talk.store.close()
+
+
+def test_a_ticket_with_work_proposed_is_named_as_worked_on(office, chat, on):  # noqa: F811
+    lead = office.lead(chat)
+    assert office.store.worked_on() == []
+    propose(lead)
+    assert [one["ticket"] for one in office.store.worked_on()] == ["1"]

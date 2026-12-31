@@ -418,6 +418,12 @@ class Store:
                               "state": state, "why": why})
             return found
 
+    def worked_on(self) -> list[Row]:
+        """The tickets that have work, proposed or going: there's nothing to start there."""
+        with self._reading():
+            return [{"project": one["project"], "ticket": one["ticket"]} for one in self._all(
+                "task", "state IN (?, ?)", workflow.PROPOSED, workflow.GOING) if not workflow.is_design(one)]
+
     def _why_cancelled(self, project: str, ticket: str) -> str:
         one = self._latest_starts().get((project, ticket))
         cancelled = one and one["data"].get("cancelled")

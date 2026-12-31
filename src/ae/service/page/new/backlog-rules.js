@@ -22,6 +22,7 @@ export function factsOf(project, now) {
     flights: new Map(flights.map((f) => [f.ticket, f])),
     lined: new Map(streams.filter((s) => s.state !== 'planned').flatMap((s) => (s.next || []).filter((one) => one.ticket).map((one) => [one.ticket, s.title]))),
     starts: new Map((now?.starts || []).filter((one) => one.project === project).map((one) => [one.ticket, one])),
+    worked: new Set((now?.worked || []).filter((one) => one.project === project).map((one) => one.ticket)),
     since: new Set((now?.done || []).filter((one) => one.project === project).map((one) => one.ticket)),
   };
 }
@@ -43,7 +44,7 @@ export const day = (at) => (at ? new Date(at).toLocaleDateString('en-GB', { day:
 export const asksToStart = (wait) => wait.kind === 'work' && !wait.about.agreed?.design;
 
 /** Only one that nobody works on, and that isn't done or waiting for the owner, can be asked to start. */
-export const canBeStarted = (t, facts) => ['ready', 'idea', 'later'].includes(groupOf(t, facts)) && !facts.lined.has(t.id);
+export const canBeStarted = (t, facts) => ['ready', 'idea', 'later'].includes(groupOf(t, facts)) && !facts.lined.has(t.id) && !facts.worked.has(t.id);
 
 /** The few words beside a ticket's name. `strong` needs them, and `bad` is stuck. */
 export function words(t, facts, byId) {

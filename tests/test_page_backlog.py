@@ -18,11 +18,11 @@ def ticket(id, status="ready", title=None, **more):
 
 
 def facts(waits=(), flights=(), lined=(), since=()):
-    return {"waits": dict(waits), "flights": dict(flights), "starts": {}, "lined": dict(lined), "since": list(since)}
+    return {"waits": dict(waits), "flights": dict(flights), "starts": {}, "worked": [], "lined": dict(lined), "since": list(since)}
 
 
 def facts_js(found):
-    return "{waits: new Map(Object.entries(f.waits)), flights: new Map(Object.entries(f.flights)), lined: new Map(Object.entries(f.lined)), starts: new Map(Object.entries(f.starts)), since: new Set(f.since)}"
+    return "{waits: new Map(Object.entries(f.waits)), flights: new Map(Object.entries(f.flights)), lined: new Map(Object.entries(f.lined)), starts: new Map(Object.entries(f.starts)), worked: new Set(f.worked), since: new Set(f.since)}"
 
 
 def grouped(tickets, found=None, **more):
@@ -135,7 +135,7 @@ El.prototype.focus = function () { document.activeElement = this; };
 const posted = [];
 answers.state = () => ({ ...none(), rev, problem: '', projects: ['p', 'q'].map((id) => ({ id, rev: 1, name: id, folders: [], settings: '' })),
   conversations: [{ id: 'talk', rev: 1, project: 'p', made: '1', seen: 0 }] });
-answers.now = () => ({ at: 'then', waits, planned: [], pressed, settled: [], projects: [], done: [], decided: [], opens: {}, running: 0, stopped: false, starts });
+answers.now = () => ({ at: 'then', waits, planned: [], pressed, settled: [], projects: [], done: [], decided: [], opens: {}, running: 0, stopped: false, starts, worked });
 answers.tools = () => ({ tools: [{ name: 'claude', label: 'Claude Code', there: true, not_held: false }] });
 answers.backlog = () => ({ project: 'p', at: '2030-01-31T14:05:00Z', problem: trouble, tickets });
 globalThis.fetch = async (path, given = {}) => {
@@ -157,9 +157,9 @@ const heads = () => main().querySelectorAll('h2').map((one) => one.textContent);
 GIFT = ticket(70, "ready", "Gift notes", priority="high", text="A note on the slip.", comments=["Asked twice."])
 
 
-def page(scenario, tickets=(GIFT,), at="#backlog/p", phone=False, waits=(), trouble="", starts=(), pressed=()):
+def page(scenario, tickets=(GIFT,), at="#backlog/p", phone=False, waits=(), trouble="", starts=(), pressed=(), worked=()):
     given = "".join(f"let {name} = {json.dumps(value)};\n" for name, value in
-                    {"tickets": None if tickets is None else list(tickets), "at": at, "phone": phone, "waits": list(waits), "trouble": trouble, "starts": list(starts), "pressed": list(pressed)}.items())
+                    {"tickets": None if tickets is None else list(tickets), "at": at, "phone": phone, "waits": list(waits), "trouble": trouble, "starts": list(starts), "pressed": list(pressed), "worked": list(worked)}.items())
     code = f"{BROWSER}{given}{SETUP}const out = [];\nawait import({(NEW / 'page.js').as_uri()!r}); await settle();\n" \
            f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
@@ -322,3 +322,9 @@ def test_a_ticket_that_waits_for_another_cannot_be_started_and_says_which():
 def test_what_nobody_can_start_has_no_start_it(more):
     got, = page("out.push(Boolean(byF(beside(), 'start')));", tickets=[{**GIFT, **more}], at="#backlog/p/70")
     assert got is False
+
+
+def test_once_its_approved_start_it_does_not_come_back_while_it_waits_its_turn():
+    start, foot = page("out.push(Boolean(byF(beside(), 'start')), beside().querySelector('div.foot').textContent);",
+                       at="#backlog/p/70", worked=[{"project": "p", "ticket": "70"}])
+    assert start is False and "lined up already" in foot

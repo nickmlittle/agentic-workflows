@@ -247,7 +247,7 @@ class Requests:
         for one in answer["pressed"]:  # how long it can still be taken back, by ae's own clock
             ago = at - datetime.fromisoformat(one["press"].replace("Z", "+00:00"))
             one["left"] = max(0.0, UNDO_WITHIN - ago.total_seconds())
-        answer["starts"] = self.store.starts()
+        answer["starts"], answer["worked"] = self.store.starts(), self.store.worked_on()
         answer["running"] = self.runner.running()  # not on record, so the page asks again while all work is held
         self._look_at_the_epics()
         return answer

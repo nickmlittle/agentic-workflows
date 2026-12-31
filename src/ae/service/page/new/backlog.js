@@ -269,6 +269,7 @@ function foot(t, ctx, project, card) {
     answered,
     ctx.down && h('p', { class: 'bad' }, 'ae isn\'t running, so nothing can be answered.'),
     t.status === 'needs decision' && h('p', {}, 'This needs a decision before it can be built.'),
+    facts.worked.has(t.id) && !lined && !going && !answered && h('p', {}, 'Work on it is lined up already.'),
     lined && h('p', {}, `It starts by itself in “${lined}”, as you agreed with that plan.`),
     h('div', { class: 'acts' }, builder && press('builder', builder, 'btn', 'Open its builder\'s chat'), talkIt()));
 }
