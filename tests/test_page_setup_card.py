@@ -118,3 +118,16 @@ def test_a_plan_that_cant_be_agreed_isnt_counted_as_waiting_for_you():
         out.push(heading(got), rows(got, [{ id: 'p', name: 'shop' }])[0].rows.map((r) => r.type));
     """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";")
     assert got == ["Nothing waits for you", ["planning"]]
+
+
+def test_agree_and_start_is_switched_off_while_planning_waits():
+    got = play("""
+        const { sheet } = await import(new URL('new/sheet.js', here));
+        const w = { kind: 'plan', held: 'x', decision: 'd', conversation: 'talk', question: 'Agree and start?', pick: [],
+            options: [{ id: 'yes', label: 'Agree and start', detail: '' }, { id: 'no', label: 'Not now', detail: '' }],
+            about: { plan: 'p', outcome: 'x', hours: 1, agreed: [], tickets: [], open: [], new: [] } };
+        const ctx = { kept: { conversations: new Map() }, down: false, draw: () => {} };
+        out.push(sheet(w, ctx).presses.map((one) => [one.id, Boolean(one.off)]));
+        out.push(sheet({ ...w, held: undefined }, ctx).presses.map((one) => Boolean(one.off)));
+    """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";")
+    assert got == [[["yes", True], ["no", False]], [False, False]]
