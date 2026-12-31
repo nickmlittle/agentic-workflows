@@ -787,6 +787,14 @@ class Store:
         with self._reading():
             return self._switched(project)
 
+    def _was_on(self, project: str) -> Row | None:
+        """The owner's last yes to work there, where none counts now."""
+        if self._switched(project):
+            return None
+        yeses = [one for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'", project, decisions.SWITCH)
+                 if one["choices"] == [decisions.YES]]
+        return max(yeses, key=lambda one: one["asked"], default=None)
+
     def why_plan_waits(self, project: str) -> str:
         with self._reading():
             return self._why_plan_waits(project)
@@ -4298,6 +4306,8 @@ class Store:
                 # Where work can be built, and how it's got ready and checked there.
                 "switches": [yes for one in self._all("project") for yes in self._switched(one["id"]).values()],
                 "opened": [yes for one in self._all("project") for yes in self._opened(one["id"]).values()],
+                # And for a project where it's off now, how it was last set up.
+                "was_on": [last for one in self._all("project") if (last := self._was_on(one["id"]))],
                 "tasks": self._all("task"),
                 "streams": self._all("stream", order="place, rowid"),
                 "stream_tickets": self._all("stream_ticket"),
@@ -4306,6 +4316,8 @@ class Store:
                 "attempts": self._all("attempt", UNDER_WAY),
                 "worker_conversations": self._all(
                     "conversation", f"attempt IN (SELECT id FROM attempt WHERE {UNDER_WAY})"),
+                "worker_sessions": self._all("session", "+conversation IN (SELECT id FROM conversation WHERE "
+                                             f"attempt IN (SELECT id FROM attempt WHERE {UNDER_WAY}))"),
             }
 
     def records_of_now(self) -> dict[str, Any]:

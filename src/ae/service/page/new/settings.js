@@ -9,6 +9,7 @@ import { route } from './chat-rules.js';
 import * as health from './health.js';
 import * as says from './now-rules.js';
 import * as setup from './setup.js';
+import * as allowed from './work-settings.js';
 
 const LAPTOP = 'laptop'; // the others are projects, by their id
 const TABS = [['general', 'General'], ['tools', 'AI tools'], ['projects', 'Projects']];
@@ -26,6 +27,7 @@ let page; // what `page.js` gives
 let shown = '', wrong = {}, trouble = '', failed = '', asking = null, saved = null, saving = false, elsewhere = new Map(); // `trouble` is with reading them, `failed` with saving
 
 export const unsaved = () => edits.size > 0;
+export const shutAsk = () => allowed.shut();
 addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); }); // the browser asks, as a reload would lose it
 const narrow = () => matchMedia('(max-width: 899px)').matches;
 
@@ -64,6 +66,7 @@ function look(tab, project) {
   const scope = tab === 'projects' ? project : LAPTOP;
   if (scope && !edits.has(scope)) read(scope);
   if (tab !== 'projects') return;
+  if (project) allowed.look(project);
   if (!told.has(LAPTOP)) read(LAPTOP, true);
   for (const id of page.kept.projects.keys()) if (id !== project && !edits.has(id)) read(id, true); // how each stands
 }
@@ -295,17 +298,23 @@ function standing(id) {
   return `${on ? `work on, ${goes(on.lands === 'laptop')}` : `work off, ${goes(at.values.stays === 'yes')}`}${seen}`;
 }
 const projectList = (project) => h('nav', { class: 'plist', 'aria-label': 'Projects' }, h('ul', {}, [...page.kept.projects.values()].map((one) => h('li', {},
-  h('button', { type: 'button', 'data-f': `set${one.id}`, class: `row${one.id === project && !narrow() ? ' on' : ''}`, 'aria-current': one.id === project && 'true', onclick: () => go('projects', one.id) },
-    h('span', { class: 'name' }, one.name, h('small', {}, standing(one.id))), edits.has(one.id) && h('span', { class: 'tail' }, mine()), narrow() && h('span', { class: 'fwd', 'aria-hidden': 'true' }, '›'))))));
+  h('button', { type: 'button', 'data-f': `set${one.id}`, class: `row${one.id === project ? ' on' : ''}`, 'aria-current': one.id === project && 'true', onclick: () => go('projects', one.id) },
+    h('span', { class: 'name' }, one.name, h('small', {}, standing(one.id))), edits.has(one.id) && h('span', { class: 'tail' }, mine()))))));
+/** A phone has no list beside the form, so it picks the project above it. */
+const picks = (project) => h('div', { class: 'picks', role: 'group', 'aria-label': 'Project' }, [...page.kept.projects.values()].map((one) => h('button', { type: 'button', 'data-f': `set${one.id}`, 'aria-pressed': String(one.id === project), onclick: () => go('projects', one.id) },
+  one.name, edits.has(one.id) && mine())));
 
 /** The question about its set-up that waits for an answer. */
 const askedOf = (id) => [...page.kept.decisions.values()].find((one) => one.kind === 'switch' && one.project === id && one.state === 'open');
+/** The last yes there, also one that was switched off since. */
+const lastYes = (id) => [...page.kept.decisions.values()].filter((one) => one.kind === 'switch' && one.project === id && one.state === 'answered' && one.choices[0] === 'yes')
+  .sort((a, b) => a.asked.localeCompare(b.asked)).at(-1) || page.wasOn.get(id);
 /** The chat with the project's lead: the one that the last yes was given in, or its first. */
 const leadOf = (id, yes) => yes?.conversation || [...page.kept.conversations.values()].filter((one) => one.project === id && !one.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0]?.id;
 
 /** How it's set up, as the yes that counts has it: what was found, how it went and the way to have it looked at again. */
 function howSetUp(id, at) {
-  const yes = onIn(id), asked = askedOf(id), lead = leadOf(id, yes), ctx = { tell: page.tell, down: page.down, draw: () => page.draw() };
+  const on = onIn(id), yes = on || lastYes(id), asked = askedOf(id), lead = leadOf(id, yes), ctx = { tell: page.tell, down: page.down, draw: () => page.draw() };
   const look = () => setup.tell(ctx, lead, 'Please look at how the project is set up again.');
   const line = (...words) => h('p', {}, words);
   const go = (f, run, cls, words) => h('button', { type: 'button', class: cls, 'data-f': f, disabled: page.down || !lead, onclick: run }, words);
@@ -313,8 +322,8 @@ function howSetUp(id, at) {
   if (asked) return [line('The lead has found how. ', h('b', {}, 'It waits for your yes.')), open('Read and answer', 'btn yes')];
   if (!yes) return [line('Not set up yet. The lead does it when you next plan here: it finds how the project is run and checked, and asks you once.'), go('setup', () => setup.tell(ctx, lead, 'I\'d like to set this project up. Look up how it\'s run and checked, and ask me.'), 'btn', 'Set it up now')];
   const { about, outcome } = yes, app = seeing(yes), checks = tried(yes), see = outcome.see || {};
-  if (app === 'going' || checks === 'going') return [line('ae is trying it now.'), open('See how it goes')];
-  if (app === 'failed') return [h('p', {}, h('b', {}, '! Agents can\'t see this app. '), see.why, ' Planning here waits.'), h('div', { class: 'acts' }, open('See what to do', 'btn go'), go('tryagain', () => page.tell(() => api.post('retry', { decision: yes.id, part: 'try' })), 'btn', 'Try again'))];
+  if (on && (app === 'going' || checks === 'going')) return [line('ae is trying it now.'), open('See how it goes')];
+  if (on && app === 'failed') return [h('p', {}, h('b', {}, '! Agents can\'t see this app. '), see.why, ' Planning here waits.'), h('div', { class: 'acts' }, open('See what to do', 'btn go'), go('tryagain', () => page.tell(() => api.post('retry', { decision: yes.id, part: 'try' })), 'btn', 'Try again'))];
   const ran = { passed: 'Passed', failed: 'Didn\'t pass when ae tried it', anyway: 'Didn\'t pass, and you said to go on' }[checks];
   return [
     h('dl', { class: 'found' },
@@ -332,10 +341,16 @@ function howSetUp(id, at) {
 
 const healthLink = (id) => group('', h('p', {}, button('Health: tests, time and old folders ›', () => { location.hash = health.address(id); }, 'underlined', { 'data-f': 'tohealth' })));
 
+/** Its work, where there is something to build on, and the folders its lead may read. */
+function allowedIn(id, at) {
+  const yes = onIn(id), more = { group, hint };
+  return [(!at.why_not || yes) && allowed.work(id, nameOf(id), { ...more, ask: leadOf(id, yes), asked: Boolean(askedOf(id)) }), allowed.folders(id, more)];
+}
+
 function projectForm(id) {
-  const at = told.get(id), title = !narrow() && h('h2', { class: 'pn' }, nameOf(id));
+  const at = told.get(id), title = narrow() ? picks(id) : h('h2', { class: 'pn' }, nameOf(id));
   if (!at) return h('div', {}, title, h('p', { class: 'muted' }, trouble || 'Looking at it.'));
-  if (at.why_not) return h('div', {}, title, h('p', { class: 'muted' }, at.why_not), healthLink(id), group('How it\'s set up', howSetUp(id, at)));
+  if (at.why_not) return h('div', {}, title, h('p', { class: 'muted' }, at.why_not), healthLink(id), allowedIn(id, at), group('How it\'s set up', howSetUp(id, at)));
   const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = onIn(id)?.about;
   return h('div', {}, title,
     at.answered === false && h('div', { class: 'banner' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'),
@@ -347,11 +362,12 @@ function projectForm(id) {
       choose(id, 'tickets', [['files', 'files on this laptop', !at.has_gh && github], ['github', 'GitHub Issues', !at.has_gh]], [!at.has_gh && 'GitHub Issues need gh, which isn\'t on this laptop or doesn\'t run.', github && `In ${at.values.tickets_repo || at.origin}, where the repo came from.`]),
       why(id, 'tickets_repo')),
     healthLink(id),
+    allowedIn(id, at),
     group('How it\'s set up', howSetUp(id, at)));
 }
 function projects(project) {
   if (!page.kept.projects.size) return h('p', { class: 'muted' }, 'There are no projects yet.');
-  if (narrow()) return project ? projectForm(project) : projectList(project);
+  if (narrow()) return projectForm(project);
   return h('div', { class: 'twoup' }, projectList(project), projectForm(project));
 }
 
@@ -396,19 +412,20 @@ export function draw(given) {
   if (at.view !== 'settings') { shown = ''; saved = null; return; }
   parts();
   const tab = at.id, first = firstProject();
-  const project = tab !== 'projects' ? '' : page.kept.projects.has(at.project) ? at.project : narrow() ? '' : first;
+  const project = tab !== 'projects' ? '' : page.kept.projects.has(at.project) ? at.project : first;
+  allowed.begin({ kept: page.kept, tell: page.tell, draw: page.draw, down: page.down, tools: page.forCards('').tools });
   if (page.ready) {
     const where = `${tab}/${project}`;
     if (shown !== where) { shown = where; trouble = ''; look(tab, project); }
   }
-  const scroll = $('setscroll'), deep = narrow() && tab === 'projects' && project;
+  const scroll = $('setscroll'), named = narrow() && project ? nameOf(project) : ''; // a phone's heading says which project
   scroll.inert = saving; // what's typed while it saves would be lost
 
-  if (fresher('settings:head', [tab, deep && nameOf(project), TABS.map(([id]) => touched(id)), narrow()])) {
+  if (fresher('settings:head', [tab, named, TABS.map(([id]) => touched(id)), narrow()])) {
     redraw($('sethead'),
-      narrow() && h('button', { type: 'button', class: 'back', 'data-f': 'setback', 'aria-label': deep ? 'Back to the projects' : 'Back', onclick: () => { page.wentBack(); location.hash = page.backFrom('settings', deep ? '#settings/projects' : '#now'); } }, '‹'),
-      h('h1', { tabindex: '-1' }, deep ? nameOf(project) : 'Settings'),
-      !deep && h('nav', { class: 'chattabs', 'aria-label': 'Settings' }, TABS.map(([id, words]) => h('button', { type: 'button', 'data-f': `tab${id}`, 'aria-current': id === tab && 'page', onclick: () => go(id) },
+      narrow() && h('button', { type: 'button', class: 'back', 'data-f': 'setback', 'aria-label': 'Back', onclick: () => { page.wentBack(); location.hash = page.backFrom('settings', '#now'); } }, '‹'),
+      h('h1', { tabindex: '-1' }, named || 'Settings'),
+      h('nav', { class: 'chattabs', 'aria-label': 'Settings' }, TABS.map(([id, words]) => h('button', { type: 'button', 'data-f': `tab${id}`, 'aria-current': id === tab && 'page', onclick: () => go(id) },
         words, touched(id) && h('span', { class: 'mine' }, h('i', { 'aria-hidden': 'true' }), h('span', { class: 'unseen' }, 'not saved'))))));
   }
 
@@ -418,12 +435,13 @@ export function draw(given) {
   const typed = (all) => Object.entries(all || {}).map(([field, value]) => (TYPED.includes(field) ? field : [field, value]));
   const sig = [tab, project, narrow(), page.down, told.get(project || LAPTOP), told.has(LAPTOP), typed(edits.get(project || LAPTOP)), wrong, trouble, saving && 'saving',
     tab === 'general' && [globalThis.mode.chosen, globalThis.mode.now()],
-    tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id), standing(one.id)]), project && [switched(page.kept.decisions.values(), project).map((one) => [one.id, one.rev]), askedOf(project)?.id, setup.fetched()]],
+    tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id), standing(one.id)]), project && [switched(page.kept.decisions.values(), project).map((one) => [one.id, one.rev]), askedOf(project)?.id, setup.fetched(), allowed.sigOf(project)]],
     tab === 'tools' && chooses];
-  if (!fresher('settings:form', sig)) return;
+  if (!fresher('settings:form', sig)) { allowed.settle(); return; }
   const none = page.down && !told.has(tab === 'projects' ? project : LAPTOP) && (page.kept.projects.size || tab !== 'projects');
   const body = none ? h('p', { class: 'muted' }, 'ae isn\'t running.') : tab === 'projects' ? projects(project) : !told.get(LAPTOP) ? h('p', { class: 'muted' }, trouble || 'Looking at what\'s on this laptop.') : tab === 'tools' ? aiTools() : general();
   redraw(scroll, h('div', { class: `column2${tab === 'projects' && !narrow() ? ' wide' : ''}` }, body));
+  allowed.settle();
 }
 
 /** ae went away and came back, so what was read may be old. */

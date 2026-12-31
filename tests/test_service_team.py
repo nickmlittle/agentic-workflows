@@ -175,6 +175,19 @@ def test_the_lead_can_say_how_it_goes_from_the_records(office, chat, on):
 # All of them together.
 
 
+def test_a_page_opened_mid_build_hears_of_the_builder_and_after_off_of_how_it_was_set_up(office, chat, on):
+    project = office.store.project_of(chat)["id"]
+    propose(office.lead(chat))
+    office.answer(office.question("work"), ["yes"])
+    office.worker()
+    state = office.store.state()
+    (talk,) = state["worker_conversations"]
+    assert [one["conversation"] for one in state["worker_sessions"]] == [talk["id"]] and state["was_on"] == []
+    office.team.switch_off(project)
+    state = office.store.state()
+    assert [(one["project"], one["choices"]) for one in state["was_on"]] == [(project, ["yes"])] and state["switches"] == []
+
+
 def test_a_message_that_a_worker_has_not_got_can_be_taken_back(office, chat, on):
     propose(office.lead(chat))
     office.answer(office.question("work"), ["yes"])

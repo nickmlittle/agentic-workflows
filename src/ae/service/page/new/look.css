@@ -759,6 +759,15 @@ body[data-view="settings"] .settings { display: flex; flex-direction: column; ma
 .found small b { color: var(--ink); }
 .settings .group2 .found { margin: 0; border: 0; padding: 0; }
 .settings .group2 > .btn, .settings .group2 > div > .btn { justify-self: start; }
+.picks { display: flex; flex-wrap: wrap; gap: var(--space-sm); padding-top: var(--space-md); }
+.picks button { display: inline-flex; align-items: center; gap: var(--space-sm); min-height: 44px; padding: 0 var(--space-md); border-radius: var(--r); color: var(--ink); }
+.picks [aria-pressed="true"] { background: var(--selected); color: var(--ink-strong); font-weight: var(--fw-find); }
+.folders { display: grid; gap: var(--space-sm); }
+.folders li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); padding-bottom: var(--space-sm); border-bottom: 1px solid var(--line); }
+.folders code { overflow-wrap: anywhere; }
+.holds { display: grid; gap: var(--space-xs); padding: var(--space-sm) 0 0 var(--space-lg); list-style: disc; }
+.act .holds { color: var(--ink); }
+.settings .act > button { display: inline-flex; align-items: center; min-height: 24px; }
 .settings .group2 > .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .did details summary, .banner summary { cursor: pointer; color: var(--quiet); font-size: var(--fs-small); min-height: 28px; }
 .how { padding-left: 20px; list-style: decimal; }
