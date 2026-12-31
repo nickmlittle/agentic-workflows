@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>337: the Backlog on the new screens</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+header { padding: 5px 12px; border-bottom: 1px solid #a9b8c4; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.end { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+button, select { min-height: 28px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #cfd9e2; color: inherit; font: inherit; cursor: pointer; }
+button[aria-pressed=true] { background: #fff; font-weight: 600; }
+#about { margin: 0; padding: 6px 2px 4px; }
+#room { position: relative; min-height: 0; overflow: hidden; }
+iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+@media (max-width: 899px) { .big { display: none; } .end { margin: 0; } select { max-width: 200px; } button, select { min-height: 44px; } }
+</style>
+<header>
+  <div class="line"><div id="which" class="line" role="group" aria-label="Versions"></div><label for="case">Look at</label><select id="case"></select>
+    <div class="end"><select id="size" class="big" aria-label="Size of the screen"></select><button type="button" id="mode"></button><button type="button" id="again">Start again</button></div></div>
+  <p id="about"></p>
+</header>
+<div id="room"><iframe title="The prototype"></iframe></div>
+<script>
+'use strict';
+// Newest first. Once handed over, a version is never changed.
+const VERSIONS = [
+  { file: 'v1.html', name: '1, a list by status', what: 'A project\'s tickets as one list, grouped by status. Press one: it opens beside the list, as a line on Now does, with "Start it" and "Talk about it".' },
+];
+const CASES = [
+  ['normal', 'A usual day', 'Press "Gift notes on an order", then Start it, then approve.'],
+  ['question', 'Needs you: a question', 'Answer it in the panel, or talk about it.'],
+  ['progress', 'In progress', 'A ticket being built, and one that waits.'],
+  ['blocked', 'Waits for another ticket', 'Start it is off, and says why.'],
+  ['closed', 'Done and dropped opened', 'Folded away until you open them.'],
+  ['talk', 'Talking about a ticket', 'The lead\'s chat, with the ticket in the box.'],
+  ['lead', 'State: failed, the lead can\'t be asked', 'Press "Start it" again.'],
+  ['quiet', 'State: nothing needs you', ''],
+  ['done', 'State: all of it is done', ''],
+  ['empty', 'State: no tickets yet', ''],
+  ['loading', 'State: still reading', ''],
+  ['unread', 'State: tickets couldn\'t be read', 'Such as GitHub Issues with no network.'],
+  ['down', 'State: ae isn\'t running', 'The list is as it was. Nothing can be started.'],
+  ['nomatch', 'State: nothing found', ''],
+  ['switch', 'Another project (a phone picks it at the top)', ''],
+];
+
+const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-337-index-1';
+let at = { which: 0, look: 'normal', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
+try { at = { ...at, ...JSON.parse(localStorage.getItem(INDEX) || '{}') }; } catch { /* it begins with the first */ }
+const save = () => { try { localStorage.setItem(INDEX, JSON.stringify(at)); } catch { /* it forgets */ } };
+const tell = (words) => frame.contentWindow?.postMessage(words, '*');
+function fit() {
+  const room = $('room').getBoundingClientRect(), [, wide, high] = matchMedia('(max-width: 899px)').matches ? [] : SIZES[at.size], scale = wide ? Math.min(1, room.width / wide, room.height / high) : 1;
+  Object.assign(frame.style, wide ? { width: `${wide}px`, height: `${high}px`, transform: `translate(${(room.width - wide * scale) / 2}px, ${(room.height - high * scale) / 2}px) scale(${scale})` } : { width: '', height: '', transform: '' });
+}
+let wanted = null; // the case to begin once the frame has loaded. Without one, it goes on where it was left
+function show(load) {
+  save();
+  const v = VERSIONS[at.which] || VERSIONS[0], c = CASES.find(([id]) => id === at.look) || CASES[0];
+  [...$('which').children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === at.which)));
+  $('case').value = c[0]; $('size').value = at.size; $('mode').textContent = at.mode === 'light' ? 'Dark' : 'Light';
+  $('about').textContent = `${v.what}${c[2] ? ` Try: ${c[2]}` : ''}`;
+  if (load) frame.src = v.file;
+  fit();
+}
+VERSIONS.forEach((v, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = v.name; b.onclick = () => { at.which = i; wanted = at.look; show(true); }; $('which').append(b); });
+CASES.forEach(([id, name]) => $('case').append(new Option(name, id)));
+SIZES.forEach(([name], i) => $('size').append(new Option(name, i)));
+$('case').onchange = (e) => { at.look = e.target.value; show(); tell({ look: at.look }); };
+$('size').onchange = (e) => { at.size = Number(e.target.value); show(); };
+$('mode').onclick = () => { at.mode = at.mode === 'light' ? 'dark' : 'light'; show(); tell({ mode: at.mode }); };
+$('again').onclick = () => { at.look = 'normal'; show(); tell({ look: 'again' }); };
+frame.onload = () => { fit(); tell({ mode: at.mode }); if (wanted) tell({ look: wanted }); wanted = null; };
+addEventListener('resize', fit);
+show(true);
+</script>
+</html>
