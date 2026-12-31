@@ -323,13 +323,13 @@ def test_a_merged_fix_says_what_happened_and_offers_nothing():
 
 @needs_node
 def test_a_github_ticket_is_shown_word_for_word_and_made_on_the_press():
-    draft = {"title": "The gate squeaks", "text": "What the owner saw:\n\n**The gate** squeaks."}
+    draft = {"title": "The gate squeaks", "text": "What the owner saw:\n\n**The gate** squeaks.", "why": "It may touch money."}
     shown = fixed(at="fix", none=True)
     shown["fix"] = {"draft": draft}
     seen, sent = page("""
         out.push(text()); await pressed('Make the ticket'); out.push(posted.filter(([name]) => name === 'flow_file').map(([, body]) => body));
     """, shown)
-    assert draft["text"] in seen and "on GitHub" in seen
+    assert draft["text"] + "\n\n**Risky:** It may touch money." in seen and "on GitHub" in seen  # as it's added there
     assert sent == [{"flow": "f", "text": draft["text"]}]
 
 

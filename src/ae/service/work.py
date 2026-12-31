@@ -141,8 +141,11 @@ class Works:
 
     def file_fix(self, flow: str, text: str) -> None:
         """The owner's press: make the fix's ticket, with exactly this text."""
-        self.fixes.file(flow, text)
-        self.wake()
+        try:
+            self.fixes.file(flow, text)
+        finally:
+            self.wake()  # also when the ticket was made only in part
+
 
     def wake(self, task: str = ALL) -> None:
         """Something happened to this work, or maybe to any."""

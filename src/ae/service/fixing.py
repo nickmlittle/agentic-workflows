@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from ae import sessions, settings, tickets, worktrees
-from ae.errors import AeError
+from ae.errors import AeError, MadeInPart
 from ae.rules import fixing, workflow
 from ae.service import reading
 from ae.service.desk import Desk, tickets_of
@@ -54,7 +54,12 @@ class Fixes:
                 raise AeError("No ticket waits to be made there any more.")
             if draft["text"] != text:
                 raise AeError("The ticket has changed since this page showed it.", "Read it again.")
-            self._store.filed_fix(flow, tickets_of(made_of["project"]).new(tickets.Draft(**draft)).id)
+            try:
+                ticket = tickets_of(made_of["project"]).new(tickets.Draft(**draft)).id
+            except MadeInPart as error:  # it's there, so the next press mustn't make another
+                self._store.filed_fix(flow, error.made)
+                raise
+            self._store.filed_fix(flow, ticket)
 
     def _make(self, flow: str) -> bool:
         made_of = self._store.fix_of(flow)
@@ -81,11 +86,15 @@ class Fixes:
         flow, project, task, back = made_of["flow"], made_of["project"], made_of["task"], made_of["back"]
         words, found = made_of["words"], made_of["found"]
         draft = fixing.ticket(made_of["title"], words, found, made_of["sensitive"])
+        # Once it's risky it stays so, and a later look can find that it is.
+        level = draft["level"]
+        if task and task["agreed"].get(workflow.LEVEL) == workflow.RISKY:
+            level = workflow.RISKY
         desk = Desk(self._store, project, made_of["conversation"], works=SimpleNamespace(tool=self._tool))
         # Work that's off or set up wrong says so here, before any ticket is made.
         agreed, agents = desk.fix_piece(
             what=fixing.brief(words, found, bool(back)), right=list(fixing.RIGHT), repo=self._repo(project),
-            level=task["agreed"][workflow.LEVEL] if task else draft["level"])
+            level=level)
         agreed[fixing.BRIEFED] = back
         ticket = task["ticket"] if task else flow["ticket"]
         if not ticket:

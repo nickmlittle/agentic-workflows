@@ -16,6 +16,9 @@ FOLLOWED = ("fix", "review", "check")
 BRIEFED = "fix"
 
 RIGHT = ("What the owner described no longer happens.", "A test fails without the fix and passes with it.")
+# The brief holds what the owner wrote in the chat, so a pull request says this in its place.
+IN_PUBLIC = "A quick bug fix."
+STOPPED = "This fix was stopped. To have it made again, go back a step."
 NOT_LOOKED = "Nobody looked first: the owner chose to have it fixed from what they said."
 SENSITIVE_WHY = "It may touch money, data, security or sign-in."
 
@@ -86,6 +89,6 @@ def shown(work: workflow.Work) -> dict[str, Any]:
         "changed": list(dict.fromkeys(report["summary"] for report in reports if report.get("summary"))),
         "to_try": next((list(report["to_try"]) for report in reversed(reports) if report.get("to_try")), []),
         "unchecked": list(dict.fromkeys(one["text"] for one in workflow.unchecked(work))),
-        "waits": work.task.get("flow_waits") or work.task["held"],
+        "waits": STOPPED if work.task["state"] == workflow.DROPPED else work.task.get("flow_waits") or work.task["held"],
         "merge": merge,
     }

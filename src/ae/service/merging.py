@@ -734,7 +734,8 @@ class Merging:
             raise checks.Stopped
         work = self.store.work(task)
         why = workflow.why_not_here(work) or work.task.get("flow_waits", "") or (
-            work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else "")
+            work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else
+            "You went back since you said yes." if workflow.yes_is_gone(work) else "")
         if why:
             raise checks.Stopped(why)
 

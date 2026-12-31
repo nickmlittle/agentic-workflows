@@ -1156,6 +1156,11 @@ def _said_yes(work: Work) -> bool:
     return _chose(work, MERGE) == _merges(work)["id"]
 
 
+def yes_is_gone(work: Work) -> bool:
+    """For a bug flow's fix, which only a yes lets merge: whether that yes stopped counting, as when the owner went back."""
+    return bool(work.task.get("flow_asks")) and not _said_yes(work)
+
+
 def goes_by_itself(work: Work) -> bool:
     """Whether what would let it merge now is that all of it is surely fine, and not a yes of the owner's to this."""
     return not _said_yes(work) and not why_not_by_itself(work)

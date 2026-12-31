@@ -75,7 +75,7 @@ function fixing(flow, step) {
   if (fix.draft) {
     return doc('The ticket', 'Waits for you', {
       text: 'This project\'s tickets are on GitHub, so ae sends nothing there until you have read it. It will say:',
-      parts: [{ head: fix.draft.title, pre: fix.draft.text }],
+      parts: [{ head: fix.draft.title, pre: [fix.draft.text, fix.draft.why && `**Risky:** ${fix.draft.why}`].filter(Boolean).join('\n\n') }],
       acts: [{ does: 'file', words: 'Make the ticket and fix it', go: true, text: fix.draft.text }],
     });
   }

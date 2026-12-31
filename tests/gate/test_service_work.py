@@ -12,8 +12,8 @@ from simulated_work import switched_on
 
 from ae import sessions
 from ae import tickets
-from ae.errors import AeError
-from ae.rules import flows, lead
+from ae.errors import AeError, MadeInPart
+from ae.rules import flows, going, lead
 from ae.rules import now
 from ae.rules import workflow as rules
 from ae.service import schema
@@ -1799,6 +1799,76 @@ def test_a_clean_reviewed_and_checked_fix_does_not_merge_without_the_press(world
     work, _ = fix_of(world, chat)
     assert rules.goes_by_itself(work) is False and work.task["state"] == "going"
     assert world.main() == world.first and world.question("merge")
+
+
+def test_the_pull_request_of_a_fix_says_nothing_of_what_was_written_or_found(bug):
+    world, chat, _ = bug
+    world.goes_on()
+    work, _ = fix_of(world, chat)
+    text = going.pull_request(work)
+    assert "squeaks" not in text and "hinge" not in text and "A quick bug fix." in text and "It's right when:" in text
+
+
+def test_a_merge_under_way_does_not_land_once_the_yes_stopped_counting(bug):
+    """Back and undo leaves the flow where it was, so only the yes itself tells."""
+    world, chat, flow = bug
+    world.goes_on()
+    fix_of(world, chat)
+    really = world.works.merging._must_be_on
+
+    def meanwhile(task):
+        if world.work.going:  # the merge has begun
+            world.works.merging._must_be_on = really
+            world.store.flow_back(flow, "review", "back")
+            world.store.flow_back(flow, "review", "undo", undo=True)
+        return really(task)
+
+    world.works.merging._must_be_on = meanwhile
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.main() == world.first and world.question("merge")
+
+
+def test_a_fix_that_turns_out_to_touch_money_is_risky_from_then_on(world, git):
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    builds_and_says_what_to_try(world)
+    chat, flow = a_bug(world, FOUND, {**FOUND, "sensitive": "yes"})
+    world.goes_on()
+    assert fix_of(world, chat)[0].task["agreed"]["level"] == "everyday"
+    world.store.flow_back(flow, "investigate", "still wrong")
+    world.works.wake()
+    world.goes_on()
+    assert fix_of(world, chat)[0].task["agreed"]["level"] == "risky"
+
+
+def test_a_stopped_fix_says_so(bug):
+    world, chat, _ = bug
+    world.goes_on()
+    work, _ = fix_of(world, chat)
+    world.store.drop(work.task["id"], "Not now.")
+    fix = shown(world, chat)["fix"]
+    assert "stopped" in fix["waits"] and not fix["merge"]
+
+
+def test_a_github_ticket_that_was_made_only_in_part_is_not_made_twice(world, git, monkeypatch):
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    builds_and_says_what_to_try(world)
+    monkeypatch.setattr(fixing, "published", lambda project: True)
+    chat, flow = a_bug(world)
+    world.goes_on()
+    made = []
+
+    def in_part(draft):
+        made.append(world.tickets.new(draft).id)
+        raise MadeInPart(f"Ticket {made[-1]} was made, without its labels.", "Don't make it again.", made[-1])
+
+    monkeypatch.setattr(fixing, "tickets_of", lambda project: SimpleNamespace(new=in_part))
+    text = shown(world, chat)["fix"]["draft"]["text"]
+    with pytest.raises(AeError, match="without its labels"):
+        world.works.file_fix(flow, text)
+    world.works.file_fix(flow, text)
+    world.goes_on()
+    assert len(made) == 1 and fix_of(world, chat)[0].task["ticket"] == made[0]
 
 
 def test_the_lead_hears_that_ae_started_the_fix_not_that_the_owner_chose_to(bug):
