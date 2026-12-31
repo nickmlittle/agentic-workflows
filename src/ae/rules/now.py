@@ -297,7 +297,8 @@ def _flight(task: Row, stages: Sequence[Row], records: Mapping[str, Any]) -> dic
     stands = _stands(task, records, state, paused)
     return {"task": task["id"], "ticket": task["ticket"], "title": task["title"], "step": step, "of": of, "name": name,
             "state": state, "why": why, "chat": chat, "paused": paused, "stands": stands,
-            "until": records.get("limits", {}).get(task["id"]) if stands == "limit" else None}
+            "until": records.get("limits", {}).get(task["id"]) if stands == "limit" else None,
+            "tool": work.last["tool"] if (work := records["works"].get(task["id"])) and _quiet(work) == "limit" else ""}
 
 
 def _stands(task: Row, records: Mapping[str, Any], state: str, paused: bool) -> str:

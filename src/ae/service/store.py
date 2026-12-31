@@ -3983,6 +3983,8 @@ class Store:
                 "SELECT task, version, place, name, state, "
                 "round((julianday(ended) - julianday(began)) * 86400, 1) AS seconds FROM stage")
             state = self.state()
+            approved = {one["task"] for one in self._db.execute(
+                "SELECT task FROM decision WHERE kind = ? AND state = 'answered'", (decisions.WORK,))}
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "no_pictures": looking.never(),
@@ -4003,10 +4005,10 @@ class Store:
                 "built": {one["task"]: one["id"] for one in self._db.execute(
                     "SELECT attempt.task, conversation.id FROM conversation JOIN attempt ON conversation.attempt = attempt.id "
                     "WHERE attempt.role = 'builder' ORDER BY attempt.rowid, conversation.rowid")},
-                # Also of approved work that can't begin, which is held or paused and still counts as proposed.
+                # Also of approved work that hasn't begun, or can't: it still counts as proposed, and Now has a row for it.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (
-                              one["held"] or one["paused"] or one["flow"]))},
+                              one["held"] or one["paused"] or one["flow"] or one["id"] in approved))},
             }
 
     def _fixes_shown(self) -> dict[str, Row]:

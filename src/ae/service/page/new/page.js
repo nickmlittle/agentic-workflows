@@ -11,12 +11,14 @@ import { alreadyThere } from './covered.js';
 import * as decided from './decided.js';
 import * as designs from './design.js';
 import { waitsToSign } from './flow-rules.js';
-import { arrivals, chevron, moving } from './moves.js';
+import { arrivals, chevron, moving, working } from './moves.js';
 import * as says from './now-rules.js';
 import * as settings from './settings.js';
 import { hasDraft } from './sheet.js';
 import * as starter from './starter.js';
 import * as stopping from './stop.js';
+import * as piecework from './work.js';
+import { never } from './standing.js';
 
 const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets', 'decisions'].map((name) => [name, new Map()]));
 // What builders say and run comes apart from the lead's, and is the same to look at.
@@ -252,7 +254,10 @@ const forPanel = () => context.forCards('', {
 /** The chat in the address, if it names one. */
 function open() {
   const at = route(location.hash);
-  if (at.view === 'chat') chat.show(at.id, context, at.plan, at.at); else chat.leave();
+  if (at.view !== 'work') piecework.leave();
+  if (at.view === 'chat') { chat.show(at.id, context, at.plan, at.at); return; }
+  chat.leave();
+  if (at.view === 'work') piecework.show(at.id, context);
 }
 
 /* ---- small parts ---- */
@@ -371,7 +376,7 @@ function held(where) {
 function doneLink(one, f) {
   if (!one.task) return one.title;
   const chat = one.chat || one.conversation;
-  return h('a', { class: 'underlined', href: chat ? says.talk(chat) : says.work(one.task), 'data-f': f }, one.title);
+  return h('a', { class: 'underlined', href: chat ? says.talk(chat) : says.piece(one.task), 'data-f': f }, one.title);
 }
 
 /** Each item of a stream: done, being built with its step, and lined up. What a finished stream didn't do is left in the
@@ -393,11 +398,10 @@ function building(s) {
 
 /* ---- Now ---- */
 
-/** The builder's chat of a piece of work, or the work in today's page while there's none. */
+/** The builder's chat of a piece of work, or the screen of the work while there's none. */
 function builder(task) {
-  const builds = (a) => a?.task === task && ['builder', 'designer'].includes(a.role); // not a reviewer's
-  const its = [...kept.conversations.values()].filter((c) => c.attempt && builds(kept.attempts.get(c.attempt))).sort((a, b) => (a.made < b.made ? -1 : 1)).at(-1);
-  return its ? says.talk(its.id) : says.work(task);
+  const its = piecework.builderChat(kept, task);
+  return its ? says.talk(its.id) : says.piece(task);
 }
 
 function block(f) {
@@ -419,9 +423,21 @@ const needs = (w) => says.need(w, { builder: byBuilder(w), tools });
 /** What a line goes by where it's named by itself. */
 const lineWords = (w) => (w.title ? `${w.title}: ${needs(w)}` : needs(w));
 
-const mark = (wait, stuck) => h('span', { class: 'nm' },
+/** A row's mark by how the work stands, with that in a word for a screen reader. */
+const MARKS = { running: ['turn', 'at work'], ready: ['turn', 'getting ready'], paused: ['bars', 'paused'], pausing: ['turn', 'pausing'], stopped: ['bars', 'stopped'], refused: ['bars', 'not merged'], off: ['bars', 'switched off'], limit: ['ring', 'waits'], turn: ['ring', 'waits'] };
+function standsMark(stands) {
+  if (!MARKS[stands]) return null;
+  const [shape, word] = MARKS[stands];
+  if (shape === 'turn') return [working(), h('span', { class: 'unseen' }, word)];
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+  svg.setAttribute('viewBox', '0 0 12 12'); svg.setAttribute('class', `tickmark ${shape === 'ring' ? 'todo' : 'twobars'}`); svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', shape === 'ring' ? 'M6 2.2a3.8 3.8 0 1 0 .01 0z' : 'M4 2.5v7M8 2.5v7');
+  svg.append(path);
+  return [svg, h('span', { class: 'unseen' }, word)];
+}
+const mark = (wait, stuck, stands) => h('span', { class: 'nm' },
   stuck || wait?.kind === 'held' ? h('span', { class: 'bang', role: 'img', 'aria-label': 'stuck' }, '!')
-    : wait && h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }));
+    : wait ? h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }) : standsMark(stands));
 
 /** One thing that waits, as a line that opens it. */
 function waitLine(row, tail) {
@@ -477,14 +493,14 @@ function listRow(group, row) {
   }
   if (row.type === 'flight') {
     return h('li', { class: `${cls} making` }, h('a', { class: 'nl', href: builder(row.flight.task), 'data-f': `t:${row.flight.task}` },
-      mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)), h('span', { class: 'more gap', 'aria-hidden': 'true' }));
+      mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)), h('span', { class: 'more gap', 'aria-hidden': 'true' }));
   }
   if (row.type === 'fixes') {
     const its = row.fixes, key = `next:fixes:${group.project}`, open = ui.open.has(`in:fixes:${group.project}`);
     const next = queued(`fixes:${group.project}`, its.next); // also while it's shut, so that nothing is new later
     return [
       h('li', { class: `${cls}${row.says ? ' making' : ''}` },
-        h('button', { type: 'button', class: 'nl', 'data-f': key, 'aria-expanded': String(open), onclick: toggle(`in:fixes:${group.project}`) }, mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)),
+        h('button', { type: 'button', class: 'nl', 'data-f': key, 'aria-expanded': String(open), onclick: toggle(`in:fixes:${group.project}`) }, mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)),
         count(`in:fixes:${group.project}`, row.name, 0, 0)),
       open && h('li', { class: 'inside' }, beingBuiltLink(row.lone), its.next.length > 0 && [h('h3', {}, `${its.next.length} lined up`), h('ul', {}, next)],
         its.done_since > 0 && h('p', {}, `${its.done_since} done since you left`)),
@@ -494,7 +510,7 @@ function listRow(group, row) {
   const next = s.planned ? [] : queued(s.id, s.next);
   const tail = s.planned ? h('span', { class: 'more gap', 'aria-hidden': 'true' }) : count(key, s.title, s.done, s.total);
   const top = row.wait ? waitLine({ wait: row.wait, name: row.name }, tail)
-    : h('li', { class: `${cls}${row.says ? ' making' : ''}` }, named(group.project, row, 'nl', mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)), tail);
+    : h('li', { class: `${cls}${row.says ? ' making' : ''}` }, named(group.project, row, 'nl', mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)), tail);
   return [top, !s.planned && ui.open.has(key) && inside(s, next, row.lone)];
 }
 
@@ -626,14 +642,15 @@ const sheet = () => ui.more && [
 function draw() {
   asking.fresh();
   const at = route(location.hash);
-  document.body.dataset.view = at.view;
+  document.body.dataset.view = at.view === 'work' ? 'chat' : at.view;
   ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : at.project, ui.project);
   const after = backlog.keeping(at);
   redraw($('side'), side());
   const had = drawPanel(); // before the list, which shows which line is open
-  redraw($('main'), ['chat', 'settings'].includes(route(location.hash).view) ? [] : main());
+  redraw($('main'), ['chat', 'settings', 'work'].includes(route(location.hash).view) ? [] : main());
   focusPanel(had);
   chat.draw();
+  piecework.draw();
   starter.draw(context);
   settings.draw(context);
   redraw($('tabs'), tabs());
@@ -681,7 +698,7 @@ addEventListener('hashchange', async (e) => {
     box?.focus();
     box?.setSelectionRange(box.value.length, box.value.length);
   }
-  if (to !== 'chat' && to !== 'backlog') scrollTo(0, 0);
+  if (to !== 'chat' && to !== 'backlog' && to !== 'work') scrollTo(0, 0);
 });
 
 // A link away from these screens: say what's been seen first, as the next page would cut the request off.
@@ -715,6 +732,7 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;
+  if (e.key === 'Escape' && never()) { draw(); return; }
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
   if (e.key === 'Escape' && !ui.more && route(location.hash).view === 'settings') { location.hash = '#now'; return; }
