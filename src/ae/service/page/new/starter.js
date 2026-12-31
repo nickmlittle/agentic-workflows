@@ -19,6 +19,8 @@ const FLOWS = {
     steps: 'Interview, Design (or a worked example, if it\'s back end only), Can it be built, Build plan, Plan review, Build, Your check' },
   bug: { ask: 'What goes wrong?', hint: 'What you did, and what you saw', none: 'Say what goes wrong.', words: 'new:what',
     steps: 'Investigate, Fix, Review, Your check' },
+  walk: { ask: 'Which part? (optional)', hint: 'Checkout, from the basket to the receipt', words: 'new:part', otherwise: 'The whole app',
+    steps: 'Walk through, Your pick, Tickets' },
 };
 const KINDS = [
   ['Shape', [['feature', 'New feature', 'Talk it through, approve a design, then it\'s built.']]],
@@ -65,7 +67,7 @@ async function send() {
 }
 
 async function begin(kind) {
-  const { what, on } = parts.setups[kind], words = what.value.trim(), project = on.value, mode = kind === 'bug' ? drafts[MODE] || 'prove' : 'prove';
+  const { what, on } = parts.setups[kind], words = what.value.trim() || FLOWS[kind].otherwise || '', project = on.value, mode = kind === 'bug' ? drafts[MODE] || 'prove' : 'prove';
   if (busy) return;
   pressed = kind;
   missing = (!project && 'Choose a project.') || (!words && FLOWS[kind].none) || '';

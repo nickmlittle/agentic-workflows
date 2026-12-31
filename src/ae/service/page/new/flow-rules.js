@@ -187,7 +187,25 @@ function fixing(flow, step) {
   return doc(title, check && fix.merge ? 'Waits for you' : fix.waits ? 'Waiting' : '', { parts, acts });
 }
 
-const BUSY = { bug: { investigate: 'The developer is making it happen' }, feature: { buildable: 'A developer is checking it can be built',
+/** A walkthrough's screens, which ae pictures itself once a developer has named them: see `ae.service.pictures`. */
+function walking(flow, step) {
+  const taken = flow.walk, read = step.reading, now = flow.at === step.block;
+  const doc = (tag, text, more = {}) => ({ title: 'Screenshots', tag, text, written: false, parts: [], acts: [], ...more });
+  if (now && step.state === 'stuck') return doc('Stuck', read.why || read.summary, { acts: [{ does: 'retry', reading: read.id, words: 'Try again' }] });
+  if (!taken) {
+    if (read?.state === 'limit') return doc('Waiting', `${read.why} It goes on once that's over.`);
+    return doc('', read ? 'The developer is choosing which screens to picture.' : 'Nothing yet.');
+  }
+  const again = (words) => (now ? [{ does: 'retake', shoot: taken.id, words }] : []);
+  if (taken.state === 'failed') return doc('', `No pictures. ${taken.why}`, { acts: again('Try again') });
+  if (taken.state !== 'done') {
+    const count = taken.screens.length === 1 ? '1 screen' : `${taken.screens.length} screens`;
+    return doc(flow.paused ? 'Paused' : '', `Taking pictures of ${count}.`);
+  }
+  return doc('', step.write_up, { pictures: { task: taken.task, screens: taken.screens }, acts: again('Take again') });
+}
+
+const BUSY = { walk: { walk: 'The developer is choosing the screens' }, bug: { investigate: 'The developer is making it happen' }, feature: { buildable: 'A developer is checking it can be built',
   plan: 'The developer is writing the build plan', review: 'Someone new is reading the plan', check: 'A developer is trying it' } };
 // What's said at these goes to the lead, as the plan's writer and reader, and who tries it, are told nothing of the talk.
 const UNTOLD = ['plan', 'review', 'check'];
@@ -203,6 +221,8 @@ export function box(flow) {
   if (flow && atSignOff(flow) && flow.face === 'back') return { to: 'Lead', hint: 'Say what\'s wrong with it' };
   if (flow && (atSignOff(flow) || (flow.at === 'fix' && unsigned(flow))) && flow.design?.set) return { to: 'Designer', hint: 'Say what to change' };
   if (flow?.at === 'check' && flow.fix) return { to: 'Lead', hint: 'Say if it\'s still wrong' };
+  // With the screens in front of them, what the owner says is to the lead.
+  if (flow?.kind === 'walk' && flow.steps.find((one) => one.block === flow.at)?.state !== 'stuck') return null;
   if (!BUSY[flow?.kind]?.[flow.at] || UNTOLD.includes(flow.at)) return null;
   const step = flow.steps.find((one) => one.block === flow.at);
   if (flow.kind === 'feature' && step.state === 'stuck' && step.reading?.found) return null; // only a press answers it
@@ -342,6 +362,7 @@ export function pane(flow, see) {
   if (flow.kind === 'feature' && step.block === 'build' && flow.build) return building(flow, step);
   if (flow.kind === 'feature' && step.block === 'build' && flow.at === 'build' && !flow.started && flow.plan) return planned(flow, step);
   if (flow.kind === 'feature' && step.block === 'check' && step.state !== 'skipped' && (step.reading || flow.at === 'check')) return trying(flow, step);
+  if (flow.kind === 'walk' && step.block === 'walk' && step.state !== 'skipped') return walking(flow, step);
   if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return flow.kind === 'feature' ? buildable(flow, step) : reading(step, empty);

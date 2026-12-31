@@ -77,6 +77,7 @@ TOLD = {
     "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "plan", "tried", "given", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
+    "shoot": ("id", "flow", "since", "state", "why", "shots", "made", "rev"),
     "flow_sign": ("id", "flow", "design", "version", "key", "sha", "files", "happened", "press", "made", "rev"),
 }
 LISTS = {
@@ -107,7 +108,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
+    "sessions", "said", "shots", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
     "draft", "files", "still_open", "example", "example_signed", "tried", "given",
 }
 
@@ -116,7 +117,7 @@ TURN = "session = ? AND kind = 'turn' AND how = 'going'"
 YES_OR_NO = ({"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"})
 LONGEST_NAME = 100
 LONGEST_ONCE = 100
-STARTED = ("bug", "feature")  # the flows that can be started so far
+STARTED = ("bug", "feature", "walk")  # the flows that can be started
 FLOW_NOTE = "flow"  # a line in a chat's talk about a move of its flow. The page shows it as it is
 ASIDE = ("screen", "change")  # those of its moves after which what was signed off, or drawn, before counts no more
 # Moves after which a plan that's made again waits for the owner's press: what they signed or asked for may differ.
@@ -1775,7 +1776,7 @@ class Store:
         press, which is kept with the first step."""
         run = flows.new(kind, mode=mode)
         if kind not in STARTED:
-            raise AeError("Only a quick bug fix and a new feature can be started so far.", "Say it in your own words instead.")
+            raise AeError("That flow can't be started yet.", "Say it in your own words instead.")
         with self._change():
             before = self._said_once("conversation", once)
             made = self.start_chat(project, words, once)
@@ -2671,6 +2672,12 @@ class Store:
                 if flow["plan"]:
                     self._put("flow", flow["id"], plan={**flow["plan"], "findings": report["findings"], "reviewed": ""})
             flow = self._one("flow", its["flow"])
+            key = (flow["kind"], its["block"])
+            if report and report.get("screens") and key in workflow.SHOOTS and flow["at"] == its["block"]:
+                step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], its["block"])[0]
+                if step["changed"] == its["since"]:
+                    self._put_if_new("flow_step", step, write_up=report["summary"])
+                    self._want_shoot(step, report["screens"])
             if report and (flow["kind"], its["block"]) in workflow.TRIALS and flow["at"] == its["block"]:
                 step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], its["block"])[0]
                 if step["changed"] == its["since"]:
@@ -2711,7 +2718,7 @@ class Store:
             before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", its["flow"], its["block"]) if one["report"]]
             asks = (found["kind"], its["block"]) in workflow.ASKS
             plans = (found["kind"], its["block"]) in workflow.PLANS
-            gives, more, merged = "", [], None
+            gives, more, merged = ("screens" if (found["kind"], its["block"]) in workflow.SHOOTS else ""), [], None
             trial = (found["kind"], its["block"]) in workflow.TRIALS
             if plans:
                 gives, more = self._to_plan(found, its)
@@ -2754,6 +2761,79 @@ class Store:
         agreed = built[-1]["agreed"] if built else None
         return ([f"The tickets that were built:\n{tickets}"] if built else []), (
             (agreed["repo"], agreed["into"], agreed["lands"]) if agreed else None)
+
+    # A walkthrough's pictures: see `ae.service.pictures`. Each take is on record, so that one that was going as ae
+    # ended is taken once more, and none is taken twice.
+
+    def _want_shoot(self, step: Row, screens: Sequence[Mapping[str, Any]]) -> None:
+        shots = [{"name": one["name"], "path": one["path"], "clicks": list(one["clicks"]), "picture": "", "why": ""}
+                 for one in screens]
+        self._add("shoot", flow=step["flow"], since=step["changed"], state="wanted", why="", shots=shots, made=_now())
+
+    def _last_shoot(self, flow: Row) -> Row | None:
+        """The last take of this time at the flow's walk step."""
+        step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], "walk")
+        taken = self._all("shoot", "flow = ? AND since = ?", flow["id"], step[0]["changed"]) if step else []
+        return taken[-1] if taken else None
+
+    def wanted_shoots(self) -> list[Row]:
+        """The takes to begin: those of flows that are at their walk step and not paused."""
+        with self._reading():
+            if self.all_stopped():
+                return []
+            found = []
+            for one in self._all("shoot", "state = ?", "wanted"):
+                flow = self._one("flow", one["flow"])
+                if flow["at"] == "walk" and not flow["paused"] and self._last_shoot(flow)["id"] == one["id"]:
+                    found.append(one)
+            return found
+
+    def begin_shoot(self, shoot: str) -> Row | None:
+        """Put it on record as going, and give it with its chat. None if it's not to begin any more."""
+        with self._change():
+            if not any(one["id"] == shoot for one in self.wanted_shoots()):
+                return None
+            made = self._put("shoot", shoot, state="going")
+            return {**made, "conversation": self._one("flow", made["flow"])["conversation"]}
+
+    def shoot_wanted(self, shoot: str) -> bool:
+        """Whether the flow is still at the step that this take is for, and this time there."""
+        with self._reading():
+            flow = self._one("flow", self._one("shoot", shoot)["flow"])
+            last = flow["at"] == "walk" and self._last_shoot(flow)
+            return bool(last) and last["id"] == shoot
+
+    def end_shoot(self, shoot: str, state: str, why: str = "", shots: Sequence[Mapping[str, Any]] | None = None) -> None:
+        """`done` with what came of each screen, `failed` with why, or `wanted` again where it was cut off."""
+        with self._change():
+            its = self._one("shoot", shoot)
+            if its["state"] != "going":
+                return
+            self._put("shoot", shoot, state=state, why=why, **({"shots": list(shots)} if shots is not None else {}))
+            if state == "wanted" or not self.shoot_wanted(shoot):
+                return
+            flow = self._one("flow", its["flow"])
+            step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], "walk")[0]
+            taken = sum(bool(one["picture"]) for one in shots or ())
+            words = ("The pictures couldn't be taken" if state == "failed" or not taken else
+                     f"{taken} {'screen' if taken == 1 else 'screens'} pictured")
+            self._note_read(flow, step, words)
+
+    def lose_shoots(self) -> None:
+        """Those that were going as ae was killed are wanted again."""
+        with self._change():
+            for one in self._all("shoot", "state = ?", "going"):
+                self._put("shoot", one["id"], state="wanted")
+
+    def flow_retake(self, flow: str, shoot: str) -> Row:
+        """The owner's Take again, or Try again where none came. From an old page, or pressed twice, it does nothing."""
+        with self._change():
+            found = self._one("flow", flow)
+            last = found["at"] == "walk" and self._last_shoot(found)
+            if last and last["id"] == shoot and last["state"] in ("done", "failed"):
+                step = self._all("flow_step", "flow = ? AND block = ?", flow, "walk")[0]
+                self._want_shoot(step, last["shots"])
+            return self._with_steps(self._one("flow", flow))
 
     def _owners_messages(self, flow: Row) -> dict[str, str]:
         """What they wrote in its chat, by the entry's id, in order. Not what they took back."""
@@ -2844,6 +2924,9 @@ class Store:
         if report and report["changes_screen"] == "yes" and self.screen_needed(flow["id"], "developer", report["summary"]):
             return
         self._put("flow_step", step["id"], state="stuck")
+        if step["block"] == "walk":
+            return self._note_read(flow, step, "The developer couldn't name the screens",
+                                   **({"said": report["summary"]} if report else {}))
         if not report:
             words = {"plan": "The developer couldn't write the plan", "review": "The plan couldn't be reviewed",
                      "check": "The developer couldn't try it"}
@@ -4241,7 +4324,7 @@ class Store:
                 "replaced": {one["id"]: one for asked in state["decisions"] if asked["replaces"]
                              for one in self._all("decision", "id = ?", asked["replaces"])},
                 "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"]),
-                           "drawn": self._drawn_for_flow(one)} for one in self._all("flow")],
+                           "drawn": self._drawn_for_flow(one), "shoot": self._last_shoot(one)} for one in self._all("flow")],
                 "fixes": self._fixes_shown(),
                 # The builder's latest chat of each piece of work, also of work that's over.
                 "built": {one["task"]: one["id"] for one in self._db.execute(

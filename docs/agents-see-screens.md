@@ -116,9 +116,51 @@ The code that makes a page is an agent's, so the question isn't only what the br
 
 This is only as strong as Docker's own walls, and Docker has no label on what it lets through beyond those flags. Whoever can change what's at that socket on the Mac can also change where it leads.
 
+**This section is about the `look` tool.** A walkthrough's pictures, which `ae` takes itself, can also be taken on a Mac without Docker: see [below](#a-walkthroughs-pictures).
+
 **On Windows, there's nothing yet.** Docker can't be had on the laptop this is for. A browser can start there, but nothing that was tried holds it and the page's server off the network and the owner's files. A sandbox of Windows' own (an AppContainer, or Windows Sandbox) may do it, but none of that was tried. So on Windows `ae` says it can't look. The same on Linux.
 
-`ae` never tries another way. If the container can't be had or a picture can't be taken, the agent is told why, and told to go on without and say that it hasn't seen it.
+For the `look` tool `ae` never tries another way. If the container can't be had or a picture can't be taken, the agent is told why, and told to go on without and say that it hasn't seen it.
+
+## A walkthrough's pictures
+
+In a walkthrough, a developer of `ae`'s reads the code and names up to 8 screens, with what to click to get to each. Then `ae` takes a picture of each itself, outside any worker, at 390 by 844 points as on a phone. The screens show as tabs beside the talk, with "Take again", and why there's none where one couldn't be taken.
+
+**Where Docker is installed, they're taken in it,** as above. If it's stopped or not set up, `ae` says so.
+
+**On a Mac with no Docker installed, `ae` takes them another way.** Ticket 189 chose never to do that. Ticket 330 reverses that choice for the walkthrough, and only for it: the `look` tool is as it was. The owner accepted it, with what's less tight, below. [What was tried first](superpowers/specs/pictures-without-docker.md) has the findings it rests on.
+
+It needs `chrome-headless-shell`, which you install once:
+
+```
+playwright install --only-shell chromium
+```
+
+and, in the project's settings, besides what the `look` tool needs:
+
+- **How the command takes the address and port**, with `{address}` and `{port}`, such as `--host {address} --port {port}`. It's added to the command. Begun with a name and `=`, such as `PORT={port} HOST={address}`, it's set for the command in place of that.
+- **Which files are your data**, such as `data`. They needn't be listed among the files its page needs.
+
+What the app runs on, and its packages in `node_modules` or `.venv`, have to be there already: it has no internet.
+
+What holds it:
+
+- **A new folder** in `ae`'s data folder that only you can read, with the files from the project's main folder. It's deleted afterwards.
+- **A practice copy of the data.** A SQLite database is copied as it stands, also while the real one is in use, and other files are copied. No link is followed, and files that usually hold secrets stay out, by their names. So clicking changes nothing real. A database that's closed and can't be opened for reading alone stops it: open the app once and try again. A database server isn't covered.
+- **One Mac sandbox** around the app and the browser, which lists what may be read, allows that run's port only and passes only `PATH`, `HOME`, `TMPDIR` and `LANG`. It isn't the sandbox of the checks.
+- **It's first started without your data,** to see what it listens on. With the data it's looked at again, as soon as it listens and before each page is opened. If it listens on anything but this Mac, it's stopped: no picture.
+- **Everything it started is stopped,** also a child that took a session of its own, and what's left of a run when `ae` was killed is stopped when `ae` starts again.
+
+**What's less tight than Docker:**
+
+- **There's no walled-off network.** An app that listens on every address can be reached from your network until `ae` sees it, and the sandbox can't keep it from doing so. An app that begins to later is only seen before the next page, or at the end.
+- **It runs on your Mac, as you,** held by the sandbox alone. Apple calls `sandbox-exec` deprecated. The browser runs without a sandbox of its own.
+- **It can read the system's folders and what its programs are installed in,** which for Node from Homebrew is all of `/opt/homebrew`, and the names and sizes of other files whose path it guesses. A few of the Mac's own services can be called.
+- **No limit** on memory, processor or disk.
+- **The app and the browser share that sandbox,** so an app could spoil or fake its own pictures.
+- **The browser has no WebGL.**
+
+**Windows and Linux without Docker** take no pictures, and `ae` says so.
 
 ## What was built
 
@@ -159,6 +201,6 @@ Set-up only sees what's committed, and `uv.lock` isn't. So uv picks the versions
 - **It's a screen through pictures,** not the page itself. You can't select or copy text, hovering shows nothing, and each click takes a moment.
 - **A Codex conversation from before the tool** moves to a new thread to get it. What was said goes along, shortened if it's long, but not what its commands and tools answered.
 - **At most 200 MB and 20,000 files** go in. More than that, and `ae` says it can't look.
-- **Windows and Linux** have no way to look. Windows is [ticket 299](https://github.com/nickmlittle/agentic-workflows/issues/299).
+- **Windows and Linux** have no way to look, and without Docker take no walkthrough pictures. Windows is [ticket 299](https://github.com/nickmlittle/agentic-workflows/issues/299).
 - **Pictures aren't cleared away** when a piece of work is. They're in `screens` in `ae`'s data folder.
 - **Images aren't cleared away** either. A changed set-up command makes a new one.

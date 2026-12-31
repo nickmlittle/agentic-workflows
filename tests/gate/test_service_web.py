@@ -309,6 +309,7 @@ EVERY_REQUEST = [
     ("POST", "flow_pause", {"flow": "{flow}"}),
     ("POST", "flow_resume", {"flow": "{flow}"}),
     ("POST", "flow_read_again", {"flow": "{flow}", "reading": "r"}),
+    ("POST", "flow_retake", {"flow": "{flow}", "shoot": "s"}),
     ("POST", "flow_file", {"flow": "{flow}", "text": "What the owner saw"}),
     ("POST", "flow_design", {"flow": "{flow}", "first": True, "once": "fd"}),
     ("POST", "flow_sign", {"flow": "{signing}", "set": "{drawn}", "key": "A", "once": "fg"}),
@@ -409,7 +410,7 @@ def test_a_fix_thats_started_is_told_to_the_lead_and_now_says_where_its_flow_is(
         ("investigate", "Investigate", "now"), ("fix", "Fix", "todo"), ("review", "Review", "todo"),
         ("check", "Your check", "todo")]
     assert flow["steps"][0]["note"] == "A developer makes it happen and finds why."
-    status, refused = api(served, "start_flow", {**body, "kind": "walk", "once": "f2"})
+    status, refused = api(served, "start_flow", {**body, "kind": "repo", "once": "f2"})
     assert status == 400 and len(api(served, "now")[1]["flows"]) == 1
 
 

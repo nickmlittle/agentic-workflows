@@ -5,6 +5,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,9 +13,13 @@ from uuid import uuid4
 
 import pytest
 from outside import commit  # noqa: F401
+from session_contract import soon
 
+from ae import settings
 from ae.errors import AeError
+from ae.rules import now, workflow
 from ae.service import looking, pictures
+from ae.service.store import Store
 
 try:
     import pwd
@@ -332,3 +337,162 @@ def test_without_docker_it_says_what_is_missing_before_anything_is_copied(monkey
     with pytest.raises(AeError, match=said):
         pictures.take(app, [screen()], tmp_path / "ae", docker=False)
     assert not (tmp_path / "ae").exists()
+
+
+# The walkthrough: ae has the screens named, takes the pictures itself, and shows them.
+
+SCREENS = [{"name": "Recipes", "path": "/", "clicks": []}, {"name": "A step", "path": "/cook", "clicks": ["#start"]}]
+NAMED = {"found": True, "summary": "Two screens of cooking.", "items": [], "screens": SCREENS,
+         "question": {"ask": "", "choices": [], "pick": ""}, "sensitive": "unsaid", "changes_screen": "unsaid"}
+
+
+@pytest.fixture
+def walk(tmp_path, shop, monkeypatch):
+    """A project with its app set up, a walkthrough in it, and stand-ins for the browser. `taken` keeps each take."""
+    settings.save_settings(settings.Settings(projects_folder=str(tmp_path)))
+    settings.save_project("shop", settings.ProjectSettings(
+        page_command="python3 server.py", page_address="http://127.0.0.1:8000/", page_files="server.py, web",
+        page_listen="{address} {port}", page_data="data"))
+    made = SimpleNamespace(taken=[], holds=threading.Event(), problem=None, shots=None)
+    made.holds.set()
+
+    def take(app, screens, data, stop=None, docker=None):
+        made.taken.append((app, list(screens)))
+        while not made.holds.wait(0.01):
+            if stop.is_set():
+                raise AeError(pictures.STOPPED)
+        if made.problem:
+            raise AeError(made.problem)
+        return made.shots or [pictures.Shot(looking.PNG + one["name"].encode()) for one in screens]
+
+    monkeypatch.setattr(pictures, "take", take)
+    made.path = tmp_path / "ae.db"
+
+    def opened():
+        made.store = Store(made.path)
+        made.takes = pictures.Takes(made.store, lambda: None)
+
+    def goes_on():
+        made.store.next_reading(made.flow)  # as the work does, which may find that the step is stuck
+        made.takes.look()
+        for one in made.takes.going():
+            one.join(30)
+
+    made.opened, made.goes_on = opened, goes_on
+    opened()
+    project = made.store.make_project("Shop", [str(shop)], settings="shop")["project"]["id"]
+    made.chat = made.store.start_flow(project, "walk", "Cooking, from the list to the last step", "prove", "once")["id"]
+    made.flow = made.store.flow_of(made.chat)["id"]
+    yield made
+    made.takes.closing()
+    made.takes.join()
+    made.store.close()
+
+
+def names_the_screens(walk, **report):
+    reading = walk.store.begin_reading(walk.flow, "claude")
+    walk.store.end_reading(reading["id"], workflow.DONE, report={**NAMED, **report})
+
+
+def shown(walk):
+    (flow,) = now.answer(walk.store.records_of_now())["flows"]
+    return flow
+
+
+def test_a_walkthrough_has_a_developer_name_the_screens_first(walk):
+    assert (shown(walk)["at"], walk.store.next_reading(walk.flow)) == ("walk", workflow.BEGIN)
+    reading = walk.store.begin_reading(walk.flow, "claude")
+    given = walk.store.read_of(reading["id"])
+    assert (given["gives"], given["words"]) == ("screens", ["Cooking, from the list to the last step"])
+    walk.goes_on()
+    assert shown(walk)["walk"] is None and not walk.taken
+
+
+def test_once_the_screens_are_named_ae_takes_their_pictures_and_they_show(walk, shop):
+    names_the_screens(walk)
+    assert (shown(walk)["walk"]["state"], walk.taken) == ("wanted", [])
+    walk.goes_on()
+    ((app, screens),) = walk.taken
+    assert (app.main, app.command, list(app.files), list(app.data), app.listen) == (
+        shop, "python3 server.py", ["server.py", "web"], ["data"], "{address} {port}")
+    assert [(one["path"], one["clicks"]) for one in screens] == [("/", []), ("/cook", ["#start"])]
+    taken = shown(walk)["walk"]
+    assert (taken["state"], [(one["name"], one["why"]) for one in taken["screens"]]) == (
+        "done", [("Recipes", ""), ("A step", "")])
+    assert looking.kept(settings.data_dir(), taken["task"], taken["screens"][1]["picture"]) == looking.PNG + b"A step"
+    assert walk.store.next_reading(walk.flow) == "" and shown(walk)["at"] == "walk"  # it waits for the owner
+    walk.goes_on()
+    assert len(walk.taken) == 1
+
+
+def test_why_there_is_no_picture_shows_and_take_again_takes_them_again(walk):
+    names_the_screens(walk)
+    walk.problem = "The app didn't start: nothing answered at its address."
+    walk.goes_on()
+    failed = shown(walk)["walk"]
+    assert (failed["state"], failed["why"]) == ("failed", walk.problem)
+    walk.problem = None
+    walk.store.flow_retake(walk.flow, failed["id"])
+    walk.store.flow_retake(walk.flow, failed["id"])  # pressed twice, or from an old page
+    walk.goes_on()
+    assert len(walk.taken) == 2 and shown(walk)["walk"]["state"] == "done"
+    walk.shots = [pictures.Shot(why="Nothing on the screen matches."), pictures.Shot(looking.PNG)]
+    walk.store.flow_retake(walk.flow, shown(walk)["walk"]["id"])
+    walk.goes_on()
+    assert [bool(one["picture"]) for one in shown(walk)["walk"]["screens"]] == [False, True]
+    assert shown(walk)["walk"]["screens"][0]["why"] == "Nothing on the screen matches."
+
+
+def test_a_developer_who_cannot_name_a_screen_says_so_and_no_picture_is_taken(walk):
+    names_the_screens(walk, found=False, screens=[], summary="This project has no app with screens.")
+    walk.goes_on()
+    step = shown(walk)["steps"][0]
+    assert (step["state"], shown(walk)["walk"], walk.taken) == ("stuck", None, [])
+
+
+def test_after_a_restart_the_pictures_are_taken_once(walk):
+    names_the_screens(walk)
+    walk.holds.clear()
+    walk.takes.look()
+    soon(lambda: walk.taken)
+    walk.store.close()  # as if ae were killed: the take is still on record as going
+    walk.holds.set()
+    for one in walk.takes.going():
+        one.join(30)
+    walk.opened()
+    assert shown(walk)["walk"]["state"] == "going"
+    walk.goes_on()
+    walk.goes_on()
+    assert len(walk.taken) == 2 and shown(walk)["walk"]["state"] == "done"
+
+
+def test_a_paused_walkthrough_takes_no_picture_until_it_goes_on(walk):
+    names_the_screens(walk)
+    walk.store.flow_pause(walk.flow)
+    walk.goes_on()
+    assert not walk.taken and shown(walk)["walk"]["state"] == "wanted"
+    walk.store.flow_resume(walk.flow)
+    walk.goes_on()
+    assert len(walk.taken) == 1
+
+
+def test_going_on_past_the_walkthrough_stops_the_take_that_runs(walk):
+    names_the_screens(walk)
+    walk.holds.clear()
+    walk.takes.look()
+    soon(lambda: walk.taken)
+    walk.store.flow_skip(walk.flow, "walk", "enough")
+    walk.takes.look()
+    for one in walk.takes.going():
+        one.join(5)
+    assert not walk.takes.going() and shown(walk)["at"] == "pick"
+
+
+def test_ae_ending_stops_the_take_that_runs(walk):
+    names_the_screens(walk)
+    walk.holds.clear()
+    walk.takes.look()
+    soon(lambda: walk.taken)
+    walk.takes.closing()
+    walk.takes.join()
+    assert not walk.takes.going()

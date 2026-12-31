@@ -100,6 +100,9 @@ class ProjectSettings:
     page_address: str = ""  # where that answers, such as http://127.0.0.1:8000/
     page_files: str = ""  # what it needs to start, with a comma between: nothing else of the project goes to it
     page_setup: str = ""  # fetches what its page needs. Only the owner runs it, in `ae screens set-up`
+    # For a walkthrough's pictures where there's no Docker: see `ae.service.pictures`.
+    page_listen: str = ""  # how the command takes its address and port, such as --host {address} --port {port}
+    page_data: str = ""  # which files are the owner's data, with a comma between: a practice copy of them is used
 
 
 def config_dir() -> Path:

@@ -24,16 +24,18 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import process, settings
 from ae.errors import AeError
 from ae.rules import worker
-from ae.service import checks, looking, shut
+from ae.service import app_of, checks, looking, shut
+from ae.service.store import Store
 
 WIDE, HIGH, SCALE = 390, 844, 3  # a phone's size in points, and its pixels to a point
 RUNS = "walk-runs"  # in ae's data folder
@@ -58,10 +60,112 @@ NO_LISTEN = ("Say in the project's settings how its app takes the address and po
 BEYOND = ("The app listens beyond this Mac, on %s, so ae stopped it and took no picture. Others on your network could "
           "have reached it. Its command has to make it listen on 127.0.0.1 only.")
 STOPPED = "The pictures were stopped before they were done."
+NO_FOLDER = "This project has no folder with its app in it."
 
 SQLITE = b"SQLite format 3\0"
 BESIDE = ("-wal", "-shm", "-journal")  # what SQLite keeps beside a database
 COPIES_WITHIN = 60.0  # seconds, for one database
+
+
+# The takes of a flow's walkthrough.
+
+
+class Takes:
+    """Takes the pictures that are wanted, each in a thread of its own. What's wanted, and what came of it, is on
+    record: see `Store.wanted_shoots`."""
+
+    def __init__(self, store: Store, wake: Callable[[], None]) -> None:
+        self._store, self._wake = store, wake
+        self._lock = threading.RLock()
+        self._going: dict[str, tuple[threading.Thread, threading.Event]] = {}  # by the take's id
+        self._swept = self._closing = False
+
+    def look(self) -> None:
+        """Begin those that are wanted, and stop those that their flow has left behind."""
+        with self._lock:
+            if self._closing:
+                return
+            self._sweep()
+            for shoot, (_, stop) in list(self._going.items()):
+                if not self._store.shoot_wanted(shoot):
+                    stop.set()
+            for one in self._store.wanted_shoots():
+                if one["id"] in self._going or not (made := self._store.begin_shoot(one["id"])):
+                    continue
+                stop = threading.Event()
+                thread = threading.Thread(target=self._run, args=(made, stop), daemon=True)
+                self._going[one["id"]] = thread, stop
+                thread.start()
+
+    def going(self) -> list[threading.Thread]:
+        with self._lock:
+            return [thread for thread, _ in self._going.values()]
+
+    def stop_all(self) -> None:
+        with self._lock:
+            for _, stop in self._going.values():
+                stop.set()
+
+    def closing(self) -> None:
+        with self._lock:
+            self._closing = True
+        self.stop_all()
+
+    def join(self) -> None:
+        for thread in self.going():
+            thread.join()
+
+    def _sweep(self) -> None:
+        """What was going as ae was killed. Once, as nothing of this one is going yet."""
+        if not self._swept:
+            self._swept = True
+            self._store.lose_shoots()
+            if sys.platform == "darwin":
+                sweep(settings.data_dir())
+
+    def _run(self, made: Mapping[str, Any], stop: threading.Event) -> None:
+        state, why, shots = "failed", "", None
+        try:
+            taken = take(self._app(made["conversation"]), made["shots"], settings.data_dir(), stop=stop)
+            shots = [{**screen, "picture": _kept(f"walk-{made['flow']}", screen, shot.picture), "why": shot.why}
+                     for screen, shot in zip(made["shots"], taken)]
+            state = "done"
+        except Exception as error:
+            if not isinstance(error, (AeError, OSError)):
+                traceback.print_exc()
+            why = f"{error} {getattr(error, 'next_step', '') or ''}".strip()
+        finally:
+            if stop.is_set():  # ae is ending, or the flow moved on: taken then if it's still wanted
+                state, why, shots = "wanted", "", None
+            try:
+                self._store.end_shoot(made["id"], state, why, shots)
+            except AeError:
+                pass  # ae is stopping. It's taken again when it's back
+            except Exception:
+                traceback.print_exc()
+            with self._lock:
+                self._going.pop(made["id"], None)
+            self._wake()
+
+    def _app(self, conversation: str) -> App:
+        """The app of the chat's project, as the owner set it up."""
+        here, main = app_of.app(self._store, self._store.project_of(conversation))
+        if not (here.page_command and here.page_address and here.page_files):
+            raise AeError(NO_APP)
+        if not main or not main.is_dir():
+            raise AeError(NO_FOLDER)
+        return App(main, here.page_command, here.page_address, looking.declared(here.page_files),
+                   looking.declared(here.page_data), here.page_listen,
+                   looking.project_image(main.name, here.page_setup))
+
+
+def _kept(task: str, screen: Mapping[str, Any], picture: bytes) -> str:
+    """Keep a picture with ae's own data, and give the name that the page asks for it by. Empty for none."""
+    if not picture:
+        return ""
+    looking.record(settings.data_dir(), task,
+                   {"width": WIDE, "height": HIGH, "path": screen["path"], "by": "ae", "why": ""}, picture)
+    return looking.records(settings.data_dir(), task)[-1]["picture"]
 
 
 # The practice copy.
