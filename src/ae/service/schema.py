@@ -511,6 +511,33 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         """ALTER TABLE stream ADD COLUMN had TEXT""",
         _note_what_streams_had,
     ),
+    (
+        # A piece of work going through one of the fixed flows, above any tickets: `ae.rules.flows`. A chat has at most one.
+        """CREATE TABLE flow (
+            id TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL UNIQUE REFERENCES conversation (id),
+            kind TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            at TEXT NOT NULL,
+            face TEXT NOT NULL,
+            face_why TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+        # Where each of its steps stands, since when, and the owner's press that put it there. "" if ae did.
+        """CREATE TABLE flow_step (
+            id TEXT PRIMARY KEY,
+            flow TEXT NOT NULL REFERENCES flow (id),
+            block TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('done', 'now', 'skipped', 'stuck', 'todo')),
+            changed TEXT NOT NULL,
+            press TEXT NOT NULL,
+            rev INTEGER NOT NULL,
+            UNIQUE (flow, block)
+        )""",
+        # The flow that a piece of work belongs to. None for work outside a flow.
+        """ALTER TABLE task ADD COLUMN flow TEXT REFERENCES flow (id)""",
+    ),
 )
 
 
