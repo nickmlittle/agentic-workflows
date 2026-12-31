@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket 327: when the reviewer is out of usage</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font: 14px/1.5 system-ui, sans-serif; background: #f3eab8; color: #222; }
+  header { padding: 8px 14px; border-bottom: 2px dashed #8a7d2e; }
+  h1 { font-size: 14px; margin: 0; }
+  ul { margin: 4px 0 0; padding: 0; list-style: none; }
+  a { color: #222; }
+  a[aria-current] { font-weight: 700; text-decoration: none; }
+  iframe { flex: 1; border: 0; width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ticket 327: when the reviewer is out of usage. Version 2 was chosen on 31 December 2026. Versions, newest first.</h1>
+  <ul>
+    <li><a href="v2.html" target="version" aria-current="true">Version 2 (chosen)</a>: you set who reviews first, by dragging or with the arrow keys. The other screens follow that order.</li>
+    <li><a href="v1.html" target="version">Version 1</a>: the first drawing. The setting, and what you see when a review moves to Claude or waits.</li>
+  </ul>
+</header>
+<iframe name="version" src="v2.html" title="The chosen version"></iframe>
+<script>
+  for (const a of document.querySelectorAll('a[target=version]')) a.onclick = () => {
+    for (const other of document.querySelectorAll('a[target=version]')) other.removeAttribute('aria-current');
+    a.setAttribute('aria-current', 'true');
+  };
+</script>
+</body>
+</html>
