@@ -1,7 +1,13 @@
 """A review that waits, or that the other tool took on, on the real page (ticket 327)."""
 
+import json
+import subprocess
+
 import pytest
-from test_page_rules import NODE
+from test_page_copy import BROWSER
+from test_page_new import SETUP
+from test_page_now import NEW
+from test_page_rules import NODE, NODE_MAY_TAKE
 from test_page_stages import screen
 from test_page_steps import reading
 from test_page_work import attempt, work
@@ -68,3 +74,64 @@ def test_a_review_that_is_done_says_who_did_it_and_who_did_not():
     done["stages"][1]["plan"] = {**done["stages"][1]["plan"], "tool": "claude", "by": {"of": "codex", "why": "limit"}}
     got = screen("out.push(under('first review'));", done)
     assert got == [("by Claude, not Codex")]
+
+
+# The front page, where the chat of the builder's work says the same and has the same two buttons.
+
+def front(scenario, given):
+    """The builder's chat on the front page, over `given` as the work that ae tells of."""
+    conversation = {"id": "c1", "rev": 1, "project": "p", "seen": 99, "attempt": "build-1", "made": "1", "stream": None,
+                    "away": None, "title": ""}
+    before = f"""
+const WORK = {json.dumps(given)};
+answers.state = () => ({{ ...none(), rev, problem: '', projects: [{{ id: 'p', rev: 1, name: 'shop', folders: [], settings: '' }}],
+  conversations: [{json.dumps(conversation)}], tasks: [{{ ...WORK.task, rev: 1, project: 'p' }}],
+  attempts: [{{ ...WORK.attempts[0], rev: 1, task: 't', conversation: 'c1' }}] }});
+const Element = Object.getPrototypeOf(document.getElementById('chat')); // the stand-in's classList can't be asked
+Object.defineProperty(Element, 'classList', {{ get: () => ({{ toggle() {{}}, add() {{}}, remove() {{}}, contains: () => false }}) }});
+answers.work = () => WORK;
+answers.conversation = () => ({{ entries: [], decisions: [], earlier: 0, more: false }});
+"""
+    helpers = """
+const chat = () => document.getElementById('chat');
+const said = () => chat().textContent, below = () => chat().querySelectorAll('button').map((one) => one.textContent).filter((one) => /Try|Have/.test(one));
+const hit = async (name) => { chat().querySelectorAll('button').find((one) => one.textContent === name).onclick(); await settle(); };
+const sent = (name) => posted.filter(([each]) => each === name).map(([, body]) => body);
+"""
+    code = (f"{BROWSER}const stored = {{}}, at = '#chat/c1', phone = false;\n{SETUP}{before}{helpers}const out = [];\n"
+            f"await import({(NEW / 'page.js').as_uri()!r}); await settle();\n{scenario}\n"
+            "process.stdout.write(JSON.stringify(out)); process.exit(0);")
+    ran = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
+                         encoding="utf-8", timeout=NODE_MAY_TAKE)
+    assert ran.returncode == 0 and ran.stdout, ran.stderr
+    return json.loads(ran.stdout)
+
+
+def test_the_front_pages_chat_says_why_a_review_waits_with_both_buttons():
+    got, = front(f"out.push([said().includes({RISKY!r}), below()]);", waiting())
+    assert got == [True, ["Try now", "Have Claude review this one"]]
+
+
+def test_the_front_page_offers_only_to_try_now_while_both_are_out():
+    assert front("out.push(below());", waiting(other="")) == [["Try now"]]
+
+
+def test_the_front_pages_buttons_try_again_or_hand_the_review_over():
+    got = front("""
+        await hit('Try now');
+        out.push(sent('try_now'), said().includes('Tried just now: still no usage, until 16:00.'));
+        await hit('Have Claude review this one');
+        out.push(sent('review_with'));
+    """, waiting())
+    assert got == [[{"task": "t"}], True, [{"task": "t", "tool": "claude"}]]
+
+
+def test_the_front_page_says_why_another_tool_reviews_and_has_no_button():
+    got, = front(f"out.push([said().includes({MOVED['line']!r}), below()]);", {**reading(), "review": MOVED})
+    assert got == [True, []]
+
+
+def test_the_front_pages_chat_of_finished_work_says_nothing_of_a_review_that_waited():
+    done = waiting()
+    done["task"]["state"] = "dropped"
+    assert front(f"out.push(said().includes({RISKY!r}));", done) == [False]
