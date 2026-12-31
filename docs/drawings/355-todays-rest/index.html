@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>355: the rest of Today's page on the new screens</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+header { padding: 5px 12px; border-bottom: 1px solid #a9b8c4; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.end { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+button, select { min-height: 28px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #cfd9e2; color: inherit; font: inherit; cursor: pointer; }
+button[aria-pressed=true] { background: #fff; font-weight: 600; }
+#about { margin: 0; padding: 6px 2px 4px; }
+#room { position: relative; min-height: 0; overflow: hidden; }
+iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+@media (max-width: 899px) { .big { display: none; } .end { margin: 0; } select { max-width: 200px; } button, select { min-height: 44px; } }
+</style>
+<header>
+  <div class="line"><div id="which" class="line" role="group" aria-label="Versions"></div><label for="case">Look at</label><select id="case"></select>
+    <div class="end"><select id="size" class="big" aria-label="Size of the screen"></select><button type="button" id="mode"></button><button type="button" id="again">Start again</button></div></div>
+  <p id="about"></p>
+</header>
+<div id="room"><iframe title="The prototype"></iframe></div>
+<script>
+'use strict';
+// Newest first. Once handed over, a version is never changed.
+const VERSIONS = [
+  { file: 'v2.html', name: '2', what: 'New: changed files, review findings and their ticks, ae\'s tests, and the builder\'s report, while something builds (list, 7.).' },
+  { file: 'v1.html', name: '1', what: 'Everything that only Today\'s page does, on the new screens. Pick what to look at from the list.' },
+];
+const CASES = [
+  ['normal', '1. A usual day, on Now', 'Press any piece of work. Then try the "…" beside a project.'],
+  ['running', '1. A builder at work: Pause and Stop', 'Press Stop, then Carry on or End this work.'],
+  ['stopped', '1. Stopped by you: carry on or end', 'End this work asks twice.'],
+  ['refused', '1. You said no to the merge', 'Ask me again, or end it.'],
+  ['limit', '1. Waits for Claude\'s usage limit', 'Try now, or have Codex take over.'],
+  ['ending', '1. Asked a second time before it ends', ''],
+  ['ended', '1. Ended', ''],
+  ['turn', '2. No chat yet: waits its turn', 'What Today\'s page showed for it, here.'],
+  ['nochat', '2. No chat: stopped before a builder began', 'Carry on, or end it.'],
+  ['ready', '2. No chat: its copy is being got ready', ''],
+  ['merged', '2. No chat: the lead merged a small fix', ''],
+  ['commands', '3. The lead\'s commands', 'Type in the box, or press "/". Arrows and Enter choose.'],
+  ['fresh', '3. After a new lead started', 'Open "What it was told".'],
+  ['busy', '3. /fresh while the lead is at work', 'Press "/", then fresh lead.'],
+  ['work', '4. Settings: work is on, with folders', 'Switch work off (asks twice), and take a folder back.'],
+  ['off', '4. Work is switched off', 'Then look at the work that waits.'],
+  ['offwork', '4. A piece of work while work is off', ''],
+  ['alerts', '5. Alerts: off', 'Turn them on.'],
+  ['alertson', '5. Alerts: on', ''],
+  ['blocked', '5. Alerts: the browser blocks them', ''],
+  ['nosupport', '5. Alerts: the browser has none', ''],
+  ['health', '6. Health: a usual project', 'Set a limit of 60 seconds. Clear the ticked worktrees.'],
+  ['slow', '6. Health: the tests got slower', '"Slow tests" also shows under the project in the list.'],
+  ['looking', '6. Health: still working it out', ''],
+  ['healthwrong', '6. Health: couldn\'t be worked out', 'Press Try again.'],
+  ['healthempty', '6. Health: nothing to show yet', ''],
+  ['cleared', '6. Health: cleared, but one stayed', ''],
+  ['paused', '1. Paused by you', 'Continue, stop or end it.'],
+  ['treeserror', '6. Worktrees: couldn\'t be looked at', 'Press Look again.'],
+  ['treesclearing', '6. Worktrees: being cleared', ''],
+  ['treessome', '6. Worktrees: some couldn\'t be looked at', ''],
+  ['building', '7. While it builds: changes so far', 'Press the counts under the steps. Open a file.'],
+  ['testing', '7. ae runs the tests', 'Press the test count.'],
+  ['reviewing', '7. A reviewer reads it', 'The builder\'s report is there.'],
+  ['fixing', '7. Fixing: findings and their ticks', 'Open a finding\'s "Why it matters".'],
+  ['failed', '7. ae\'s tests failed', 'Open "What it said".'],
+  ['built', '7. Built: what came of it', 'Findings, checks, files and report.'],
+  ['fileslooking', '7. Changes: still looking', ''],
+  ['filesgone', '7. Changes: can\'t be shown', ''],
+  ['filesnone', '7. Changes: none yet', ''],
+  ['filesmany', '7. Changes: too many to show', ''],
+  ['nochecks', '7. A project with no checks', ''],
+  ['down', 'State: ae isn\'t running', 'Nothing can be pressed that would need ae.'],
+];
+
+const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-355-index-2';
+let at = { which: 0, look: 'normal', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
+try { at = { ...at, ...JSON.parse(localStorage.getItem(INDEX) || '{}') }; } catch { /* it begins with the first */ }
+const save = () => { try { localStorage.setItem(INDEX, JSON.stringify(at)); } catch { /* it forgets */ } };
+const tell = (words) => frame.contentWindow?.postMessage(words, '*');
+function fit() {
+  const room = $('room').getBoundingClientRect(), [, wide, high] = matchMedia('(max-width: 899px)').matches ? [] : SIZES[at.size], scale = wide ? Math.min(1, room.width / wide, room.height / high) : 1;
+  Object.assign(frame.style, wide ? { width: `${wide}px`, height: `${high}px`, transform: `translate(${(room.width - wide * scale) / 2}px, ${(room.height - high * scale) / 2}px) scale(${scale})` } : { width: '', height: '', transform: '' });
+}
+let wanted = null; // the case to begin once the frame has loaded. Without one, it goes on where it was left
+function show(load) {
+  save();
+  const v = VERSIONS[at.which] || VERSIONS[0], c = CASES.find(([id]) => id === at.look) || CASES[0];
+  [...$('which').children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === at.which)));
+  $('case').value = c[0]; $('size').value = at.size; $('mode').textContent = at.mode === 'light' ? 'Dark' : 'Light';
+  $('about').textContent = `${v.what}${c[2] ? ` Try: ${c[2]}` : ''}`;
+  if (load) frame.src = v.file;
+  fit();
+}
+VERSIONS.forEach((v, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = v.name; b.onclick = () => { at.which = i; wanted = at.look; show(true); }; $('which').append(b); });
+CASES.forEach(([id, name]) => $('case').append(new Option(name, id)));
+SIZES.forEach(([name], i) => $('size').append(new Option(name, i)));
+$('case').onchange = (e) => { at.look = e.target.value; show(); tell({ look: at.look }); };
+$('size').onchange = (e) => { at.size = Number(e.target.value); show(); };
+$('mode').onclick = () => { at.mode = at.mode === 'light' ? 'dark' : 'light'; show(); tell({ mode: at.mode }); };
+$('again').onclick = () => { at.look = 'normal'; show(); tell({ look: 'again' }); };
+frame.onload = () => { fit(); tell({ mode: at.mode }); if (wanted) tell({ look: wanted }); wanted = null; };
+addEventListener('resize', fit);
+show(true);
+</script>
+</html>
