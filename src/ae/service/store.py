@@ -1996,7 +1996,9 @@ class Store:
     def draft_fix(self, flow: str, draft: Row) -> None:
         """The ticket that the owner is asked to have made, word for word."""
         with self._change():
-            self.wait_fix(flow, "")
+            found = self._with_steps(self._one("flow", flow))
+            step = next(one for one in found["steps"] if one["block"] == "fix")
+            self._put_if_new("flow_step", step, write_up="")
             self._put_if_new("flow", self._one("flow", flow), draft=dict(draft))
 
     def filed_fix(self, flow: str, ticket: str) -> None:

@@ -576,6 +576,8 @@ def described(one: Row, how: Mapping[str, str], made: Sequence[Row]) -> str:
         line += "Not agreed to yet" if state == OPEN else (
             f"The owner agreed to it, with these tickets: {', '.join(item['title'] for item in one['about']['tickets'])}"
             if one["choices"] == [decisions.YES] else "The owner said not now")
+    elif (one.get("outcome") or {}).get("flow"):
+        line = f"{one['question']} ae started it as the fix, on the owner's press in this flow"
     elif said and said.get("plan"):
         line = f"{one['question']} It was started on the owner's yes to the plan of its stream"
     elif said:

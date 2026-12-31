@@ -122,6 +122,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "flow_back": ({"flow": TEXT, "block": TEXT, "once": TEXT}, {"undo": SWITCH}),
     "flow_pause": ({"flow": TEXT}, {}),
     "flow_read_again": ({"flow": TEXT, "reading": TEXT}, {}),
+    "flow_file": ({"flow": TEXT, "text": TEXT}, {}),
     "flow_resume": ({"flow": TEXT}, {}),
     "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
@@ -606,6 +607,10 @@ class Requests:
 
     def flow_read_again(self, flow: str, reading: str) -> dict:
         return self._moved(self.store.flow_read_again(flow, reading))
+
+    def flow_file(self, flow: str, text: str) -> dict:
+        self.runner.file_fix(flow, text)
+        return self.store.flow_row(flow)
 
     def flow_pause(self, flow: str) -> dict:
         return self._moved(self.store.flow_pause(flow))

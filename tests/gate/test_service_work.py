@@ -13,7 +13,7 @@ from simulated_work import switched_on
 from ae import sessions
 from ae import tickets
 from ae.errors import AeError
-from ae.rules import flows
+from ae.rules import flows, lead
 from ae.rules import now
 from ae.rules import workflow as rules
 from ae.service import schema
@@ -1801,6 +1801,15 @@ def test_a_clean_reviewed_and_checked_fix_does_not_merge_without_the_press(world
     assert world.main() == world.first and world.question("merge")
 
 
+def test_the_lead_hears_that_ae_started_the_fix_not_that_the_owner_chose_to(bug):
+    world, chat, _ = bug
+    world.goes_on()
+    work, _ = fix_of(world, chat)
+    (approval,) = [one for one in work.decisions if one["kind"] == "work"]
+    line = lead.described(approval, {approval["id"]: "answered"}, [])
+    assert "ae started it" in line and "chose" not in line
+
+
 def test_still_wrong_merges_nothing_and_reopens_step_one(bug):
     world, chat, flow = bug
     world.goes_on()
@@ -1870,6 +1879,18 @@ def test_work_that_is_off_says_so_and_the_fix_starts_once_it_is_on(world, git):
     assert world.question("merge") and fix_of(world, chat)
 
 
+def test_skipping_the_fix_before_there_is_one_makes_none(world, git):
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    builds_and_says_what_to_try(world)
+    chat, flow = a_bug(world, on=False)
+    world.goes_on()
+    world.store.flow_skip(flow, "fix", "skip it")
+    switched_on(world.store, chat, {**simulated_work.AGREED})
+    world.works.wake()
+    world.goes_on()
+    assert world.store.flow_of(chat)["at"] == "review" and not world.store.tasks()
+
+
 def test_no_fix_is_made_while_the_flow_is_paused_and_one_after_a_restart(bug):
     world, chat, flow = bug
     world.store.flow_pause(flow)
@@ -1909,6 +1930,8 @@ def test_on_github_tickets_nothing_is_sent_before_the_owner_pressed_on_the_very_
     draft = shown(world, chat)["fix"]["draft"]
     assert draft["title"] == "The gate squeaks" and "The hinge is dry." in draft["text"]
     assert not world.store.tasks() and not world.tickets.open_tickets()
+    rev = world.store._rev
+    assert not world.works.fixes.look() and world.store._rev == rev  # it waits without doing anything more
     world.store.say(chat, "Only at night.", "")
     world.works.wake()
     world.goes_on()

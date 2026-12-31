@@ -67,6 +67,35 @@ function reading(step, empty) {
   return doc('What\'s known', 'Not found yet', 'It didn\'t happen here.', { lead: true, tried: read.items, acts: [...answers, fromSaid] });
 }
 
+/** What stands for Fix, Review and Your check once ae has made the fix, or has its ticket to show before it does. */
+function fixing(flow, step) {
+  const fix = flow.fix, check = step.block === 'check', now = flow.at === step.block;
+  const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0].write_up : '';
+  const doc = (title, tag, more = {}) => ({ title, tag, text: '', written: false, cause: found, parts: [], acts: [], ...more });
+  if (fix.draft) {
+    return doc('The ticket', 'Waits for you', {
+      text: 'This project\'s tickets are on GitHub, so ae sends nothing there until you have read it. It will say:',
+      parts: [{ head: fix.draft.title, pre: fix.draft.text }],
+      acts: [{ does: 'file', words: 'Make the ticket and fix it', go: true, text: fix.draft.text }],
+    });
+  }
+  const parts = [{ head: 'The fix', list: fix.changed, none: step.write_up || 'Nothing yet. This fills in as the fix is made.' }];
+  if (check) parts.push({ head: 'What to try', list: fix.to_try });
+  parts.push({ head: 'Not checked', list: fix.unchecked });
+  if (check && fix.pull_request) parts.push({ head: 'The pull request will say', pre: fix.pull_request });
+  if (check && fix.merge) parts.push({ head: 'Before it merges', text: fix.merge.question });
+  else if (fix.asks) parts.push({ head: 'ae asks you about it on Now', text: fix.asks });
+  if (fix.waits) parts.push({ head: 'It waits', text: fix.waits });
+  const acts = [];
+  if (check && now && !fix.done) {
+    if (fix.merge) acts.push({ does: 'merge', words: fix.merge.label, go: true, decision: fix.merge.decision, choice: fix.merge.choice });
+    acts.push({ does: 'wrong', words: 'Still wrong' });
+  }
+  if (fix.done) return doc('What happened', 'Merged', { parts });
+  const title = check ? 'Try it' : 'The change';
+  return doc(title, check && fix.merge ? 'Waits for you' : fix.waits ? 'Waiting' : '', { parts, acts });
+}
+
 const BUSY = { bug: { investigate: 'The developer is making it happen' } };
 
 /** What the talk says while a developer reads for the step it's at. Empty for none. */
@@ -75,8 +104,9 @@ export function atWork(flow) {
   return step?.reading?.state === 'going' ? BUSY[flow.kind]?.[step.block] || '' : '';
 }
 
-/** Who the box says it's to, and its hint, at a step that's read for, where the developer gets what's written. */
+/** Who the box says it's to, and its hint: the developer at a step that's read for, and the lead at your check. */
 export function box(flow) {
+  if (flow?.at === 'check' && flow.fix) return { to: 'Lead', hint: 'Say if it\'s still wrong' };
   if (!BUSY[flow?.kind]?.[flow.at]) return null;
   const step = flow.steps.find((one) => one.block === flow.at);
   return { to: 'Developer', hint: step.state === 'stuck' && step.reading?.found === false ? 'Say what you saw' : 'Say something' };
@@ -88,6 +118,7 @@ export function pane(flow, see) {
   if (step.state === 'skipped') return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return reading(step, empty);
+  if (flow.fix && see > 0) return fixing(flow, step);
   const found = flow.steps[0].reading && flow.steps[0].state === 'done' ? flow.steps[0] : null;
   return { title, tag: step.reading ? 'Found' : '', text: step.write_up || empty, written: Boolean(step.write_up), acts: [],
     cause: found && see > 0 ? found.write_up : '' };

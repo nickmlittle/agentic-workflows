@@ -78,12 +78,14 @@ def shown(work: workflow.Work) -> dict[str, Any]:
         if one["id"] in (workflow.YES, workflow.UNREVIEWED):
             label = "It works, merge" if one["id"] == workflow.YES else one["label"]
             merge = {"decision": asked["id"], "choice": one["id"], "label": label, "question": asked["question"]}
+    open_one = next((one for one in work.decisions if one["state"] == "open" and one["kind"] in decisions.ABOUT_WORK), None)
     return {
+        "asks": "" if merge or not open_one else open_one["question"],
         "task": work.task["id"],
         "done": work.task["state"] == workflow.DONE,
         "changed": list(dict.fromkeys(report["summary"] for report in reports if report.get("summary"))),
         "to_try": next((list(report["to_try"]) for report in reversed(reports) if report.get("to_try")), []),
-        "unchecked": [one["text"] for one in workflow.unchecked(work)],
+        "unchecked": list(dict.fromkeys(one["text"] for one in workflow.unchecked(work))),
         "waits": work.task.get("flow_waits") or work.task["held"],
         "merge": merge,
     }

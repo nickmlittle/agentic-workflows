@@ -33,6 +33,9 @@ export const pause = (flow, ctx) => flow.at && move(ctx, flow.paused ? 'flow_res
 function answer(flow, act, ctx) {
   if (act.does === 'say') return move(ctx, 'say', { conversation: flow.conversation, text: act.words, once: crypto.randomUUID() });
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
+  if (act.does === 'merge') return move(ctx, 'answer', { decision: act.decision, choices: [act.choice] });
+  if (act.does === 'wrong') return move(ctx, 'flow_back', { flow: flow.flow, block: 'investigate', once: crypto.randomUUID() });
+  if (act.does === 'file') return move(ctx, 'flow_file', { flow: flow.flow, text: act.text });
   return move(ctx, 'flow_skip', { flow: flow.flow, block: act.block, once: crypto.randomUUID() });
 }
 
@@ -64,12 +67,17 @@ export function top(flow, ctx, draw, narrow) {
 }
 
 export function writeup(flow, ctx) {
-  const { title, tag, text, written, lead, cause, tried, acts } = says.pane(flow, of(flow).see);
+  const { title, tag, text, written, lead, cause, tried, parts = [], acts } = says.pane(flow, of(flow).see);
+  const part = ({ head, text: words, list, none, pre }) => {
+    const shown = pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null;
+    return shown && [h('h3', {}, head), shown];
+  };
   const body = [
-    cause && [h('h3', {}, 'What was wrong'), prose(cause), h('h3', {}, title)],
-    written ? prose(text) : h('p', { class: lead ? 'lead-line' : 'muted' }, text),
+    cause && [h('h3', {}, 'What was wrong'), prose(cause), !parts.length && h('h3', {}, title)],
+    written ? prose(text) : text && h('p', { class: lead ? 'lead-line' : 'muted' }, text),
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
-  ].flat().filter(Boolean);
+    parts.map(part),
+  ].flat(2).filter(Boolean);
   const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) =>
     h('button', { type: 'button', class: act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words)));
   return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body), buttons].filter(Boolean);

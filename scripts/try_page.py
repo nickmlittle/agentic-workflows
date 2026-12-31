@@ -563,6 +563,8 @@ class World:
                 report["unchecked"] = LEFT_OUT[stage]
             if any("finished" in one.takes["properties"] for one in session.start.tools if one.name == "report"):
                 report.setdefault("finished", True)
+            if any("to_try" in one.takes["properties"] for one in session.start.tools if one.name == "report"):
+                report.setdefault("to_try", ["Open an order from before the change.", "Press Print. The packing list comes out."])
             worked, told = session.uses("report", **report)
             if not worked:
                 raise AeError(told)

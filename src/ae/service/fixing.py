@@ -62,11 +62,13 @@ class Fixes:
             return False
         task, back = made_of["task"], made_of["back"]
         briefed = task["agreed"].get(fixing.BRIEFED, 0) if task else None
+        if made_of["flow"]["at"] != "fix":
+            return False  # it's made, or the owner skipped the fix
         if task and task["state"] in (workflow.PROPOSED, workflow.GOING):
-            if made_of["flow"]["at"] != "fix" or briefed == back or workflow.why_not_change(self._store.work(task["id"])):
+            if briefed == back or workflow.why_not_change(self._store.work(task["id"])):
                 return False  # as it should be, or an agent is still at it
-        elif task and (briefed == back or task["state"] == workflow.DONE and made_of["flow"]["at"] != "fix"):
-            return False  # they stopped it, or it's merged
+        elif task and briefed == back:
+            return False  # they stopped it
         before = self._store.flow_row(flow), made_of["flow"]["steps"][1]["write_up"]
         try:
             self._brief(made_of)

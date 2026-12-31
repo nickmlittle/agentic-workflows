@@ -276,3 +276,64 @@ def test_at_investigate_the_box_says_developer_as_drawn():
 def test_a_message_that_the_developer_has_offers_no_take_back():
     seen, = page("out.push(text());", looked(), first=with_entries(HAD))
     assert "Only at night" in seen and "The developer has it." in seen and "Take back" not in seen
+
+
+def fixed(at="check", **fix):
+    """A bug flow with its fix, as `now` hands it over."""
+    states = {"fix": ("done", "now", "todo", "todo"), "review": ("done", "done", "now", "todo"),
+              "check": ("done", "done", "done", "now"), "": ("done", "done", "done", "done")}[at]
+    shown = flow(at=at, states=states)
+    shown["steps"][0].update(write_up="The hinge is dry.", reading={"id": "r1", "state": "done", "found": True})
+    shown["fix"] = None if fix.pop("none", False) else {
+        "task": "t", "done": False, "changed": ["The hinge is oiled."], "to_try": ["Open the gate and let go."],
+        "unchecked": ["Whether it shuts in the wind."], "waits": "", "asks": "", "draft": None,
+        "merge": {"decision": "d", "choice": "yes", "label": "It works, merge", "question": "Merge The gate, as it is?"}, **fix}
+    return shown
+
+
+@needs_node
+def test_your_check_lists_what_was_wrong_what_changed_and_what_to_try():
+    seen, = page("out.push(text());", fixed())
+    for words in ("Try it", "Waits for you", "The hinge is dry.", "The hinge is oiled.", "What to try", "Open the gate and let go.",
+                  "Whether it shuts in the wind.", "Merge The gate, as it is?", "It works, merge", "Still wrong"):
+        assert words in seen
+
+
+@needs_node
+def test_it_works_merge_answers_the_merge_question_and_still_wrong_goes_back_to_step_one():
+    merged, wrong = page("""
+        await pressed('It works, merge'); out.push(posted.filter(([name]) => name === 'answer').map(([, body]) => body));
+        await pressed('Still wrong'); out.push(posted.filter(([name]) => name === 'flow_back').map(([, body]) => body));
+    """, fixed())
+    assert merged == [{"decision": "d", "choices": ["yes"]}]
+    assert [(one["flow"], one["block"]) for one in wrong] == [("f", "investigate")]
+
+
+@needs_node
+def test_without_a_question_to_merge_there_is_no_merge_button():
+    seen, = page("out.push(text());", fixed(merge=None, waits="It waits until you continue its flow."))
+    assert "It works, merge" not in seen and "It waits until you continue" in seen and "Still wrong" in seen
+
+
+@needs_node
+def test_a_merged_fix_says_what_happened_and_offers_nothing():
+    seen, = page("out.push(text());", fixed(at="", done=True, merge=None))
+    assert "What happened" in seen and "Merged" in seen and "Still wrong" not in seen and "It works, merge" not in seen
+
+
+@needs_node
+def test_a_github_ticket_is_shown_word_for_word_and_made_on_the_press():
+    draft = {"title": "The gate squeaks", "text": "What the owner saw:\n\n**The gate** squeaks."}
+    shown = fixed(at="fix", none=True)
+    shown["fix"] = {"draft": draft}
+    seen, sent = page("""
+        out.push(text()); await pressed('Make the ticket'); out.push(posted.filter(([name]) => name === 'flow_file').map(([, body]) => body));
+    """, shown)
+    assert draft["text"] in seen and "on GitHub" in seen
+    assert sent == [{"flow": "f", "text": draft["text"]}]
+
+
+@needs_node
+def test_a_pull_request_is_shown_before_it_is_opened():
+    seen, = page("out.push(text());", fixed(pull_request="The gate squeaks\n\nFix this bug."))
+    assert "The pull request will say" in seen and "Fix this bug." in seen

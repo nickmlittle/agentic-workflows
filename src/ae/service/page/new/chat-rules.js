@@ -156,6 +156,8 @@ const of = (d) => (d.kind === 'plan' ? d.about.outcome : (d.kind === 'work' && d
 
 /** An answered question as one plain line: what was chosen, and of what. `also` are more that got the same answer. */
 export function answeredLine(d, also = []) {
+  // A quick bug fix, which ae made and started itself: there was no question to choose anything at.
+  if (d.outcome?.flow) return `ae started the fix, as you asked: ${of(d)}`;
   const said = !d.choices?.length && d.words.trim() ? `You wrote “${d.words.trim()}”` : `You chose “${answered(d)}”`;
   const more = also.length ? ` for ${also.length + 1}` : '';
   return `${said}${more}: ${[d, ...also].map(of).join(', ')}`;
