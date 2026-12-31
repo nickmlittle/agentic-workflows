@@ -20,7 +20,7 @@ def shown(see):
     got = play("""
         const { card, found } = await import(new URL('new/setup.js', here));
         const up = card(yes_, { tell: async () => null, draw: () => {}, down: false });
-        out.push(up.textContent, found(yes_.about, true).textContent);
+        out.push(up.textContent, found(yes_.about).textContent);
     """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";", yes_=yes(see))
     return got
 
@@ -39,3 +39,13 @@ def test_a_new_project_is_set_up_with_one_yes_and_you_see_its_picture():
 def test_an_app_that_wont_start_says_why_and_lets_you_try_again():
     said, _ = shown({"state": "failed", "kind": "nostart", "why": "Nothing answered.", "said": "no module"})
     assert "Nothing answered." in said and "What it said" in said and "Try again" in said and "Have the lead fix it" in said
+
+
+def test_a_changed_apps_question_still_shows_all_that_a_yes_covers():
+    got = play("""
+        const { changed, found } = await import(new URL('new/setup.js', here));
+        out.push(changed(about).textContent, found(about).textContent);
+    """, setup="const here = " + repr(__import__("pathlib").Path(__file__).resolve().parents[1].joinpath("src/ae/service/page/x").as_uri()) + ";",
+               about={**ABOUT, "was": {"page_command": "npm start", "page_files": "web"}})
+    was, now = got
+    assert "npm start" in was and "npm ci" in now and "web/data.json is your own data" in now and "make test" in now

@@ -21,23 +21,23 @@ export async function tell(ctx, conversation, words) {
 const files = (about) => about.page_files.split(',').map((one) => one.trim()).filter(Boolean);
 const port = (about) => about.page_address.match(/:(\d+)/)?.[1] || about.page_address;
 
-/** What would run and what goes into the browser. `whole` is for a project that wasn't set up at all. */
-export function found(about, whole) {
+/** What would run and what goes into the browser: all that a yes covers. */
+export function found(about) {
   const ready = about.page_setup || about.setup, own = about.own || [];
   return h('dl', { class: 'found' },
-    whole && about.setup && fact('Gets a copy ready', code(about.setup), h('small', {}, 'Runs with the internet, and runs the code of the packages it fetches.')),
-    whole && about.checks && fact('Checks it', code(about.checks)),
+    about.setup && fact('Gets a copy ready', code(about.setup), h('small', {}, 'Runs with the internet, and runs the code of the packages it fetches.')),
+    about.checks && fact('Checks it', code(about.checks)),
     fact('Starts the app', code(about.page_command), ' on port ', port(about)),
-    ready && (!whole || ready !== about.setup) && fact('Gets the app ready', code(ready), h('small', {}, 'Runs with the internet, and runs the code of the packages it fetches.')),
+    ready && ready !== about.setup && fact('Gets the app ready', code(ready), h('small', {}, 'Runs with the internet, and runs the code of the packages it fetches.')),
     fact('The browser gets', files(about).map((one, i) => [i > 0 && ', ', code(one)]),
       h('small', {}, own.length > 0 && h('b', {}, `${own.join(', ')} ${own.length > 1 ? 'are' : 'is'} your own data, not in git: agents will see what's in it. `), 'Files that usually hold secrets stay out.')),
-    whole && fact('Finished work', 'goes into ', code(about.into), about.lands === 'laptop' ? ' and stays on this laptop' : ' on GitHub, as a pull request'));
+    fact('Finished work', 'goes into ', code(about.into), about.lands === 'laptop' ? ' and stays on this laptop' : ' on GitHub, as a pull request'));
 }
 
-/** What a changed start command was and is. */
+/** What a changed start command was. What it would be is in `found`, under this. */
 export const changed = (about) => h('dl', { class: 'found' },
   fact('Was', h('s', {}, code(about.was.page_command))), fact('Now', code(about.page_command)),
-  about.was.page_files === about.page_files ? fact('The browser gets', 'the same files') : fact('The browser now gets', files(about).map((one, i) => [i > 0 && ', ', code(one)])));
+  about.was.page_files !== about.page_files && fact('The browser got', code(about.was.page_files)));
 
 const seen = new Map(); // task and picture -> its address, '' if it's gone, null while it's fetched
 /** How many pictures have come, so that what shows one is drawn again. */
@@ -49,7 +49,7 @@ export function picture(see, draw, small = false) {
     api.get('picture', { task: see.task, name: see.picture }).then(({ url }) => { seen.set(key, url || ''); draw(); }, () => { seen.delete(key); });
   }
   const url = seen.get(key);
-  return url ? h('figure', { class: `shot${small ? ' small' : ''}` }, h('img', { src: url, alt: 'Picture of the app' })) : h('p', { class: 'muted' }, url === '' ? 'The picture is gone.' : 'Fetching the picture.');
+  return url ? h('figure', { class: `shot${small ? ' small' : ''}` }, h('img', { src: url, width: see.width, height: see.height, alt: 'Picture of the app' })) : h('p', { class: 'muted' }, url === '' ? 'The picture is gone.' : 'Fetching the picture.');
 }
 
 /** How far ae is: its steps, and which it's at. */

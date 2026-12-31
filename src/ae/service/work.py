@@ -1132,7 +1132,8 @@ class Works:
                 also.append(main)
             given["looks"] = looking.Looks(
                 looking.STEER, folder, settings.data_dir(), work.task["id"], role, here.page_command, here.page_address,
-                drawings, files, also, looking.project_image(main.name if main else "", here.page_setup))
+                drawings, files, also, looking.project_image(main.name if main else "", here.page_setup),
+                now=app_of.held(self.store, project, work.task["agreed"].get("repo", "")))
         if role == workflow.REVIEWER:
             given["shown"] = looking.for_a_reviewer(settings.data_dir(), work.task["id"])
         return given

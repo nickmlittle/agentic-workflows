@@ -427,13 +427,13 @@ function unpassed(w) {
 
 /** The one question of a project's set-up, with how its app is started. */
 function settingUp(w) {
-  const { about } = w, changes = Boolean(about.was), app = w.options.some((one) => one.label === 'Yes, set it up');
-  const whole = app && w.options.some((one) => one.label === 'No, leave it off');
+  const { about } = w, changes = Boolean(about.was);
   return {
     title: w.question,
     body: [
       h('p', {}, changes ? ['The app no longer starts with ', code(about.was.page_command), '. Agents can\'t see it until this is settled.'] : 'So agents can check their screens, they run the app in a shut container with no internet.'),
-      changes ? setup.changed(about) : setup.found(about, whole),
+      changes && setup.changed(about),
+      setup.found(about),
       h('p', {}, h('b', {}, 'Recommended: yes'), about.found_in ? `: found in ${about.found_in}. ` : ': ', 'ae tries it at once and shows you a picture. ', h('span', { class: 'muted' }, 'You\'re asked once.')),
     ],
     presses: offered(w).map((one) => optionPress(w, one)),

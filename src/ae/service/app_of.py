@@ -6,11 +6,13 @@ project that was given these in its settings before there was such a yes keeps t
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from ae.rules import switch
+from ae.service import looking
 from ae.service.known import with_folders
 from ae.service.store import Store
 from ae.settings import ProjectSettings, load_project, load_settings
@@ -31,4 +33,29 @@ def app(store: Store, project: Row, repo: str = "") -> tuple[ProjectSettings, Pa
     if not named:
         return ProjectSettings(), None
     main = load_settings().projects_path / named
+    if repo not in ("", str(main), named):  # those settings are another folder's
+        return ProjectSettings(), None
     return load_project(named) or ProjectSettings(), main
+
+
+def held(store: Store, project: Row, repo: str = "") -> Callable[[], tuple[str, str, list[str], str]]:
+    """What an open `look` asks before each use: the command, address, files and image that count now."""
+    def now() -> tuple[str, str, list[str], str]:
+        here, main = app(store, project, repo)
+        return (here.page_command, here.page_address, looking.declared(here.page_files),
+                looking.project_image(main.name if main else "", here.page_setup))
+    return now
+
+
+def said_yes_to(data: Path) -> dict[str, tuple[Path, str]]:
+    """Folder name -> where it is and what readies its app, for each app that a yes set up. Nothing is changed."""
+    found: dict[str, tuple[Path, str]] = {}
+    if not (data / "service" / "ae.db").exists():
+        return found
+    with closing(Store(data / "service" / "ae.db", settle=False)) as store:
+        for project in store.state()["projects"]:
+            for repo, yes in store.switched(project["id"]).items():
+                here, main = app(store, project, repo) if yes["about"].get("page_command") else (None, None)
+                if here and main and here.page_setup.strip():
+                    found[main.name] = (main, here.page_setup)
+    return found

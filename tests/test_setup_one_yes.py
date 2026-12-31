@@ -136,3 +136,22 @@ def test_the_lead_offers_how_the_app_starts_and_their_own_data_is_called_out(off
     assert about["own"] == ["demo.py", "rooms.db"]
     worked, said = lead.uses("offer_work", checks="make check", setup="", lands="laptop", run="x", files="a")
     assert not worked and "address" in said
+
+
+# What the review found.
+
+
+def test_another_folder_never_borrows_the_apps_settings(desk, repo):  # noqa: F811
+    project = {**desk.store.project_of(desk.chat), "settings": "shop"}
+    settings.save_settings(settings.Settings(projects_folder=str(repo.parent)))
+    settings.save_project("shop", settings.ProjectSettings(local_main="main", page_command="old", page_files="a"))
+    assert app_of.app(desk.store, project, "api") == (settings.ProjectSettings(), None)
+
+
+def test_an_open_look_goes_by_the_yes_that_counts_now(desk, repo):  # noqa: F811
+    project = desk.store.project_of(desk.chat)
+    yes(desk, {**OFFER, **APP})
+    now = app_of.held(desk.store, project)
+    assert now()[0] == APP["page_command"]
+    yes(desk, {**OFFER, **APP, "page_files": "web"})
+    assert now()[2] == ["web"]

@@ -262,8 +262,8 @@ def _answered(
         raise AeError("There's no such setting.")
     given = {**was, **{field: value.strip() for field, value in changed.items()}}
     # The repo for tickets isn't typed: it's where the code came from.
-    if "tickets" in changed and "tickets_repo" not in changed:
-        given["tickets_repo"] = (given["tickets_repo"] or projects.origin(repo.folder) or "") if given["tickets"] == "github" else ""
+    if "tickets_repo" not in changed and changed.get("tickets") == "github" and not given["tickets_repo"]:
+        given["tickets_repo"] = projects.origin(repo.folder) or ""
     wrong = {field: "Say yes or no." for field in ("stays", *SWITCHES) if given[field] not in (YES, NO)}
     stays = given["stays"] == YES
     if not stays and not _may_leave(repo, before):

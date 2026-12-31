@@ -193,7 +193,6 @@ class Trials:
         if stop.is_set() or not self._counts(yes["id"]):
             raise checks.Stopped
         about, merging = yes["about"], self._merging.for_one(lambda line: None, stop)
-        main = merging._main({"id": None, "conversation": yes["conversation"], "agreed": about})
 
         def step(at: str) -> None:
             if stop.is_set():
@@ -201,6 +200,7 @@ class Trials:
             self.store.outcome(yes["id"], "see", {"state": decisions.TRYING, "step": at})
 
         try:
+            main = merging._main({"id": None, "conversation": yes["conversation"], "agreed": about})
             with timed(self.store, "see", "tried", project=yes["project"]):
                 came = self.see(yes["id"], about, main, step, stop)
         except checks.Stopped:

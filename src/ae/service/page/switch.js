@@ -27,7 +27,11 @@ const command = (words, text) => h('div', {}, h('span', { class: 'muted' }, word
 
 /** How a copy is got ready and checked, and what it means where that's little. */
 function how(about) {
-  return [about.setup && command('Gets a fresh copy ready:', about.setup), about.checks && command('Checks it:', about.checks), facts(
+  return [about.setup && command('Gets a fresh copy ready:', about.setup), about.checks && command('Checks it:', about.checks),
+    about.page_command && command('Starts the app, for agents to see it:', `${about.page_command}  at ${about.page_address}`),
+    about.page_command && about.page_setup && command('Gets the app ready, with the internet:', about.page_setup),
+    about.page_command && command('The browser gets:', about.page_files), facts(
+    about.own?.length > 0 && fact('!', 'unsure', h('b', {}, 'Your own data goes in. '), `${about.own.join(', ')}: not in git, and agents will see what's in it.`),
     !about.checks && fact('?', 'unsure', h('b', {}, 'It has no checks. '), 'Only the reviewers can see that something broke, and ae can\'t. You\'re told so again before each merge.'),
     about.leaves_out && fact('?', 'unsure', h('b', {}, 'The checks leave something out. '), about.leaves_out, h('span', { class: 'muted' }, ' It stands under "Nobody checked" before each merge.')),
     about.lands === 'laptop' ? fact('-', '', h('b', {}, 'It stays on this laptop. '), `Work goes into ${about.into} here, and ae pushes nothing.`)

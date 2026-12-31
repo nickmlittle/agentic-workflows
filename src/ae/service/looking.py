@@ -834,6 +834,7 @@ class Looks:
     files: Sequence[str] = ()  # what the owner named for the page: nothing else of the folder goes in
     also: Sequence[Path] = ()  # folders that have what git doesn't track of those, where this one is a copy
     image: str = IMAGE  # the project's, where its page needs a set-up
+    now: Any = None  # what counts now of command, address, files and image, as the owner may say yes to others
     _held: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
     _lock: Any = field(default_factory=threading.Lock, compare=False, repr=False)
 
@@ -884,6 +885,7 @@ class Looks:
         mode = self.mode
         frames, every = motion_for(given)
         with self._lock:
+            self._follow()
             if given.get("go_on"):
                 return self._go_on(temporary, mode, given, frames, every)
             return self._load(temporary, mode, given, frames, every)
@@ -938,6 +940,15 @@ class Looks:
             raise self._failed({**now, "did": did, "steps": len(did)}, error) from error
         self._held["about"] = now
         return self._answer(temporary, now, screen.frames)
+
+    def _follow(self) -> None:
+        """A screen that was opened the old way is shut, so that nothing taken back stays in it."""
+        if not self.now:
+            return
+        new = self.now()
+        if new != (self.command, self.address, list(self.files), self.image):
+            self._shut()
+            self.command, self.address, self.files, self.image = new
 
     def _keep(self, about: Mapping[str, Any], pictures: Sequence[bytes] = ()) -> None:
         if self.task:

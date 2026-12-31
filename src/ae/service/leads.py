@@ -699,7 +699,7 @@ class Lead:
             return ()
         self._looks = looking.Looks(
             looking.STEER, main, settings.data_dir(), "", "lead", here.page_command, here.page_address, files=files,
-            image=looking.project_image(main.name, here.page_setup))
+            image=looking.project_image(main.name, here.page_setup), now=app_of.held(self._store, project))
         return (sessions.Tool("look", self._looks.about(), self._looks.takes(), partial(self._looks, None)),)
 
     def _close_screen(self) -> None:
