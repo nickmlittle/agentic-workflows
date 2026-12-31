@@ -122,6 +122,7 @@ export function stands(work, stage, { question, down, until } = {}) {
   if (work.switch === null && !isDesign(work)) return { how: 'off', words: 'Stands still, as work is off in this project' };
   if (work.next?.do === 'trying') return { how: 'turn', words: 'Waits until the project\'s checks have passed once' };
   if (question && !quiet(question, work)) return { how: 'asks', words: headOf(question, work) };
+  if (work.review?.waits && reviews(stage)) return { how: 'limit', words: `${work.review.step[0].toUpperCase()}${work.review.step.slice(1)}` };
   const why = question?.kind === 'held' ? whyHeld(question, work) : work.task.held === STOPPED_BY_YOU ? 'stopped' : '';
   if (why === 'stopped') return { how: why, words: 'Stopped' };
   if (why === 'limit') return { how: why, words: until ? `Waits until ${until}` : 'Waits for the usage limit' };
@@ -409,9 +410,11 @@ export const spent = (work, stage) => triesOf(work, stage).reduce((sum, one) => 
 
 /** Whether whoever fixes what this review found is done, and only the tests aren't. */
 const handedIn = (work, stage) => { const now = current(work); return onlyTests(work) && answers(now) && reviewBefore(work, now) === stage; };
+const REVIEWER = { claude: 'Claude', codex: 'Codex' };
 /** The few words under a step's name: [words, how]. `at` is now. */
 export function under(work, step, { at = Date.now(), until, clock = () => '', tests = 0 } = {}) {
   const { how, stage } = step, fixed = { asks: ['Needs you', 'you'], stopped: ['Stopped'], cut: ['Stopped'], ended: ['Ended here'], refused: ['You said no'], limit: [until ? `Until ${until}` : 'Waits'], turn: ['Waits its turn'] }[how];
+  if (work.review && stage === current(work) && ['limit', 'going'].includes(how)) return [work.review.step];
   if (fixed) return fixed;
   if (how === 'skipped') return [stage?.skipped_by ? 'skipped' : 'not needed'];
   if (how === 'waiting') return [step.kind === 'merge' ? 'by itself' : stage && (answers(stage) || onlyIfNeeded(work, stage)) ? 'if needed' : ''];
@@ -422,6 +425,8 @@ export function under(work, step, { at = Date.now(), until, clock = () => '', te
   const ticked = how === 'going' && answers(stage) ? toFix(work, stage) : [], done = ticked.filter((one) => tickOf(work, one)).length;
   if (done) return [`says ${done} of ${ticked.length} done`];
   if (how === 'going') return [tries.length ? `${about(Math.max(0, at - Date.parse(tries.at(-1).began)) / 1000)}${again}` : 'starting'];
+  const by = reviews(stage) && how === 'done' ? stage.plan.by : null, moved = by && ['limit', 'asked'].includes(by.why) && by.of !== stage.plan.tool;
+  if (moved || by?.waited && !findingsOf(work, stage).some((one) => one.weight !== 'note')) return [`by ${REVIEWER[stage.plan.tool]}${moved ? `, not ${REVIEWER[by.of]}` : ''}`];
   if (reviews(stage)) { const found = findingsOf(work, stage).filter((one) => one.weight !== 'note'); return [!found.length ? 'nothing to fix' : found.some((one) => !cameOf(work, one).over) && !handedIn(work, stage) ? `${found.length} to fix` : `found ${found.length}`]; }
   return [`${about(spent(work, stage))}${again}`];
 }

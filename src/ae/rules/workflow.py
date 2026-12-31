@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import decisions, designs, looked
+from ae.rules import decisions, designs, looked, reviewers
 from ae.rules.decisions import DELETE, FIRST, FOLDER, HELD, KEEP, MERGE, NO, SKIP, WORK, YES
 
 Row = Mapping[str, Any]
@@ -193,7 +193,7 @@ def _with_agent(stage: dict[str, Any], agents: Mapping[str, Mapping[str, str]]) 
     chosen = {name: agent.get(name) for name in ("tool", "model", "effort")}
     if not all(isinstance(value, str) and value.strip() for value in chosen.values()):
         raise AeError(f"Say which AI tool, model and effort the {stage['role']} has.")
-    return {**stage, **chosen}
+    return {**stage, **chosen, **({"named": True} if agent.get("named") else {})}
 
 
 def agents_now(work: Work) -> dict[str, dict[str, str]]:
@@ -665,6 +665,39 @@ def _last_review(work: Work) -> tuple[str | None, str | None, bool]:
     return reviewed, now, now != reviewed
 
 
+def _who_reviewed(work: Work) -> str:
+    """Who did the reviews that are done, and why them: one moved or waited for is the one to tell of."""
+    read = [one for one in work.stages if one["state"] == DONE and "review" in one["plan"]["shows"]
+            and one["plan"]["tool"] in reviewers.NAMES]
+    if not read:
+        return ""
+    plans = [one["plan"] for one in read]
+    moved = [plan for plan in plans if (plan.get("by") or {}).get("of", plan["tool"]) != plan["tool"]]
+    waited = [plan for plan in plans if (plan.get("by") or {}).get("waited")]
+    plan = (moved or waited or plans[::-1])[0]
+    done = {one["id"] for one in read}
+    nothing = not any(report.get("findings") for stage, report in _reports(work) if stage["id"] in done)
+    return reviewers.done(plan.get("by") or {}, plan["tool"], nothing)
+
+
+def review_now(work: Work) -> dict[str, Any] | None:
+    """What Now and the chat say of the review it's at, when that isn't simply the first one's."""
+    stage = work.stage
+    if not stage or stage["plan"]["role"] != REVIEWER or stage["plan"]["tool"] not in reviewers.NAMES:
+        return None
+    builder = next((one["plan"]["tool"] for one in work.stages if one["plan"]["role"] == BUILDER), "")
+    return reviewers.look(stage["plan"].get("by") or {}, stage["plan"]["tool"], stage["name"], builder)
+
+
+def second_failed(work: Work) -> str:
+    """Whose turn it was, if the reviewer that took over from them stopped on an error."""
+    plan = work.stage["plan"] if work.stage else {}
+    by = plan.get("by") or {}
+    of = by.get("of", "")
+    took_over = plan.get("role") == REVIEWER and by.get("why") in ("limit", "asked") and of not in ("", plan.get("tool"))
+    return of if took_over and work.last and work.last["state"] == FAILED else ""
+
+
 def question(work: Work, kind: str) -> str:
     title = work.task["title"]
     if kind == WORK and (design := work.task["agreed"].get("design")):
@@ -675,6 +708,9 @@ def question(work: Work, kind: str) -> str:
         return f"Start this work: {title}?"
     if kind == SKIP:
         return f"Skip the {work.stage['name']} of {title}?"
+    if kind == HELD and second_failed(work):
+        name = reviewers.NAMES[work.stage["plan"]["tool"]][0]
+        return f"{title} waits for you. The review stopped on an error. What should happen? {name} stopped before it gave its review."
     if kind == HELD:
         why = why_it_waits(work).strip()
         return f"{title} waits for you. {why}{'' if why.endswith(('.', '!', '?')) else '.'} What should happen?"
@@ -690,6 +726,7 @@ def question(work: Work, kind: str) -> str:
     for one in now["repaired"] if now["fits"] else ():
         clashed = f"{', '.join(one['files'])} clashed with it" if one["files"] else "the checks failed with it"
         said.append(f"Main had moved on, and {clashed}. An agent repaired that.")
+    said += [who for who in [_who_reviewed(work)] if who and now["fits"]]
     said = [*_told_of_secrets(now.get("secrets", ())), *said]
     if BRANCH in work.task["agreed"]:
         said.append(f"It was taken up from {branch_told(work.task['agreed'][BRANCH])}.")
@@ -759,6 +796,12 @@ def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
     """What the owner can choose when it can't go on by itself."""
     plan = work.stage["plan"]
     design = is_design(work.task)
+    if (of := second_failed(work)) and (way := next((one for one in ways if one["tool"] == of), None)):
+        name, at = reviewers.NAMES[of][0], plan["by"].get("at")
+        when = f"at {at}" if at else "once it's back"
+        return [{"id": AGAIN, "label": "Try again"},
+                {**_another(work, way), "label": f"Wait for {name}", "detail": f"Wait for {name}: it reviews {when}."},
+                {"id": DROP, "label": "Stop this work", "detail": "Its worktree and its branch stay."}]
     on = "Ask me again" if to_ask_again(work) else "Try once more" if design and _failures(work) else "Carry on"
     found: list[dict[str, Any]] = [{"id": AGAIN, "label": on}]
     if plan["role"] == AE and next_step(work).do != FINISH and _said_yes(work):
@@ -1602,8 +1645,8 @@ def _why_it_waits(work: Work) -> str:
         return ""
     if now.do in (LOOK_AT_IT, READ, FINISH, SKIP_IT, ADD_ROUND):
         return held  # ae tried, and couldn't
-    if at_limit(work) and now.do == START:
-        return work.last["why"] or LIMIT_REACHED
+    if at_limit(work) and now.do == START:  # a review's limit is never a question: see `rules.reviewers`
+        return "" if work.stage["plan"]["role"] == REVIEWER else work.last["why"] or LIMIT_REACHED
     if why_not_this_design(work):
         return held
     if now.do != OWNER or not (work.task["base"] or held):  # one that's only proposed is the lead's to change

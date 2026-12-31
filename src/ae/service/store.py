@@ -2360,6 +2360,12 @@ class Store:
                 self._see(task, workflow.LOOK, there["sha"], True, {"why": "", "secrets": there["secrets"]}, None)
             return placed
 
+    def review_by(self, task: str, stage: str, plan: Mapping[str, Any]) -> None:
+        """Who does this review now, by the owner's order of reviewers and who is out of usage."""
+        with self._change():
+            if self._one("stage", stage)["task"] == task:
+                self._put("stage", stage, plan=dict(plan))
+
     def start(self, task: str, sha: str, carry_on: str | None = None, ours: Row | None = None, told: str = "") -> Row:
         """An attempt at the next stage, from the commit that's there. Say so here before it begins.
 

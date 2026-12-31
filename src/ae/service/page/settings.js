@@ -2,7 +2,7 @@
 // Nothing counts before it's saved. What the owner changed stays here until then, also while they're elsewhere on the page.
 
 import * as api from './api.js';
-import { $, button, fresher, h, redraw, spin, ui } from './kit.js';
+import { $, button, fresher, h, redraw, say, spin, ui } from './kit.js';
 import * as rules from './rules.js';
 import { fetchTools } from './work.js';
 
@@ -65,7 +65,8 @@ function putBack() {
 
 /* In words, for what's to be saved and what was */
 const WORK = [['everyday', 'Everyday work', 'Leads, and whoever builds. Most tickets are this.'], ['risky', 'Risky work', 'A mistake there could expose secrets, lose work or data, or merge or delete the wrong thing.'], ['reviews', 'Reviews', 'Whoever checks finished work. Left on auto, it goes by the level of the work.']];
-const NAMES = { tool: 'The leads\' AI tool', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes', look_at_screens: 'How agents look at a screen', page_command: 'Command that starts its page', page_address: 'Where its page answers', page_files: 'Files its page needs', page_setup: 'Command that fetches what its page needs' };
+const NAMES = { tool: 'The leads\' AI tool', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes', look_at_screens: 'How agents look at a screen', page_command: 'Command that starts its page', page_address: 'Where its page answers', page_files: 'Files its page needs', page_setup: 'Command that fetches what its page needs', reviewers: 'Who reviews', review_out: 'When the reviewer is out of usage' };
+const OUT = { next: 'use the next one', wait: 'wait for it' };
 const PERMISSIONS = { ask: 'ask me', auto: 'auto' };
 const SCREENS = [['steer', 'they steer a browser'], ['screenshots', 'they only take screenshots'], ['none', 'none']];
 function called(field) {
@@ -75,6 +76,8 @@ function called(field) {
 }
 function inWords(scope, field, value) {
   if (field === 'tool') return toolOf(value)?.label || value;
+  if (field === 'reviewers') return value.split(',').map((one) => toolOf(one)?.label || one).join(', then ');
+  if (field === 'review_out') return OUT[value] || value;
   if (field === 'stays') return value === 'yes' ? 'stays on this laptop' : told.get(scope).on_github ? 'goes to GitHub' : 'may be pushed';
   if (field === 'tickets') return value === 'github' ? 'GitHub Issues' : 'files on this laptop';
   if (field === 'look_at_screens') return SCREENS.find(([one]) => one === value)?.[1] || value;
@@ -138,6 +141,7 @@ function keepPlace() {
 const AT_ONCE = ['projects_folder', 'agents_at_once', 'tickets', 'tickets_repo', 'look_at_screens', 'page_command', 'page_address', 'page_files', 'page_setup']; // ae reads these anew each time
 function whenItCounts() {
   const list = saved.list.filter((one) => !one.same), now = list.filter((one) => AT_ONCE.includes(one.field)), later = [...new Set(list.map((one) => one.later).filter(Boolean))];
+  if (list.length && list.every((one) => one.field === 'reviewers' || one.field === 'review_out')) return 'It counts from the next review.';
   const rest = list.some((one) => !one.later && !AT_ONCE.includes(one.field));
   return [now.length > 0 && `This counts at once, also for what's open: ${now.map((one) => one.what).join('; ')}.`,
     later.length > 0 && `Work is on in ${later.join(' and ')}, and goes by your yes from then. What you changed about how it's done there counts once you switch work off and on again.`,
@@ -205,11 +209,63 @@ function openLeads() {
 function tools() {
   const { tools: all } = told.get(LAPTOP), leads = openLeads(), chosen = toolOf(valueOf(LAPTOP, 'tool'));
   return [h('div', { class: 'pane' }, choose(LAPTOP, 'tool', NAMES.tool, all.map((one) => [one.name, `${one.label}${one.there ? '' : ' (not on this laptop)'}`, !one.there && one !== chosen]),
-    'Leads run on it, and whoever builds, unless the lead proposes another. Reviews go to Codex if it\'s on this laptop.',
+    'Leads run on it, and whoever builds, unless the lead proposes another. Who reviews is set below.',
     chosen && !chosen.there && `${chosen.label} isn't on this laptop. ${chosen.install}`,
     chosen && !chosen.terminal && ['With this, ', code('ae'), ` in a terminal can't open agents: it has no ${chosen.label} yet. And saving in `, code('ae setup'), ' puts Claude Code back here.'],
     leads.length > 0 && ['It all counts for what starts from now on. ', leads.length === 1 ? 'This lead is open and keeps what it began with: ' : 'These leads are open and keep what they began with: ', h('b', {}, leads.join(', ')), '. For a new one, go there and type ', code('/fresh'), '. Work you approved keeps what you approved.'])),
+  whoReviews(),
   h('div', { class: 'two' }, all.map(drawTool))];
+}
+/** Who reviews, in the owner's order, and what a review does when the first one is out of usage. */
+function whoReviews() {
+  const gone = !toolOf('codex')?.there, order = gone ? ['claude', 'codex'] : valueOf(LAPTOP, 'reviewers').split(','), out = valueOf(LAPTOP, 'review_out');
+  const label = (tool) => toolOf(tool)?.label || tool, [a, b] = order.map(label);
+  const swap = (tool) => {
+    const next = [...order].reverse();
+    say(`${label(tool)} is now ${next.indexOf(tool) + 1} of 2.`);
+    change(LAPTOP, 'reviewers', next.join(','));
+  };
+  const rows = order.map((tool, i) => {
+    const off = gone && tool === 'codex';
+    const grip = !gone && h('button', { type: 'button', class: 'grip', 'data-f': `grip${tool}`, 'aria-label': `Move ${label(tool)}, ${i + 1} of 2. Drag, or press the up and down arrows.`,
+      onkeydown: (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        if ((e.key === 'ArrowUp') === (i === 1)) swap(tool);
+      } }, h('span', { 'aria-hidden': 'true' }, '≡'));
+    const row = h('li', { class: gone ? 'fixed' : '', onpointerdown: gone ? null : (e) => drag(row, rows.find((one) => one !== row), e, () => swap(tool)) },
+      grip, h('b', {}, off ? '' : `${i + 1}. `, label(tool)), h('span', { class: 'muted' }, off ? 'not on this laptop' : i === 0 ? 'reviews' : out === 'wait' && !gone ? 'not used' : 'if it\'s out'));
+    return row;
+  });
+  const when = choose(LAPTOP, 'review_out', NAMES.review_out, [['next', 'Use the next one', gone], ['wait', 'Wait for it', gone]],
+    gone ? 'Codex isn\'t on this laptop, so Claude Code reviews, in a new session. There is no one to wait for.'
+      : out === 'wait' ? `A review waits until ${a}'s usage limit resets, then goes on by itself.`
+        : `${a} reviews. While its usage limit is reached, ${order[1] === 'claude' ? `a new ${b}` : b} reviews instead, one that didn't build the work, with its Reviews model and effort below. Risky work waits for ${a}.`);
+  if (gone) for (const one of when.querySelectorAll('input')) one.removeAttribute('checked');
+  return h('div', { class: 'pane reviewing' }, h('fieldset', { class: 'one' }, h('legend', {}, 'Who reviews, in this order'), h('ol', { class: 'order' }, rows),
+    !gone && hint('Drag to change the order, or pick a row’s ≡ and press the up and down arrows.')), when);
+}
+/** A row is dragged over the other one. The mouse takes it anywhere, a finger only by its grip, so the page still scrolls. */
+function drag(row, other, e, done) {
+  if (e.button !== 0 || (e.pointerType !== 'mouse' && !e.target.closest('.grip'))) return;
+  const gap = other.offsetTop - row.offsetTop, from = e.clientY;
+  let past = false;
+  row.setPointerCapture?.(e.pointerId);
+  const move = (m) => {
+    const by = Math.max(Math.min(0, gap), Math.min(Math.max(0, gap), m.clientY - from));
+    past = Math.abs(by) > Math.abs(gap) / 2;
+    row.classList.add('lift');
+    row.style.transform = `translateY(${by}px)`;
+    other.style.transform = past ? `translateY(${-gap}px)` : '';
+  };
+  const end = (u) => {
+    row.onpointermove = row.onpointerup = row.onpointercancel = null;
+    if (past && u.type === 'pointerup') return done();
+    row.classList.remove('lift');
+    row.style.transform = other.style.transform = '';
+  };
+  row.onpointermove = move;
+  row.onpointerup = row.onpointercancel = end;
 }
 function drawTool(tool) {
   const rows = (ids) => WORK.filter(([id]) => ids.includes(id)).map(([id, label, about]) => {

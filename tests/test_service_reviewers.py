@@ -1,0 +1,202 @@
+"""Who reviews, and what happens when one is out of usage. The examples are those of ticket 327's signed off
+drawing, `docs/drawings/327-review-fallback/v2.html`.
+
+git and the worktree are real, and so is the database. See `simulated_work` for the rest.
+"""
+
+import time
+
+import pytest
+from engine_tools import approved, bench, says, works_on  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
+
+from ae import sessions, settings
+from ae.rules import workflow
+from ae.service import now
+
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
+
+AT = 5000  # when the limit is over
+
+
+def out_of_usage(bench, *tools, until=AT):
+    """These tools end every session at their limit. The others do the work."""
+    def does(session, text):
+        if session.id.split("-")[0] in tools:
+            session.ends(sessions.LIMIT, "The limit is over at 6.", until)
+        else:
+            bench.does(session, text)
+    bench.tools.does = does
+
+
+def agreed(bench, **more):
+    bench.propose(**more)
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+
+
+def reviews(bench):
+    """Who began each review, with what it came to."""
+    return [(one["tool"], one["how"] or one["state"]) for one in bench.work.attempts if one["role"] == workflow.REVIEWER]
+
+
+def asked(bench):
+    return [one["kind"] for one in bench.open_questions()]
+
+
+def test_everyday_work_uses_the_next_one_in_a_new_session_that_didnt_build_it(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench)
+    assert asked(bench) == ["merge"]
+    assert reviews(bench)[:2] == [("codex", workflow.LIMIT), ("claude", "finished")]
+    mine = {role: [id for one in bench.work.attempts if one["role"] == role for id in one["sessions"]]
+            for role in (workflow.BUILDER, workflow.REVIEWER)}
+    assert not set(mine[workflow.BUILDER]) & set(mine[workflow.REVIEWER])
+
+
+def test_the_next_one_has_its_reviews_model_and_effort(bench):
+    settings.save_settings(settings.Settings(tools={"claude": settings.ToolSettings(
+        reviews=settings.Choice("small", "low"))}))
+    out_of_usage(bench, "codex")
+    agreed(bench)
+    last = next(one for one in bench.work.attempts if one["role"] == workflow.REVIEWER and one["tool"] == "claude")
+    assert (last["model"], last["effort"]) == ("small", "low")
+
+
+def test_risky_work_waits_for_the_first_one_and_asks_nothing(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench, level="risky")
+    assert asked(bench) == [] and reviews(bench) == [("codex", workflow.LIMIT)]
+    assert workflow.why_it_waits(bench.work) == ""
+    bench.tools.does, bench.now = bench.does, AT + 1
+    bench.goes_on()
+    assert asked(bench) == ["merge"] and [tool for tool, _ in reviews(bench)] == ["codex"] * 2
+
+
+def test_wait_for_it_waits_for_the_first_one(bench):
+    settings.save_settings(settings.Settings(review_out="wait"))
+    out_of_usage(bench, "codex")
+    agreed(bench)
+    assert asked(bench) == [] and reviews(bench) == [("codex", workflow.LIMIT)]
+    bench.tools.does, bench.now = bench.does, AT + 1
+    bench.goes_on()
+    assert asked(bench) == ["merge"] and [tool for tool, _ in reviews(bench)] == ["codex"] * 3
+
+
+def test_the_next_piece_doesnt_try_the_one_that_is_out(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench)
+    first = bench.task
+    bench.answer("merge", "yes")
+    bench.goes_on()
+    bench.task = None
+    bench.propose("The latch")
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+    assert bench.task != first
+    assert {tool for tool, _ in reviews(bench)} == {"claude"}
+
+
+def test_both_out_and_the_first_one_back_reviews_it(bench):
+    def does(session, text):
+        tool = session.id.split("-")[0]
+        if bench.work.stage["plan"]["role"] == workflow.REVIEWER and bench.now < AT:
+            session.ends(sessions.LIMIT, "Out.", AT if tool == "claude" else AT + 4000)
+        else:
+            bench.does(session, text)
+    bench.tools.does = does
+    agreed(bench)
+    assert asked(bench) == [] and [tool for tool, _ in reviews(bench)] == ["codex", "claude"]
+    bench.now = AT + 1
+    bench.goes_on()
+    assert asked(bench) == ["merge"] and reviews(bench)[2] == ("claude", "finished")
+
+
+def test_with_no_time_given_it_tries_again_now_and_then(bench):
+    out_of_usage(bench, "codex", until=0)
+    agreed(bench, level="risky")
+    assert asked(bench) == [] and len(reviews(bench)) == 1
+    bench.tools.does, bench.now = bench.does, bench.now + 3600
+    bench.goes_on()
+    assert asked(bench) == ["merge"]
+
+
+def test_claude_first_and_a_new_claude_reviews_claudes_work(bench):
+    settings.save_settings(settings.Settings(reviewers="claude,codex"))
+    agreed(bench)
+    assert {tool for tool, _ in reviews(bench)} == {"claude"}
+
+
+def test_try_now_tries_the_first_one_before_its_time(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench, level="risky")
+    bench.works.try_now(bench.task)
+    bench.goes_on()
+    assert [tool for tool, _ in reviews(bench)] == ["codex", "codex"] and asked(bench) == []
+    bench.tools.does = bench.does
+    bench.works.try_now(bench.task)
+    bench.goes_on()
+    assert asked(bench) == ["merge"]
+
+
+def test_the_owner_has_the_other_one_review_this_one(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench, level="risky")
+    bench.works.review_with(bench.task, "claude")
+    bench.goes_on()
+    assert reviews(bench)[1] == ("claude", "finished")
+    assert asked(bench) in ([], ["merge"])
+
+
+def test_the_ticket_and_the_merge_question_say_who_reviewed_and_why(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench)
+    why = "Claude Code, not Codex: Codex's usage limit was reached."
+    assert f"Reviewed by {why}" in bench.question("merge")["question"]
+    assert f"First review by {why[:-1]}" in str(bench.ticket)
+
+
+def test_the_merge_question_says_that_it_waited(bench):
+    settings.save_settings(settings.Settings(review_out="wait"))
+    out_of_usage(bench, "codex")
+    agreed(bench)
+    assert "The review waits for Codex: its usage limit is reached" in str(bench.ticket)
+    assert "You chose to wait for Codex." in str(bench.ticket)
+    bench.tools.does, bench.now = bench.does, AT + 1
+    bench.goes_on()
+    assert "Reviewed by Codex, after waiting for its usage." in bench.question("merge")["question"]
+
+
+def review_words(bench):
+    return workflow.review_now(bench.work)
+
+
+def test_now_and_the_chat_say_that_risky_work_waits(bench):
+    out_of_usage(bench, "codex")
+    agreed(bench, level="risky")
+    said = review_words(bench)
+    at = time.strftime("%H:%M", time.localtime(5000))
+    assert said["row"] == f"First review · waits for Codex until {at}"
+    assert said["line"] == f"This is risky work, so only Codex reviews it. Its usage limit is reached until {at}. It goes on by itself at {at}."
+    assert said["waits"] and said["other"] == "claude"
+    (project,) = now.answer(bench.store)["projects"]
+    assert [one["why"] for its in [*project["streams"], project["fixes"] or {}] for one in its.get("flight", ())] == [said["row"]]
+
+
+def test_a_reviewer_that_took_over_and_errs_offers_to_wait_for_the_first(bench):
+    def does(session, text):
+        if session.id.startswith("codex"):
+            session.ends(sessions.LIMIT, "The limit is over at 6.", 5000)
+        elif "review" in text.lower():
+            session.ends(sessions.FAILED, "It broke.")
+        else:
+            bench.does(session, text)
+    bench.tools.does = does
+    agreed(bench)
+    question = bench.question("held")
+    assert [one["label"] for one in question["options"]] == ["Try again", "Wait for Codex", "Stop this work"]
+    assert question["options"][1]["detail"].startswith("Wait for Codex: it reviews at ")
+    assert "The review stopped on an error." in question["question"]
+    assert "It stopped on an error before it gave a review." in str(bench.ticket)

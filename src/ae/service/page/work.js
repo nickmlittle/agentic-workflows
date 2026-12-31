@@ -595,7 +595,9 @@ function stageParts(one, step, columns) {
   const words = mine && rules.onYour(approvalOf(one));
   if (words) part('began', [words, task.held], () => h('p', { class: 'muted' }, `Started ${words} `, canStop(one) && stopButton(one, 'began')));
   if (ui.down && mine) part('down', [ui.trying], () => page.wrong({ how: ui.down }));
-  if (how === 'limit' && !ui.down) part('held', [ui.trying, more.until, more.question?.id], () => drawLimit(one, more, role));
+  const review = mine && ['going', 'limit'].includes(how) && !ui.down ? one.review : null;
+  if (review?.line) part('review', [review, ui.trying, ui.tried], () => drawReview(one, review));
+  if (how === 'limit' && !review?.waits && !ui.down) part('held', [ui.trying, more.until, more.question?.id], () => drawLimit(one, more, role));
   if (question) part(`ask${question.id}`, sigOfQuestion(question), () => drawQuestion(one, question));
   if (how === 'refused') part('refused', [ui.ending], () => h('div', { class: 'do' }, button('Ask me again', () => page.tell('carry_on', { task: task.id }), 'solid'), endButton(one)));
   if (how === 'off') part('off', [ui.ending], () => [h('p', { class: 'prose' }, 'You switched work off in this project. Everything is kept, and it can go on once that\'s on again.'), h('div', { class: 'do' }, endButton(one))]);
@@ -650,6 +652,14 @@ export function drawLimit(one, { until, question }, role) {
   const stage = work.current(one), last = work.triesOf(one, stage).at(-1), other = question?.options.find((each) => each.id.startsWith('use ')), go = async () => { ui.trying = 'limit'; page.changed(); await page.tell('carry_on', { task: one.task.id }); setTimeout(() => { ui.trying = ''; page.changed(); }, 1500); };
   const free = other && tools.find((each) => each.name === other.id.slice(4) && each.not_held);
   return h('section', { class: 'wrong' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '-'), h('div', {}, h('h3', {}, `${last.tool === 'claude' ? 'Claude' : work.toolName(last.tool)}'s usage limit is reached${until && ` until ${until}`}`), h('p', {}, `The ${role} goes on by itself then, from where it was. Until then you can wait, or let another AI tool take over.`, !other?.detail && free && ` On this laptop, ae can't hold ${free.label} inside its folder.`), other?.detail && h('p', {}, other.detail), h('div', { class: 'do' }, button(ui.trying ? 'Trying...' : 'Try now', go, 'solid', { disabled: Boolean(ui.trying), 'data-f': 'trynow' }), other && button(`Have ${work.toolName(other.id.slice(4))} take over`, () => page.answer(question, [other.id]), 'solid'))));
+}
+/** A review that isn't simply the first one's: why, and while it waits, what the owner can do about it. */
+function drawReview(one, review) {
+  const task = one.task.id, hand = { claude: 'Claude', codex: 'Codex' }[review.other], busy = ui.trying === 'review';
+  const press = (name, given, after) => async () => { ui.trying = 'review'; ui.tried = ''; page.changed(); await page.tell(name, given); ui.tried = after; page.changed(); setTimeout(() => { ui.trying = ''; page.changed(); }, 1500); };
+  const until = /waits until (.+)$/.exec(review.step)?.[1];
+  return h('div', {}, h('p', { class: 'muted' }, h('b', {}, review.line)), review.waits && ui.tried === task && h('p', { class: 'muted', role: 'status' }, `Tried just now: still no usage${until ? `, until ${until}` : ''}.`),
+    review.waits && h('div', { class: 'do' }, button(busy ? 'Trying...' : 'Try now', press('try_now', { task }, task), 'solid', { disabled: busy, 'data-f': 'trynow' }), hand && button(`Have ${hand} review this one`, press('review_with', { task, tool: review.other }, ''), 'solid', { disabled: busy, 'data-f': 'handover' })));
 }
 /** What's left of merged work. ae asks what becomes of it, if files that nobody committed are all that's in the way. */
 function drawUntidy(one, question) {

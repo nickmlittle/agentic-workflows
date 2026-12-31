@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import sessions, settings, tickets, tools
 from ae.errors import AeError, NotBuilt
-from ae.rules import commands, decisions, going, rip, streams, switch, worker, workflow
+from ae.rules import commands, decisions, going, reviewers, rip, streams, switch, worker, workflow
 from ae.service import Runner, building, changed, checks, copies, designs, looking, pythons, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
@@ -95,6 +95,7 @@ class Works:
         """Without `runs`, it only goes on when `go_on` is called. `tried` hears what came of a project's
         checks, once they were tried. Without `tries` they aren't. `happened` hears in which conversation there's
         news of the work for the lead, maybe more than once."""
+        self.out: dict[str, tuple[float, bool]] = {}
         self.store, self.tool, self.clock = store, tool, clock
         self.merging = Merging(store, lambda line: None)
         self.merging.waits = self._waits_for_tests
@@ -581,8 +582,83 @@ class Works:
         return found
 
     def _at_limit(self, lane: Lane, work: workflow.Work) -> bool:
-        return (workflow.next_step(work).do == workflow.START and workflow.at_limit(work)
-                and self.clock() < lane.ready_at)
+        return (workflow.next_step(work).do == workflow.START and self.clock() < lane.ready_at
+                and (workflow.at_limit(work) or _by(work).get("waits", False)))
+
+    def _out(self) -> dict[str, tuple[float, bool]]:
+        """The AI tools that are out of usage: until when, and whether that time was given."""
+        now = self.clock()
+        return {tool: its for tool, its in list(self.out.items()) if its[0] > now}
+
+    def _who_reviews(self, lane: Lane, work: workflow.Work) -> None:
+        """Before a review begins, say who does it, by the owner's order and by who is out of usage."""
+        if not work.stage or work.stage["plan"]["role"] != workflow.REVIEWER:
+            return
+        do, plan, by, out = workflow.next_step(work).do, work.stage["plan"], _by(work), self._out()
+        if do == workflow.RUNNING and by.get("why") == "limit" and not by.get("back") and by["of"] not in out:
+            self.store.review_by(lane.task, work.stage["id"], {**plan, "by": {**by, "back": True}})
+        if do not in (workflow.START, workflow.RUNNING) and not by.get("erred") and workflow.second_failed(work):
+            self.store.review_by(lane.task, work.stage["id"], {**plan, "by": {**by, "erred": True}})
+            full, first = reviewers.NAMES[plan["tool"]][0], reviewers.NAMES[by["of"]][0]
+            self._say_on_ticket(work, f"{work.stage['name'].capitalize()} by {full}, not {first}: {first}'s usage limit was "
+                                      "reached. It stopped on an error before it gave a review.")
+        if do != workflow.START or self.tool(plan["tool"]).find() is None:  # one that's gone is said, never swapped
+            return
+        saved = settings.load_settings()
+        order = [name for name in saved.reviewers.split(",") if self.tool(name).find() is not None]
+        if plan.get("named"):
+            order = [plan["tool"], *[name for name in order if name != plan["tool"]]]
+        if not order:
+            return
+        asked = plan.get("asked") or (plan["tool"] if plan.get("chosen") else "")
+        begun = work.last and by.get("why") == "limit" and work.last["how"] != workflow.LIMIT
+        pick = reviewers.who(
+            order, {name: until for name, (until, _) in out.items()}, asked=asked,
+            begun=work.last["tool"] if begun else "", risky=_level(work) == tickets.RISKY,
+            wait=saved.review_out == "wait")
+        whose = pick.tool if pick.waits else order[0]
+        until, given = out.get(whose, (0.0, False))
+        now = {**plan, "by": {"why": pick.why, "of": order[0], "waits": pick.waits, "until": until if given else 0,
+                             "at": time.strftime("%H:%M", time.localtime(until)) if given and until else "",
+                             "waited": bool(by.get("waited") or by.get("waits"))}}
+        if pick.tool != plan["tool"]:
+            its = usual_choice(pick.tool, workflow.REVIEWER, _level(work))
+            now.update(tool=pick.tool, model=its.model, effort=its.effort)
+        lane.ready_at = until if pick.waits else 0
+        if now != plan and (pick.why or by or now["tool"] != plan["tool"]):
+            self.store.review_by(lane.task, work.stage["id"], now)
+            said = reviewers.look(now["by"], now["tool"], work.stage["name"])
+            if said and (by.get("why"), by.get("waits")) != (pick.why, pick.waits):
+                self._say_on_ticket(work, said["ticket"])
+
+    def _say_on_ticket(self, work: workflow.Work, words: str) -> None:
+        if not work.task["ticket"]:
+            return
+        try:
+            tickets_of(self.store.project_of(work.task["conversation"])).comment(work.task["ticket"], words)
+        except Exception:  # the page says it too, and the work goes on
+            traceback.print_exc()
+
+    def try_now(self, task: str) -> None:
+        """Their Try now: whoever this review waits for is tried again, before its time."""
+        self._must_be_on(task)
+        work = self.store.work(task)
+        for name in (_by(work).get("of", ""), work.stage["plan"]["tool"]):
+            self.out.pop(name, None)
+        self._lane(task).ready_at = 0
+        self.wake()
+
+    def review_with(self, task: str, tool: str) -> None:
+        """The owner has this tool do the review that waits, and only that one."""
+        self._must_be_on(task)
+        work = self.store.work(task)
+        if not work.stage or work.stage["plan"]["role"] != workflow.REVIEWER or work.going:
+            raise AeError("No review waits there.")
+        if self.tool(tool).find() is None:
+            raise AeError(f"{self.tool(tool).label} isn't on this laptop.")
+        self.store.review_by(task, work.stage["id"], {**work.stage["plan"], "asked": tool})
+        self._lane(task).ready_at = 0
+        self.wake()
 
     def _waits_for_tests(self, task: str, others: Sequence[str]) -> None:
         with self._deciding:
@@ -664,6 +740,7 @@ class Works:
         if self._as_chosen(lane, work) or self._need_not_ask(lane, work):
             return True
         self._know_touches(lane, work)
+        self._who_reviews(lane, work)
         turn, work = self._decide(lane, begins=True)
         if work is None:  # over since
             return True
@@ -1189,6 +1266,7 @@ class Agent:
     ) -> None:
         self._works, self._store = works, works.store
         self.task, self.attempt, self.role = work.task["id"], attempt["id"], attempt["role"]
+        self.tool = attempt["tool"]
         self.talk = self._store.talk_of(attempt["id"])["id"]
         self._row = self._store.begin_session(self.talk, attempt["tool"], asked)["id"]
         self._checks = work.task["agreed"]["checks"]
@@ -1318,6 +1396,7 @@ class Agent:
         if how == workflow.LIMIT:
             now = works.clock()
             works._lane(self.task).ready_at = outcome.until if outcome.until > now else now + LIMIT_AGAIN
+            works.out[self.tool] = (works._lane(self.task).ready_at, outcome.until > now)
         now = self._store.ended(self.attempt, state, how, why, dict(outcome.report))
         if now["state"] != workflow.FAILED:
             return
@@ -1461,6 +1540,12 @@ class Team(Runner):
     def carry_on(self, task: str) -> None:
         self.works.carry_on(task)
 
+    def try_now(self, task: str) -> None:
+        self.works.try_now(task)
+
+    def review_with(self, task: str, tool: str) -> None:
+        self.works.review_with(task, tool)
+
     def running(self) -> bool:
         return self.works.running() or self.leads.running()
 
@@ -1538,6 +1623,11 @@ def with_tool(work: workflow.Work, role: str, tool: str, model: str = "", effort
     usual = usual_choice(tool, workflow.BUILDER if role == workflow.BUILDER else workflow.REVIEWER, _level(work))
     return {**agents, **{one: {"tool": tool, "model": model or usual.model, "effort": effort or usual.effort}
                          for one in whose}}
+
+
+def _by(work: workflow.Work) -> Mapping[str, Any]:
+    """Why the review that's next is whose it is, if that was ever in question."""
+    return (work.stage["plan"].get("by") or {}) if work.stage else {}
 
 
 def _level(work: workflow.Work) -> str:
