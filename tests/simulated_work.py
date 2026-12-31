@@ -280,7 +280,10 @@ class Bench:
                 self.until(lambda: agent._worker.outcome, "the end of the agent")
             if beside:
                 self.until(lambda: not beside._thread.is_alive(), "the end of the checks")
-            if not agent and not beside:
+            reading = self.works.readings.going()
+            if reading:
+                self.until(lambda: not any(one.is_alive() for one in reading), "the end of the reading")
+            if not agent and not beside and not reading:
                 with self.works._new:
                     if not self.works._woken:
                         return

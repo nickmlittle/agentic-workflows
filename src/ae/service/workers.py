@@ -467,7 +467,7 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True, j
         permissions="auto" if judged else "ask",  # whatever the owner's settings say
         instructions=worker.told(job.role, network, job.merges, held, stand, judged, job.agreed, bool(job.looks)), tools=gets,
         limits=sessions.Limits(
-            edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
+            edits=job.role not in (worker.REVIEWER, worker.READER), never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
             runs=job.role != worker.DESIGNER, may_read=(*handed, *pictured),
             judged=sessions.Judged(refused, worker.NOT_JUDGED, job.network) if judged else None),
         env={**_environment(temporary, network, cache_of(folder) if job.role == worker.BUILDER else temporary),

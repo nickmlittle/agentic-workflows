@@ -2,7 +2,7 @@
 // beside the talk. `chat.js` puts them in place.
 
 import * as api from '../api.js';
-import { h, prose } from '../kit.js';
+import { bullets, h, prose } from '../kit.js';
 import * as says from './flow-rules.js';
 
 const looks = new Map(); // flow -> { at, see, tab }: the step that's looked at, and what a phone shows
@@ -17,6 +17,8 @@ function of(flow) {
 
 export const onPane = (flow) => of(flow).tab === 'pane';
 
+const tabWords = (shown) => (shown.tag === 'Skipped' ? shown.tag : shown.title);
+
 /** The owner's press on a step. One at a time, so that two quick ones aren't two moves. */
 async function move(ctx, name, body) {
   if (busy) return;
@@ -26,6 +28,13 @@ async function move(ctx, name, body) {
 }
 
 export const pause = (flow, ctx) => flow.at && move(ctx, flow.paused ? 'flow_resume' : 'flow_pause', { flow: flow.flow });
+
+/** A press under the write-up: an answer to the developer's question is something the owner says in the chat. */
+function answer(flow, act, ctx) {
+  if (act.does === 'say') return move(ctx, 'say', { conversation: flow.conversation, text: act.words, once: crypto.randomUUID() });
+  if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
+  return move(ctx, 'flow_skip', { flow: flow.flow, block: act.block, once: crypto.randomUUID() });
+}
 
 function press(flow, act, ctx, draw) {
   if (act.does === 'see') { of(flow).see = flow.steps.findIndex((one) => one.block === act.block); draw(); return; }
@@ -50,11 +59,18 @@ export function top(flow, ctx, draw, narrow) {
     h('ol', { class: 'flowsteps', 'aria-label': 'Steps' }, steps),
     flow.paused && h('div', { class: 'about-step looking' }, h('span', {}, h('b', {}, 'Paused.'), ' Nothing new starts until you continue.')),
     says.notes(flow, look.see).map(line),
-    narrow && h('div', { class: 'flowtabs', role: 'group', 'aria-label': 'Show' }, tab('talk', 'Talk'), tab('pane', says.pane(flow, look.see).tag || says.pane(flow, look.see).title)),
+    narrow && h('div', { class: 'flowtabs', role: 'group', 'aria-label': 'Show' }, tab('talk', 'Talk'), tab('pane', tabWords(says.pane(flow, look.see)))),
   ];
 }
 
-export function writeup(flow) {
-  const { title, tag, text, written } = says.pane(flow, of(flow).see);
-  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read' }, written ? prose(text) : h('p', { class: 'muted' }, text))];
+export function writeup(flow, ctx) {
+  const { title, tag, text, written, lead, cause, tried, acts } = says.pane(flow, of(flow).see);
+  const body = [
+    cause && [h('h3', {}, 'What was wrong'), prose(cause), h('h3', {}, title)],
+    written ? prose(text) : h('p', { class: lead ? 'lead-line' : 'muted' }, text),
+    tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
+  ].flat().filter(Boolean);
+  const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) =>
+    h('button', { type: 'button', class: act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words)));
+  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body), buttons].filter(Boolean);
 }
