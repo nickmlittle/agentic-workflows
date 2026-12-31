@@ -27,7 +27,8 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; heigh
 'use strict';
 // Newest first. Once handed over, a version is never changed.
 const VERSIONS = [
-  { file: 'v2.html', name: '2, quiet Now (newest)', what: 'Changed since version 1: Now stays quiet, with one line for each thing that waits. A line opens beside it, or over a phone\'s screen. That goes for short questions too, so it replaces 1A and 1B.' },
+  { file: 'v3.html', name: '3, one list (newest)', what: 'Changed since version 2: Now is one list, grouped by project, with each thing once. A row for each stream, with what waits on it or under it. No boxes, one dot for each thing that waits and a red ! for stuck, thin bars. A row\'s count opens what is done and lined up there, and Pause.' },
+  { file: 'v2.html', name: '2, quiet Now', what: 'Changed since version 1: Now stays quiet, with one line for each thing that waits. A line opens beside it, or over a phone\'s screen. That goes for short questions too, so it replaces 1A and 1B.' },
   { file: 'v1b.html', name: '1B, beside the chat', what: 'Short questions are answered where they are. Long ones (a merge, new work, a plan, a design, switching building on) open beside the chat, as a plan already does.' },
   { file: 'v1a.html', name: '1A, all in place', what: 'Everything is answered where it is asked: a long one unfolds in its card, on Now and in the chat.' },
 ];
@@ -47,7 +48,7 @@ const CASES = [
 ];
 
 const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
-const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-335-index-2';
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-335-index-3';
 let at = { which: 0, look: 'now', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
 try { at = { ...at, ...JSON.parse(localStorage.getItem(INDEX) || '{}') }; } catch { /* it begins with the first */ }
 const save = () => { try { localStorage.setItem(INDEX, JSON.stringify(at)); } catch { /* it forgets */ } };

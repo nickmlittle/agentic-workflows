@@ -74,16 +74,43 @@ a { cursor: pointer; }
   .covered button.underlined, .asked .do > .underlined { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 }
 
-/* ---- Version 2: Now stays quiet, and a line opens beside it ---- */
-.waitlist { display: grid; gap: var(--space-xs); margin: 0 0 var(--space-md); padding: 0; list-style: none; max-width: 780px; }
-.wait { display: grid; grid-template-columns: auto 92px minmax(0, 208px) minmax(0, 1fr); align-items: center; gap: 0 var(--space-sm); min-height: 36px; padding: 4px var(--space-md); border: 1px solid var(--line-strong); border-radius: var(--r); }
-.wait:hover { background: var(--hover); }
-.wait.on { background: var(--selected); }
-.wait .needsdot { margin: 0; }
-.wait b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-strong); font-weight: var(--fw-find); }
-.proj-of { color: var(--quiet); font-size: var(--fs-small); }
-.needs-what { overflow-wrap: anywhere; }
-.waitlist .answered { padding-inline: var(--space-md); }
+/* ---- Version 3: Now is one flat list, grouped by project. A line opens beside it ---- */
+.nowhead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-lg); max-width: 860px; margin-bottom: var(--space-md); }
+#main .nowhead h1 .jump { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-strong); text-decoration: none; }
+.nowhead h1 .needsdot { margin: 0; }
+.asides { display: flex; gap: var(--space-lg); margin: 0; }
+.asides button { min-height: 32px; padding: 0; border: 0; background: none; color: var(--quiet); font: inherit; font-size: var(--fs-small); cursor: pointer; }
+.asides button:hover { color: var(--ink-strong); }
+.since-list { max-width: 860px; margin-bottom: var(--space-md); }
+.since-list ul, .inside ul { margin: 0 0 var(--space-sm); padding: 0; list-style: none; }
+.since-list h3, .inside h3 { margin: 0; color: var(--quiet); font-size: var(--fs-small); font-weight: 400; }
+.group { max-width: 860px; padding: var(--space-md) 0; border-top: 1px solid var(--line); }
+.group > h2 { margin: 0 0 var(--space-xs); padding-inline: var(--space-sm); color: var(--quiet); font-size: var(--fs-small); font-weight: 400; }
+.rowlist { margin: 0; padding: 0; list-style: none; }
+.nr { display: flex; align-items: stretch; }
+.nl { display: grid; grid-template-columns: 14px minmax(0, 224px) minmax(0, 1fr); align-items: center; column-gap: var(--space-sm); flex: 1; min-width: 0; min-height: 32px; padding: 2px var(--space-sm); border: 0; border-radius: var(--r); background: none; color: inherit; font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+.nl:hover, .more:hover { background: var(--hover); }
+.nl.on { background: var(--selected); }
+.nl > .nm { grid-area: 1 / 1; display: flex; justify-content: center; }
+.nl .needsdot { margin: 0; }
+.bang { color: var(--bad); font-weight: 600; }
+.nl > .nn { grid-area: 1 / 2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-strong); font-weight: 400; }
+.nl > b.name { font-weight: var(--fw-find); }
+.nl > .nw { grid-area: 1 / 3; overflow-wrap: anywhere; }
+.making .nw { color: var(--quiet); }
+.sub .nl { padding-inline-start: 32px; grid-template-columns: 14px minmax(0, 200px) minmax(0, 1fr); }
+.sub.lone .nw { grid-column: 2 / -1; }
+.more { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--space-sm); width: 168px; padding: 0 var(--space-sm); border: 0; border-radius: var(--r); background: none; color: var(--quiet); font: inherit; font-size: var(--fs-small); cursor: pointer; }
+.thin { width: 96px; height: 3px; background: var(--line); }
+.thin i { display: block; height: 100%; background: var(--quiet); }
+.thin.none { background: none; }
+.more .n { width: 32px; text-align: end; }
+.more .turn { width: 10px; }
+.more.gap { cursor: default; }
+.more.gap:hover { background: none; }
+.inside { padding: var(--space-xs) 0 var(--space-md) 38px; }
+.inside p { display: flex; gap: var(--space-sm); margin: var(--space-sm) 0 0; }
+.rowlist .answered { margin: 0; padding: 6px var(--space-sm) 6px 32px; }
 .beside { display: none; }
 body.opened .beside { display: flex; flex-direction: column; position: fixed; z-index: 7; inset: 0 0 0 auto; width: calc((100vw - 248px) * .58); background: var(--page); border-left: 1px solid var(--line); }
 .beside > header { flex: none; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: var(--space-md); min-height: 44px; margin: 0; padding: 0 24px; border-bottom: 1px solid var(--line); }
@@ -91,30 +118,30 @@ body.opened .beside { display: flex; flex-direction: column; position: fixed; z-
 .beside > header .back { display: none; }
 .beside > .read { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px 32px; }
 .beside > .read > .asked { grid-template-columns: minmax(0, 1fr); max-width: 720px; border: 0; padding: 0; }
-.beside > .read > .asked > .what > h3 { font-size: var(--fs-large); line-height: 25px; }
+.beside > .read > .asked > .nw > h3 { font-size: var(--fs-large); line-height: 25px; }
 .beside .do { justify-content: flex-start; max-width: none; }
 .beside > .read > p { margin-bottom: var(--space-md); }
 @media (min-width: 900px) {
-  /* With one open, Now has the room of a narrow window: each part under the one before. */
-  body.opened #main { margin-right: calc((100vw - 248px) * .58); padding-inline: var(--space-lg); }
-  body.opened .proj { grid-template-columns: minmax(0, 1fr); }
-  body.opened .bar-of { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
-  body.opened .bar-of > * { grid-row: auto; grid-column: 1; }
-  body.opened .blocks { grid-template-columns: minmax(0, 1fr); }
-  /* Two rows: what it is, then where and what it needs. */
-  body.opened .wait { grid-template-columns: auto auto minmax(0, 1fr); min-height: 52px; padding-block: 6px; }
-  body.opened .wait b { grid-area: 1 / 2 / 2 / 4; }
-  body.opened .wait .proj-of { grid-area: 2 / 2; }
-  body.opened .wait .needs-what { grid-area: 2 / 3; font-size: var(--fs-small); }
-  body.opened .wait .needsdot { grid-area: 1 / 1; }
+  body.opened #main { margin-right: calc((100vw - 248px) * .58); padding-inline: var(--space-md); }
+  body.opened .more { display: none; }
+  body.opened .nl { grid-template-columns: 14px minmax(0, 1fr); }
+  body.opened .sub .nl { grid-template-columns: 14px minmax(0, 1fr); }
+  body.opened .nl > .nw { grid-area: auto / 2; font-size: var(--fs-small); }
 }
 @media (max-width: 899px) {
-  /* Two rows: what it is, then where and what it needs. */
-  .wait { grid-template-columns: auto auto minmax(0, 1fr); min-height: 52px; padding-block: 6px; }
-  .wait b { grid-area: 1 / 2 / 2 / 4; }
-  .wait .proj-of { grid-area: 2 / 2; }
-  .wait .needs-what { grid-area: 2 / 3; font-size: var(--fs-small); }
-  .wait .needsdot { grid-area: 1 / 1; }
+  .nowhead { display: block; }
+  .asides button { min-height: 44px; }
+  .group > h2 { padding-inline: 0; }
+  .nl { grid-template-columns: 14px minmax(0, 1fr); min-height: 44px; padding-inline: 0 var(--space-xs); }
+  .sub .nl { grid-template-columns: 14px minmax(0, 1fr); padding-inline-start: 20px; }
+  .nl > .nw { grid-area: auto / 2; font-size: var(--fs-small); }
+  .nl > .nw:empty { display: none; }
+  .sub.lone .nw { grid-area: 1 / 2; font-size: inherit; }
+  .more { width: 116px; min-height: 44px; padding: 0; }
+  .thin { width: 48px; }
+  .more.gap { width: 0; }
+  .inside { padding-inline-start: 22px; }
+  .rowlist .answered { padding-inline-start: 22px; }
   body.opened .beside { inset: 0; width: auto; border: 0; }
   .beside > header { padding: 0 var(--space-lg); }
   .beside > header .back { display: flex; }

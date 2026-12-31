@@ -1,5 +1,5 @@
 'use strict';
-const KEEP = 'ae-335-v2';
+const KEEP = 'ae-335-v3';
 const $ = (id) => document.getElementById(id);
 const narrow = matchMedia('(max-width: 899px)');
 function h(tag, props = {}, ...inside) {
@@ -172,11 +172,11 @@ function answer(id, words) {
   keep(); draw(true);
   setTimeout(draw, 8100);
 }
-function line(id) {
+function line(id, short) {
   const d = S.done[id], it = ITEMS[id];
   if (d.moved) return h('p', { class: 'answered bad', role: 'status' }, 'Your answer wasn\'t taken: main moved, so it\'s another commit now. You\'ll be asked about the new one.');
   // On Now it goes by the short name of its line.
-  return h('p', { class: 'answered', role: 'status' }, `${d.said}: ${route().view === 'now' && !route().item ? LINE[id][0] : it.title} `,
+  return h('p', { class: 'answered', role: 'status' }, `${d.said}: ${short ? LINE[id][0] : it.title} `,
     Date.now() - d.at < 8000 || stateNow() === 'done' || stateNow() === 'partly'
       ? [h('button', { type: 'button', class: 'underlined', onclick: () => { delete S.done[id]; keep(); draw(true); } }, 'Undo'), ' Nothing is done with it yet.']
       : 'ae has it now.');
@@ -221,7 +221,7 @@ const effects = (it) => (it.answers || []).filter((one) => one[2]).map(([label, 
 function full(id, where) {
   const it = ITEMS[id];
   return h('div', { class: 'asked whole', 'data-ask': id, role: 'group', 'aria-label': it.title },
-    h('div', { class: 'what' },
+    h('div', { class: 'nw' },
       h('h3', {}, it.title),
       it.pre && !it.text && h('pre', {}, it.pre),
       it.pre && it.text && h('pre', {}, it.pre),
@@ -244,7 +244,7 @@ function brief(id) {
   const size = { unread: 'Nobody reviewed the last changes. Checks passed.', checks: 'The checks would also run the browser tests.', merge: '14 files. 1 review, 2 fixed. Checks passed.', unfit: 'It clashes with main, and a file in it may hold a secret.', work: 'What you\'ll have, when it\'s right, and who does it.', missing: 'An AI tool that would review it isn\'t on this laptop.', plan: '4 tickets, about 3 hours.', design: '1 point still loose. The design to try is with it.', pick: 'Two designs to try, A and B.', switch: 'What agents could then do here, and what holds them.' }[it.what === 'work' && it.missing ? 'missing' : it.what];
   const open = () => { location.hash = `#chat/${it.chat}/${id}`; };
   return h('div', { class: 'asked', 'data-ask': id, role: 'group', 'aria-label': it.title },
-    h('div', { class: 'what' }, h('h3', {}, h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }), it.title), p(size)),
+    h('div', { class: 'nw' }, h('h3', {}, h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }), it.title), p(size)),
     h('div', { class: 'do' },
       h('button', { type: 'button', class: 'btn', onclick: open }, 'Read and answer'),
       h('a', { class: 'btn quiet', href: `#chat/${it.chat}` }, 'Talk about it')));
@@ -266,11 +266,12 @@ const open = () => waits().filter((id) => !S.done[id]);
 
 function side() {
   const n = open().length, dot = (yes) => yes && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' });
-  const row = (href, name, tail, needs, on) => h('li', {}, h('a', { class: `row${needs ? ' needs' : ''}${on ? ' on' : ''}`, href }, dot(needs), h('span', { class: 'name' }, name), tail && h('span', { class: 'tail' }, tail)));
+  const quiet = route().view === 'now';
+  const row = (href, name, tail, needs, on) => h('li', {}, h('a', { class: `row${needs && !quiet ? ' needs' : ''}${on ? ' on' : ''}`, href }, dot(needs && !quiet), h('span', { class: 'nn' }, name), tail && (!quiet || name === 'Now') && h('span', { class: 'tail' }, tail)));
   const at = route(), shop = open().filter((id) => !ITEMS[id].tide).length, tide = open().filter((id) => ITEMS[id].tide).length;
   return [
     h('h1', { class: 'first' }, 'Chats'),
-    h('ul', { class: 'top' }, row('#now', 'Now', '', false, at.view === 'now')),
+    h('ul', { class: 'top' }, row('#now', 'Now', quiet && open().length ? String(open().length) : '', false, at.view === 'now')),
     h('section', {}, h('h3', {}, h('span', { class: 'pname' }, P.shop)), h('ul', {},
       row('#chat/lead', 'Buy without an account', '8/14', shop > 0, at.view === 'chat' && at.chat === 'lead'),
       row('#chat/builder', 'Checkout on one page', '', false, at.view === 'chat' && at.chat === 'builder'),
@@ -278,16 +279,6 @@ function side() {
     h('section', {}, h('h3', {}, h('span', { class: 'pname' }, P.tide)), h('ul', {}, row('#chat/lead', 'Tides a week ahead', '3/5', tide > 0))),
   ];
 }
-
-const block = (name, words, along, kind = '') => {
-  const bar = h('i'); bar.style.width = `${along}%`;
-  return h('li', {}, h('a', { class: `block ${kind}`, href: '#chat/builder' }, h('b', {}, kind === 'stuck' && h('span', {}, '! '), name), h('span', { class: 'says' }, words), h('span', { class: 'along' }, bar)));
-};
-const stream = (name, done, total, flight, ...inside) => h('section', { class: 'goal' },
-  h('div', { class: 'bar-of' },
-    h('div', { class: 'stem' }, h('a', { class: 'stream', href: '#chat/lead' }, name), h('span', { class: 'strips', 'aria-hidden': 'true' }, Array.from({ length: total }, (_, i) => h('span', { class: `strip ${i < done ? 'since' : 'open'}` }))), h('span', { class: 'of' }, 'Build, ', h('b', {}, String(done)), ` of ${total}`)),
-    flight.length ? h('ul', { class: 'blocks' }, flight) : h('p', { class: 'idle' }, 'Nothing is being built')),
-  inside);
 
 /** What a line says of each thing: what it is, and what it needs. */
 const LINE = {
@@ -299,25 +290,95 @@ const LINE = {
 };
 const fresh8 = (id) => S.done[id] && (Date.now() - S.done[id].at < 8000 || stateNow() === 'done' || stateNow() === 'partly');
 
-function waitLine(id, at) {
-  const it = ITEMS[id];
-  if (S.done[id]) return fresh8(id) && h('li', {}, line(id));
-  return h('li', {}, h('a', { class: `wait${at.item === id ? ' on' : ''}`, href: `#now/${id}`, 'aria-current': at.item === id && 'true', 'data-ask': id },
-    h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'proj-of' }, it.tide ? P.tide : P.shop), h('b', {}, LINE[id][0]), h('span', { class: 'needs-what' }, LINE[id][1])));
+/* The whole of Now is one list: each project once, a row for each of its streams, and each thing in it once. */
+const PROJECTS = [
+  { name: P.shop, streams: [
+    { name: 'Buy without an account', done: 8, total: 14, flight: ['Checkout on one page', 'Fix'], next: ['Keep the basket for a week', 'Send the receipt again', 'Guest order mail', 'Pay with a bank card'], was: ['Postcode check', 'Remember the basket'] },
+    { name: 'Late orders', done: 1, total: 3, flight: ['Mail when an order is late', 'Build'], next: ['List late orders for staff'], was: ['When is an order late'] },
+    { name: 'Winter sale prices', done: 0, total: 4, next: ['Sale header', 'Old price struck through'], was: [] },
+    { name: 'Follow an order', done: 0, total: 4, next: ['A link in the order mail', 'A page for one order'], was: [] },
+  ], fixes: ['Footer link goes nowhere', 'Basket total rounds wrong'] },
+  { name: P.tide, streams: [{ name: 'Tides a week ahead', done: 3, total: 5, next: ['Pick a harbor', 'Print a week'], was: ['Read the tide table', 'Show seven days', 'Mark high water'] }], fixes: [] },
+];
+/** The stream each thing is in. New work and the project's checks are in none, and sit under the project. */
+const IN = { run: 'Late orders', always: 'Late orders', edit: 'Late orders', folder: 'Winter sale prices', files: 'Buy without an account', many: 'Winter sale prices', keep: 'Buy without an account', words: 'Buy without an account', free: 'Winter sale prices', plan: 'Follow an order', design: 'Buy without an account', pick: 'Buy without an account', merge: 'Buy without an account', drawn: 'Buy without an account', unread: 'Buy without an account', unfit: 'Follow an order', switch: 'Tides a week ahead', stuck: 'Buy without an account', signed: 'Follow an order' };
+const STUCK = ['stuck', 'signed'];
+const SINCE = [['Buy without an account', ['Postcode check', 'Remember the basket']], ['Small fixes', ['Typo on the receipt']]];
+const toggle = (key) => () => { S.open[key] = !S.open[key]; keep(); draw(); };
+const elsewhere = (what) => () => say(`${what} isn't part of this drawing.`);
+
+const mark = (id) => (STUCK.includes(id) ? h('span', { class: 'nm bang', role: 'img', 'aria-label': 'stuck' }, '!') : h('span', { class: 'nm' }, h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' })));
+const none = () => h('span', { class: 'nm' });
+const thin = (done, total) => h('span', { class: 'thin', 'aria-hidden': 'true' }, h('i', {}));
+/** The small bar and count at a row's right. Pressed, it shows what's done and lined up there, and Pause. */
+function count(key, label, done, total) {
+  const el = h('button', { type: 'button', class: 'more', 'aria-expanded': String(Boolean(S.open[key])), 'aria-label': `${label}: ${total ? `${done} of ${total} done` : 'lined up'}`, onclick: toggle(key) },
+    total ? thin(done, total) : h('span', { class: 'thin none' }), h('span', { class: 'n' }, total ? `${done}/${total}` : ''), h('span', { class: 'turn', 'aria-hidden': 'true' }, S.open[key] ? '⌄' : '›'));
+  if (total) el.querySelector('i').style.width = `${(done / total) * 100}%`;
+  return el;
+}
+const gap = () => h('span', { class: 'more nogap', 'aria-hidden': 'true' });
+
+/** A row for one thing that waits: its name, unless the row above has just said it, and what it needs. */
+function waitRow(id, at, { stream, tail, under } = {}) {
+  const [name, need] = LINE[id];
+  if (S.done[id]) {
+    if (fresh8(id)) return h('li', { class: under ? 'nr sub' : 'nr' }, line(id, true));
+    return null;
+  }
+  const same = name === stream;
+  return h('li', { class: `nr waits${under ? ' sub' : ''}${under && same ? ' lone' : ''}` }, h('a', { class: `nl${at.item === id ? ' on' : ''}`, href: `#now/${id}`, 'aria-current': at.item === id && 'true', 'data-ask': id },
+    mark(id), !(under && same) && h('b', { class: 'nn' }, name), h('span', { class: 'nw' }, need)), tail || gap());
+}
+const flightRow = (name, step) => h('li', { class: 'nr sub making' }, h('a', { class: 'nl', href: '#chat/builder' }, none(), h('span', { class: 'nn' }, name), h('span', { class: 'nw' }, step)), gap());
+
+/** What a row's count opens. */
+function inside(key, s) {
+  if (!S.open[key]) return null;
+  const paused = S.open[`paused:${key}`];
+  return h('li', { class: 'inside' },
+    s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', {}, s.next.map((one) => h('li', {}, one)))],
+    s.was?.length > 0 && [h('h3', {}, 'Done'), h('ul', {}, s.was.map((one) => h('li', {}, h('a', { class: 'underlined', href: '#chat/builder' }, one))))],
+    !down() && s.total && h('p', {}, h('button', { type: 'button', class: 'btn', onclick: toggle(`paused:${key}`) }, paused ? 'Continue' : 'Pause'),
+      paused && s.flight && h('button', { type: 'button', class: 'btn', onclick: elsewhere('Stopping the step that runs') }, 'Stop now')));
+}
+
+function streamRows(s, ids, at) {
+  const key = `in:${s.name}`, paused = S.open[`paused:${key}`];
+  const mine = ids.filter((id) => IN[id] === s.name && (!S.done[id] || fresh8(id)));
+  const merging = mine.some((id) => !S.done[id] && LINE[id][0] === s.flight?.[0]);
+  const flight = s.flight && !merging ? s.flight : null;
+  // One wait that is the stream's own goes on its row. Anything else is indented under it.
+  const own = mine.length === 1 && LINE[mine[0]][0] === s.name && !S.done[mine[0]] ? mine[0] : '';
+  const tail = count(key, s.name, s.done, s.total);
+  const what = paused ? (flight ? 'Pausing after this step' : 'Paused') : '';
+  const top = own ? waitRow(own, at, { tail })
+    : h('li', { class: `nr${!mine.length && flight ? ' making' : ''}` }, h('a', { class: 'nl', href: '#chat/lead' }, none(), h('span', { class: 'nn' }, s.name),
+      h('span', { class: 'nw' }, what || (!mine.length && flight ? `${flight[0]}: ${flight[1]}` : ''))), tail);
+  return [top, inside(key, s), own ? [] : mine.map((id) => waitRow(id, at, { under: true, stream: s.name })), flight && (mine.length || own) ? flightRow(...flight) : null];
+}
+
+function group(project, ids, at) {
+  const names = project.streams.map((s) => s.name);
+  const loose = ids.filter((id) => (ITEMS[id].tide ? P.tide : P.shop) === project.name && !names.includes(IN[id]));
+  const key = `in:fixes:${project.name}`;
+  return h('section', { class: 'group' }, h('h2', {}, project.name), h('ul', { class: 'rowlist' },
+    project.streams.map((s) => streamRows(s, ids, at)),
+    loose.map((id) => waitRow(id, at)),
+    project.fixes.length > 0 && [h('li', { class: 'nr' }, h('button', { type: 'button', class: 'nl', onclick: toggle(key) }, none(), h('span', { class: 'nn' }, 'Small fixes'), h('span', { class: 'nw' })), count(key, 'Small fixes', 0, 0)),
+      inside(key, { next: project.fixes })]));
 }
 
 function now(at) {
   const n = open().length, ids = waits();
-  const stuck = ids.includes('stuck') && !S.done.stuck, merging = ids.some((id) => ['merge', 'drawn'].includes(id) && !S.done[id]);
   return [
     down() && p('ae isn\'t running. This is how it was.', 'trouble'),
     said && p(said, 'muted'),
-    h('header', {}, h('h1', {}, n ? h('button', { type: 'button', class: 'jump', onclick: () => { location.hash = `#now/${open()[0]}`; } }, `${n} ${n === 1 ? 'waits' : 'wait'} for you`) : 'Nothing waits for you')),
-    h('ul', { class: 'waitlist', 'aria-label': 'Waits for you' }, ids.map((id) => waitLine(id, at))),
-    h('section', { class: 'proj' }, h('h2', {}, P.shop), h('div', { class: 'rows' },
-      stream('Buy without an account', 8, 14, stuck ? [block('Checkout on one page', 'Fix', 42), block('Pay with a phone', 'Waits for you', 42, 'stuck')] : [block('Checkout on one page', merging ? 'Waits for you' : 'Fix', merging ? 92 : 42)]),
-      stream('Late orders', 1, 3, []), stream('Winter sale prices', 0, 4, []), stream('Follow an order', 0, 4, []))),
-    h('section', { class: 'proj' }, h('h2', {}, P.tide), h('div', { class: 'rows' }, stream('Tides a week ahead', 3, 5, []))),
+    h('header', { class: 'nowhead' }, h('h1', {}, n ? h('button', { type: 'button', class: 'jump', onclick: () => { location.hash = `#now/${open()[0]}`; } }, h('span', { class: 'needsdot', 'aria-hidden': 'true' }), `${n} ${n === 1 ? 'waits' : 'wait'} for you`) : 'Nothing waits for you'),
+      h('p', { class: 'asides' }, h('button', { type: 'button', 'aria-expanded': String(Boolean(S.open.since)), onclick: toggle('since') }, '3 done since you left'),
+        h('button', { type: 'button', onclick: elsewhere('What was decided without you') }, '2 decided without you'))),
+    S.open.since && h('div', { class: 'since-list' }, SINCE.map(([name, list]) => [h('h3', {}, name), h('ul', {}, list.map((one) => h('li', {}, h('a', { class: 'underlined', href: '#chat/builder' }, one))))])),
+    PROJECTS.map((project) => group(project, ids, at)),
   ];
 }
 
