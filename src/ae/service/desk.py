@@ -195,6 +195,10 @@ class Desk:
                                      "title": TEXT, "text": {"type": "string", "description": "For a new one: the whole text"},
                                      "type": {"type": "string", "enum": [one for one in tickets.TYPES if one != stream_rules.EPIC]},
                                      "waits": {"type": "array", "items": TEXT, "description": "The open points that it can't start without"},
+                                     "files": {"type": "array", "items": TEXT, "description": "The paths that it changes, one each. Tickets that "
+                                               "share one are built one after the other, in the plan's order"},
+                                     "after": {"type": "array", "items": TEXT, "description": "The tickets earlier in the plan that it must follow, "
+                                               "by id, number or title"},
                                      "why": {"type": "string", "description": "For one that you add after their yes: why, in a sentence"},
                                      "costs_money": {"type": "boolean", "description": "Doing it costs money"},
                                      "cant_be_undone": {"type": "boolean", "description": "What it does can't be taken back"},
