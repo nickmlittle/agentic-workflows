@@ -2,13 +2,14 @@
 question that comes of it starts anything."""
 
 import pytest
+from planning_tools import WINTER, Talk
 from team_tools import GATE, chat, office, on, propose  # noqa: F401
 from test_lead_starts import says
 
 from ae import tickets
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import starting
+from ae.service import starting, streams
 from ae.service.desk import tickets_of
 
 pytestmark = pytest.mark.git
@@ -122,3 +123,34 @@ def test_a_ticket_that_waits_for_another_cannot_be_started_and_says_which(office
     with pytest.raises(AeError, match="The gate squeaks"):
         starting.ask(office.store, project["id"], "2", "p1")
     assert office.store.starts() == []
+
+
+def test_after_cancel_it_can_be_pressed_again(office, chat, on):  # noqa: F811
+    lead = office.lead(chat)
+    made = press(office, chat)
+    office.team.said(made["conversation"])
+    heard(office, chat, lead, "Start it")
+    office.store.cancel_start(made["id"])
+    project = office.store.state()["projects"][0]
+    again = starting.ask(office.store, project["id"], "1", "p2")
+    assert again["id"] != made["id"] and states(office) == [("1", "asking")]
+    propose(lead)
+
+
+def test_a_ticket_in_a_stream_that_nobody_agreed_to_can_be_started(office, chat, on):  # noqa: F811
+    project = office.store.state()["projects"][0]
+    tracker = tickets_of(project)
+    epic = tracker.new(tickets.Draft("A stream", type="epic"))
+    one = tracker.new(tickets.Draft("Inside", parent=epic.id))
+    streams.look(office.store, project["id"], tracker, wanted=epic.id)
+    starting.ask(office.store, project["id"], one.id, "p1")
+    assert states(office) == [(one.id, "asking")]
+
+
+def test_one_that_the_yes_to_a_plan_covers_starts_by_itself(tmp_path, home):
+    talk = Talk(tmp_path / "ae.db")
+    talk.plan(**WINTER)
+    talk.agrees()
+    with pytest.raises(AeError, match="starts by itself"):
+        starting.ask(talk.store, talk.project, talk.titled("Start and end by date").id, "p1")
+    talk.store.close()

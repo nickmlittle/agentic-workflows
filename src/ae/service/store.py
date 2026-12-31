@@ -363,8 +363,7 @@ class Store:
     def ask_start(self, project: str, ticket: str, title: str, once: str) -> Row:
         """Asks the lead to get a ticket ready. Asked again while that's going on, it's the same message."""
         with self._change():
-            if any(its["state"] != workflow.DONE and stream["state"] != "planned"
-                   for stream in self._streams(project) for its in self.tickets_of(stream["id"]) if its["ticket"] == ticket):
+            if self._covering(project, ticket) and not self._all("task", "project = ? AND ticket = ?", project, ticket):
                 raise AeError("That one starts by itself, as you agreed with its plan.")
             self._no_work_yet(project, ticket)
             for one in self.starts():
@@ -847,7 +846,9 @@ class Store:
         with self._change():
             made = []
             for piece in pieces:
-                self._no_work_yet(self._one("conversation", conversation)["project"], piece["ticket"])
+                project = self._one("conversation", conversation)["project"]
+                _refuse(self._why_cancelled(project, piece["ticket"]))
+                self._no_work_yet(project, piece["ticket"])
                 made.append(self.propose(conversation, **piece))
             together = uuid.uuid4().hex
             for one in made:
@@ -859,7 +860,6 @@ class Store:
             return made
 
     def _no_work_yet(self, project: str, ticket: str) -> None:
-        _refuse(self._why_cancelled(project, ticket))
         its = self._all("task", "project = ? AND ticket = ?", project, ticket)
         going = next((one for one in its if one["state"] in (workflow.PROPOSED, workflow.GOING) and not workflow.is_design(one)), None)
         if going:
