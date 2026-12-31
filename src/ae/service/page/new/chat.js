@@ -16,15 +16,18 @@ import { bring, working } from './moves.js';
 import { answerable, need, today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
+import * as stands from './standing.js';
+import { builderChat } from './work.js';
 import { isLong } from './sheet.js';
 
 const MOST = 100; // entries fetched at a time
 const talks = new Map(); // conversation -> what was said in it
 const once = new Map(); // conversation -> the key of what's being sent, so that a second try isn't a second message
 const open = new Set();
-const works = new Map(); // task -> /api/work of it, or null if it couldn't be had
-const fetching = new Set(), stale = new Set(); // the tasks asked for now, and those that changed meanwhile
+export const works = new Map(); // task -> /api/work of it, or null if it couldn't be had
+const fetching = new Map(), stale = new Set(); // the tasks asked for now, and those that changed meanwhile
 const shots = new Map(); // task and picture -> its address, '' if it's gone, null while it's fetched
+let watched = ''; // the piece of work whose own screen is open, which has no chat
 let gone = ''; // a chat that ae couldn't give
 let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
 let tried = null, trying = false; // the review that was just tried again, with how often it had met a limit, and whether a press is on its way
@@ -54,17 +57,29 @@ const hear = (talk, one) => { const had = talk.decisions.get(one.id); if (!had |
 export function merge(changes) {
   for (const one of [...changes.entries || [], ...changes.worker_entries || []]) talks.get(one.conversation)?.entries.set(one.id, one);
   for (const one of [...changes.decisions || [], ...changes.switches || [], ...changes.opened || []]) { const talk = talks.get(one.conversation); if (talk) hear(talk, one); }
-  const task = id && look()?.task;
-  if (task) fetchWork(task.id);
+  const task = watched || (id && look()?.task?.id);
+  if (task) fetchWork(task);
 }
+/** The screen of a piece of work is open, or with no `task` none is. */
+export function watch(task, context) {
+  watched = task;
+  if (context) ctx = context;
+  if (task) fetchWork(task);
+}
+/** What the line and the buttons of a piece of work go by. */
+export const context = () => ({ kept: ctx.kept, now: ctx.now, down: ctx.down, tell: ctx.tell, draw: ctx.draw, refresh: fetchWork, tools: ctx.forCards('').tools });
 /** After ae was away, what was said meanwhile is fetched again. */
 export function forget() { talks.clear(); works.clear(); gone = ''; }
 
 /* ---- the steps of a builder's work ---- */
 
-async function fetchWork(task) {
-  if (fetching.has(task)) { stale.add(task); return; }
-  fetching.add(task);
+export function fetchWork(task) {
+  if (fetching.has(task)) { stale.add(task); return fetching.get(task); }
+  const done = fetchNow(task);
+  fetching.set(task, done);
+  return done;
+}
+async function fetchNow(task) {
   const had = works.get(task)?.pictures?.at(-1)?.picture, said = JSON.stringify(works.get(task)?.review);
   try {
     do { stale.delete(task); works.set(task, { ...flat(await api.get('work', { id: task })), asked: Date.now() }); } while (stale.has(task));
@@ -72,23 +87,23 @@ async function fetchWork(task) {
     if (!works.has(task)) works.set(task, null); // the next change asks again
   }
   fetching.delete(task);
+  if (watched === task || !id) { ctx.draw(); return; }
   // A builder's chat that's just been opened, with no picture: its talk it is, also once one comes.
   const undecided = onPage === null && look()?.task?.id === task;
   if (undecided) onPage = Boolean(works.get(task)?.pictures?.length);
   // A first or a newer picture changes the tabs too, and news of the review changes the talk and what's under it.
-  if (undecided || works.get(task)?.pictures?.at(-1)?.picture !== had || JSON.stringify(works.get(task)?.review) !== said) draw();
-  else drawSteps(look());
+  if (undecided || works.get(task)?.pictures?.at(-1)?.picture !== had || JSON.stringify(works.get(task)?.review) !== said || look()?.task?.id === task) draw();
 }
 
-function drawSteps(it) {
-  const one = it?.task && works.get(it.task.id);
-  const question = one && ctx.now?.waits.filter((w) => w.task === it.task.id && (w.kind !== 'work' || one.task.base)).at(-1);
-  const until = it?.trouble?.how === 'limit' && it.trouble.until ? clock(it.trouble.until * 1000) : '';
+export function stepsInto(box, task, trouble) {
+  const one = task && works.get(task);
+  const question = one && ctx.now?.waits.filter((w) => w.task === task && !w.quiet && (w.kind !== 'work' || one.task.base)).at(-1);
+  const until = trouble?.how === 'limit' && trouble.until ? clock(trouble.until * 1000) : '';
   const shown = one ? says.steps(one, { down: ctx.down, question, until, clock: when }) : null;
   const skipped = shown?.list.filter((step) => step.how === 'skipped') || [];
   // Done or dropped work is at no step.
   const still = shown && !shown.list.some((step) => step.current);
-  redraw(parts.steps, shown && [
+  redraw(box, shown && [
     h('ol', { 'aria-label': 'Steps', class: still ? 'still' : '' }, shown.list.map((step) => h('li', { class: `${step.how}${step.current ? ' current' : ''}`, 'aria-current': step.current ? 'step' : null },
       h('span', { class: 'seg', 'aria-hidden': 'true' }),
       h('span', { class: 'label' }, h('b', {}, step.name), ' ', h('span', { class: `words ${step.cls}` }, step.words || (['done', 'waiting'].includes(step.how) ? h('span', { class: 'unseen' }, step.how === 'done' ? 'done' : 'not started') : '')))))),
@@ -101,6 +116,8 @@ function drawSteps(it) {
   ]);
 }
 
+const drawSteps = (it) => stepsInto(parts.steps, it?.task?.id, it?.trouble);
+
 /* ---- a review that isn't simply the first one's ---- */
 
 /** Why, as ae words it, and whether it waits: nothing once the work is over, or while ae isn't running. */
@@ -110,7 +127,7 @@ function reviewOf(it) {
 }
 
 /** While it waits: try whoever it waits for now, or have the other tool do it, if there is one. */
-function waitingFor(it) {
+export function waitingFor(it) {
   const review = reviewOf(it);
   if (!review?.waits) return null;
   const task = it.task.id, hand = { claude: 'Claude', codex: 'Codex' }[review.other];
@@ -131,10 +148,10 @@ function waitingFor(it) {
 
 // What ae itself is doing isn't kept, so nothing tells of it: as today's page does, it's asked.
 setInterval(() => {
-  const it = id && ctx && !ctx.down && !document.hidden && look(), one = it && it.task && works.get(it.task.id);
+  const it = id && ctx && !ctx.down && !document.hidden && look(), task = watched || it?.task?.id, one = task && ctx && !ctx.down && !document.hidden && works.get(task);
   if (!one) return;
-  if (landingNow(one) || (!over(one) && (!['owner', 'running'].includes(one.next.do) || testsBeside(one)))) fetchWork(it.task.id);
-  else if (!over(one)) drawSteps(it); // how long it has taken
+  if (landingNow(one) || (!over(one) && (!['owner', 'running'].includes(one.next.do) || testsBeside(one)))) fetchWork(task);
+  else if (!over(one) && it) drawSteps(it); // how long it has taken
 }, 2000);
 
 /* ---- opening and leaving ---- */
@@ -163,7 +180,7 @@ export async function show(conversation, context, plan = '', at = '') {
   }
   if (changed) {
     build();
-    parts.box.value = drafts[id] || '';
+    parts.box.value = drafts[keyOf(id)] || '';
     grow();
   }
   draw();
@@ -195,20 +212,20 @@ const paned = (it) => says.hasPane(it) && (!narrow.matches || sheet);
 
 function build() {
   const box = h('textarea', { rows: '1', 'data-f': 'box', 'aria-label': 'Message' });
-  box.addEventListener('input', () => { draft(id, box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
+  box.addEventListener('input', () => { draft(keyOf(id), box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
   box.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(max-width: 899px)').matches) return;
     e.preventDefault();
     if (!e.repeat) send();
   });
-  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), about: h('div', {}), box, foot: h('div', { class: 'to' }) };
+  parts = { head: h('header', { class: 'chathead' }), steps: h('div', { class: 'steps' }), banner: h('div', {}), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', { class: 'pictured' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), about: h('div', {}), kept: h('div', {}), box, foot: h('div', { class: 'to' }) };
   // A phone's plan takes the talk's place, so what's asked goes elsewhere there.
   if (!narrow) {
     narrow = matchMedia('(max-width: 899px)');
     narrow.addEventListener?.('change', draw);
     addEventListener('resize', () => sheet && draw()); // the header above a phone's plan may wrap anew
   }
-  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, parts.about, box, parts.foot)), parts.writeup);
+  document.getElementById('chat').replaceChildren(parts.head, parts.steps, parts.banner, parts.pictured, parts.flow, parts.talk, h('div', { class: 'below' }, parts.asks, parts.kept, h('div', { class: 'box' }, parts.about, box, parts.foot)), parts.writeup);
 }
 function grow() {
   parts.box.style.height = 'auto';
@@ -231,7 +248,8 @@ function look() {
   // A builder's own chat goes by its own agent: the work may be at another's step by now.
   const working = !ctx.down && (session?.state === 'working' || (!conv.attempt && flight?.state === 'working'));
   const conversations = [...ctx.kept.conversations.values()];
-  const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations, allPlans, task?.id) : [];
+  const asks = (ctx.now?.waits || []).filter((w) => !w.quiet);
+  const waits = ctx.now ? says.waitsHere(asks, conv, conversations, allPlans, task?.id) : [];
   const answered = ctx.now ? [...ctx.now.pressed, ...ctx.now.settled] : [];
   const plan = says.planFor(conv, allPlans, wanted);
   const headed = says.selected(conv, plan, wanted);
@@ -256,15 +274,26 @@ function look() {
     list: rules.items(entries, decisions, working),
     // The plan's own question and the stream's others are pinned beside the talk, the rest are under it.
     planAsks, planSaid, asked, answeredHere,
-    pinned: others(ctx.now?.waits || [], waits).filter((w) => !isLong(w)),
-    long: [...new Set([...waits, ...others(ctx.now?.waits || [], waits)])].filter(isLong),
+    pinned: others(asks, waits).filter((w) => !isLong(w)),
+    long: [...new Set([...waits, ...others(asks, waits)])].filter(isLong),
     pinnedSaid: others(answered, answeredHere),
     /** Whether a line about an answer is the plan's own. */
     isPlans: (w) => w.kind === 'plan' && (w.about.plan === plan?.id || w.conversation === (planAsks[0] || planSaid[0])?.conversation),
   };
 }
 
-const canSend = (it) => !ctx.down && !says.finished(it.attempt) && (!it.trouble || it.trouble.how === 'limit');
+/** What's typed to a builder is kept with the piece of work, as each try of it has a chat of its own. */
+function keyOf(conversation) {
+  const attempt = ctx.kept.attempts.get(ctx.kept.conversations.get(conversation)?.attempt);
+  return attempt?.role === 'builder' ? `task:${attempt.task}` : conversation;
+}
+/** A later try of the work has this builder's place. */
+const superseded = (it) => it.attempt?.role === 'builder' && [...ctx.kept.attempts.values()].some((one) => one.task === it.attempt.task && one.role === 'builder' && one.number > it.attempt.number);
+const closed = (it) => Boolean(it.task) && ['ended', 'merged'].includes(stands.stateOf(works.get(it.task.id), context()));
+
+/** Nobody is at the builder's work, so what's typed to it is kept until somebody is. */
+const idle = (it) => Boolean(it.task) && stands.IDLE.includes(stands.stateOf(works.get(it.task.id), context()));
+const canSend = (it) => !ctx.down && !says.finished(it.attempt) && !superseded(it) && !closed(it) && !idle(it) && (!it.trouble || it.trouble.how === 'limit');
 
 /* ---- the header ---- */
 
@@ -276,7 +305,7 @@ function header(it) {
   const tabs = it.stream && it.stream.id !== conv.stream ? [] : says.tabs(conv, it.conversations, it.allPlans);
   // A chat in which a new stream is being planned goes by the plan's outcome, as in the list.
   const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || says.namesApart(it.conversations, [...ctx.kept.streams.values()]).get(conv.id) || conv.title || 'New chat';
-  const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
+  const one = it.task && works.get(it.task.id);
   const from = backlog.back(id); // a chat that was opened from a ticket goes back to it
   const came = from || ctx.backFrom('chat', '#chats');
   const back = h('a', { class: 'back', href: came, 'data-f': 'back', 'aria-label': from ? 'Back to the backlog' : came === '#chats' ? 'Chats' : 'Back', onclick: ctx.wentBack }, '‹');
@@ -296,8 +325,7 @@ function header(it) {
   const which = flow?.kind === 'feature' && flow.face && flow.at !== 'interview' && press('which', () => flows.open(flow, 'interview', draw), 'underlined which', flow.face === 'back' ? 'Back end only' : 'Front end');
   const holds = flow?.at && !ctx.down && press('pauseflow', () => flows.pause(flow, ctx), 'underlined holds', flow.paused ? 'Continue' : 'Pause');
   const tools = [
-    pause?.note && h('span', { class: 'muted' }, pause.note),
-    pause?.press && !ctx.down && press('pausetask', () => ctx.tell(() => api.post(pause.press === 'Continue' ? 'resume' : 'pause', { task: it.task.id })), 'underlined', pause.press),
+    ...(one ? stands.tools(one, context()) : []),
     says.canPutAway(conv, it.conversations, it.allPlans) && !ctx.down && press('away', () => ctx.tell(() => api.post('put_away', { conversation: id, away: !conv.away })), 'underlined', conv.away ? 'Bring back' : 'Put away'),
   ].filter(Boolean);
   if (narrow.matches) {
@@ -369,6 +397,7 @@ function question(it, one) {
   const on = d.outcome?.feature && h('a', { class: 'underlined', href: says.talk(d.outcome.feature), 'data-f': `feature:${d.id}` }, 'Open it');
   if (lines.length) return on ? [...lines, h('p', { class: 'quietline' }, on)] : lines;
   if (d.state === 'open') {
+    if (ctx.now?.waits.some((w) => w.decision === d.id && w.quiet)) return null;
     if (!it.waits.some((w) => w.decision === d.id)) return h('p', { class: 'quietline' }, about, ' · waits for you');
     const planned = d.kind === 'plan' && !it.task;
     const atSide = paned(it) && [...it.pinned, ...it.planAsks].some((w) => w.decision === d.id);
@@ -443,6 +472,7 @@ function talkOf(it) {
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
     inTalk(it),
     reviewOf(it) && h('p', { class: 'quietline' }, h('b', {}, reviewOf(it).line)),
+    it.task && stands.takenOver(works.get(it.task.id), it.attempt) && h('p', { class: 'quietline' }, stands.takenOver(works.get(it.task.id), it.attempt)),
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), !it.task && again({ limit: 'Try now', "can't start": 'Try again' }[it.trouble.how] || 'Check again')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       // A developer who reads for a flow's step has it as soon as they begin, so it can't be taken back then.
@@ -456,8 +486,8 @@ async function takeBack(entry) {
   const at = id;
   if (!await ctx.tell(() => api.post('take_back', { entry: entry.id }))) return;
   talks.get(at)?.entries.delete(entry.id);
-  const words = [entry.text, drafts[at]].filter(Boolean).join('\n');
-  draft(at, words);
+  const words = [entry.text, drafts[keyOf(at)]].filter(Boolean).join('\n');
+  draft(keyOf(at), words);
   if (at === id) { parts.box.value = words; grow(); }
   draw();
 }
@@ -479,7 +509,7 @@ async function send() {
   if (!sent) return;
   once.delete(at);
   if (ref && backlog.about(at)?.ticket === ref.ticket) draft(`about:${at}`, '');
-  if (drafts[at]?.trim() === typed) draft(at, '');
+  if (drafts[keyOf(at)]?.trim() === typed) draft(keyOf(at), '');
   if (at === id && parts.box.value.trim() === typed) { parts.box.value = ''; grow(); parts.talk.scrollTop = parts.talk.scrollHeight; }
   draw();
 }
@@ -487,12 +517,15 @@ async function send() {
 function foot() {
   const it = look();
   if (!it) return;
+  parts.box.closest('div.box').hidden = closed(it);
   const reader = flowSays.box(it.flow);
   const to = it.task ? 'Builder' : reader?.to || 'Lead';
-  parts.box.placeholder = canSend(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
+  parts.box.placeholder = canSend(it) || ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
   const ref = backlog.about(id);
   redraw(parts.about, ref && h('p', { class: 'aboutline' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
     h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));
+  const kept = ctx.down ? 'What you type is kept. It can be sent once ae is back.' : idle(it) && parts.box.value.trim() && !says.finished(it.attempt) ? 'Kept here. It can be sent once the builder is at work.' : '';
+  redraw(parts.kept, kept && h('p', { class: 'quietline', role: 'status' }, kept));
   redraw(parts.foot, h('span', {}, to), press('send', send, 'send', h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')));
   parts.foot.querySelector('button').disabled = !canSend(it) || !parts.box.value.trim();
 }
@@ -603,6 +636,8 @@ export function draw() {
     redraw(parts.head, h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'), h('h1', {}, ctx.now && (gone === id || talks.get(id)?.there) ? 'This chat isn\'t here' : ''));
     redraw(parts.steps);
     redraw(parts.pictured);
+    redraw(parts.banner);
+    redraw(parts.kept);
     redraw(parts.talk);
     redraw(parts.flow);
     redraw(parts.writeup);
@@ -610,10 +645,19 @@ export function draw() {
     document.getElementById('chat').className = 'chat';
     return;
   }
+  // Carry on gives the work to a new try, which talks in a chat of its own. That one opens here.
+  if (it.attempt && it.task && stands.follows(it.task.id)) {
+    const next = builderChat(ctx.kept, it.task.id);
+    if (next && ctx.kept.attempts.get(next.attempt).number > it.attempt.number) {
+      stands.arrived();
+      queueMicrotask(() => location.replace(says.talk(next.id)));
+    }
+  }
   const stuck = parts.talk.scrollHeight - parts.talk.scrollTop - parts.talk.clientHeight < 40;
   if (onPage === null && shotOf(it)) onPage = true; // fetched before, so it opens on it at once
   redraw(parts.head, header(it));
   drawSteps(it);
+  redraw(parts.banner, it.task && works.get(it.task.id) ? stands.banners(works.get(it.task.id), context()) : stands.banners(null, context()));
   const pictured = drawPicture(it);
   const long = opened(it);
   const covering = drawFlow(it, long);
@@ -621,7 +665,7 @@ export function draw() {
   // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
   const talked = talkedIn(it), atSide = !long && paned(it);
   const linked = new Set(it.list.filter((one) => one.decision?.state === 'open').map((one) => one.decision.id));
-  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it),
+  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it), it.task && works.get(it.task.id) && stands.line(works.get(it.task.id), context()),
     // On a laptop, one that the talk already has a way to needs no second one.
     it.long.filter((w) => narrow.matches || !linked.has(w.decision)).map(brief), asking.cards(
     it.waits.filter((w) => !isLong(w) && !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),

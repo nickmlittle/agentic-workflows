@@ -12,7 +12,7 @@ const busy = (p) => p.streams.some((s) => open(s) > 0 || s.flight.length) || Boo
  *  waits, or the question about the app. */
 export function answerable({ waits, seeing = [] }) {
   const told = new Set([...seeing.filter((one) => one.state === 'failed'), ...waits.filter((w) => w.kind === 'switch')].map((one) => one.project));
-  return waits.filter((w) => !(w.kind === 'plan' && w.held && told.has(w.project)));
+  return waits.filter((w) => !w.quiet && !(w.kind === 'plan' && w.held && told.has(w.project)));
 }
 
 export function heading(now) {
@@ -79,13 +79,29 @@ export function strips(s) {
 /** A stream's Pause lets the step that's running finish. While one still is, the stream can be stopped at once. */
 export const finishing = (s) => s.state === 'paused' && Boolean(s.flight?.some((f) => f.state === 'working'));
 
+const clock = (when) => new Date(when).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const TOOL = { claude: 'Claude', codex: 'Codex' };
+/** The plain words for how a piece of work stands, where that says more than its step. */
+const STANDS = {
+  stopped: () => 'Stopped by you',
+  refused: () => 'You said no to the merge',
+  off: () => 'Work is switched off',
+  turn: () => 'Waits its turn',
+  ready: () => 'Getting its copy ready',
+  paused: (f) => `Paused by you, in ${f.name}`,
+  pausing: (f) => `${f.name}, pauses after this step`,
+  running: (f) => f.why || `${f.name}, at work`,
+  limit: (f) => (f.tool ? `${TOOL[f.tool] || f.tool}'s limit, waits in ${f.name}${f.until ? ` until ${clock(f.until * 1000)}` : ''}` : f.why),
+};
+
 export function flight(f) {
-  const kind = f.state === 'stuck' || f.state === 'stopped' ? f.state : '';
+  const kind = f.stands && f.stands !== 'stopped' ? (f.stands === 'stuck' ? 'stuck' : '') : f.state === 'stuck' || f.state === 'stopped' ? f.state : '';
+  const along = Math.round(((f.step - 1 + (f.state === 'working' ? 0.5 : 0)) / f.of) * 100);
+  if (STANDS[f.stands]) return { says: STANDS[f.stands](f), kind, along };
   const why = f.state === 'waits' ? 'Waits for you' : f.why;
   // What goes on names its step itself, also while it's finishing one before a pause. Anything else is told after it.
   const says = f.state === 'working' ? why || f.name : `${f.name} · ${why}`;
-  const at = f.step - 1 + (f.state === 'working' ? 0.5 : 0);
-  return { says, kind, along: Math.round((at / f.of) * 100) };
+  return { says, kind, along };
 }
 
 export const fileNames = (about) => (about.files || []).map((file) => file.name ?? file);
@@ -133,6 +149,8 @@ export function doneBy({ projects, done }) {
   return [...found].map(([name, its]) => ({ name, done: its }));
 }
 
+/** The screen of a piece of work that has no builder's chat. */
+export const piece = (task) => `#work/${encodeURIComponent(task)}`;
 /** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own, and the question `at` which it
  *  opens. */
 export const talk = (conversation, plan, at) => `#chat/${[conversation, ...(plan || at ? [plan || ''] : []), ...(at ? [at] : [])].map(encodeURIComponent).join('/')}`;
@@ -164,7 +182,7 @@ export function refusedName(name, projects) {
 /* ---- Now's list: each project once, a row for each of its streams, and each thing that waits in it once ---- */
 
 /** A flight's words, with the name of what's being built. */
-const beingBuilt = (f) => ({ type: 'flight', name: f.title, says: flight(f).says, stuck: flight(f).kind === 'stuck', flight: f });
+const beingBuilt = (f) => ({ type: 'flight', name: f.title, says: flight(f).says, stuck: flight(f).kind === 'stuck', stands: f.stands, flight: f });
 
 /** One stream's row and the rows under it. A single wait of its own stands on the row, and so does a single thing being
  *  built while nothing waits there. What has once been under a row stays there, as noted in `apart`: moved up onto the
@@ -179,8 +197,9 @@ function streamRows(s, waits, busy, apart, answered) {
   const lone = !apart.has(builds) && !waits.length && flights.length === 1 ? beingBuilt(flights[0]) : null;
   const paused = s.state === 'paused' && (finishing(s) ? 'Pausing after this step' : 'Paused');
   const says = s.planned ? 'Not started' : paused || (lone ? `${lone.name}: ${lone.says}` : '');
+  const stands = paused ? 'paused' : lone?.stands;
   return [
-    { type: 'stream', name: s.title, stream: s, wait: own, says: own ? '' : says, stuck: Boolean(lone?.stuck), lone: lone?.flight },
+    { type: 'stream', name: s.title, stream: s, wait: own, says: own ? '' : says, stuck: Boolean(lone?.stuck), stands: own ? undefined : stands, lone: lone?.flight },
     ...own ? [] : waits.map((wait) => ({ type: 'wait', sub: true, name: wait.task && wait.title !== s.title ? wait.title : '', wait })),
     ...lone ? [] : flights.map((f) => ({ ...beingBuilt(f), sub: true })),
   ];
@@ -191,7 +210,7 @@ export function rows(now, projects = [], apart = new Set()) {
   const planned = now.planned || [], pressed = now.pressed || [];
   const names = new Map([...projects.map((p) => [p.id, p.name]), ...planned.map((p) => [p.project, p.name]), ...now.projects.map((p) => [p.project, p.name])]);
   // What waits is that wait's own row. What was just answered isn't shown as being built, as it would look refused.
-  const busy = new Set([...now.waits, ...pressed].map((w) => w.task).filter(Boolean));
+  const busy = new Set([...now.waits.filter((w) => !w.quiet), ...pressed].map((w) => w.task).filter(Boolean));
   const asks = answerable(now);
   const seeing = now.seeing || [];
   const ids = new Set([...now.projects, ...planned, ...now.waits, ...pressed, ...now.settled || [], ...seeing].map((one) => one.project));
@@ -205,7 +224,7 @@ export function rows(now, projects = [], apart = new Set()) {
     out.push(...waits.filter((w) => !known.has(w.stream)).map((wait) => ({ type: 'wait', name: wait.title, wait })));
     if (its?.fixes) {
       const flights = its.fixes.flight.filter((f) => !busy.has(f.task)), lone = flights.length === 1 ? beingBuilt(flights[0]) : null;
-      out.push({ type: 'fixes', name: 'Small fixes', says: lone ? `${lone.name}: ${lone.says}` : '', stuck: Boolean(lone?.stuck), lone: lone?.flight, fixes: its.fixes });
+      out.push({ type: 'fixes', name: 'Small fixes', says: lone ? `${lone.name}: ${lone.says}` : '', stuck: Boolean(lone?.stuck), stands: lone?.stands, lone: lone?.flight, fixes: its.fixes });
       if (!lone) out.push(...flights.map((f) => ({ ...beingBuilt(f), sub: true })));
     }
     return { project: id, name: names.get(id) || '', rows: [...looks, ...out] };
