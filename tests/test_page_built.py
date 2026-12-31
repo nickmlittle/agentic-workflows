@@ -61,8 +61,15 @@ def test_files_that_are_still_looked_for_none_or_cant_be_shown_say_so(files, wor
 
 def test_findings_are_counted_with_how_many_are_fixed():
     """2. Findings show with their ticks."""
-    assert counts(built())["found"] == "2 findings, 1 fixed"
-    assert counts(built(), narrow=True)["found"] == "2 findings"
+    assert counts(built())["found"] == "1 finding, 1 fixed"  # an observation isn't counted, as drawn
+    assert counts(built(), narrow=True)["found"] == "1 finding"
+    assert counts(built([finding("first review", weight="note")]))["found"] == "1 observation"
+
+
+def test_on_a_phone_a_running_test_is_counted_in_little_room():
+    this = building(checking={"seconds": 72, "said": "", "count": {"n": 212, "all": 480, "about": True}})
+    assert counts(this, narrow=True)["tests"] == "212/480"
+    assert counts(this)["tests"] == "ae's tests: 212 of ~480"
 
 
 def test_while_they_are_fixed_it_is_how_many_the_builder_says_are_done():
@@ -184,3 +191,32 @@ def test_a_failed_test_reads_as_failed_and_says_what_it_printed():
         before="evidence = [{ id: 'e1', kind: 'checks', stage: 's1', attempt: 'a1', sha: 'abc1234', passed: false, made: '1', "
                "data: { said: 'FAILED test_note\\n1 failed, 4 passed in 2s' } }];")
     assert row == "1 test failed" and "What failed in ae's tests" in said and "test_note" in said
+
+
+def test_opening_the_changed_files_again_asks_for_them_again():
+    """A builder can have written more since, with nothing in the chat to show it."""
+    first, again = chat(
+        "answers.files = () => ({ files: [], more: 0 }); await hit(count('files')); await hit(count('files'));"
+        "out.push(count('files').textContent);"
+        "answers.files = () => ({ files: [{ path: 'new.py', added: 1, removed: 0, text: '' }], more: 0 });"
+        "await hit(count('files')); out.push(panel().textContent);",
+        before="answers.files = () => ({ files: [], more: 0 });")
+    assert first == "No file changed" and "new.py" in again
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_the_line_under_the_steps_leaves_the_tests_to_their_count(phone):
+    """One place says how the tests are."""
+    steps, = chat("out.push(screen().querySelector('div.steps').textContent);", phone=phone,
+                  before="evidence = [{ id: 'e1', kind: 'checks', stage: 's1', attempt: 'a1', sha: 'abc1234', passed: false, made: '1', "
+                         "data: { said: '1 failed in 2s' } }];")
+    assert "Build" in steps and "Tests" not in steps
+
+
+def test_on_a_phone_to_answer_takes_the_counts_place():
+    tab, after = chat(
+        "await hit(count('files')); const tab = screen().querySelectorAll('button').find((one) => one.textContent === 'To answer');"
+        "out.push(Boolean(tab)); await hit(tab); out.push(Boolean(panel()));", phone=True,
+        before="const plainNow = answers.now; answers.now = () => ({ ...plainNow(), waits: [{ decision: 'd1', kind: 'merge', "
+               "task: 't1', conversation: 'c1', project: 'p', title: 'Gift notes', question: 'Merge it?', options: [], about: {} }] });")
+    assert tab is True and after is False

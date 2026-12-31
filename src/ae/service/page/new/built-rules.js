@@ -71,7 +71,8 @@ function testsCount(one, { down, narrow, now }) {
   if (its.kind === 'nochecks') return say('No checks', 'kept');
   if (its.kind === 'running') {
     const far = work.far(one, now);
-    return say(narrow ? far.short : `ae's tests: ${far.short}`, 'working', far.part);
+    const { count } = one.checking; // a phone has room for the two numbers alone
+    return say(narrow ? (count ? `${count.n}/${count.all}` : far.short) : `ae's tests: ${far.short}`, 'working', far.part);
   }
   if (its.kind === 'waits') return say(narrow ? 'Tests wait' : 'Tests wait their turn');
   if (its.kind === 'building') return say(narrow ? 'Own tests' : 'Builder\'s own tests');
@@ -97,7 +98,8 @@ export function counts(one, files, { narrow = false, down = false, now } = {}) {
   const list = [], its = found(one, { down });
   if (its.list.length) {
     const words = its.todo ? (narrow ? `Fix ${its.done}/${its.own.length}` : `To fix: ${its.done} of ${its.own.length} done`)
-      : narrow ? many(its.list.length, 'finding') : `${many(its.list.length, 'finding')}, ${its.fixed} fixed`;
+      : !its.own.length ? many(its.list.length, 'observation')
+        : narrow ? many(its.own.length, 'finding') : `${many(its.own.length, 'finding')}, ${its.fixed} fixed`;
     list.push({ id: 'found', words });
   }
   list.push({ id: 'files', words: filesCount(files, narrow) });

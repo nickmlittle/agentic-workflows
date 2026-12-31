@@ -31,6 +31,8 @@ export function filesOf(one, entries, down, then) {
   return its?.told || null;
 }
 export const forget = () => had.clear();
+/** Has them asked again the next time. What was known shows until then. */
+export const stale = (task) => { const its = had.get(task); if (its) its.sig = ''; };
 /** Folds everything again, as what's shown is of other work. */
 export const shut = () => open.clear();
 

@@ -97,7 +97,7 @@ async function fetchNow(task) {
   if (undecided || works.get(task)?.pictures?.at(-1)?.picture !== had || JSON.stringify(works.get(task)?.review) !== said || look()?.task?.id === task) draw();
 }
 
-export function stepsInto(box, task, trouble) {
+export function stepsInto(box, task, trouble, counted = false) {
   const one = task && works.get(task);
   const question = one && ctx.now?.waits.filter((w) => w.task === task && !w.quiet && (w.kind !== 'work' || one.task.base)).at(-1);
   const until = trouble?.how === 'limit' && trouble.until ? clock(trouble.until * 1000) : '';
@@ -117,11 +117,11 @@ export function stepsInto(box, task, trouble) {
     still && h('div', { class: 'went', 'aria-hidden': 'true' }, shown.list.map((step) => h('p', {},
       `${step.name}: `, h('span', { class: `words ${step.cls}` }, step.words || (step.how === 'waiting' ? 'not started' : 'done'))))),
     !still && skipped.length > 0 && h('p', { class: 'skips', 'aria-hidden': 'true' }, skipped.map((step) => `${step.name} ${step.words}`).join(' · ')),
-    shown.tests.map((run) => h('p', { class: `words ${run.cls}` }, `${run.name}: ${run.words}`)),
+    !counted && shown.tests.map((run) => h('p', { class: `words ${run.cls}` }, `${run.name}: ${run.words}`)),
   ]);
 }
 
-const drawSteps = (it) => stepsInto(parts.steps, it?.task?.id, it?.trouble);
+const drawSteps = (it) => stepsInto(parts.steps, it?.task?.id, it?.trouble, it?.attempt?.role === 'builder'); // whose counts say how the tests are
 
 /* ---- a review that isn't simply the first one's ---- */
 
@@ -349,7 +349,7 @@ function header(it) {
       if (shot) parts.talk.scrollTop = parts.talk.scrollHeight;
     };
     const tab = (one, words) => h('a', { href: says.talk(one), 'data-f': `tab:${one}`, 'aria-current': one === id && !viewing ? 'page' : null, onclick: one === id ? toTalk : null }, words);
-    const readTab = it.long.length > 0 && !says.hasPane(it) && h('button', { type: 'button', 'data-f': 'toanswer', 'aria-current': onRead ? 'page' : null, onclick: () => { onRead = true; onPage = false; asking.stir(); draw(); } }, 'To answer');
+    const readTab = it.long.length > 0 && !says.hasPane(it) && h('button', { type: 'button', 'data-f': 'toanswer', 'aria-current': onRead ? 'page' : null, onclick: () => { onRead = true; onPage = false; counted = ''; asking.stir(); draw(); } }, 'To answer');
     const opener = says.hasPane(it) && planOpen('planopen', asks > 0 && h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, asks ? `Plan, ${many(asks, 'question')}` : 'Plan'));
     if (opener && sheet) opener.setAttribute('aria-current', 'page');
     const pageTab = shot && h('button', { type: 'button', 'data-f': 'page', 'aria-current': onPage ? 'page' : null, onclick: () => { onPage = true; counted = ''; asking.stir(); draw(); } }, 'Page');
@@ -630,7 +630,13 @@ function drawCounts(it) {
   const one = it.attempt?.role === 'builder' && it.task && works.get(it.task.id);
   if (!one) { counted = ''; redraw(parts.counts); return null; }
   const files = built.filesOf(one, it.entries, ctx.down, draw);
-  const pick = (name) => { counted = name; if (name) { onPage = onRead = false; } asking.stir(); draw(); };
+  const pick = (name) => {
+    counted = name;
+    if (name) onPage = onRead = false;
+    if (name === 'files') built.stale(it.task.id); // a builder can have written more, with nothing said
+    asking.stir();
+    draw();
+  };
   const row = built.row(one, files, { narrow: narrow.matches, down: ctx.down, shown: counted, pick });
   redraw(parts.counts, row);
   if (counted && !row?.querySelector(`[data-f="count:${counted}"]`)) counted = '';
