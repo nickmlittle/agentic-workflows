@@ -523,3 +523,12 @@ def test_a_risky_ticket_is_a_label_and_a_line_that_says_why(store, github):
     assert issue.body == "Sweep the old ones.\n\n**Risky:** It loses work.\n\n**Touches:** storage, the list"
     found = store.show(ticket)
     assert (found.text, found.why) == ("Sweep the old ones.", "It loses work.")
+
+
+def test_reading_every_ticket_gives_up_rather_than_wait_for_ever(store, github, monkeypatch):
+    waited = []
+    monkeypatch.setattr(store, "_every", lambda query, part, until=None: waited.append(until) or [])
+
+    store.every_ticket()
+
+    assert waited[0] is not None

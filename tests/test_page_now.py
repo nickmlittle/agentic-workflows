@@ -186,13 +186,8 @@ def test_a_chat_has_a_screen_here_and_the_rest_is_in_todays_page():
 
 
 @needs_node
-def test_a_projects_menu_goes_to_its_settings_and_todays_backlog():
+def test_a_projects_menu_goes_to_its_settings():
     assert js("r.settingsOf('p 1')") == "#settings/projects/p%201"
-    # The backlog is asked for in the project's first chat, whatever order they come in, and never a worker's.
-    chats = [{"id": "c3", "project": "p1", "made": "3", "attempt": None}, {"id": "a", "project": "p1", "made": "1", "attempt": "a1"},
-             {"id": "c2", "project": "p1", "made": "2", "attempt": None}, {"id": "o", "project": "p2", "made": "0", "attempt": None}]
-    assert js("r.backlogOf('p1', c)", c=chats) == "../index.html#c2"
-    assert js("r.backlogOf('p9', c)", c=chats) == ""  # no chat yet, so pressing it makes one
 
 
 @needs_node
@@ -234,7 +229,7 @@ def test_it_is_served_by_ae():
     from ae.service.web import KINDS, _files
 
     served = _files(PAGE)
-    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "decided.js", "moves.js", "starter.js", "settings.js", "look.css","tokens.css", "inter.css"):
+    for name in ("index.html", "page.js", "backlog.js", "backlog-rules.js", "now-rules.js", "stop.js", "ask.js", "covered.js", "chat.js", "chat-rules.js", "plan.js", "decided.js", "moves.js", "starter.js", "settings.js", "look.css","tokens.css", "inter.css"):
         assert f"/new/{name}" in served, name
     assert ".js" in KINDS
 

@@ -286,6 +286,21 @@ class StoreContract:
         assert shown.id == made.id
         assert list(shown.comments) == []
 
+    def test_every_ticket_comes_with_those_that_are_done_and_dropped(self, store):
+        ready = store.new(tickets.Draft(title="Ready", status="ready")).id
+        done = store.new(tickets.Draft(title="Done")).id
+        gone = store.new(tickets.Draft(title="Gone")).id
+        store.comment(ready, "One thought")
+        store.set_status(done, "done")
+        store.drop(gone, "Not wanted.")
+
+        found = {one.ticket.id: one for one in store.every_ticket()}
+
+        assert {one: found[one].ticket.status for one in (ready, done, gone)} == {ready: "ready", done: "done", gone: "dropped"}
+        assert [one.text for one in found[ready].ticket.comments] == ["One thought"]
+        assert "Not wanted." in found[gone].ticket.comments[-1].text
+        assert not found[ready].closed and found[done].closed and found[gone].closed
+
     def test_comments_are_kept_in_order(self, store):
         ticket = store.new(tickets.Draft(title="One")).id
 

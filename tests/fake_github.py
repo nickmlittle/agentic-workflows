@@ -151,6 +151,8 @@ class FakeGitHub:
             "body": issue.body,
             "state": issue.state,
             "stateReason": issue.reason,
+            "createdAt": "2030-01-01T09:00:00Z",
+            "closedAt": "2030-01-02T09:00:00Z" if issue.state == "CLOSED" else None,
             "repository": {"nameWithOwner": REPO},
             "labels": {"nodes": [{"name": name} for name in issue.labels]},
             "parent": self._other(issue.parent),
