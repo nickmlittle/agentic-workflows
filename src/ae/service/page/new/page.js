@@ -213,7 +213,7 @@ function shutMenu() {
 }
 
 function projectItems(p, sheet = false) {
-  const words = (name, mark, tail) => [sheet && icon(mark), h('span', {}, name), tail && h('small', {}, tail)];
+  const words = (name, mark, tail) => [sheet && icon(mark), h('span', { class: sheet ? null : 'name' }, name), tail && h(sheet ? 'small' : 'span', { class: sheet ? null : 'tail' }, tail)];
   return [
     press(`newstream:${p.id}`, () => newStream(p.id), 'row', words('New stream', 'plus')),
     link(says.settingsOf(p.id), `settings:${p.id}`, 'row', words('Settings', 'gear')),

@@ -909,6 +909,7 @@ body[data-view="health"] #main { display: flex; flex-direction: column; height: 
 .health .hint { max-width: 60ch; }
 .health .bad { color: var(--bad); }
 .health .act { display: grid; gap: var(--space-sm); justify-items: start; justify-self: stretch; }
+.health .act > button { display: inline-flex; align-items: center; min-height: 24px; }
 .runs { display: grid; gap: 2px; font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .runs li { display: grid; grid-template-columns: 104px auto; }
 .spark { width: 100%; max-width: 480px; height: auto; overflow: visible; }
@@ -941,14 +942,14 @@ body[data-view="health"] #main { display: flex; flex-direction: column; height: 
 .tail, .sheet small { white-space: nowrap; }
 @media (max-width: 899px) {
   body[data-view="health"] #main { display: block; height: auto; padding: 0 var(--space-lg) 104px; }
-  body[data-view="health"] .backhead { flex-wrap: nowrap; min-height: 44px; padding: 0; }
-  body[data-view="health"] .backhead .back { display: flex; }
-  body[data-view="health"] .backhead h1 { font-size: 17px; line-height: 20px; }
+  body[data-view="health"] .backhead { flex-wrap: nowrap; min-height: 44px; }
+  body[data-view="health"] .backhead .back { display: flex; font-size: 22px; }
+  body[data-view="health"] .backhead h1 { font-size: var(--fs-large); line-height: 34px; }
   body[data-view="health"] .backhead h1 .of.wideonly { display: none; }
-  body[data-view="health"] .backhead h1 .of.narrowonly { display: block; font-size: var(--fs-small); line-height: 18px; }
+  body[data-view="health"] .backhead h1 .of.narrowonly { display: block; font-size: var(--fs-small); }
   .health .btn, .sure2 .btn, .limitform input { min-height: 44px; }
   .limitform input { font-size: 16px; }
-  .health .underlined { min-height: 44px; }
+  .health .underlined, .health .act > button { min-height: 44px; }
   .trees .tick { min-height: 44px; }
   .shares li { grid-template-columns: 104px minmax(0, 1fr) 36px 48px; }
 }

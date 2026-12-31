@@ -7,6 +7,7 @@ import { h, say } from '../kit.js';
 import { many } from '../rules.js';
 import { long } from '../work-rules.js';
 import { leadChat } from './backlog-rules.js';
+import { chevron } from './moves.js';
 import * as setup from './setup.js';
 
 const told = new Map(); // project -> what ae said of it, or { wrong } if it couldn't
@@ -22,6 +23,7 @@ const came = new Map(); // project -> what came of clearing, in lines, until it'
 let sure = ''; // the project for which clearing was pressed once
 let limitWrong = ''; // the project whose limit was refused
 let shownRuns = ''; // the project whose runs are listed
+let turned = 0; // when the list of runs was last opened or shut, for its chevron
 let page; // what `page.js` gives
 
 /** A run's time, as this screen says it: in seconds up to a minute and a half, as the limit is typed. */
@@ -129,7 +131,7 @@ function tests(project, all) {
     h('p', {}, h('b', {}, took(all.middle)), ` is the middle of the last ${many(runs.length, 'run')}, and the average is `, h('b', {}, took(all.average)), '.'),
     chart(runs, limit),
     hint(`First ${took(secs[0])}, last ${took(secs.at(-1))}, fastest ${took(Math.min(...secs))}, slowest ${took(Math.max(...secs))}.${limit ? ` The dashed line is your limit, ${took(limit)}.` : ''}`),
-    h('div', { class: 'act' }, press('eachrun', () => { shownRuns = open ? '' : project; page.draw(); }, 'underlined', 'Each run', { 'aria-expanded': String(open) }),
+    h('div', { class: 'act' }, press('eachrun', () => { shownRuns = open ? '' : project; turned = Date.now(); page.draw(); }, 'quiet', ['Each run', chevron(open, turned)], { 'aria-expanded': String(open) }),
       open && [hint('Only ae\'s own runs that passed, as one that fails can end at once.'), h('ul', { class: 'runs' }, [...secs].reverse().map((s, i) => h('li', {}, h('span', {}, i ? `${i + 1} runs ago` : 'the last'), h('span', {}, took(s)))))])],
   limitForm(project, limit));
 }
@@ -202,7 +204,7 @@ function worktrees(project) {
   const size = list.reduce((sum, one) => sum + one.size, 0), whole = list.every((one) => one.whole), going = can.filter((one) => on.has(one.id));
   return group('Worktrees', lines,
     h('p', {}, list.length ? [h('b', {}, many(list.length, 'worktree')), `, ${sizeOf(size, whole)}${whole || size >= 1e6 ? ' together' : ''}. ${can.length ? `${can.length} can go.` : 'None can go now.'}`] : problems.length ? 'ae could look at none of them.' : 'There are none of this project in your projects folder.'),
-    again,
+    list.length + problems.length > 0 && again,
     problems.length > 0 && [h('h3', { class: 'sub' }, 'ae couldn\'t look at these'), h('ul', { class: 'trees' }, problems.map((one) => h('li', {}, h('b', {}, one.name), h('small', {}, one.why))))],
     can.length > 0 && [h('ul', { class: 'trees' }, can.map((one) => row(one, on, project))),
       sure === project && going.length ? confirm(project, going)
