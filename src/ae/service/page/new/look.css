@@ -243,12 +243,13 @@ body[data-view="chat"].planned .chat { margin-right: 372px; }
 .send { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-right: -4px; border-radius: var(--r); background: var(--selected); color: var(--ink-strong); font-size: var(--fs-large); }
 .send:hover:not(:disabled) { background: var(--ink-strong); color: var(--page); }
 
-/* "+ New": the question and its box, in the middle of the screen */
+/* "+ New": the question, the flows, and a box for one's own words */
 .start { display: none; }
 body[data-view="new"] #main:empty { display: none; }
-body[data-view="new"] .start:not(:empty) { display: grid; align-content: center; min-height: 100vh; min-height: 100dvh; margin-left: 248px; padding: 26px 40px; }
-.start > div { display: grid; gap: var(--space-lg); width: 100%; min-width: 0; max-width: 700px; margin-inline: auto; }
-.start h1 { color: var(--ink-strong); font-size: var(--fs-heading); font-weight: var(--fw-find); line-height: 28px; text-align: center; }
+body[data-view="new"] .start:not(:empty) { display: block; margin-left: 248px; }
+.start-here { display: flex; align-items: center; min-height: 44px; padding: 0 20px; color: var(--quiet); font-size: var(--fs-small); }
+.start > div { display: grid; gap: var(--space-lg); min-width: 0; max-width: 748px; margin-inline: auto; padding: var(--space-3xl) var(--space-2xl); }
+.start h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight: var(--fw-find); line-height: 30px; }
 .start .box { grid-template-columns: minmax(0, 1fr); }
 .start .box textarea { min-height: 54px; line-height: 22px; }
 .start-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
@@ -260,6 +261,30 @@ body[data-view="new"] .start:not(:empty) { display: grid; align-content: center;
 .start-none { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-md); color: var(--quiet); }
 .start .trouble { text-align: center; }
 .start .trouble:empty { display: none; }
+/* The flows, by kind. One that's open asks its question under its name. */
+.kindrow { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 var(--space-lg); padding: var(--space-sm) 0; border-top: 1px solid var(--line); }
+.kindrow h2 { padding-top: var(--space-sm); color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.pick { display: block; width: 100%; padding: var(--space-sm) 10px; border-radius: var(--r); text-align: left; }
+.pick:hover:not(:disabled) { background: var(--hover); }
+.pick[aria-expanded="true"] { background: var(--selected); }
+.pick:disabled { cursor: default; opacity: 1; }
+.pick b { display: block; color: var(--ink-strong); font-weight: var(--fw-press); }
+.pick > span, .setup small { display: block; color: var(--quiet); font-size: var(--fs-small); }
+.later { margin-inline-start: 4px; color: var(--quiet); font-size: var(--fs-small); font-style: normal; font-weight: var(--fw-read); }
+.later::before { content: "("; }
+.later::after { content: ")"; }
+.nothing { padding: var(--space-sm) 10px; color: var(--quiet); }
+.setup { display: grid; gap: var(--space-md); padding: var(--space-md) 10px 14px; }
+.setup[hidden] { display: none; }
+.setup label, .setup legend, .setup .stepnames, .free > label, .fine { color: var(--quiet); font-size: var(--fs-small); }
+.setup .field { display: grid; gap: var(--space-xs); }
+.setup select { min-height: 32px; padding: 0 var(--space-sm); border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--raised); color: var(--ink); font: inherit; }
+.setup fieldset { display: grid; gap: var(--space-xs); margin: 0; padding: 0; border: 0; }
+.setup fieldset label { display: flex; align-items: baseline; gap: var(--space-sm); min-height: 28px; color: var(--ink); font-size: inherit; }
+.setup .missing { color: var(--bad); font-size: var(--fs-small); }
+.setup .missing:empty { display: none; }
+.setup .acts { display: flex; }
+.free > label { display: block; margin-bottom: 6px; }
 
 body[data-view="chat"].planned .plan { display: flex; flex-direction: column; position: fixed; inset: 0 0 0 auto; width: 372px; background: var(--page); border-left: 1px solid var(--line); }
 .plan > header { flex: none; flex-direction: row; flex-wrap: nowrap; align-items: center; min-height: 44px; gap: var(--space-md); padding: 0 var(--space-lg); border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -313,6 +338,10 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 
 .tabs, .sheet, .scrim, .fab { display: none; }
 
+@media (max-width: 1199px) {
+  .kindrow { grid-template-columns: minmax(0, 1fr); }
+  .kindrow h2 { color: var(--quiet); font-size: var(--fs-small); }
+}
 @media (min-width: 900px) and (max-width: 1199px) {
   body[data-view="chat"].planned .chat { margin-right: 300px; }
   body[data-view="chat"].planned .plan { width: 300px; }
@@ -426,8 +455,11 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .planopen { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; margin-left: auto; padding-left: var(--space-md); border-left: 1px solid var(--line); white-space: nowrap; }
   .talk { font-size: var(--fs-title); line-height: 22px; }
   .box textarea { font-size: 16px; min-height: 44px; }
-  body[data-view="new"] .start:not(:empty) { margin-left: 0; padding: 20px 16px 104px; }
-  .start-foot select { min-height: 44px; font-size: 16px; }
+  body[data-view="new"] .start:not(:empty) { margin-left: 0; padding-bottom: 104px; }
+  .start-here { display: none; }
+  .start > div { padding: var(--space-lg); }
+  .start-foot select, .setup select { min-height: 44px; font-size: 16px; }
+  .pick, .setup fieldset label { min-height: 44px; }
   .plan header button { min-width: 44px; justify-content: flex-end; }
   .send { width: 44px; height: 44px; }
   .below { padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom)); }

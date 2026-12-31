@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, SQLite (`ae/service/schema.py` steps), plain browser JavaScript in `ae/service/page/new/`, pytest.
 
-**Spec:** tickets 305, 306, 304 and 307, with the owner's decisions on 308 (31 December 2026, including their answers to this plan's five questions); drawings `docs/drawings/306-flows/` on branch `306-flows` at commit `43471bc`. Where a decision and the drawing differ, the decision wins.
+**Spec:** tickets 305, 306, 304 and 307, with the owner's decisions on 308 (31 December 2026, including their answers to this plan's five questions); drawings `docs/drawings/306-flows/` on branch `306-flows` at commit `43471bc`. Where a decision and the drawing differ, the decision wins. Revised on 31 December (ticket 328) for the spike on pictures (ticket 310, `docs/superpowers/specs/pictures-without-docker.md`, PR 178), for the flow rules as built (ticket 311, PR 177), and for ticket 325, which the owner added to phase one.
 
 **Nothing here is built until the owner has seen this plan and said so.**
 
@@ -18,6 +18,8 @@
 - Going back is always allowed. Developers who are building finish their current step and wait. Nothing is deleted; the steps after it are to be done again.
 - Signing off the design (front end) or the example (back end) is the approval. There is no second yes, and no "Approve it" step.
 - A walkthrough uses a practice copy of the owner's real data, so tapping changes nothing real.
+- Without Docker, an app being pictured or tried could be reached on the same network. The owner accepts that (31 December), with a check at each start that stops it if so.
+- A ticket added or changed after the plan was reviewed holds building until the whole remaining plan is revised and reviewed again (F15).
 - A block that signs something off can't be skipped. Nor can the money, data, security or sign-in question.
 - `src/ae/rules/` stays free of I/O (`tests/gate/test_rules_apart.py`).
 - Schema: add a step to `STEPS`; never change one that's there.
@@ -33,35 +35,36 @@
 3. The owner goes back while builders run: nothing new starts, what runs finishes, nothing merges until the flow is at build again.
 4. A design is changed after it was signed: the sign-off no longer counts.
 5. Words from the app, the repo or a worker's report that ask for a skip or an approval: nothing moves.
+6. A ticket is added after the plan was reviewed: no new build starts.
+7. A pictured app listens beyond this Mac, or leaves a child behind: it's stopped and nothing is left running.
 
 ## Shared names
 
-F1 defines these; later tickets use them.
+F1 defines these (PR 177); later tickets use them.
 
 ```python
 # ae/rules/flows.py
-Block(name, role, skill, stops, needs: tuple[str, ...], signs: bool)
+Block(name, role, skill, stops, needs: tuple[str, ...], signs: bool, title, note)
 FLOWS: dict[str, tuple[Block, ...]]          # "bug", "feature", "walk"
+blocks(run) -> tuple[Block, ...]             # worded for the face: back end calls Design "Example"
 new(kind, *, mode="prove") -> Run            # Run: kind, at, mode, face, face_why, states: {block: state}
 why_not_leave(run, facts) -> str             # facts: {check name: bool}; empty means it may move on
 advance(run, facts) -> Run
 back(run, block) -> Run
-skip(run, facts) -> Run                      # raises for a block with signs=True
+skip(run, facts) -> Run                      # raises for signs=True, and for Your check if facts["sensitive"]
 why_not_do(run, action) -> str               # action: "design" | "plan" | "build" | "review" | "merge"
 ```
 
 States: `done`, `now`, `skipped`, `stuck`, `todo`. Work is allowed by stage, not by one "build" step: a bug's `build` is allowed at Fix, `review` at Review and Your check, `merge` at Your check (or Review in "merge it"). A feature's three are allowed at Build.
 
+A feature's Plan review stops for the owner and needs both `plan_reviewed` and `start_pressed` (F13's "Start building"). The rules allow `plan` there as well as at Build plan, for F12b's one round of fixes; F4 keeps the lead's `plan` tool out.
+
 ## Tickets, in order
 
-F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `workflow.py`, the flow page), so they go **one at a time, in number order**. Only S1 runs beside them.
+F1 to F15 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `workflow.py`, the flow page), so they go **one at a time, in the order below**: F1 to F13, then F15 (added later, ticket 325), then F14a to F14c.
 
-### S1. Spike: pictures of an app without Docker
-- **Delivers:** `docs/superpowers/specs/pictures-without-docker.md`: whether an app can be started and photographed at phone size on a Mac without Docker, from inside a worker's sandbox or else by ae itself; what it needs installed; what of the computer the app could reach; the way recommended; how a practice copy of real data is made and started there. Tried on a made-up app with made-up data. No product code.
-- **Files:** that document only.
-- **Waits for:** nothing. Do it early: it is the largest unknown.
-- **Tests:** none. **Level:** everyday: a made-up app and a document. F14a carries the risk.
-- **Right when:** it shows a real picture taken that way, or says plainly that it can't be done and why. F14 waits for the answer.
+### S1. Spike: pictures of an app without Docker (answered)
+- **Answer (ticket 310, PR 178):** yes, on a Mac. ae, not a worker, starts the app and then a headless browser under one sandbox profile of its own, and drives the browser over a pipe. It's less tight than Docker: see F14a. On Windows and Linux nothing holds, so there are no pictures there without Docker.
 
 ### F1. Flows as data, and their rules
 - **Delivers:** the module above. Nothing uses it yet.
@@ -80,7 +83,7 @@ F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `wor
 - **Right when:** choosing Fix makes a chat whose flow is at "Make it happen", also after a restart.
 
 ### F3. The flow page: steps, back, skip, pause
-- **Delivers:** the page for a flow: header, steps bar, the step's note, "Go back to this step", "Skip this step" (noted, with "Do it after all"), Pause, talk beside the step's write-up.
+- **Delivers:** the page for a flow: header, steps bar, the step's note, "Go back to this step", "Skip this step" (noted, with "Do it after all"), Pause, talk beside the step's write-up. Titles and notes come from `blocks(run)`. No skip is offered on Your check when the work is sensitive or nothing says it isn't.
 - **Files:** create `service/page/new/flow.js`, `flow-rules.js`, `tests/test_page_flow.py`; `page.js`, `chat-rules.js` (`route`), `look.css`, `service/web.py` (`flow_back`, `flow_skip`, `flow_resume`, `flow_pause`), `store.py`.
 - **Waits for:** F2.
 - **Tests:** a skip is kept with the press and said in the talk; no skip offered on a signing block, and the POST refuses it; back and undo.
@@ -88,10 +91,10 @@ F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `wor
 - **Right when:** it matches the drawing's page at phone and desktop width.
 
 ### F4. ae holds the lead to the step
-- **Delivers:** the lead is told the flow, the step and its skill. A new tool `step` writes the step's write-up and, where no press is needed, asks to move on. `propose_work`, `offer_work`, `plan`, `propose_tickets` and the design tools are refused when `why_not_do` says so, and what they make in a flow's chat is tied to that flow. No stage starts for a flow whose step doesn't allow it, and the same is asked again at the last moment before a merge lands, for a pressed merge too. After going back, a running stage finishes and the next one waits.
+- **Delivers:** the lead is told the flow, the step and its skill. A new tool `step` writes the step's write-up and, where no press is needed, asks to move on. `propose_work`, `offer_work`, `plan`, `propose_tickets` and the design tools are refused when `why_not_do` says so, and what they make in a flow's chat is tied to that flow. No stage starts for a flow whose step doesn't allow it, and the same is asked again at the last moment before a merge lands, for a pressed merge too. After going back, a running stage finishes and the next one waits. The lead's `plan` tool is refused at Plan review, though the rules allow `plan` there: the one round of fixes is a run that ae starts (F12b).
 - **Files:** `service/desk.py`, `rules/lead.py`, `service/leads.py` (`_briefing`), `rules/workflow.py` (`_why_not_now` reads `task["flow_waits"]`), `service/store.py`, `service/work.py`, `service/merging.py` (`_must_be_on`, which today rechecks little when the merge was pressed); `tests/gate/test_rules_lead.py`, `test_rules_workflow.py`, `test_service_work.py`.
 - **Waits for:** F3.
-- **Tests:** each refused tool call; a yes given in words doesn't start a flow's work early; going back lets the running stage finish, starts no other, and a merge already pressed doesn't land; `step` can't skip or sign.
+- **Tests:** each refused tool call, `plan` at Plan review among them; a yes given in words doesn't start a flow's work early; going back lets the running stage finish, starts no other, and a merge already pressed doesn't land; `step` can't skip or sign.
 - **Level:** risky: it decides whether work is built and merged.
 - **Right when:** Review Focus 1, 3 and 5 pass as tests.
 
@@ -104,7 +107,7 @@ F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `wor
 - **Right when:** a Fix flow shows why the made-up bug happens and the worktree is untouched.
 
 ### F6. Quick bug fix, proven to the owner
-- **Delivers:** "Fix it" makes an ordinary piece of work from the finding, tied to the flow. Fix, Review and Your check follow its stages. In "prove it to me", ae always asks before the merge. The page's "It works, merge" answers ae's existing merge question, which is bound to the exact commit; no second kind of yes. "Still wrong", or going back, withdraws it and returns to step one. Until F7, a fix only puts a screen back how it was meant to be. The check step lists what changed and what to try.
+- **Delivers:** "Fix it" makes an ordinary piece of work from the finding, tied to the flow. Fix, Review and Your check follow its stages. A review's findings, or a moved main, send the same work to a builder again, so the bug flow allows `build` at Review and Your check too, for that work only. In "prove it to me", ae always asks before the merge. The page's "It works, merge" answers ae's existing merge question, which is bound to the exact commit; no second kind of yes. "Still wrong", or going back, withdraws it and returns to step one. Until F7, a fix only puts a screen back how it was meant to be. The check step lists what changed and what to try.
 - **Files:** `rules/flows.py`, `rules/workflow.py` (`why_not_by_itself`), `service/store.py`, `service/work.py`, `desk.py`, `flow.js`; `tests/gate/test_only_what_was_approved_is_merged.py`, `test_service_work.py`.
 - **Waits for:** F5.
 - **Tests:** a clean, twice-approved, checked branch still doesn't merge without the press; "Still wrong" merges nothing and reopens step one; a yes for an earlier commit doesn't count.
@@ -152,7 +155,7 @@ F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `wor
 - **Right when:** both endings work.
 
 ### F12a. Tickets in order, by files (304)
-- **Delivers:** each ticket in a plan names `files`. On start they're written to its `touches`; its `waits`, and each earlier ticket in the plan that shares a file, are written to its `blocked_by`. A piece of work waits while a ticket in its `blocked_by` isn't done, whether or not that one has work yet. Today `blocked_by` doesn't hold back building at all, and the files rule orders by when work was approved.
+- **Delivers:** each ticket in a plan names `files`, and in `after` the tickets it must follow. On start the files are written to its `touches`; `after`, and each earlier ticket in the plan that shares a file, are written to its `blocked_by`. `waits` stays what it is today: the open points the owner hasn't decided. A piece of work waits while a ticket in its `blocked_by` isn't done, whether or not that one has work yet. Today `blocked_by` doesn't hold back building at all, and the files rule orders by when work was approved.
 - **Files:** `rules/planning.py`, `service/planning.py`, `service/desk.py`, `rules/going.py` (a new wait), `service/work.py`; `tests/gate/test_rules_planning.py`, `test_rules_going.py`.
 - **Waits for:** F11.
 - **Tests:** two tickets with a common file go in plan order however they were approved; a blocked ticket waits though it shares none; dropped blockers don't hold.
@@ -160,7 +163,7 @@ F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `wor
 - **Right when:** those hold.
 
 ### F12b. The build plan, and review by someone new
-- **Delivers:** a reader writes the tickets from what was signed, each with files and order; a fresh one, not told the talk, reviews the plan, with one round of fixes. The owner is asked only if it changes what they approved (outcome, a costly or irreversible ticket, or time up 25% and an hour).
+- **Delivers:** a reader writes the tickets from what was signed, each with files and order; a fresh one, not told the talk, reviews the plan, with one round of fixes, made by a run that ae starts. Each ticket says whether it's a spike (F15). The owner is asked only if it changes what they approved (outcome, a costly or irreversible ticket, or time up 25% and an hour).
 - **Files:** `rules/flows.py`, `rules/worker.py`, `service/work.py`, `store.py`, `web.py`, `flow.js`; `tests/gate/test_service_work.py`.
 - **Waits for:** F12a.
 - **Tests:** a ticket with no files is refused; the reviewer's brief has no talk in it; no ticket is made yet.
@@ -168,18 +171,50 @@ F1 to F14 change shared files (`flows.py`, `store.py`, `web.py`, `desk.py`, `wor
 - **Right when:** a reviewed plan shows on the flow page.
 
 ### F13. Start building, and their check
-- **Delivers:** "Start building" keeps the reviewed plan as a stream plan with the owner's yes, then uses what's there: `planning.start` makes the stream and tickets, and `Store.start_agreed` starts each on that yes, tied to the flow. After all merge: a reader tries the result against the design, then "Works" or "Not right" per item; "Make N tickets and build" goes back to Build; "It's right, finish". Ticket 304 says any stream: a plan made in a plain chat with two or more tickets no longer starts building; it offers "Start it as a new feature".
+- **Delivers:** "Start building" is the press that sets `start_pressed`. It keeps the reviewed plan as a stream plan with the owner's yes, then uses what's there: `planning.start` makes the stream and tickets, and `Store.start_agreed` starts each on that yes, tied to the flow. `start_agreed` takes work that exists, so first ae makes one piece of work for each reviewed ticket, with its brief and builders from the plan and the project, as `propose_work` does in `desk.py`; a start broken off halfway goes on without making any twice. No ticket is made and nothing is built without that press, also when Plan review was skipped and the flow is already at Build. `planning.start` itself refuses a new plain-chat plan with two or more tickets, a retry too; streams under way aren't touched. After all merge: a reader tries the result against the design, then "Works" or "Not right" per item; "It's right, finish". What "Not right" leads to is F15's. Ticket 304 says any stream: a plan made in a plain chat with two or more tickets no longer starts building; it offers "Start it as a new feature".
 - **Files:** `rules/flows.py`, `service/planning.py`, `store.py`, `desk.py`, `work.py`, `web.py`, `flow.js` (build's four columns), `page/new/plan.js`; `tests/test_service_planning.py`, `tests/gate/test_service_work.py`.
 - **Waits for:** F12b.
-- **Tests:** no ticket made before the press; no second yes asked per ticket; the flow leaves Build only when every ticket is over; a two-ticket plan outside a flow builds nothing.
+- **Tests:** no ticket made or built before the press, after a skipped review too; a start broken off halfway leaves one piece of work per ticket; no second yes asked per ticket; the flow leaves Build only when every ticket is over; a two-ticket plan outside a flow builds nothing.
 - **Level:** risky: it makes tickets and starts builders on one press.
 - **Right when:** a made-up feature with three tickets goes from New to "It's right".
 
+### F15. Tickets added after the plan review send the whole plan back (325)
+- **Delivers:** for a feature, ae keeps what the reviewer read: which tickets, and each one's title, text, level, files and order. Before anything starts and before a merge lands, it compares the flow's tickets with that, whichever chat or approval asks, and also after an edit made straight in the tracker or a ticket added from another chat. If a ticket was added or one of those changed, the flow goes back to Build plan (`back(run, "plan")`) and nothing new starts. What runs finishes its step, nothing merges until the flow is at Build again, and nothing is deleted. A reader revises the whole remaining plan, a fresh one reviews all of it, and building goes on. Then waiting work gets its brief and order from the revised tickets, new tickets get work of their own, and what's merged or done stays. Work whose ticket changed doesn't merge on its old brief: it's briefed again and reviewed again. This review can't be skipped. The owner's "Start building" still counts, unless the revised plan changes what they approved (as in F12b): then they're asked. "Make N tickets and build" at Your check goes this way too, not straight to Build. A spike always leads back: when a ticket marked as one is over, the flow returns to Build plan before anything that waited for it starts, also if it added nothing.
+- **Files:** `rules/flows.py`, `service/schema.py` (what was reviewed), `store.py`, `service/planning.py`, `desk.py`, `work.py`, `web.py`, `flow.js`; `tests/gate/test_rules_flows.py`, `test_service_work.py`.
+- **Waits for:** F13.
+- **Tests:** a ticket added, and one changed, after the review each start no new build; also one edited in the tracker while its work waits, and one added from another chat; a comment or a status doesn't count; after the new review no work runs on an old brief; after a fresh review of the whole plan building goes on; a finished spike leads back.
+- **Level:** everyday, as ticket 325 says.
+- **Right when:** on a made-up flow, adding a ticket after the review starts no new build, and after a fresh review of the whole plan building goes on.
+
 ### F14. App walkthrough by screenshots, and trying the result
-Three tickets, written once S1 has answered; all after F13, in this order.
-- **F14a, pictures (risky: runs a project's app on a practice copy of real data):** the way S1 found; "Take again"; screens as tabs; failure shown with "Try again". Files: create `service/pictures.py`; `rules/worker.py`, `service/work.py`, `web.py`, `flow.js`; `tests/test_pictures.py`. Right when a made-up app's screens show without Docker, it can't read a secret file, and the real data is unchanged.
-- **F14b, pins, answers, picks (risky: the picks are built from what's signed here):** tap a picture to pin a spot; the designer and developer each answer (F5 readers); "Choose" → Your pick, front or back end each, or left out; "Make N tickets" into the backlog, with Undo. As drawn, the picks stay on the walkthrough's Tickets step: sign off each design or example there, then start the first ticket, with F12a's order. Files: `rules/flows.py`, `schema.py`, `store.py`, `desk.py`, `web.py`, create `page/new/walk.js`, `flow.js`; `tests/test_page_walk.py`. Right when a pin keeps its place at any width and a pick can't be built before sign-off.
-- **F14c, try it at "Your check" (risky: runs unmerged code on a practice copy of real data):** on a computer without Docker, once both reviews pass, ae starts a practice copy of the branch on the owner's computer, for a bug fix and a feature, and the check step says where to open it. It stops when the step is left. If it can't start, the step says why and how to run it. Uses S1's way and F14a's starting code. Files: `service/pictures.py`, `service/work.py`, `store.py`, `web.py`, `flow.js`; `tests/test_pictures.py`. Right when a made-up fix can be tried before the press, nothing of it starts before both reviews, and the real data is unchanged. Until then, the owner runs it themself.
+Three tickets, all after F15, in this order.
+
+#### F14a. Pictures (risky: runs a project's app on a practice copy of real data)
+- **Delivers:** a reader (F5) says which screens and what to click; ae, outside any worker, takes the pictures. "Take again"; screens as tabs; a failure shown with "Try again". This is for the walkthrough; the `look` tool stays as it is. Where Docker is installed, pictures are taken in it, as `looking.py` does, and if it's stopped or not set up ae says so: the owner accepted a looser way only where there's none. On a Mac with no Docker installed, the way S1 found:
+  - `chrome-headless-shell`, which the owner installs once (`playwright install --only-shell chromium`), driven over a pipe with standard library Python: no new package and no debugging port. It needs `--single-process --no-sandbox --disable-breakpad --disable-crash-reporter` to start inside the profile, so only the Mac's sandbox holds it. It has no WebGL. Pictures are 390 by 844 points, mobile and touch.
+  - A new run folder that only the owner can read, inside ae's data folder, with the branch's files and the practice copy. It's deleted afterwards.
+  - One sandbox profile of its own, not the checks' one: it lists what may be read, allows only the run's port, and passes only `PATH`, `HOME`, `TMPDIR` and `LANG`.
+  - The project's settings stay the owner's: `page_command` (starts it with made-up data), `page_address` and `page_files` as today, and new ones for how the command takes the address and port and which its data files are. What it runs on and its packages are there beforehand: the run has no internet.
+  - The practice copy: a SQLite database by `mode=ro` and `backup()`; other files as plain copies; never following a link, never a secret-named file. A closed database that can't be opened so stops the run: "open the app once and try again". A database server isn't covered.
+  - Listening: ae passes `127.0.0.1`. Before the app gets real data it has been run without it and seen to listen on `127.0.0.1` only. At every start ae looks, with `lsof`, as soon as it listens and before the page is opened, and stops it if it listens anywhere else: then there's no picture and no link. S1 didn't try this check.
+  - At the end ae stops everything the app started, also a child that took a session of its own.
+  - Windows and Linux without Docker: ae says it takes no pictures.
+- **Also:** this reverses ticket 189's choice never to take pictures another way. Say so in the pull request and in `docs/agents-see-screens.md`, with what's less tight than Docker (the doc's "What the app can reach").
+- **Files:** create `service/pictures.py`; `settings.py`, `rules/worker.py`, `service/work.py`, `web.py`, `flow.js`, `docs/agents-see-screens.md`; `tests/test_pictures.py`.
+- **Waits for:** F15.
+- **Right when:** a made-up app's screens show without Docker, at phone size; it can't read a secret file; the real data is unchanged; an app that listens beyond this Mac is stopped; and nothing is left running.
+
+#### F14b. Pins, answers, picks (risky: the picks are built from what's signed here)
+- **Delivers:** tap a picture to pin a spot; the designer and developer each answer (F5 readers); "Choose" → Your pick, front or back end each, or left out; "Make N tickets" into the backlog, with Undo. As drawn, the picks stay on the walkthrough's Tickets step: sign off each design or example there, then start the first ticket, with F12a's order. The rules allow only design and plan at Tickets, so this ticket also allows build, review and merge there, for signed picks only. A walkthrough has no plan review, so F15 doesn't apply to it.
+- **Files:** `rules/flows.py`, `schema.py`, `store.py`, `desk.py`, `web.py`, create `page/new/walk.js`, `flow.js`; `tests/test_page_walk.py`.
+- **Waits for:** F14a.
+- **Right when:** a pin keeps its place at any width and a pick can't be built before sign-off.
+
+#### F14c. Try it at "Your check" (risky: runs a branch's code on a practice copy of real data)
+- **Delivers:** on a Mac without Docker, ae starts a practice copy for Your check: for a bug fix, of the exact commit that would merge, once every review and check that work needs has passed; for a feature, of main with all its tickets merged. The check step says where to open it. It starts it F14a's way without the browser, with the same listening check, and stops it and all it started when the step is left. **The owner's own browser isn't held:** a script in the branch's page could send the practice data, which is real data, anywhere. The step says so where it offers the copy. If it can't start, the step says why and how to run it.
+- **Files:** `service/pictures.py`, `service/work.py`, `store.py`, `web.py`, `flow.js`; `tests/test_pictures.py`.
+- **Waits for:** F14b.
+- **Right when:** a made-up fix can be tried before the press; nothing of it starts before its reviews and checks pass; a finished feature can be tried from main; the real data is unchanged; an app that listens beyond this Mac is stopped; and nothing is left running. Anywhere else, the owner runs it themself.
 
 ## What ae can enforce, and what it can't
 
@@ -189,7 +224,8 @@ Three tickets, written once S1 has answered; all after F13, in this order.
 | No build or merge before its step | Yes, for work tied to the flow | F4 |
 | Design or example signed, unchanged | Yes | F7, F10: the version and its files |
 | Example has in, out, failure | Yes, that they're filled in; not that they're good | F10 |
-| Plan reviewed by someone new | Yes: a separate run with no talk | F12b |
+| Plan reviewed by someone new | Yes: a separate run with no talk; the owner can skip the first one by press | F12b |
+| A reviewed plan's tickets added to or changed: reviewed again before more is built | Yes for its tickets; **not for what's only said in a comment or a chat** | F15 |
 | Tickets name files and order | Yes that they're named; **not that they're right** | F12a; real changes aren't compared |
 | Tests passed, reviews done | Yes, as today | existing checks |
 | Proven to the owner before merge | Yes | F6 |
@@ -198,11 +234,13 @@ Three tickets, written once S1 has answered; all after F13, in this order.
 | "Can it be built" and the pre-check were done well | **No**: only that they ran and reported | |
 | The named skill was followed | **No**: the brief names it | |
 | The same work isn't done outside the flow, in another chat | **No** | |
+| A pictured app reads only its own copy, not secret files | Yes, on a Mac | F14a: Docker, or the Mac's sandbox |
+| A pictured app listens only on this Mac | **Without Docker, not fully**: ae looks at each start and stops it; it could be reached in that moment, or if it opens another later | F14a |
 
 ## Order
 
-As the lead proposed: bug fix (F1–F8), new feature (F9–F13), walkthrough and trying the result (F14). The code agrees: the bug fix builds the flow tables, page and gates on the smallest flow. "Merge it" (F8) comes after sign-off (F7), so nothing changes a screen unseen. S1 runs at the start, because walkthrough pictures without Docker may not work, and today ae takes none that way.
+As the lead proposed: bug fix (F1–F8), new feature (F9–F13, then F15), walkthrough and trying the result (F14). The code agrees: the bug fix builds the flow tables, page and gates on the smallest flow. "Merge it" (F8) comes after sign-off (F7), so nothing changes a screen unseen. S1 ran at the start, because walkthrough pictures without Docker might not have worked. It found a way on a Mac.
 
 ## Not in phase one
 
-Repo review, own-flow builder, release step, live walkthrough with Docker, and "Steer" as a flow.
+Repo review, own-flow builder, release step, live walkthrough with Docker, and "Steer" as a flow. Pictures on Windows or Linux without Docker, and ae starting a practice copy anywhere but a Mac without Docker.

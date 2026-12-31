@@ -11,6 +11,7 @@ import patience
 import pytest
 
 from ae.errors import AeError
+from ae.rules import flows
 from ae.service import schema
 from ae.service.store import Store
 
@@ -705,6 +706,93 @@ def test_a_real_kill_loses_nothing_that_was_saved(path):
         store.close()
 
 
+# Flows.
+
+
+def flow_of_a_new_bug(store, **given):
+    project = store.make_project("Garden")["project"]["id"]
+    made = store.start_flow(**{"project": project, "kind": "bug", "words": "The map is grey.", "mode": "prove",
+                               "once": "press", **given})
+    return project, made
+
+
+def stands(flow):
+    return [(one["block"], one["state"], one["press"]) for one in flow["steps"]]
+
+
+def test_a_chat_thats_started_as_a_fix_has_its_flow_at_the_first_step_also_after_a_restart(path):
+    store = Store(path)
+    _, made = flow_of_a_new_bug(store, mode="merge")
+    flow = store.flow_of(made["id"])
+    assert (flow["kind"], flow["mode"], flow["at"]) == ("bug", "merge", "investigate")
+    assert stands(flow) == [
+        ("investigate", "now", "press"), ("fix", "todo", ""), ("review", "todo", ""), ("check", "todo", "")]
+    assert texts(store, made["id"]) == [("owner", "The map is grey.", "waiting")]
+    store.close()
+    again = Store(path)
+    assert again.flow_of(made["id"]) == flow
+    again.close()
+
+
+def test_the_same_press_makes_one_flow(store):
+    project, made = flow_of_a_new_bug(store)
+    before = store.state()
+    assert store.start_flow(project, "bug", "The map is grey.", "prove", "press") == made
+    for words, mode in (("Something else", "prove"), ("The map is grey.", "merge")):
+        with pytest.raises(AeError):
+            store.start_flow(project, "bug", words, mode, "press")
+    assert store.state() == before
+    assert len(store.records_of_now()["flows"]) == 1
+
+
+def test_a_press_that_made_a_plain_chat_makes_no_flow_of_it(store):
+    project = store.make_project("Garden")["project"]["id"]
+    made = store.start_chat(project, "The map is grey.", "press")
+    with pytest.raises(AeError):
+        store.start_flow(project, "bug", "The map is grey.", "prove", "press")
+    assert store.flow_of(made["id"]) is None
+
+
+@pytest.mark.parametrize("given", [{"kind": "feature"}, {"kind": "walk"}, {"kind": "repo"}, {"mode": "now"}, {"words": "  "}])
+def test_a_flow_that_cant_be_started_leaves_nothing_behind(store, given):
+    project = store.make_project("Garden")["project"]["id"]
+    before = store.state()
+    with pytest.raises(AeError):
+        store.start_flow(**{"project": project, "kind": "bug", "words": "Grey.", "mode": "prove", "once": "press", **given})
+    assert store.state() == before and store.records_of_now()["flows"] == []
+
+
+def test_a_move_is_kept_with_the_owners_press_and_one_thats_refused_changes_nothing(path):
+    store = Store(path)
+    _, made = flow_of_a_new_bug(store)
+    flow = store.flow_of(made["id"])["id"]
+    store.move_flow(flow, lambda run: flows.advance(run, {"found": True}))
+    moved = store.move_flow(flow, lambda run: flows.back(run, "investigate"), "back")
+    assert stands(moved)[:2] == [("investigate", "now", "back"), ("fix", "todo", "back")]
+    with pytest.raises(AeError):
+        store.move_flow(flow, lambda run: flows.advance(run, {}), "on")
+    assert store.flow_of(made["id"]) == moved
+    skipped = store.move_flow(flow, lambda run: flows.skip(run, {}), "skip")
+    store.close()
+    again = Store(path)
+    assert again.flow_of(made["id"]) == skipped
+    assert (skipped["at"], stands(skipped)[0]) == ("fix", ("investigate", "skipped", "skip"))
+    again.close()
+
+
+def test_a_step_is_skipped_only_with_the_owners_press_and_one_press_moves_once(store):
+    _, made = flow_of_a_new_bug(store)
+    flow = store.flow_of(made["id"])["id"]
+    skip = lambda run: flows.skip(run, {})  # noqa: E731
+    before = store.flow_of(made["id"])
+    with pytest.raises(AeError):
+        store.move_flow(flow, skip)
+    assert store.flow_of(made["id"]) == before
+    once = store.move_flow(flow, skip, "skip")
+    assert store.move_flow(flow, skip, "skip") == once  # a page that didn't hear back asks again
+    assert (once["at"], store.flow_of(made["id"])["at"]) == ("fix", "fix")
+
+
 # From another version.
 
 
@@ -738,6 +826,29 @@ def test_one_from_before_a_lead_heard_of_the_work_has_room_for_that(path, monkey
     store = Store(path)
     assert store.news(chat) == [] and texts(store, chat) == [("owner", "Beans?", "waiting")]
     store.close()
+
+
+def test_one_from_before_there_were_flows_keeps_its_rows(path, monkeypatch):
+    now = schema.STEPS
+    first = next(at for at, step in enumerate(now) if any("TABLE flow (" in str(one) for one in step))
+    monkeypatch.setattr(schema, "STEPS", now[:first])
+    with closing(schema.connect(path)) as old:
+        for statement in (
+            "INSERT INTO project (id, name, folders, made, rev) VALUES ('p', 'Garden', '[]', 'then', 1)",
+            "INSERT INTO conversation (id, project, title, made, rev) VALUES ('c', 'p', 'Beds', 'then', 1)",
+            "INSERT INTO entry (id, conversation, place, kind, by, text, data, state, made, once, rev) "
+            "VALUES ('e', 'c', 1, 'message', 'owner', 'Beans?', '{}', 'waiting', 'then', '1', 2)",
+            "INSERT INTO task (id, project, conversation, ticket, title, agreed, workflow, version, state, held, why, made, rev) "
+            "VALUES ('t', 'p', 'c', '7', 'The gate', '{}', '[]', 1, 'proposed', '', '', 'then', 3)",
+        ):
+            old.execute(statement)
+    monkeypatch.setattr(schema, "STEPS", now)
+    store = Store(path)
+    assert texts(store, "c") == [("owner", "Beans?", "waiting")]
+    assert [(one["id"], one["ticket"], one["title"]) for one in store.state()["tasks"]] == [("t", "7", "The gate")]
+    assert store._db.execute("SELECT flow FROM task").fetchall()[0][0] is None and store.flow_of("c") is None
+    store.close()
+    assert len(copies_of(path)) == 1
 
 
 def copies_of(path):
