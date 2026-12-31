@@ -424,6 +424,16 @@ def test_a_builders_chat_has_the_merge_of_its_work():
     assert "Merge a41c0de" in got and "Nobody checked" in got
 
 
+def test_on_a_laptop_a_long_question_in_a_chat_is_beside_it_with_a_line_that_says_so():
+    """As drawn: no box with "Read and answer" under the talk, as it's open beside already. A phone has the box."""
+    merge, merged = a_merge()
+    said = "out.push(chat().textContent);"
+    laptop, = run(said, [merge], {"t": merged}, at="#chat/built")
+    phone, = run(said, [merge], {"t": merged}, at="#chat/built", phone=True)
+    assert "waits beside" in laptop and "Read and answer" not in laptop and "Merge a41c0de" in laptop
+    assert "Read and answer" in phone and "waits beside" not in phone
+
+
 # Designs.
 
 ONE_PAGE = {"key": "A", "name": "One page", "line": "Everything on one page.", "good": "Nobody has to press Next.",

@@ -361,7 +361,8 @@ function question(it, one) {
     if (!it.waits.some((w) => w.decision === d.id)) return h('p', { class: 'quietline' }, about, ' · waits for you');
     const planned = d.kind === 'plan' && !it.task;
     const atSide = paned(it) && [...it.pinned, ...it.planAsks].some((w) => w.decision === d.id);
-    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : atSide ? 'waits beside' : 'waits below');
+    const besideIt = atSide || (!narrow.matches && it.long.some((w) => w.decision === d.id));
+    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : besideIt ? 'waits beside' : 'waits below');
   }
   if (d.state === 'withdrawn') return h('p', { class: 'quietline' }, `Not answered: ${about}`);
   // Where they said no to the folder, there's no lead until they're asked again.
@@ -514,10 +515,12 @@ function opened(it) {
 
 const openIt = (w) => () => { reading = w.decision; onRead = true; onPage = false; asking.stir(); draw(); };
 
-/** A few words of it under the talk, with the way to where it's read and answered. */
+/** A few words of it under the talk, with the way to where it's read and answered: on a laptop only a line, as that's
+ *  beside the talk. */
 function brief(w) {
   const builder = Boolean(ctx.kept.conversations.get(w.conversation)?.attempt);
   const words = need(w, { builder, tools: ctx.forCards(id).tools });
+  if (!narrow.matches) return h('p', { class: 'quietline', 'data-brief': w.decision }, w.title ? `${w.title}: ${words}` : words, ' · ', press(`read:${w.decision}`, openIt(w), 'underlined needs', 'waits beside'));
   return h('div', { class: 'asked', 'data-brief': w.decision, role: 'group', 'aria-label': w.question },
     h('div', { class: 'what' }, h('p', {}, h('span', { class: 'needsdot', 'aria-hidden': 'true' }), ' ', h('b', {}, w.title ? `${w.title}: ${words}` : words))),
     h('div', { class: 'do' }, press(`read:${w.decision}`, openIt(w), 'btn', 'Read and answer'),
@@ -575,7 +578,9 @@ export function draw() {
   redraw(parts.talk, talkOf(it));
   // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
   const talked = talkedIn(it), atSide = !long && paned(it);
-  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it), it.long.map(brief), asking.cards(
+  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it),
+    // On a laptop, one that the talk already has a line for needs no second one.
+    it.long.filter((w) => narrow.matches || !talked.has(w.decision)).map(brief), asking.cards(
     it.waits.filter((w) => !isLong(w) && !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
     (w) => it.answeredHere.includes(w) && !talked.has(w.decision) && !(atSide && (it.isPlans(w) || it.pinnedSaid.includes(w))),
     ctx.forCards(id, { phone: narrow.matches })));
