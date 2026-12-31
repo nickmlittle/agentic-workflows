@@ -290,7 +290,8 @@ function standing(id) {
   if (at.why_not) return 'no folder';
   if (at.answered === false) return 'no answers yet';
   const on = onIn(id)?.about, goes = (stays) => (stays ? 'stays on this laptop' : at.on_github ? 'goes to GitHub' : 'may be pushed');
-  return on ? `work on, ${goes(on.lands === 'laptop')}` : `work off, ${goes(at.values.stays === 'yes')}`;
+  const yes = onIn(id), seen = askedOf(id) ? ', waits for your yes' : yes && seeing(yes) === 'failed' ? ', can\'t be seen' : '';
+  return `${on ? `work on, ${goes(on.lands === 'laptop')}` : `work off, ${goes(at.values.stays === 'yes')}`}${seen}`;
 }
 const projectList = (project) => h('nav', { class: 'plist', 'aria-label': 'Projects' }, h('ul', {}, [...page.kept.projects.values()].map((one) => h('li', {},
   h('button', { type: 'button', 'data-f': `set${one.id}`, class: `row${one.id === project && !narrow() ? ' on' : ''}`, 'aria-current': one.id === project && 'true', onclick: () => go('projects', one.id) },
@@ -307,12 +308,12 @@ function howSetUp(id, at) {
   const look = () => setup.tell(ctx, lead, 'Please look at how the project is set up again.');
   const line = (...words) => h('p', {}, words);
   const go = (f, run, cls, words) => h('button', { type: 'button', class: cls, 'data-f': f, disabled: page.down || !lead, onclick: run }, words);
-  const open = (words, cls = 'btn') => go('openchat', () => { location.hash = says.talk((asked || yes).conversation); }, cls, words);
+  const open = (words, cls = 'btn') => go('openchat', () => { location.hash = says.talk(asked?.conversation || yes.outcome.see?.planning || yes.conversation); }, cls, words);
   if (asked) return [line('The lead has found how. ', h('b', {}, 'It waits for your yes.')), open('Read and answer', 'btn yes')];
   if (!yes) return [line('Not set up yet. The lead does it when you next plan here: it finds how the project is run and checked, and asks you once.'), go('setup', () => setup.tell(ctx, lead, 'I\'d like to set this project up. Look up how it\'s run and checked, and ask me.'), 'btn', 'Set it up now')];
   const { about, outcome } = yes, app = seeing(yes), checks = tried(yes), see = outcome.see || {};
   if (app === 'going' || checks === 'going') return [line('ae is trying it now.'), open('See how it goes')];
-  if (app === 'failed') return [h('p', {}, h('b', {}, '! Agents can\'t see this app. '), see.why), h('div', { class: 'acts' }, open('See what to do', 'btn go'), go('tryagain', () => page.tell(() => api.post('retry', { decision: yes.id, part: 'try' })), 'btn', 'Try again'))];
+  if (app === 'failed') return [h('p', {}, h('b', {}, '! Agents can\'t see this app. '), see.why, ' Planning here waits.'), h('div', { class: 'acts' }, open('See what to do', 'btn go'), go('tryagain', () => page.tell(() => api.post('retry', { decision: yes.id, part: 'try' })), 'btn', 'Try again'))];
   const ran = { passed: 'Passed', failed: 'Didn\'t pass when ae tried it', anyway: 'Didn\'t pass, and you said to go on' }[checks];
   return [
     h('dl', { class: 'found' },
@@ -323,7 +324,7 @@ function howSetUp(id, at) {
         h('dt', {}, 'The browser gets'), h('dd', {}, code(about.page_files), about.own?.length > 0 && h('small', {}, `${about.own.join(', ')} is your own data.`))]
         : [h('dt', {}, 'The app'), h('dd', {}, 'No screen yet. ae asks when the first one appears.')]),
     app === 'cant' ? line(h('b', {}, 'No agent can look at it on this laptop. '), 'Planning goes on.')
-      : app === 'passed' && [setup.picture(see, ctx.draw, true), h('p', { class: 'hint' }, `Seen ${when(see.at)}.`)],
+      : app === 'passed' && [setup.picture(see, ctx.draw, true), h('p', { class: 'hint' }, `Seen ${when(see.at)}. ae looks again each time planning starts.`)],
     h('div', {}, go('lookagain', look, 'btn', 'Have the lead look again'), hint('To change anything here, tell the lead. It asks, and your yes counts from then.')),
   ];
 }
