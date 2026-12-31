@@ -1951,6 +1951,9 @@ class Store:
             newest, at_it = self._versions(conversation, name)[-1], self._at_it(conversation, name)
             if newest["id"] != drawn or at_it and designs.version_of(at_it["agreed"]) > its["version"]:
                 raise AeError(f"There's a newer version of “{name}”, or one is being made.", "Look at that one first.")
+            # For a feature the press is what goes on, so it's of the design that stands there now and no other.
+            if feature and (self._drawn_for_flow(found)["set"] or {}).get("id") != drawn:
+                raise AeError("That isn't the design that's waiting here.", "Look again, and press once more.")
             chosen = self.to_build(conversation, name, its["version"], key)["design"]
             # A bug's fix is made from it, so the same one once more is nothing new. For a feature the press is what goes on.
             if not feature and self._signed(found) and (found["signed"]["design"], found["signed"]["key"]) == (drawn, key):
@@ -1990,15 +1993,23 @@ class Store:
             run = flows.run_of(found)
             if flows.needs_screen(run, by) == run:
                 return False
-            before = [one["id"] for one in self._all("flow_sign", "flow = ?", flow)]  # none of these is of that screen
+            # None of these is of that screen: not a sign-off, nor designs, nor work that was agreed by now.
+            before = [one["id"] for one in self._all("flow_sign", "flow = ?", flow)]
+            sets = [one["id"] for one in self._all("design_set", "conversation = ?", found["conversation"])]
+            behind = [one["id"] for one in self._all("task", "flow = ?", flow)]
             self.move_flow(flow, lambda run: flows.needs_screen(run, by))
             step = next(one for one in found["steps"] if one["block"] == "design")
             self._put_if_new("flow_step", self._one("flow_step", step["id"]), write_up="")
             self._add_entry(found["conversation"], "note", "ae", f"A {by} found it needs a screen change",
                             data={"how": FLOW_NOTE, "move": "screen", "block": "design", "press": "", "aside": before,
-                                  **({"said": said} if said else {})})
+                                  "sets": sets, "behind": behind, **({"said": said} if said else {})})
             self._close_flows_questions(flow)
             return True
+
+    def _behind_the_screen(self, flow: Row) -> tuple[set[str], set[str]]:
+        """The designs and the work that were there when a screen was found that the work needs."""
+        notes = [note for note in self._flow_notes(flow) if note["move"] == "screen"]
+        return {one for note in notes for one in note["sets"]}, {one for note in notes for one in note["behind"]}
 
     def back_end_only(self, flow: str | None) -> bool:
         """Whether that's a feature that's marked back end only, so that whoever builds or reviews for it says if it
@@ -2041,11 +2052,14 @@ class Store:
         self._add_entry(flow["conversation"], "note", by, words, data={
             "how": FLOW_NOTE, "move": move, "block": "design" if flow["kind"] == "feature" else "fix", "press": press, **more})
 
-    def _drawn_in(self, conversation: str) -> Row:
-        """The designs in a flow's chat that there's to sign off, the newest if any, and whether one is being drawn."""
+    def _drawn_for_flow(self, flow: Row) -> Row:
+        """The designs in its chat that there's to sign off, the newest if any, and whether one is being drawn. None of
+        those from before a screen was found, nor what a designer that was at it then still draws."""
+        conversation, (sets, behind) = flow["conversation"], self._behind_the_screen(flow)
         making = any(workflow.is_design(one) for one in self._all(
             "task", "conversation = ? AND state NOT IN (?, ?)", conversation, workflow.DONE, workflow.DROPPED))
-        newest = self._all("design_set", "conversation = ?", conversation)[-1:]
+        newest = [one for one in self._all("design_set", "conversation = ?", conversation)
+                  if one["id"] not in sets and one["task"] not in behind][-1:]
         if not newest or self._idea(conversation, newest[0]["name"]).dropped:
             return {"making": making, "set": None}
         its = newest[0]
@@ -2176,8 +2190,10 @@ class Store:
 
     def _stick(self, flow: Row, step: Row, last: Row) -> None:
         """Its `changed` stays, as that's what says which readings are of this time at the step."""
-        self._put("flow_step", step["id"], state="stuck")
         report = last["report"]
+        if report and report["changes_screen"] == "yes" and self.screen_needed(flow["id"], "developer", report["summary"]):
+            return
+        self._put("flow_step", step["id"], state="stuck")
         if not report:
             return self._note_read(flow, step, "The developer couldn't finish looking")
         said = "\n\n".join(filter(None, (report["summary"], report["question"]["ask"])))
@@ -2249,14 +2265,20 @@ class Store:
             if (found["kind"], found["at"], found["face"]) != ("feature", "design", "front") or found["signed"] \
                     or found["paused"] or self.all_stopped():
                 return None
-            drawn = self._drawn_in(found["conversation"])
-            if drawn["making"] or drawn["set"] or any(workflow.is_design(one) for one in self._all("task", "flow = ?", flow)):
+            drawn, (_, behind) = self._drawn_for_flow(found), self._behind_the_screen(found)
+            if drawn["making"] or drawn["set"] or any(
+                    workflow.is_design(one) and one["id"] not in behind for one in self._all("task", "flow = ?", flow)):
                 return None
             chat = self._one("conversation", found["conversation"])
+            # Older designs keep their name, so what's drawn after them gets one of its own.
+            title = (chat["title"].rstrip("…") or "A new feature")[:designs.LONGEST["name"] - 3]
+            taken = {one["name"] for one in self._all("design_set", "conversation = ?", chat["id"])} | {
+                one["title"] for one in self._all("task", "conversation = ?", chat["id"]) if workflow.is_design(one)}
+            name = next(one for one in (title, *(f"{title} {n}" for n in range(2, len(taken) + 3))) if one not in taken)
             notes = [note for note in self._flow_notes(found) if note["move"] == "screen"]
             return {
                 "flow": found, "conversation": chat["id"], "project": self._one("project", chat["project"]),
-                "title": chat["title"].rstrip("…") or "A new feature",
+                "title": name,
                 "outcome": next(one["write_up"] for one in found["steps"] if one["block"] == "interview"),
                 "words": list(self._owners_messages(found).values()), "screen": notes[-1].get("said", "") if notes else "",
             }
@@ -3531,7 +3553,7 @@ class Store:
                 "replaced": {one["id"]: one for asked in state["decisions"] if asked["replaces"]
                              for one in self._all("decision", "id = ?", asked["replaces"])},
                 "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"]),
-                           "drawn": self._drawn_in(one["conversation"])} for one in self._all("flow")],
+                           "drawn": self._drawn_for_flow(one)} for one in self._all("flow")],
                 "fixes": self._fixes_shown(),
                 # The builder's latest chat of each piece of work, also of work that's over.
                 "built": {one["task"]: one["id"] for one in self._db.execute(
@@ -3789,9 +3811,21 @@ class Store:
             waits = "It waits to be briefed again, as you went back."
         if not waits and own:
             waits = fixing.why_not_built(run, flow["signed"], task["agreed"])
+        if not waits and flow["kind"] == "feature" and not workflow.is_design(task):
+            waits = self._why_agreed_anew(flow, task)
         if waits:
             says["flow_waits"] = waits
         return says
+
+    def _why_agreed_anew(self, flow: Row, task: Row) -> str:
+        """Why a feature's work waits to be agreed again: it was agreed before a screen was found that it needs, or from
+        an older version of the design that's signed off now."""
+        signed, named = flow["signed"] if flow["face"] == "front" else None, task["agreed"].get("design")
+        behind = task["id"] in self._behind_the_screen(flow)[1]
+        older = bool(signed and named) and named["name"] == signed["name"]
+        if not (behind or older) or signed and fixing.is_signed(signed, task["agreed"]):
+            return ""
+        return "It waits to be agreed again with the design you signed off. Ask the lead to do that."
 
     def _why_not_this_version(self, task: Row, agreed: Row) -> str:
         """Why the fix of a flow that's designed first can't be agreed with this design, or with none."""

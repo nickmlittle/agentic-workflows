@@ -269,7 +269,7 @@ def test_the_lead_of_a_back_end_feature_is_told_to_write_the_example_that_is_sig
 
 def test_and_once_it_needs_a_screen_that_it_cant_be_back_end_again():
     turned = lead.flow_told(replace(a_flow("feature", "design"), face="front", face_why="It needs a screen.", turned=True), paused=False)
-    assert "can't be marked back end again" in turned
+    assert "can't be marked back end again" in turned and "`propose_work` with its `work` and `design`" in turned
 
 
 @pytest.mark.parametrize("tool", ["start_designs", "change_designs"])
