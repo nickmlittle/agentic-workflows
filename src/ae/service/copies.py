@@ -1,4 +1,5 @@
-"""A reviewer's own copy of the commit that it reads, while the project's checks run in the worktree.
+"""A reviewer's own copy of the commit that it reads, while the project's checks run in the worktree. A developer who
+reads for a step of a flow gets one of the project's main checkout the same way.
 
 What those leave behind, or change for a moment, never shows in here. What git ignores was installed or
 made in the worktree, and is linked in, so that a single test can run. The project's own code is always
@@ -33,12 +34,12 @@ class Copy:
     tests_run: bool = True  # whether all that was installed is there
 
 
-def make(main: Path, worktree: Path, sha: str, task: str) -> Copy:
-    """Each time in the same place, as Claude Code finds a conversation by its folder."""
-    clear(worktree, task)
-    folder = next((place for place in _places(worktree) if not os.path.lexists(place)), None)
+def make(main: Path, worktree: Path, sha: str, task: str, kind: str = "review") -> Copy:
+    """Each time in the same place, as Claude Code finds a conversation by its folder. `kind` is what it's for, in its name."""
+    clear(worktree, task, kind)
+    folder = next((place for place in _places(worktree, kind) if not os.path.lexists(place)), None)
     if folder is None:
-        raise AeError(f"There's no place left for a reviewer's copy beside {worktree}.", "Look at what's in the way there.")
+        raise AeError(f"There's no place left for a copy to {kind} beside {worktree}.", "Look at what's in the way there.")
     with tempfile.TemporaryDirectory(prefix="ae-copy-") as template:
         Path(template, COPY_FOR).write_text(task, encoding="utf-8")  # so it's there from the start
         _git(main, "clone", "--quiet", "--shared", "--no-checkout", f"--template={template}", str(main), str(folder))
@@ -47,17 +48,27 @@ def make(main: Path, worktree: Path, sha: str, task: str) -> Copy:
     return Copy(folder, worktree, tuple(_python_path(worktree.resolve(), folder, linked)), whole)
 
 
-def clear(worktree: Path, task: str) -> None:
+def changed(folder: Path, sha: str) -> str:
+    """The files in a copy that are other than in that commit, by name. Empty if none is."""
+    safe = (*_without_hooks(folder), "-c", "core.fsmonitor=false")
+    said = _git(folder, "--no-optional-locks", *safe, "status", "--porcelain", "-z", "--untracked-files=all")
+    names = [one[3:] for one in said.split("\0") if one[2:3] == " "]
+    if not names and _git(folder, *safe, "rev-parse", "HEAD") != sha:
+        return "its commit"
+    return ", ".join(names[:5])
+
+
+def clear(worktree: Path, task: str, kind: str = "review") -> None:
     """Remove what there is of this work. What can't be removed stays, and the next one gets another place."""
-    for place in _places(worktree):
+    for place in _places(worktree, kind):
         with suppress(OSError, ValueError):  # such as none there, or one that something still has open
             if not place.is_symlink() and (place / ".git" / COPY_FOR).read_text(encoding="utf-8") == task:
                 _remove(place)
 
 
-def _places(worktree: Path) -> list[Path]:
+def _places(worktree: Path, kind: str = "review") -> list[Path]:
     """More than one, as the owner can have something there, or one couldn't be removed."""
-    return [worktree.with_name(f"{worktree.name}-review{more}") for more in ("", *(f"-{number}" for number in range(2, 10)))]
+    return [worktree.with_name(f"{worktree.name}-{kind}{more}") for more in ("", *(f"-{number}" for number in range(2, 10)))]
 
 
 def _remove(place: Path) -> None:

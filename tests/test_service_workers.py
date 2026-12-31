@@ -19,8 +19,12 @@ from ae.service import workers
 
 BUILT = {"summary": "Beans count once", "finished": True, "unchecked": []}
 REVIEWED = {"summary": "Fine", "findings": [], "unchecked": []}
-REPORTS = {"builder": BUILT, "reviewer": REVIEWED, "designer": drew(3)}
-WHOLE = {"builder": {**BUILT, "seen": "", "left": [], "answers": []}, "reviewer": {**REVIEWED, "seen": "", "together": []}, "designer": drew(3)}
+READ = {"found": True, "summary": "The hinge is dry."}
+REPORTS = {"builder": BUILT, "reviewer": REVIEWED, "designer": drew(3), "reader": READ}
+WHOLE = {
+    "builder": {**BUILT, "seen": "", "left": [], "answers": []}, "reviewer": {**REVIEWED, "seen": "", "together": []}, "designer": drew(3),
+    "reader": {**READ, "items": [], "question": {"ask": "", "choices": [], "pick": ""}, "sensitive": "unsaid", "changes_screen": "unsaid"},
+}
 
 
 def report(given):

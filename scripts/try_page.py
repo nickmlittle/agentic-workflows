@@ -440,7 +440,17 @@ class World:
         finally:
             session.turning = False
 
+    def _reads(self, session: SimulatedSession) -> None:
+        """A developer of a quick bug fix's first step, who finds the cause."""
+        self.pause(6000)
+        if not session.cut:
+            session.uses("report", found=True, summary="The packing list reads the choice from the order, and older orders don't have one.",
+                         items=["An order from last year stops it with an error"], sensitive="no", changes_screen="no")
+            session.says("Done.")
+
     def _works(self, session: SimulatedSession, text: str) -> None:
+        if session.start.name.startswith("read-"):
+            return self._reads(session)
         stage, how = self.stage_of(session)
         if not stage:
             return

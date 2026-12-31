@@ -76,6 +76,7 @@ TOLD = {
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
     "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
+    "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
 }
 LISTS = {
     "projects": "project",
@@ -105,7 +106,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending",
+    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -346,6 +347,8 @@ class Store:
                 return found  # sent again
             if found["state"] != "waiting":
                 raise AeError("The lead has that message already.")
+            if found["data"].get("developer"):
+                raise AeError("The developer has that message already.")
             return self._put("entry", entry, state="cut off", data={"how": TAKEN_BACK})
 
     def see(self, conversation: str, place: int) -> None:
@@ -1798,6 +1801,121 @@ class Store:
         last = self._last_back(found)
         return {**found, "undo": last["block"] if last else ""}
 
+    # What a developer reads for a step: see `ae.service.reading`, and `workflow.next_reading` for what comes of it.
+
+    def flows_to_read(self) -> list[str]:
+        """The flows that are at a step that's read for."""
+        with self._reading():
+            return [one["id"] for one in self._all("flow") if (one["kind"], one["at"]) in workflow.READS]
+
+    def next_reading(self, flow: str) -> str:
+        """What ae does next to read for this flow. What needs no developer is done here already, so what's left is to
+        begin one, or nothing."""
+        with self._change():
+            while True:
+                found = self._with_steps(self._one("flow", flow))
+                run = flows.run_of(found)
+                step = next((one for one in found["steps"] if one["block"] == run.at), None)
+                readings = self.readings(flow, step)
+                more = bool(readings) and not set(self._owners_messages(found)) <= set(readings[-1]["heard"])
+                do = workflow.next_reading(run, bool(found["paused"]) or self.all_stopped(), readings, more)
+                if do == workflow.MOVE:
+                    self._read_found(found, step, readings[-1]["report"])
+                elif do == workflow.STICK:
+                    self._stick(found, step, readings[-1])
+                elif do == workflow.READ_AGAIN:
+                    self._read_anew(step)
+                else:
+                    return do
+
+    def readings(self, flow: str, step: Row | None) -> list[Row]:
+        """Those since the flow last came to this step, in order."""
+        with self._reading():
+            return self._all("reading", "flow = ? AND block = ? AND since = ?", flow, step["block"], step["changed"]) if step else []
+
+    def begin_reading(self, flow: str, tool: str) -> Row | None:
+        """Put one on record before its developer begins. None if none is to begin any more."""
+        with self._change():
+            if self.next_reading(flow) != workflow.BEGIN:
+                return None
+            found = self._with_steps(self._one("flow", flow))
+            step = next(one for one in found["steps"] if one["block"] == found["at"])
+            said = self._owners_messages(found)
+            for one in said:  # it can't be taken back from here on
+                self._put("entry", one, data={**self._one("entry", one)["data"], "developer": True})
+            return self._add("reading", flow=flow, block=step["block"], since=step["changed"], heard=list(said),
+                             tool=tool, state=workflow.GOING, how="", why="", report=None, made=_now())
+
+    def end_reading(self, reading: str, state: str, how: str = "", why: str = "", report: Row | None = None) -> None:
+        with self._change():
+            if self._one("reading", reading)["state"] == workflow.GOING:
+                self._put("reading", reading, state=state, how=how, why=why, report=report, ended=_now())
+
+    def lose_readings(self) -> list[tuple[str, str]]:
+        """Those that were going as ae was killed. None of that is a try. Gives each with its chat, for its copy."""
+        with self._change():
+            found = self._all("reading", "state = ?", workflow.GOING)
+            for one in found:
+                self._put("reading", one["id"], state=workflow.LOST, why="ae stopped.", ended=_now())
+            return [(one["id"], self._one("flow", one["flow"])["conversation"]) for one in found]
+
+    def reading_wanted(self, reading: str) -> bool:
+        """Whether the flow is still at the step that it reads for, and this time there."""
+        with self._reading():
+            its = self._one("reading", reading)
+            found = self._with_steps(self._one("flow", its["flow"]))
+            step = next(one for one in found["steps"] if one["block"] == its["block"])
+            return found["at"] == its["block"] and step["changed"] == its["since"]
+
+    def flow_read_again(self, flow: str, reading: str) -> Row:
+        """The owner's Try again, under the reading that failed. From an old page, or pressed twice, it does nothing."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            for step in found["steps"]:
+                if step["block"] == found["at"] and step["state"] == "stuck" and [
+                        one["id"] for one in self.readings(flow, step)][-1:] == [reading]:
+                    self._read_anew(step)
+            return self._with_steps(self._one("flow", flow))
+
+    def read_of(self, reading: str) -> Row:
+        """What the developer of a reading is given: the messages that are on its record, and no newer ones."""
+        with self._reading():
+            its = self._one("reading", reading)
+            found = self._one("flow", its["flow"])
+            before = [one["report"] for one in self._all("reading", "flow = ? AND block = ?", its["flow"], its["block"]) if one["report"]]
+            return {
+                "kind": found["kind"], "block": its["block"], "conversation": found["conversation"],
+                "words": [self._one("entry", one)["text"] for one in its["heard"]], "before": before[-1] if before else None,
+            }
+
+    def _owners_messages(self, flow: Row) -> dict[str, str]:
+        """What they wrote in its chat, by the entry's id, in order. Not what they took back."""
+        return {one["id"]: one["text"] for one in self._all(
+            "entry", "conversation = ? AND by = 'owner' AND kind = 'message'", flow["conversation"], order="place",
+        ) if one["data"].get("how") != TAKEN_BACK}
+
+    def _read_found(self, flow: Row, step: Row, report: Row) -> None:
+        self._put_if_new("flow_step", step, write_up=going.write_up(report))
+        self.move_flow(flow["id"], lambda run: flows.advance(run, {check: True for check in flows.FLOWS[run.kind][0].needs}))
+        self._note_read(flow, step, "The developer found the cause")
+
+    def _stick(self, flow: Row, step: Row, last: Row) -> None:
+        """Its `changed` stays, as that's what says which readings are of this time at the step."""
+        self._put("flow_step", step["id"], state="stuck")
+        report = last["report"]
+        if not report:
+            return self._note_read(flow, step, "The developer couldn't finish looking")
+        said = "\n\n".join(filter(None, (report["summary"], report["question"]["ask"])))
+        self._note_read(flow, step, "The developer couldn't make it happen", said=said)
+
+    def _read_anew(self, step: Row) -> None:
+        self._put("flow_step", step["id"], state="now", changed=_now())
+
+    def _note_read(self, flow: Row, step: Row, words: str, **more: str) -> None:
+        """`more` can hold what the developer `said`, which the talk shows as theirs."""
+        self._add_entry(flow["conversation"], "note", "ae", words,
+                        data={"how": FLOW_NOTE, "move": "read", "block": step["block"], "press": "", **more})
+
     def take_as_its_chat(self, conversation: str, stream: str) -> None:
         """A quick chat that a new stream was planned in becomes its chat. One of another stream stays as it is."""
         with self._change():
@@ -2936,7 +3054,7 @@ class Store:
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
                 "pressed": self.pressed_answers(), "settled": self._settled(),
-                "flows": [self._with_steps(one) for one in self._all("flow")],
+                "flows": [{**self._with_steps(one), "readings": self._all("reading", "flow = ?", one["id"])} for one in self._all("flow")],
                 # The builder's latest chat of each piece of work, also of work that's over.
                 "built": {one["task"]: one["id"] for one in self._db.execute(
                     "SELECT attempt.task, conversation.id FROM conversation JOIN attempt ON conversation.attempt = attempt.id "
