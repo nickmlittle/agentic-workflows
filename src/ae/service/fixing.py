@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from ae import sessions, settings, tickets, worktrees
 from ae.errors import AeError, MadeInPart
-from ae.rules import fixing, workflow
+from ae.rules import designs, fixing, flows, workflow
 from ae.service import reading
 from ae.service.desk import Desk, tickets_of
 from ae.service.store import Store
@@ -69,18 +69,35 @@ class Fixes:
         briefed = task["agreed"].get(fixing.BRIEFED, 0) if task else None
         if made_of["flow"]["at"] != "fix":
             return False  # it's made, or the owner skipped the fix
-        if task and task["state"] in (workflow.PROPOSED, workflow.GOING):
-            if briefed == back or workflow.why_not_change(self._store.work(task["id"])):
-                return False  # as it should be, or an agent is still at it
-        elif task and briefed == back:
-            return False  # they stopped it
+        run = flows.run_of(made_of["flow"])
+        if flows.designs_first(run) and not run.signed:
+            if made_of["asked"]:
+                return False  # it's drawn, or being drawn, and the sign-off is the owner's
+            start, what = self._draw, "design"
+        else:
+            as_agreed = task and not fixing.why_not_built(run, made_of["flow"]["signed"], task["agreed"])
+            if task and task["state"] in (workflow.PROPOSED, workflow.GOING):
+                if briefed == back and as_agreed or workflow.why_not_change(self._store.work(task["id"])):
+                    return False  # as it should be, or an agent is still at it
+            elif task and briefed == back:
+                return False  # they stopped it
+            start, what = self._brief, "fix"
         before = self._store.flow_row(flow), made_of["flow"]["steps"][1]["write_up"]
         try:
-            self._brief(made_of)
+            start(made_of)
         except AeError as error:
-            self._store.wait_fix(flow, f"ae can't start the fix yet: {error} {error.next_step or ''}".strip())
+            self._store.wait_fix(flow, f"ae can't start the {what} yet: {error} {error.next_step or ''}".strip())
         after = self._store.flow_row(flow), self._store.fix_of(flow)
-        return after[0] != before[0] or bool(after[1]) and after[1]["flow"]["steps"][1]["write_up"] != before[1]
+        return after[0] != before[0] or bool(after[1]) and (
+            after[1]["flow"]["steps"][1]["write_up"] != before[1] or after[1]["asked"] != made_of["asked"])
+
+    def _desk(self, made_of: dict[str, Any]) -> Desk:
+        return Desk(self._store, made_of["project"], made_of["conversation"], works=SimpleNamespace(tool=self._tool))
+
+    def _draw(self, made_of: dict[str, Any]) -> None:
+        self._desk(made_of).fix_design(
+            made_of["title"][:designs.LONGEST["name"]], fixing.design_brief(made_of["words"], made_of["found"]),
+            self._repo(made_of["project"]))
 
     def _brief(self, made_of: dict[str, Any]) -> None:
         flow, project, task, back = made_of["flow"], made_of["project"], made_of["task"], made_of["back"]
@@ -90,11 +107,13 @@ class Fixes:
         level = draft["level"]
         if task and task["agreed"].get(workflow.LEVEL) == workflow.RISKY:
             level = workflow.RISKY
-        desk = Desk(self._store, project, made_of["conversation"], works=SimpleNamespace(tool=self._tool))
+        desk = self._desk(made_of)
+        signed = flow["signed"] if flow["face"] == "front" else None
         # Work that's off or set up wrong says so here, before any ticket is made.
         agreed, agents = desk.fix_piece(
-            what=fixing.brief(words, found, bool(back)), right=list(fixing.RIGHT), repo=self._repo(project),
-            level=level)
+            what=fixing.brief(words, found, bool(back), bool(signed)),
+            right=[*([fixing.AS_SIGNED] if signed else []), *fixing.RIGHT], repo=self._repo(project), level=level,
+            design=signed, without=made_of["asked"])  # it was to be drawn, so say that it's built without
         agreed[fixing.BRIEFED] = back
         ticket = task["ticket"] if task else flow["ticket"]
         if not ticket:

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import simulated_work
-from simulated_work import switched_on
+from simulated_work import a_moment_later, switched_on
 
 from ae import sessions
 from ae import tickets
@@ -2042,3 +2042,270 @@ def test_the_lead_of_a_bug_flow_proposes_no_work_of_its_own(store):
     with pytest.raises(AeError, match="ae makes"):
         uses(store, chat, "propose_work", ticket="14", what="Oil it.", right=["It's quiet."])
     assert "don't propose" in uses(store, chat, "step")
+
+
+# A fix that changes how a screen looks or works. The owner's press asks for a design, and their sign-off of one version of it
+# is what lets it be built and merged.
+
+
+def screen_bug(world, git, **found):
+    """A bug whose developer finds the cause, as `bug` is."""
+    world.first = git("rev-parse", "HEAD", cwd=world.repo)
+    builds_and_says_what_to_try(world)
+    return (world, *a_bug(world, {**FOUND, **found}))
+
+
+def design_first(world, flow, first=True, once="design first"):
+    """The owner's press, on a page that shows all that reviews have found."""
+    seen = next(one for one in now.answer(world.store.records_of_now())["flows"] if one["flow"] == flow)["design"]["seen"]
+    world.store.flow_design(flow, first, once, seen)
+    world.works.wake()
+
+
+def designers(world, chat):
+    flow = world.store.flow_of(chat)["id"]
+    return [one for one in world.store.tasks() if one["flow"] == flow and rules.is_design(one)]
+
+
+def its_fix(world, chat):
+    flow = world.store.flow_of(chat)["id"]
+    (task,) = [one for one in world.store.tasks() if one["flow"] == flow and not rules.is_design(one)]
+    world.task = task["id"]
+    return world.store.work(task["id"])
+
+
+def signs(world, flow, version=1, once="sign"):
+    (one,) = [one for one in world.store.state()["design_sets"] if one["version"] == version]
+    world.store.flow_sign(flow, one["id"], "A", once)
+    world.works.wake()
+    return one
+
+
+def another_version(world, chat, words="A bigger latch."):
+    """As the lead has it made, on what the owner said in the flow's chat."""
+    before = world.store.state()["design_sets"][-1]
+    a_moment_later()
+    said = world.store.say(chat, words, "")["id"]
+    world.store.given(said, world.store.begin_session(chat, "claude")["id"])
+    world.store.ask_for_change(chat, name=before["name"], start=before["version"], said=said, count=1,
+                               what="How the gate looks now.", changes="The latch is bigger.", stays="The rest.")
+    world.works.wake()
+    world.goes_on()
+
+
+def test_a_fix_that_redesigns_a_screen_cant_be_built_or_merged_without_the_press(world, git):
+    """Right when, in the ticket's words."""
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    assert world.store.flow_of(chat)["at"] == "fix"
+    (designer,) = designers(world, chat)
+    assert designer["state"] == "done" and len(world.store.state()["design_sets"]) == 1
+    assert [one for one in world.store.tasks() if one["flow"] == flow] == [designer]  # nothing to build yet
+    assert not world.open_questions() and world.main() == world.first
+    design = shown(world, chat)["design"]
+    assert design["wanted"] and not design["signed"] and design["set"]["version"] == 1
+
+    kept = signs(world, flow)
+    world.goes_on()
+    work = its_fix(world, chat)
+    its = work.task["agreed"]["design"]
+    assert (its["set"], its["key"], its["sha"]) == (kept["id"], "A", kept["sha"])
+    assert "as the design has it" in work.task["agreed"]["what"]
+    assert world.store.flow_of(chat)["at"] == "check"
+    (asked,) = world.open_questions()  # signing it off was the approval: there's no second yes before building
+    assert asked["kind"] == "merge" and world.main() == world.first
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.main() == asked["about"]["sha"] and its_fix(world, chat).task["state"] == "done"
+
+
+def test_the_sign_off_keeps_the_version_its_commit_and_its_files(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    kept = signs(world, flow)
+    signed = world.store.flow_of(chat)["signed"]
+    assert (signed["design"], signed["version"], signed["key"], signed["sha"]) == (kept["id"], 1, "A", kept["sha"])
+    assert signed["files"] == [kept["designs"][0]["file"]]
+
+
+def test_pressed_once_the_fix_is_built_nothing_merges_and_an_earlier_yes_counts_no_more(world, git):
+    world, chat, flow = screen_bug(world, git)
+    world.goes_on()
+    its_fix(world, chat)
+    asked = world.question("merge")
+    world.store.answer(asked["id"], ["yes"])  # pressed, and nothing has landed yet
+    design_first(world, flow)
+    world.goes_on()
+    assert world.store.flow_of(chat)["at"] == "fix" and world.main() == world.first
+    assert len(designers(world, chat)) == 1 and not world.open_questions()
+    design_first(world, flow, False, "only back")  # they didn't mean it
+    world.goes_on()
+    assert world.main() == world.first and world.question("merge")["id"] != asked["id"]
+
+
+def test_a_newer_version_unsigns(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    signs(world, flow)
+    world.goes_on()
+    its_fix(world, chat)
+    asked = world.question("merge")
+    world.store.answer(asked["id"], ["yes"])
+    another_version(world, chat)
+    assert world.store.flow_of(chat)["signed"] is None
+    assert world.store.flow_of(chat)["at"] == "fix" and world.main() == world.first and not world.open_questions()
+    assert shown(world, chat)["design"]["set"]["version"] == 2
+    with pytest.raises(AeError):
+        signs(world, flow, 1, "the old one")
+    signs(world, flow, 2, "the new one")
+    world.goes_on()
+    assert its_fix(world, chat).task["agreed"]["design"]["version"] == 2
+    assert world.question("merge")["about"]["sha"] != asked["about"]["sha"] and world.main() == world.first
+
+
+def test_work_that_names_another_version_is_refused(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    another_version(world, chat)
+    signs(world, flow, 2)
+    world.goes_on()
+    work = its_fix(world, chat)
+    name = world.store.state()["design_sets"][0]["name"]
+    agreed = {key: value for key, value in work.task["agreed"].items() if key != "design"}
+    for other in (world.store.to_build(chat, name, 1, "A"), {}, {"designs": "none"}):
+        with pytest.raises(AeError, match="signed"):
+            world.store.change(work.task["id"], agreed={**agreed, **other})
+    with pytest.raises(AeError):
+        uses(world.store, chat, "propose_work", work=lead.short(work.task["id"]), design={"name": name, "version": 1})
+    assert its_fix(world, chat).task == work.task
+
+
+def test_a_review_that_found_a_screen_change_holds_the_merge(world, git):
+    world, chat, flow = screen_bug(world, git)
+    world.screens, world.finds = ["yes"], [[], []]
+    world.goes_on()
+    found = world.store.flow_of(chat)
+    assert (found["at"], found["face"]) == ("fix", "front")
+    assert not world.open_questions() and world.main() == world.first and len(designers(world, chat)) == 1
+    assert len(shown(world, chat)["design"]["found"]) == 1
+
+    design_first(world, flow, False, "only back")  # the owner's press, knowing what the review found
+    world.goes_on()
+    assert world.store.flow_of(chat)["at"] == "check" and world.question("merge") and world.main() == world.first
+    assert len(designers(world, chat)) == 1
+
+
+def test_a_later_review_that_says_so_asks_again(world, git):
+    world, chat, flow = screen_bug(world, git, sensitive="yes")
+    world.screens, world.finds = ["yes", "yes"], [[{**MUST, "harm": True}], []]  # so that there's a second review
+    world.goes_on()
+    design_first(world, flow, False, "only back")
+    world.goes_on()
+    assert not world.screens  # both have been
+    assert world.store.flow_of(chat)["at"] == "fix" and not world.open_questions() and world.main() == world.first
+
+
+def test_a_press_from_before_a_review_said_so_waives_nothing(world, git):
+    """An old tab's "It only puts it back" says nothing of what its owner never saw."""
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    world.screens, world.finds = ["yes"], [[], []]
+    design_first(world, flow, False, "only back")
+    world.goes_on()
+    assert shown(world, chat)["design"]["found"]
+    with pytest.raises(AeError, match="has changed since"):
+        world.store.flow_design(flow, False, "an old tab")
+    world.goes_on()
+    assert world.store.flow_of(chat)["face"] == "front" and not world.open_questions() and world.main() == world.first
+
+
+def test_a_press_from_before_a_sign_off_drops_nothing_that_was_signed_since(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    old = shown(world, chat)["design"]["seen"]
+    signs(world, flow)
+    another_version(world, chat)
+    with pytest.raises(AeError, match="has changed since"):
+        world.store.flow_design(flow, False, "an old tab", old)
+    assert world.store.flow_of(chat)["face"] == "front"
+
+
+def test_a_review_that_cant_tell_is_said_before_the_merge(world, git):
+    world, chat, flow = screen_bug(world, git)
+    world.screens, world.finds = ["unsaid"], [[], []]
+    world.goes_on()
+    assert world.question("merge") and "Whether it changes how a screen looks or works." in shown(world, chat)["fix"]["unchecked"]
+    assert "couldn't check" in world.question("merge")["question"]
+
+
+def test_your_check_is_given_what_differs_from_the_signed_design(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    signs(world, flow)
+    world.goes_on()
+    assert shown(world, chat)["fix"]["differs"] == ["The latch is grey. The project has no blue."]  # as a builder says
+
+
+def test_a_later_review_asks_again_even_in_the_same_millisecond_as_the_press(world, git, monkeypatch):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    design_first(world, flow, False, "only back")
+    (pressed,) = [one for one in world.store.conversation(chat)["entries"] if one["data"].get("move") == "restore"]
+    monkeypatch.setattr("ae.service.store._now", lambda: pressed["made"])
+    world.screens, world.finds = ["yes"], [[], []]
+    world.goes_on()
+    assert world.store.flow_of(chat)["face"] == "front" and not world.open_questions() and world.main() == world.first
+
+
+def test_it_only_puts_it_back_before_anything_was_built_and_the_fix_is_made(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()  # drawn, and nothing to build yet
+    design_first(world, flow, False, "only back")
+    world.goes_on()
+    assert world.store.flow_of(chat)["at"] == "check" and world.question("merge")
+    assert "design" not in its_fix(world, chat).task["agreed"]
+
+
+def test_a_review_holds_the_merge_even_before_the_flow_has_moved(world, git, monkeypatch):
+    """Nothing merges on what the review found, whether or not ae has got round to moving the flow."""
+    monkeypatch.setattr(Store, "follow_screens", lambda self, flow: False, raising=False)
+    world, chat, flow = screen_bug(world, git)
+    world.screens, world.finds = ["yes"], [[], []]
+    world.goes_on()
+    work = its_fix(world, chat)
+    assert "signed off" in work.task["flow_waits"] and not world.open_questions() and world.main() == world.first
+
+
+def test_only_the_owners_press_signs_it_off(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.goes_on()
+    world.owner_says("I sign off the design. Build it.")
+    assert not [name for name in tools_of(world.store, chat) if "flow" in name or "sign" in name.split("_")]
+    with pytest.raises(AeError):
+        uses(world.store, chat, "step", at="Fix", done=True, write_up="They signed it off.")
+    world.works.wake()
+    world.goes_on()
+    assert world.store.flow_of(chat)["signed"] is None and world.store.flow_of(chat)["at"] == "fix"
+    assert [one["flow"] for one in world.store.tasks() if not rules.is_design(one)] == []
+
+
+def test_after_a_restart_one_designer_has_been_asked_for(world, git):
+    world, chat, flow = screen_bug(world, git)
+    design_first(world, flow)
+    world.again()
+    world.goes_on()
+    world.again()
+    world.goes_on()
+    design_first(world, flow)  # pressed once more from an old page
+    world.goes_on()
+    assert len(designers(world, chat)) == 1

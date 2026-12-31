@@ -9,6 +9,7 @@ import { loose, namesApart, route } from './chat-rules.js';
 import { alreadyThere } from './covered.js';
 import * as decided from './decided.js';
 import * as designs from './design.js';
+import { waitsToSign } from './flow-rules.js';
 import { arrivals, chevron, moving } from './moves.js';
 import * as says from './now-rules.js';
 import { hasDraft } from './sheet.js';
@@ -295,7 +296,7 @@ function side() {
   const quiet = view === 'now'; // Now says what waits, so beside it the list only names things
   const projects = [...kept.projects.values()];
   const rows = new Map((now?.projects || []).flatMap((p) => p.streams.map((s) => [s.id, s])));
-  const waiting = new Set((now?.waits || []).map((w) => w.conversation)), waits = new Set((now?.waits || []).map((w) => w.stream).filter(Boolean));
+  const waiting = new Set([...(now?.waits || []), ...(now?.flows || []).filter(waitsToSign)].map((w) => w.conversation)), waits = new Set((now?.waits || []).map((w) => w.stream).filter(Boolean));
   const talks = [...kept.conversations.values()].filter((c) => !c.attempt);
   const row = (id, f, name, tail, needs, current = id === at.id, make, plan) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs && !quiet ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id, plan) : null, onclick: id ? null : make, title: name },
     needs && !quiet && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && !quiet && h('span', { class: 'tail' }, tail)));

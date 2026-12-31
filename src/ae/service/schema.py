@@ -574,6 +574,24 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         "ALTER TABLE flow ADD COLUMN ticket TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE flow ADD COLUMN draft TEXT",
     ),
+    # Each time the owner signed off a design for a flow: the version, its commit and files. The last one is the one.
+    # `happened` says how much had happened to designs of that name by then. More since, and it counts no longer.
+    (
+        """CREATE TABLE flow_sign (
+            id TEXT PRIMARY KEY,
+            flow TEXT NOT NULL REFERENCES flow (id),
+            design TEXT NOT NULL REFERENCES design_set (id),
+            version INTEGER NOT NULL,
+            key TEXT NOT NULL,
+            sha TEXT NOT NULL,
+            files TEXT NOT NULL,
+            happened INTEGER NOT NULL,
+            press TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE INDEX flow_sign_flow ON flow_sign (flow)""",
+    ),
 )
 
 
