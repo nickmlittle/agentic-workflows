@@ -212,6 +212,9 @@ def practice_copy(main: Path, files: Sequence[str], data: Sequence[str], to: Pat
             (to / name).parent.mkdir(parents=True, exist_ok=True)
             (to / name).write_bytes(content[0])
             (to / name).chmod(content[1])
+    if real and (missing := [one for one in files if not (to / one).exists()]):
+        raise AeError(f"There's nothing that can be copied for {', '.join(missing)}, which the project names for its "
+                      "page. A file that usually holds secrets never goes, nor does a link.")
 
 
 def _under(main: Path, one: str) -> set[str]:
@@ -576,6 +579,8 @@ def _sandboxed(mark: Path, other: Path) -> list[int]:
         return check(pid, b"file-read-data", path | quiet, ctypes.c_char_p(os.fsencode(place))) == 0
 
     listed = subprocess.run(["/bin/ps", "-axo", "pid="], capture_output=True, text=True, timeout=process.QUICK)
+    if listed.returncode or not listed.stdout.strip():  # which would read as nothing being left
+        raise OSError(f"ps couldn't list what runs: {listed.stderr.strip()[:300]}")
     return [pid for pid in map(int, listed.stdout.split())
             if pid != os.getpid() and check(pid, None, 0) == 1 and reads(pid, mark) and not reads(pid, other)]
 
@@ -584,7 +589,8 @@ def _end(mark: Path, other: Path, mine: Sequence[subprocess.Popen]) -> bool:
     """Stop all that's in a run's sandbox, and say whether it's sure that nothing is left. Frozen first, so that none of
     them starts another meanwhile."""
     found = None
-    with suppress(OSError, subprocess.SubprocessError):  # what ae started itself is stopped all the same, below
+    # Where they can't be listed, what ae started itself is stopped all the same, below.
+    with suppress(OSError, subprocess.SubprocessError, ValueError):
         for _ in range(100):
             for one in mine:
                 one.poll()  # or one that's over still counts

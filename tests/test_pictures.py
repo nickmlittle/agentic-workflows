@@ -106,8 +106,11 @@ def test_no_secret_named_file_and_no_link_is_copied_into_the_run(shop, tmp_path)
     (shop / "data" / "a-folder").symlink_to(outside)
     (shop / "data" / ".env").write_text("KEY=1", encoding="utf-8")
     os.link(outside / "notes.txt", shop / "data" / "second-name.txt")
-    pictures.practice_copy(shop, ["server.py", "web", ".env"], ["data"], tmp_path / "run", real=True)
+    pictures.practice_copy(shop, ["server.py", "web"], ["data"], tmp_path / "run", real=True)
     assert names(tmp_path / "run") == ["data/stock.json", "server.py", "web/page.html"]
+    with pytest.raises(AeError, match=".env"):  # named for the page, it still never goes
+        pictures.practice_copy(shop, ["server.py", ".env"], [], tmp_path / "again", real=True)
+    assert not (tmp_path / "again" / ".env").exists()
 
 
 @posix
@@ -275,16 +278,23 @@ def test_what_the_app_started_is_stopped_also_a_child_with_a_session_of_its_own(
 
 
 @pytest.mark.unheld
-def test_where_ae_cannot_list_what_runs_it_still_stops_what_it_started_and_looks_again_later(made_up, monkeypatch):
+@pytest.mark.parametrize("answer", [None, (1, ""), (0, "not a number")], ids=["no answer", "an error", "nonsense"])
+def test_where_ae_cannot_list_what_runs_it_still_stops_what_it_started_and_looks_again_later(made_up, monkeypatch, answer):
     app = made_up()
     until = pictures._Until(threading.Event(), time.monotonic() + 60)
     run = pictures._Started(app, app.main, made_up.data.resolve(), until, real=True).__enter__()
 
-    def fails(mark, other):
-        raise subprocess.TimeoutExpired("ps", 1)
+    real = subprocess.run
+
+    def fails(words, *more, **how):
+        if words[0] != "/bin/ps":
+            return real(words, *more, **how)
+        if answer is None:
+            raise subprocess.TimeoutExpired("ps", 1)
+        return subprocess.CompletedProcess(words, answer[0], answer[1], "")
 
     with monkeypatch.context() as broken:
-        broken.setattr(pictures, "_sandboxed", fails)
+        broken.setattr(subprocess, "run", fails)
         with pytest.raises(AeError, match="couldn't be sure"):
             run.__exit__(None, None, None)
     soon(lambda: not running(made_up.token))
@@ -381,6 +391,14 @@ def test_docker_is_given_a_practice_copy_with_the_databases_newest_rows(docker, 
         (tmp_path / "sent.db").write_bytes(inside.extractfile("data/shop.db").read())
     assert stock(tmp_path / "sent.db") == [("mug", 3)]
     assert not list((tmp_path / "ae" / "walk-runs").iterdir())
+
+
+@posix
+def test_a_file_that_the_page_needs_and_that_cannot_be_copied_is_named_before_anything_starts(docker, shop, tmp_path):
+    app = pictures.App(shop, "python3 server.py", "http://127.0.0.1:8000/", ["server.py", "config.json", "web"])
+    with pytest.raises(AeError, match="config.json"):
+        pictures.take(app, [screen()], tmp_path / "ae", docker=True)
+    assert not docker.screens and not list((tmp_path / "ae" / "walk-runs").iterdir())
 
 
 @posix
