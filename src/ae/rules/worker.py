@@ -128,6 +128,10 @@ CHANGES_SCREEN = {"type": "string", "enum": ["yes", "no", "unsaid"], "descriptio
                   "was meant to be doesn't count: that's `no`. `unsaid` if you can't tell"}
 SENSITIVE = {"type": "string", "enum": ["yes", "no", "unsaid"], "description":
              "Whether the change touches money, data, security or sign-in. `unsaid` if you can't tell"}
+NEEDS_SCREEN = {"type": "boolean", "description":
+                "This work is meant to have no screen: the owner signed off only a worked example of what goes in and what "
+                "comes out. True only if it can't be done right without a new or changed screen, and then say which and why "
+                "at the start of `summary`. Nothing more is built or merged until the owner has signed a design of it off"}
 TO_TRY = {"type": "array", "items": TEXT, "description":
           "What the owner should do, step by step, to see for themselves that the bug is gone, each in one plain sentence. "
           "They read it before they let it merge"}
@@ -625,14 +629,17 @@ def _is_here(word: str) -> bool:
     return word[0] not in "/~" and ":" not in word and ".." not in word.split("/")
 
 
-def form(role: str, from_design: bool = False, fix: bool = False) -> dict[str, Any]:
+def form(role: str, from_design: bool = False, fix: bool = False, back_end: bool = False) -> dict[str, Any]:
     """What `report` takes, as a JSON Schema. `from_design` is whether the work is built from one that the owner chose,
-    and `fix` whether it's a quick bug fix, which the owner tries before it merges."""
+    `fix` whether it's a quick bug fix, which the owner tries before it merges, and `back_end` whether it's of a feature
+    that's marked back end only."""
     more = {"differs": DIFFERS} if from_design else {}
     if fix and role == BUILDER:
         more["to_try"] = TO_TRY
     if fix and role == REVIEWER:
         more["changes_screen"], more["sensitive"] = CHANGES_SCREEN, SENSITIVE
+    if back_end and role in (BUILDER, REVIEWER):
+        more["needs_screen"] = NEEDS_SCREEN
     if role == BUILDER:
         more["finished"] = {"type": "boolean", "description": FINISHED_ALL_THE_SAME}
     return {"type": "object", "properties": {**REPORTS[role], **more}, "required": list(dict.fromkeys([*NEEDED[role], *more]))}
@@ -640,11 +647,12 @@ def form(role: str, from_design: bool = False, fix: bool = False) -> dict[str, A
 
 def read(
     role: str, given: Mapping[str, Any], count: int = 0, from_design: bool = False, fix: bool = False,
+    back_end: bool = False,
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
     """The report, and what's wrong with it. It's the agent's word, which proves nothing. `count` is how many designs
     a designer was asked for."""
     wrong: list[str] = []
-    found = _read(form(role, from_design, fix), given, "", wrong)
+    found = _read(form(role, from_design, fix, back_end), given, "", wrong)
     if not wrong and not found["summary"]:
         wrong.append("summary is empty")
     if not wrong and role == READER:

@@ -574,6 +574,9 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .writeup .read > h3:not(:first-child) { margin-top: 16px; }
 .writeup .ends { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .writeup .ends > p { max-width: 60ch; }
+.writeup .example { margin: 0; }
+.writeup .example dt { margin-top: var(--space-sm); font-weight: 600; }
+.writeup .example dd { margin: 0; max-width: 60ch; white-space: pre-wrap; }
 .writeup > footer > span { align-self: center; font-size: var(--fs-small); }
 .chathead .which, .headrow > .which { flex: none; color: var(--quiet); font-size: var(--fs-small); }
 .writeup > footer { display: flex; flex-wrap: wrap; gap: var(--space-sm); padding: 12px 24px; border-top: 1px solid var(--line); }

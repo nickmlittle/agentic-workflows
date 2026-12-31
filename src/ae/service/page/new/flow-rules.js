@@ -21,8 +21,19 @@ const day = (when) => { const at = new Date(when); return `${at.getDate()} ${MON
 /** Whether the fix is designed first and nothing is signed off yet. */
 const unsigned = (flow) => Boolean(flow.design?.wanted && !flow.design.signed);
 
-/** Whether its chat waits for the owner to sign a design off. */
-export const waitsToSign = (flow) => flow.at === 'fix' && Boolean(unsigned(flow) && flow.design.set && !flow.design.making);
+const PARTS = [['goes_in', 'Goes in'], ['comes_out', 'Comes out'], ['failure', 'A failure']];
+const wholeExample = (flow) => PARTS.every(([part]) => flow.example?.[part]);
+const shownExample = (flow) => PARTS.filter(([part]) => flow.example?.[part]).map(([part, words]) => [words, flow.example[part]]);
+
+/** Whether a new feature is at its design or example, where only the owner's press goes on. */
+const atSignOff = (flow) => flow.kind === 'feature' && flow.at === 'design';
+
+/** Whether its chat waits for the owner to sign a design or an example off. */
+export function waitsToSign(flow) {
+  if (atSignOff(flow) && flow.face === 'back') return wholeExample(flow);
+  const signs = atSignOff(flow) || (flow.at === 'fix' && unsigned(flow));
+  return Boolean(signs && flow.design?.set && !flow.design.making);
+}
 
 /** The lines under the steps, each with what can be pressed there. `bold` is how its `text` begins. */
 export function notes(flow, see) {
@@ -41,8 +52,10 @@ export function notes(flow, see) {
       [{ does: 'back', block: step.block, words: 'Go back to this step' }, to], bold)];
   }
   const signs = step.signs || (step.block === 'fix' && unsigned(flow));
-  const out = [note(false, `${step.note}${signs ? ' It can\'t be skipped.' : ''}`,
-    flow.skippable && !over && see === now ? [{ does: 'skip', block: step.block, words: 'Skip this step' }] : [])];
+  const turned = flow.turned && atSignOff(flow) && step.block === 'design';
+  const out = [turned ? note(true, 'Back at Design. It was marked back end only, and it needs a screen change.', [], 'Back at Design.')
+    : note(false, `${step.note}${signs ? ' It can\'t be skipped.' : ''}`,
+      flow.skippable && !over && see === now ? [{ does: 'skip', block: step.block, words: 'Skip this step' }] : [])];
   if (flow.undo && flow.undo === step.block && see === now) {
     const bold = `Back at ${step.title}.`;
     out.unshift(note(true, `${bold} The steps after it are done again. What's built stays until then.`,
@@ -80,7 +93,7 @@ function reading(step, empty) {
  *  is at while nothing is signed off. What a review found is said beside it, so that the press is made knowingly. */
 function front(flow, step) {
   const design = flow.design;
-  if (!design || !['fix', 'review'].includes(step.block)) return [];
+  if (flow.kind !== 'bug' || !design || !['fix', 'review'].includes(step.block)) return [];
   const press = (first, words) => (flow.at === step.block && !design.signed ? { does: 'design', first, words, seen: design.seen } : null);
   if (!design.wanted) {
     return [{ aside: true, head: 'Front end, no design', text: 'It puts the screen back how it was meant to be.', link: press(true, 'It changes how it looks: design it first') }];
@@ -97,17 +110,25 @@ function choice(flow, step) {
   return [{ aside: true, text: `You chose "${merging ? 'merge it' : 'prove it to me'}".`, link: { does: 'mode', words, mode: merging ? 'prove' : 'merge' } }];
 }
 
+/** The designs of a version, one to a line, and the presses on them: to sign one off, if `signs`, and to open each. */
+function drawn(set, head, signs) {
+  const several = set.keys.length > 1;
+  const part = { head, list: set.keys.map((one) => `${several ? `${one.key}, ` : ''}${one.name}: ${one.line}`) };
+  const acts = [
+    ...(signs ? set.keys.map((one) => ({ does: 'sign', words: several ? `Sign off design ${one.key}` : 'Sign off the design', yes: true, set: set.id, key: one.key })) : []),
+    ...set.keys.map((one) => ({ does: 'try', words: several ? `Open ${one.key}` : 'Open it to try', set: set.id, key: one.key })),
+  ];
+  return { part, acts };
+}
+
+const undrawn = (step, making) => step.write_up || (making ? 'The designer is drawing it.' : 'Nothing yet. Ask for a design in the talk.');
+
 /** What stands at Fix while there's a design to sign off. */
 function drawing(flow, step) {
-  const { set, making } = flow.design, several = set?.keys.length > 1;
-  const parts = [set
-    ? { head: `With the change, version ${set.version}`, list: set.keys.map((one) => `${several ? `${one.key}, ` : ''}${one.name}: ${one.line}`) }
-    : { head: 'With the change', text: step.write_up || (making ? 'The designer is drawing it.' : 'Nothing yet. Ask for a design in the talk.') }];
-  const named = (words, one) => (several ? `${words} ${one.key}` : words);
-  const acts = !set ? [] : [
-    ...(making ? [] : set.keys.map((one) => ({ does: 'sign', words: several ? `Sign off design ${one.key}` : 'Sign off the design', yes: true, set: set.id, key: one.key }))),
-    ...set.keys.map((one) => ({ does: 'try', words: several ? named('Open', one) : 'Open it to try', set: set.id, key: one.key })),
-  ];
+  const { set, making } = flow.design;
+  const its = set && drawn(set, `With the change, version ${set.version}`, !making);
+  const parts = [its ? its.part : { head: 'With the change', text: undrawn(step, making) }];
+  const acts = its ? its.acts : [];
   const all = [...parts, ...front(flow, step), ...choice(flow, step)];
   return { title: 'The design', tag: making ? 'Being made' : set ? 'Waits for you' : 'Waiting', text: '', written: false, parts: all, acts };
 }
@@ -158,11 +179,38 @@ export function atWork(flow) {
 
 /** Who the box says it's to, and its hint: the developer at a step that's read for, and the lead at your check. */
 export function box(flow) {
-  if (flow?.at === 'fix' && unsigned(flow) && flow.design.set) return { to: 'Designer', hint: 'Say what to change' };
+  if (flow && atSignOff(flow) && flow.face === 'back') return { to: 'Lead', hint: 'Say what\'s wrong with it' };
+  if (flow && (atSignOff(flow) || (flow.at === 'fix' && unsigned(flow))) && flow.design?.set) return { to: 'Designer', hint: 'Say what to change' };
   if (flow?.at === 'check' && flow.fix) return { to: 'Lead', hint: 'Say if it\'s still wrong' };
   if (!BUSY[flow?.kind]?.[flow.at]) return null;
   const step = flow.steps.find((one) => one.block === flow.at);
   return { to: 'Developer', hint: step.state === 'stuck' && step.reading?.found === false ? 'Say what you saw' : 'Say something' };
+}
+
+/** A new feature's screens, at Design. */
+function screens(flow, step) {
+  const { set, making, signed } = flow.design || {}, now = flow.at === step.block; // none before it's marked
+  const its = set && drawn(set, `Version ${set.version}`, now && !making);
+  const parts = [its ? its.part : { text: undrawn(step, making) }];
+  if (now && set) parts.push({ text: 'Say what to change in the talk. Each round is a new version; the earlier ones are kept.' });
+  // What they signed off while it was taken to need no screen is still what goes in and comes out.
+  if (flow.turned && flow.example) parts.push({ terms: shownExample(flow) });
+  const tag = making ? (set ? 'The designer is changing it' : 'Being made')
+    : !now ? (signed ? 'You said it\'s right' : '') : set ? `Version ${set.version}, waits for you` : 'Waiting';
+  return { title: flow.turned ? 'The screen' : 'The screens', tag, text: '', written: false, parts, acts: its ? its.acts : [] };
+}
+
+/** The worked example of work that's back end only, at Example. The press signs what's shown here. */
+function example(flow, step) {
+  const now = flow.at === step.block, whole = wholeExample(flow), terms = shownExample(flow);
+  const missing = PARTS.filter(([part]) => !flow.example?.[part]).map(([, words]) => words.toLowerCase());
+  const parts = terms.length ? [{ terms }] : [{ text: 'Nothing yet. The lead writes one example: what goes in, what comes out, and one failure.' }];
+  if (now && whole) parts.push({ text: 'Say what\'s wrong in the talk. Nothing goes on until you sign it off.' });
+  else if (now && terms.length) parts.push({ text: `Still missing: ${missing.join(', ')}. It can't be signed off without all three.` });
+  const acts = !now ? [] : whole ? [{ does: 'sign_example', words: 'Sign off the example', yes: true, ...flow.example }]
+    : [{ does: 'say', words: 'Write the example' }];
+  const tag = now ? (whole ? 'Waits for you' : 'Not written yet') : flow.example_signed ? 'You signed it off' : '';
+  return { title: 'Worked example', tab: 'The example', tag, text: '', written: false, parts, acts };
 }
 
 /** A new feature's interview: what's agreed and still open so far, the front or back end mark with why, and the
@@ -170,11 +218,12 @@ export function box(flow) {
 function interview(flow, step) {
   const now = flow.at === step.block, back = flow.face === 'back', unsettled = flow.still_open?.length || 0;
   const signs = back ? 'So you sign off a worked example.' : 'So you sign off a design before anything else happens.';
+  const stays = flow.turned ? ' It can\'t be made back end only: the developer found a screen change.' : '';
   const parts = [
     { head: 'Agreed', list: flow.agreed },
     { head: 'Still open', list: flow.still_open || [], none: flow.still_open ? 'Nothing.' : '' },
-    flow.face ? { mark: true, head: back ? 'Back end only' : 'Front end', text: `${flow.face_why} ${signs}`,
-      link: flow.at ? { does: 'face', face: back ? 'front' : 'back', words: `Change to ${back ? 'front end' : 'back end only'}` } : null }
+    flow.face ? { mark: true, head: back ? 'Back end only' : 'Front end', text: `${flow.face_why} ${signs}${stays}`,
+      link: flow.at && !flow.turned ? { does: 'face', face: back ? 'front' : 'back', words: `Change to ${back ? 'front end' : 'back end only'}` } : null }
       : { mark: true, head: '', text: 'Not marked front end or back end yet.' },
   ];
   const acts = now && flow.face ? [{ does: 'agree', words: back ? 'Start the example' : 'Start the design', go: flow.still_open?.length === 0 }] : [];
@@ -188,6 +237,7 @@ export function pane(flow, see) {
   const step = flow.steps[see];
   // Also when it was skipped, as this is where the mark is changed.
   if (flow.kind === 'feature' && step.block === 'interview') return interview(flow, step);
+  if (flow.kind === 'feature' && step.block === 'design') return flow.face === 'back' ? example(flow, step) : screens(flow, step);
   if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return reading(step, empty);

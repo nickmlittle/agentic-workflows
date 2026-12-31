@@ -1,4 +1,5 @@
-"""ae makes a quick bug fix's work once its flow is at Fix, and briefs it again after the owner went back.
+"""ae makes a quick bug fix's work once its flow is at Fix, and briefs it again after the owner went back. It has a
+designer begin where a flow is to be signed off: a fix's screen, and a new feature's.
 
 `ae.rules.fixing` says what goes into it and what its stages mean for the flow. Where a project's tickets are on GitHub,
 nothing is sent there before the owner has read the ticket and pressed for exactly that text.
@@ -32,13 +33,13 @@ class Fixes:
 
     def look(self) -> bool:
         """Follow and make what's to be. Whether anything moved, or was made."""
-        return any([self.one(flow) for flow in self._store.flows_with_fixes()])
+        return any([self.one(flow) for flow in self._store.flows_to_follow()])
 
     def one(self, flow: str) -> bool:
         with self._lock:
             try:
                 moved = self._store.follow_flow(flow)
-                return self._make(flow) or moved
+                return self._make(flow) or self._draw_feature(flow) or moved
             except Exception:  # such as a full disk. It tries again when something happens
                 traceback.print_exc()
                 return False
@@ -90,6 +91,32 @@ class Fixes:
         after = self._store.flow_row(flow), self._store.fix_of(flow)
         return after[0] != before[0] or bool(after[1]) and (
             after[1]["flow"]["steps"][1]["write_up"] != before[1] or after[1]["asked"] != made_of["asked"])
+
+    def _draw_feature(self, flow: str) -> bool:
+        """A new feature's designer, from what its interview agreed. Whether anything changed."""
+        made_of = self._store.design_of(flow)
+        if not made_of:
+            return False
+        step = next(one for one in made_of["flow"]["steps"] if one["block"] == "design")
+        why = ""
+        try:
+            self._desk(made_of).fix_design(
+                made_of["title"][:designs.LONGEST["name"]], fixing.feature_design_brief(
+                    made_of["outcome"], made_of["flow"]["agreed"] or [], made_of["flow"]["still_open"] or [],
+                    made_of["words"], made_of["screen"]),
+                self._designs_in(made_of["project"]))
+        except AeError as error:
+            why = f"ae can't start the design yet: {error} {error.next_step or ''}".strip()
+        self._store.wait_design(flow, why)
+        return not why or why != step["write_up"]
+
+    def _designs_in(self, project: dict[str, Any]) -> str:
+        """The repo that a feature's screens are drawn for. Nothing is built by it, so work needn't be on."""
+        on = list(self._store.switched(project["id"]))
+        if len(on) == 1:
+            return on[0]
+        read = reading._main(project)
+        return read.name
 
     def _desk(self, made_of: dict[str, Any]) -> Desk:
         return Desk(self._store, made_of["project"], made_of["conversation"], works=SimpleNamespace(tool=self._tool))

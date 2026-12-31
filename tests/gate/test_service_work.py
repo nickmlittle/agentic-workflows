@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import suppress
 from random import Random
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 import simulated_work
@@ -1141,11 +1142,23 @@ def test_whatever_goes_wrong_nothing_gets_past_the_rules(part, tmp_path):
 
 def come_to(store, flow, at):
     """Move a flow on until it's at this step, as if all it needs were so."""
-    if store.move_flow(flow, lambda run: run)["kind"] == "feature":
+    found = store.move_flow(flow, lambda run: run)
+    if found["kind"] == "feature" and not found["face"]:
         store.move_flow(flow, lambda run: flows.mark(run, "front", "A new page."))
     while (found := store.move_flow(flow, lambda run: run))["at"] != at:
+        if found["kind"] == "feature" and found["at"] == "design" and not found["signed"]:
+            signs_an_example(store, flow, found["conversation"])
+            continue
         store.move_flow(flow, lambda run: flows.advance(run, {
             check: True for block in flows.FLOWS[found["kind"]] for check in block.needs}))
+
+
+def signs_an_example(store, flow, chat):
+    """Past what's signed off, the short way: as back end only, with an example and the owner's press."""
+    example = dict.fromkeys(flows.EXAMPLE_PARTS, "So.")
+    store.move_flow(flow, lambda run: flows.mark(run, "back", "No page."))
+    store.flow_step_by_lead(chat, "Example", "", False, example=example)
+    store.flow_sign_example(flow, example, str(uuid4()))
 
 
 @pytest.fixture
@@ -1278,7 +1291,8 @@ def test_step_cannot_skip_or_sign_whatever_the_words_say(store, every_flow, kind
     with pytest.raises(AeError):
         uses(store, chat, "step", at=title, done=True)
     assert step_states(store, chat) == before
-    assert set(tools_of(store, chat)["step"].takes["properties"]) == {"at", "write_up", "done", "agreed", "still_open", "face", "face_why"}
+    assert set(tools_of(store, chat)["step"].takes["properties"]) == {
+        "at", "write_up", "done", "agreed", "still_open", "face", "face_why", "goes_in", "comes_out", "failure"}
     assert not [name for name in tools_of(store, chat) if name.startswith(("skip", "sign"))]
 
 
@@ -1342,7 +1356,7 @@ def test_going_back_lets_the_running_stage_finish_and_starts_no_other(world, eve
     world.goes_on()
     assert world.stages()[:2] == [("build", "done"), ("first review", "waiting")]
     assert len(world.work.attempts) == 1 and not world.open_questions() and not world.work.task["held"]
-    assert "Design" in world.work.task["turn"]["words"]
+    assert "Example" in world.work.task["turn"]["words"]
     on_to_build(world, flow)
     world.goes_on()
     assert world.question("merge")
@@ -2034,8 +2048,9 @@ def test_only_a_bug_flow_is_moved_by_how_its_work_goes(bug):
     world.goes_on()
     world.answer("merge", "yes")
     world.goes_on()
-    # A feature has a check of the owner's too, which merged work must not tick off.
-    world.store._db.execute("UPDATE flow SET kind = 'feature', at = 'check' WHERE id = ?", (flow,))
+    # A feature has a check of the owner's too, which merged work must not tick off. It's signed off, as it's past that.
+    world.store._db.execute("UPDATE flow SET kind = 'feature', at = 'check', face = 'back', example = '[1]', "
+                            "example_signed = '[1]' WHERE id = ?", (flow,))
     assert not world.works.fixes.one(flow) and world.store.flow_of(chat)["at"] == "check"
 
 
@@ -2311,3 +2326,254 @@ def test_after_a_restart_one_designer_has_been_asked_for(world, git):
     design_first(world, flow)  # pressed once more from an old page
     world.goes_on()
     assert len(designers(world, chat)) == 1
+
+
+# A new feature's design, or for back end only its worked example, which the owner signs off. Their press is the approval,
+# and back end work that turns out to need a screen goes back to Design.
+
+EXAMPLE = {"goes_in": "3 paid orders.", "comes_out": "A file at 02:00.", "failure": "It tries again each hour."}
+
+
+def a_feature(store, face="back", words="The warehouse gets the orders.", project=""):
+    """A New feature whose interview the owner has ended: its chat, and its flow."""
+    project = project or store.make_project("Shop")["project"]["id"]
+    chat = store.start_flow(project, "feature", words, "prove", f"shaped {face}")["id"]
+    flow = store.flow_of(chat)["id"]
+    uses(store, chat, "step", at="Interview", write_up="The orders go out.", agreed=["Overnight"], still_open=[],
+         face=face, face_why="Nobody sees it.")
+    store.flow_agree(flow, "start it")
+    return chat, flow
+
+
+def at_of(store, chat):
+    return store.flow_of(chat)["at"]
+
+
+def flow_shown(store, chat):
+    (found,) = [one for one in now.answer(store.records_of_now())["flows"] if one["conversation"] == chat]
+    return found
+
+
+@pytest.mark.parametrize("missing", ["goes_in", "comes_out", "failure"])
+def test_an_example_missing_one_part_cant_be_signed_off(store, missing):
+    chat, flow = a_feature(store)
+    uses(store, chat, "step", at="Example", **{name: text for name, text in EXAMPLE.items() if name != missing})
+    with pytest.raises(AeError, match=flows.EXAMPLE_PARTS[missing]):
+        store.flow_sign_example(flow, {**EXAMPLE, missing: ""}, "sign")
+    assert at_of(store, chat) == "design"
+    uses(store, chat, "step", at="Example", **{missing: EXAMPLE[missing]})
+    assert flow_shown(store, chat)["example"] == EXAMPLE
+    store.flow_sign_example(flow, EXAMPLE, "sign, again")
+    store.flow_sign_example(flow, EXAMPLE, "sign, again")  # the page didn't hear back
+    assert at_of(store, chat) == "buildable" and step_states(store, chat)["design"] == "done"
+    assert flow_shown(store, chat)["example_signed"]
+
+
+def test_only_the_owners_press_signs_an_example_off(store):
+    chat, flow = a_feature(store)
+    with pytest.raises(AeError, match="press"):
+        uses(store, chat, "step", at="Example", done=True, **EXAMPLE)
+    with pytest.raises(AeError, match="sign"):
+        store.flow_skip(flow, "design", "skip it")
+    store.say(chat, "Yes, that's right. Sign it off.", "said")
+    assert at_of(store, chat) == "design" and not flow_shown(store, chat)["example_signed"]
+
+
+def test_the_press_is_of_the_example_that_the_page_showed(store):
+    chat, flow = a_feature(store)
+    uses(store, chat, "step", at="Example", **EXAMPLE)
+    uses(store, chat, "step", at="Example", failure="It gives up.")
+    with pytest.raises(AeError, match="changed"):
+        store.flow_sign_example(flow, EXAMPLE, "an old page")
+    assert at_of(store, chat) == "design"
+
+
+def test_an_example_that_changed_after_it_was_signed_is_signed_again(store):
+    chat, flow = a_feature(store)
+    uses(store, chat, "step", at="Example", **EXAMPLE)
+    store.flow_sign_example(flow, EXAMPLE, "sign")
+    with pytest.raises(AeError, match="example"):  # not from further on
+        uses(store, chat, "step", at="Can it be built", failure="It gives up.")
+    store.flow_back(flow, "design", "back")
+    uses(store, chat, "step", at="Example", failure="It gives up.")
+    assert not flow_shown(store, chat)["example_signed"]
+    with pytest.raises(AeError, match="signed off"):
+        store.move_flow(flow, lambda run: flows.advance(run, {"signed": True}))
+    store.flow_sign_example(flow, {**EXAMPLE, "failure": "It gives up."}, "sign the new one")
+    assert at_of(store, chat) == "buildable"
+
+
+def test_a_front_end_feature_has_no_example(store):
+    chat, flow = a_feature(store, "front")
+    with pytest.raises(AeError, match="back end only"):
+        uses(store, chat, "step", at="Design", **EXAMPLE)
+    with pytest.raises(AeError, match="no example"):
+        store.flow_sign_example(flow, EXAMPLE, "sign")
+
+
+def draws_for(store, chat, version=1, once="drawn"):
+    """A version of the designs in a feature's chat, as a designer leaves it."""
+    made = store.ask_for_designs(chat, ticket="", title=f"The page {version}", agent=AGENTS["builder"], agreed={
+        "what": "How it looks.", "count": 1, "right": [], "checks": "", "setup": "", "repo": "shop", "into": "main",
+        "lands": "laptop"})
+    return store.keep_designs(chat, f"The page {version}", 1, repo="/gone", sha="0" * 40, designs=[
+        {"key": "A", "name": "Way A", "line": "A button.", "good": "", "bad": "", "look": [], "file": "a.html"}],
+        pick="", says="", task=made["id"])["id"]
+
+
+def test_a_front_end_features_design_is_signed_off_by_the_press_which_is_the_approval(store):
+    chat, flow = a_feature(store, "front")
+    with pytest.raises(AeError, match="press"):
+        uses(store, chat, "step", at="Design", write_up="It's right.", done=True)
+    drawn = draws_for(store, chat)
+    shown_now = flow_shown(store, chat)["design"]
+    assert shown_now["wanted"] and not shown_now["signed"] and shown_now["set"]["id"] == drawn
+    store.flow_sign(flow, drawn, "A", "sign")
+    store.flow_sign(flow, drawn, "A", "sign")
+    assert at_of(store, chat) == "buildable" and flow_shown(store, chat)["design"]["signed"]["version"] == 1
+    assert not store.state()["decisions"]  # there's no second yes
+    store.flow_back(flow, "design", "back")
+    store.flow_sign(flow, drawn, "A", "still right")  # nothing changed, and they press again to go on
+    assert at_of(store, chat) == "buildable"
+
+
+def test_a_design_that_changed_after_it_was_signed_goes_back_to_be_signed_again(store):
+    chat, flow = a_feature(store, "front")
+    store.flow_sign(flow, draws_for(store, chat), "A", "sign")
+    a_moment_later()
+    store.drop_idea(chat, "The page 1")
+    assert not flow_shown(store, chat)["design"]["signed"]
+    assert "signed off" in flows.why_not_do(flows.run_of(store.flow_of(chat)), "build")
+    assert store.follow_flow(flow)
+    assert at_of(store, chat) == "design" and not store.follow_flow(flow)
+
+
+def back_end_building(world):
+    """A back end only feature at Build, its example signed off, with one piece of work that waits for a yes."""
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat, flow = a_feature(world.store, project=project)
+    uses(world.store, chat, "step", at="Example", **EXAMPLE)
+    world.store.flow_sign_example(flow, EXAMPLE, "sign the example")
+    come_to(world.store, flow, "build")
+    switched_on(world.store, chat, simulated_work.AGREED)
+    ticket = world.tickets.new(tickets.Draft("The orders")).id
+    world.task = world.store.propose(chat, ticket=ticket, title="The orders", agreed=simulated_work.AGREED, agents=AGENTS)["id"]
+    world.finds = [[]]
+    return chat, flow
+
+
+@pytest.mark.parametrize("by", ["builder", "reviewer"])
+def test_a_needs_screen_report_returns_to_design_and_holds_the_merge(world, git, by):
+    """The ticket's own test."""
+    first = git("rev-parse", "HEAD", cwd=world.repo)
+    chat, flow = back_end_building(world)
+    world.needs = [True] if by == "builder" else [False, True]
+    world.goes_on()
+    world.answer("work", "yes")
+    world.goes_on()
+
+    found = world.store.flow_of(chat)
+    assert (found["at"], found["face"], found["turned"]) == ("design", "front", True)
+    assert by in found["face_why"]
+    assert world.work.task["state"] != "done" and world.main() == first and not world.open_questions()
+    assert "signed off" in world.work.task["flow_waits"] and rules.next_step(world.work).do == "flow"
+    with pytest.raises(AeError, match="screen"):
+        world.store.flow_face(flow, "back", "back end after all")
+    (designer,) = designers(world, chat)  # ae has one begin, as there's no design yet
+    assert designer["state"] == "done"
+
+    signs(world, flow)
+    assert at_of(world.store, chat) == "buildable"
+    world.goes_on()
+    assert world.main() == first and not world.open_questions()  # it waits until the flow is at Build again
+    come_to(world.store, flow, "build")
+    world.works.wake()
+    world.goes_on()
+    assert world.question("merge")
+
+
+@pytest.mark.parametrize("how", [sessions.LIMIT, sessions.INTERRUPTED, sessions.FAILED])
+def test_a_screen_that_was_reported_counts_also_if_the_turn_never_ends_well(world, how):
+    chat, _ = back_end_building(world)
+    world.needs = [True]
+    cut, reports = [], world.reports
+
+    def cut_off(session, report):
+        if cut or "needs_screen" not in next(one for one in session.start.tools if one.name == "report").takes["properties"]:
+            return reports(session, report)
+        cut.append(how)
+        worked, told = session.uses("report", **{"needs_screen": True, **report})
+        assert worked, told
+        session.ends(how, "No usage left.", world.now + 100 if how == sessions.LIMIT else 0)
+
+    world.reports = cut_off
+    world.goes_on()
+    world.answer("work", "yes")
+    world.goes_on()
+    assert cut and world.store.flow_of(chat)["turned"] and at_of(world.store, chat) == "design"
+
+
+def test_back_end_work_that_needs_no_screen_goes_on_as_any_other(world):
+    chat, _ = back_end_building(world)
+    world.goes_on()
+    world.answer("work", "yes")
+    world.goes_on()
+    assert world.question("merge") and at_of(world.store, chat) == "build"
+
+
+def test_a_screen_found_counts_no_design_signed_off_before_it(store):
+    chat, flow = a_feature(store, "front")
+    drawn = draws_for(store, chat)
+    store.flow_sign(flow, drawn, "A", "sign")
+    store.flow_face(flow, "back", "no page after all")
+    uses(store, chat, "step", at="Example", **EXAMPLE)
+    store.flow_sign_example(flow, EXAMPLE, "sign the example")
+    come_to(store, flow, "build")
+    assert store.screen_needed(flow, "builder", "A button to send it again.")
+    found = store.flow_of(chat)
+    assert (found["at"], found["face"]) == ("design", "front") and not flow_shown(store, chat)["design"]["signed"]
+    assert "A builder found it needs a screen change" in [one["text"] for one in store.conversation(chat)["entries"]]
+    store.flow_back(flow, "interview", "talk again")
+    with pytest.raises(AeError, match="screen"):  # nor can the lead
+        uses(store, chat, "step", at="Interview", face="back", face_why="No page.")
+
+
+def test_a_developer_who_reads_for_back_end_work_can_find_a_screen_too(store, monkeypatch):
+    """No step of a feature is read for yet. This is for the one that will."""
+    monkeypatch.setattr(rules, "READS", (*rules.READS, ("feature", "buildable")))
+    chat, flow = a_feature(store)
+    uses(store, chat, "step", at="Example", **EXAMPLE)
+    store.flow_sign_example(flow, EXAMPLE, "sign")
+    reading = store.begin_reading(flow, "claude")
+    store.end_reading(reading["id"], rules.DONE, report={
+        "found": True, "summary": "It needs a button.", "items": [], "question": {"ask": "", "choices": [], "pick": ""},
+        "sensitive": "no", "changes_screen": "yes"})
+    assert store.next_reading(flow) == ""
+    found = store.flow_of(chat)
+    assert (found["at"], found["face"], found["turned"]) == ("design", "front", True)
+
+
+def test_ae_has_a_designer_begin_when_the_owner_starts_the_design(world):
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat, flow = a_feature(world.store, "front", "People can buy a gift card.", project=project)
+    world.works.wake()
+    world.goes_on()
+    (designer,) = designers(world, chat)
+    assert designer["state"] == "done" and len(world.store.state()["design_sets"]) == 1
+    asked = designer["agreed"]["what"]
+    assert all(words in asked for words in ("People can buy a gift card.", "The orders go out.", "Overnight"))
+    world.works.wake()
+    world.goes_on()
+    assert designers(world, chat) == [designer] and at_of(world.store, chat) == "design"
+    signs(world, flow)
+    assert at_of(world.store, chat) == "buildable"
+
+
+def test_no_designer_begins_for_back_end_work_or_while_paused(world):
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    back, _ = a_feature(world.store, "back", project=project)
+    chat, flow = a_feature(world.store, "front", project=project)
+    world.store.flow_pause(flow)
+    world.works.wake()
+    world.goes_on()
+    assert not designers(world, back) and not designers(world, chat)

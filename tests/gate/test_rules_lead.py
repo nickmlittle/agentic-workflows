@@ -205,10 +205,10 @@ def test_what_ae_says_comes_first_and_is_marked():
 
 
 def a_flow(kind, at):
-    """One that has come as far as `at`."""
+    """One that has come as far as `at`. A feature's design counts as signed off."""
     run = flows.new(kind)
     if kind == "feature":
-        run = flows.mark(run, "front", "A new page.")
+        run = replace(flows.mark(run, "front", "A new page."), signed=True)
     while run.at != at:
         run = flows.advance(run, {check: True for block in flows.FLOWS[kind] for check in block.needs})
     return run
@@ -256,3 +256,23 @@ def test_the_lead_of_a_new_feature_is_told_what_the_interview_takes_and_what_the
     assert all(word in told for word in ("`agreed`", "`still_open`", "`face`", "`face_why`", "Start the design"))
     marked = lead.flow_told(replace(a_flow("feature", "design"), face="back", face_why="No screen."), paused=False)
     assert "back end only" in marked and "`still_open`" not in marked
+
+
+def test_the_lead_of_a_back_end_feature_is_told_to_write_the_example_that_is_signed_off():
+    told = lead.flow_told(replace(a_flow("feature", "design"), face="back", face_why="No screen."), paused=False)
+    assert all(word in told for word in ("`goes_in`", "`comes_out`", "`failure`")) and "Example" in told
+    at_interview = lead.flow_told(replace(a_flow("feature", "interview"), face="back", face_why="No screen."), paused=False)
+    assert "`goes_in`" in at_interview
+    front = lead.flow_told(replace(a_flow("feature", "design"), signed=False), paused=False)
+    assert "`goes_in`" not in front and "change_designs" in front and "designer" in front
+
+
+def test_and_once_it_needs_a_screen_that_it_cant_be_back_end_again():
+    turned = lead.flow_told(replace(a_flow("feature", "design"), face="front", face_why="It needs a screen.", turned=True), paused=False)
+    assert "can't be marked back end again" in turned
+
+
+@pytest.mark.parametrize("tool", ["start_designs", "change_designs"])
+def test_the_lead_of_a_back_end_feature_has_no_screen_designed(tool):
+    run = replace(a_flow("feature", "design"), face="back", face_why="No screen.")
+    assert "back end only" in lead.why_not_tool(run, tool)
