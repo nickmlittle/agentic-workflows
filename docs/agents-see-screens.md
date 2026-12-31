@@ -148,7 +148,7 @@ What holds it:
 - **A new folder** in `ae`'s data folder that only you can read, with the files from the project's main folder. It's deleted afterwards.
 - **A practice copy of the data.** A SQLite database is copied as it stands, also while the real one is in use, and other files are copied. No link is followed, and files that usually hold secrets stay out, by their names. So clicking changes nothing real. A database that's closed and can't be opened for reading alone stops it: open the app once and try again. A database server isn't covered.
 - **One Mac sandbox** around the app and the browser, which lists what may be read, allows that run's port only and passes only `PATH`, `HOME`, `TMPDIR` and `LANG`. It isn't the sandbox of the checks.
-- **It's first started without your data,** to see what it listens on. With the data it's looked at again, as soon as it listens and before each page is opened. If it listens on anything but this Mac, it's stopped: no picture.
+- **It's first started without your data,** to see what it listens on, so the command that starts its page has to make up data when yours isn't there. With the data it's looked at again, as soon as it listens and before each page is opened. If it listens on anything but this Mac, it's stopped: no picture.
 - **Everything it started is stopped,** also a child that took a session of its own, and what's left of a run when `ae` was killed is stopped when `ae` starts again.
 
 **What's less tight than Docker:**

@@ -712,7 +712,8 @@ def read(
             if gives != "review":
                 wrong += [one for one in [_why_not_planned(found, gives == "revise")] if one]
         found["question"] = found.get("question") or {"ask": "", "choices": [], "pick": ""}
-        found["sensitive"], found["changes_screen"] = found["sensitive"] or "unsaid", found["changes_screen"] or "unsaid"
+        for name in _SHARED:  # which not all of them are asked
+            found[name] = found.get(name) or "unsaid"
         question = found["question"]
         if not question.get("keeps"):
             question.pop("keeps", None)

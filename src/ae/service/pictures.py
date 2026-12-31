@@ -60,6 +60,9 @@ NO_LISTEN = ("Say in the project's settings how its app takes the address and po
 BEYOND = ("The app listens beyond this Mac, on %s, so ae stopped it and took no picture. Others on your network could "
           "have reached it. Its command has to make it listen on 127.0.0.1 only.")
 STOPPED = "The pictures were stopped before they were done."
+DIDNT_START = "The app didn't start: nothing answered at its address."
+NEVER_HAD_DATA = ("The app didn't start without your data: nothing answered at its address. It's first started without "
+                  "it, to see what it listens on, so its command has to start it with made-up data then.")
 NO_FOLDER = "This project has no folder with its app in it."
 
 SQLITE = b"SQLite format 3\0"
@@ -307,7 +310,7 @@ def _in_docker(app: App, screens: Sequence[Mapping[str, Any]], stop: threading.E
         except looking.NoPicture as error:
             if str(error).startswith("Its page didn't start"):
                 raise
-            shots.append(Shot(why=str(error)))
+            shots.append(Shot(why=str(error).split("\nCall log:")[0]))  # Playwright's own notes
             continue
         try:
             shots.append(Shot(screen.picture))
@@ -479,8 +482,8 @@ class _Started:
         end = time.monotonic() + STARTS_WITHIN
         while True:
             self._until.check()
-            ours = set(_sandboxed(self._mark, self._other))
             there = _on_port(self.port)
+            ours = set(_sandboxed(self._mark, self._other))  # after, or one that began meanwhile isn't among them
             if there - ours:
                 raise AeError("Something else took the port that the app was to listen on. Try again.")
             if there:
@@ -490,7 +493,8 @@ class _Started:
             if over or time.monotonic() > end:
                 self._log.seek(max(self._log.seek(0, os.SEEK_END) - 1_500, 0))
                 said = self._log.read().decode("utf-8", "replace").strip()
-                raise AeError(f"The app didn't start: nothing answered at its address. It said: {said or 'nothing'}")
+                why = DIDNT_START if self._real else NEVER_HAD_DATA
+                raise AeError(f"{why} It said: {said or 'nothing'}")
             time.sleep(0.1)
         self.safe()
 

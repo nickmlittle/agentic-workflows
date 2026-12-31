@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from session_contract import soon
 
 from ae import settings
 from ae.errors import AeError
-from ae.rules import now, workflow
+from ae.rules import now, worker, workflow
 from ae.service import looking, pictures
 from ae.service.store import Store
 
@@ -267,10 +268,38 @@ def test_what_the_app_started_is_stopped_also_a_child_with_a_session_of_its_own(
 
 
 @pytest.mark.unheld
+def test_an_app_that_begins_to_listen_while_ae_looks_is_still_its_own(made_up, monkeypatch):
+    """A shell may start the app as a process of its own, which can come about between ae's two looks: here it's only
+    there once ae has asked who listens."""
+    sandboxed, on_port, there = pictures._sandboxed, pictures._on_port, []
+
+    def asked(port):
+        soon(lambda: on_port(port))
+        there.append(True)
+        return on_port(port)
+
+    monkeypatch.setattr(pictures, "_on_port", asked)
+    monkeypatch.setattr(pictures, "_sandboxed", lambda mark, other: sandboxed(mark, other) if there else [])
+    assert pictures.take(made_up(), [screen()], made_up.data, docker=False)[0].picture
+
+
+@pytest.mark.unheld
+def test_what_was_running_as_ae_was_killed_is_stopped_and_its_copy_deleted_when_ae_starts_again(made_up):
+    app, child = made_up(child=f"{800 + os.getpid() % 100}.5"), f"{800 + os.getpid() % 100}.5"
+    until = pictures._Until(threading.Event(), time.monotonic() + 60)
+    run = pictures._Started(app, app.main, made_up.data.resolve(), until, real=True).__enter__()  # and never left
+    assert running(made_up.token) and running(f"sleep {child}") and (run.folder / "app" / "data" / "shop.db").is_file()
+    pictures.sweep(made_up.data)
+    run._app_process.wait(10)
+    soon(lambda: not running(made_up.token) and not running(f"sleep {child}"))
+    assert [one.name for one in (made_up.data / "walk-runs").iterdir()] == ["none.mark"]
+
+
+@pytest.mark.unheld
 def test_an_app_that_does_not_start_says_what_it_said(made_up, commit):
     app = made_up()
     commit(app.main, "server.py", "import sys\nprint('MAIL_FROM is missing')\nsys.exit(1)\n")
-    with pytest.raises(AeError, match="MAIL_FROM is missing"):
+    with pytest.raises(AeError, match="without your data(.|\n)*MAIL_FROM is missing"):
         pictures.take(app, [screen()], made_up.data, docker=False)
 
 
@@ -301,7 +330,7 @@ def docker(monkeypatch, shop):
 
 @posix
 def test_with_docker_each_screen_is_a_phones_in_the_shut_container_and_one_that_fails_says_why(docker, tmp_path):
-    docker.problems["/cart"] = looking.Stopped("Step 1 couldn't be done: it isn't there", 0)
+    docker.problems["/cart"] = looking.Stopped("Step 1 couldn't be done: it isn't there\nCall log:\n  - waiting", 0)
     shots = pictures.take(docker.app, [screen("Shop", "/", "#open"), screen("Cart", "/cart")], tmp_path / "ae", docker=True)
     assert docker.screens == [(390, 844, "/", ["#open"], True), (390, 844, "/cart", [], True)]
     assert [(shot.picture.startswith(looking.PNG), shot.why) for shot in shots] == [
@@ -441,6 +470,16 @@ def test_why_there_is_no_picture_shows_and_take_again_takes_them_again(walk):
     walk.goes_on()
     assert [bool(one["picture"]) for one in shown(walk)["walk"]["screens"]] == [False, True]
     assert shown(walk)["walk"]["screens"][0]["why"] == "Nothing on the screen matches."
+
+
+def test_what_the_developer_reports_is_read_as_screens_to_picture_or_refused():
+    report = {"summary": "Two screens.", "screens": SCREENS}
+    found, wrong = worker.read(worker.READER, report, gives="screens")
+    assert not wrong and found["found"] and found["screens"] == SCREENS
+    assert worker.read(worker.READER, {**report, "screens": []}, gives="screens")[0]["found"] is False
+    for bad in ({"path": "//elsewhere.example/"}, {"path": "settings"}, {"name": ""}, {"clicks": [""]}):
+        assert worker.read(worker.READER, {**report, "screens": [{**SCREENS[0], **bad}]}, gives="screens")[1]
+    assert worker.read(worker.READER, {**report, "screens": SCREENS * 5}, gives="screens")[1]
 
 
 def test_a_developer_who_cannot_name_a_screen_says_so_and_no_picture_is_taken(walk):
