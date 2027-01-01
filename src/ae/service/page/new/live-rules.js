@@ -23,9 +23,28 @@ const needs = (look, tries) => look === 'question' || look === 'plan' || (look =
 
 /** The builds that wait for the owner. A ready one counts only if it's the next to start. */
 export const waiting = (builds, running) => [
-  ...running.filter((b) => b.ask || needs(b.review?.look, b.review?.tries)),
-  ...builds.filter((b, index) => needs(b.look, b.tries) || (b.look === 'ready' && !index && !running.length)),
+  ...running.filter((b) => b.ask || b.gone?.length || needs(b.review?.look, b.review?.tries)),
+  ...builds.filter((b, index) => !b.redesign && (needs(b.look, b.tries) || (b.look === 'ready' && !index && !running.length))),
 ];
+
+/** What's asked when something was taken out that the outcome isn't met without. */
+export function without(build) {
+  const titles = build.gone.map((t) => `“${t.title}”`).join(' and ');
+  const them = build.gone.length > 1 ? 'them' : 'it';
+  return {
+    asks: `Without ${titles}, is the outcome still right?`,
+    agreed: `You agreed to: “${build.outcome}” That isn't met without ${them}. The rest carries on.`,
+  };
+}
+
+/** What "Change the design" will do, by what stands in the builds that are built from it. */
+export function redesign(builds) {
+  const count = (state) => builds.flatMap((b) => b.tickets).filter((t) => state(t.state)).length;
+  // A build that hasn't started has no states: none of it is begun.
+  const waiting = count((s) => s === undefined || ['waiting', 'new', 'held'].includes(s)), going = count((s) => s === 'building');
+  return [`${plural(waiting)} not started, in ${builds.length} build${builds.length === 1 ? '' : 's'}, wait until you sign off the new one.`,
+    going ? `${plural(going)} being built ${going === 1 ? 'finishes' : 'finish'} on the old one.` : '', 'Merged work stays.'].filter(Boolean).join(' ');
+}
 
 /** The line under the name of a build that's running. */
 export const running = (build) => [

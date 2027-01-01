@@ -754,7 +754,8 @@ def _now(work: Work) -> str:
 # What a lead hears of the work without asking.
 
 STOPPED_BY_OWNER = "You stopped it."  # what work is held for then, as the page says it to them
-PAUSED, STREAM_PAUSED, ALL_STOPPED = "Paused.", "Its stream is paused.", "All work is stopped."  # what it waits for then, as `store.why_paused` gives it
+PAUSED, STREAM_PAUSED, ALL_STOPPED = "Paused.", "Its stream is paused.", "All work is stopped."
+REDESIGN = "The design is being changed."  # what it waits for then, as `store.why_paused` gives it
 UNDOING = "You're undoing its ticket."  # the same, after an Undo that hasn't finished
 MERGED, ASKS = "merged", "asks"
 DESIGNED, UNOPENED = "designs", "unopened"  # the second with the key of the design, such as "unopened B"

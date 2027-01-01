@@ -102,14 +102,15 @@ class Reviews:
                 only = (f"\n#{whole} is the whole feature as it was agreed: the tickets you add take its place." if whole else "")
                 words = (f"Plan {quoted(its)}. Its tickets, in order:\n{listed(found)}{only}\nLook at the code, then give "
                          "`review_build` with `ready`: a time in minutes for each ticket, and in `add` the tickets that are "
-                         "still missing.")
+                         "still missing. Give `without` for each that the outcome isn't met without.")
             elif look in (rules.DRAFT, rules.FAILED):
                 state = before.get("state") if look == rules.FAILED else rules.LOOKING
                 new = [one for one in found if one.id not in plan["looked"]]
                 only = (f"\nA time is needed only for {', '.join(f'#{one.id}' for one in new)}. The others you've looked at "
                         "already." if new and len(new) < len(found) else "")
                 words = (f"Review {quoted(its)}. Its tickets, in order:\n{listed(found)}{only}\nLook at the code as far as you "
-                         "need, then give `review_build`: `ready` with a rough time in minutes for each ticket, `plan` if it "
+                         "need, then give `review_build`: `ready` with a rough time in minutes for each ticket (and `without` for one "
+                         "that the outcome isn't met without), `plan` if it "
                          "needs planning first, or `question` if you need one answer from me. Say the question to me here too.")
             else:
                 raise AeError("That build doesn't wait for a review.", "Look at the list as it is now.")
@@ -197,7 +198,7 @@ class Reviews:
                     and self.store.entry(review["entry"])["state"] == "waiting"):
                 raise AeError("There's a newer message about that build, which you haven't had yet.", "Answer once you have.")
             if verdict == "ready":
-                self._ready(project, plan, its, found, review, given)
+                needed = self._ready(project, plan, its, found, review, given)
                 told = "The build shows “Start building”."
             elif verdict in (rules.QUESTION, rules.PLAN):
                 words = line(given.get("question" if verdict == rules.QUESTION else "why"),
@@ -232,6 +233,9 @@ class Reviews:
                 saved["outcome"] = outcome[:LONGEST_LINE]
             elif verdict == "ready" and not saved["outcome"]:
                 saved["outcome"] = f"You get: {', '.join(plan['titles'][one] for one in saved['tickets'])}."[:LONGEST_LINE]
+            if verdict == "ready":
+                for number in needed:  # what was said of doing without it holds for this outcome only
+                    plan["looked"][number]["for"] = (running or saved)["outcome"]
             self.store.set_live(project, self._keepable(plan))
             if running and verdict == "ready":
                 joins = self._settle_all(project)
@@ -243,7 +247,10 @@ class Reviews:
             return told
 
     def _ready(self, project: str, plan: rules.Plan, its: Row, found: list[tickets.Ticket], review: Row,
-               given: Mapping[str, Any]) -> None:
+               given: Mapping[str, Any]) -> list[str]:
+        """Gives the tickets that the lead says the outcome isn't met without."""
+        without = {str(one.get("ticket") or "").strip().lstrip("#"): line(one["without"], "what it delivers without it")
+                   for one in given.get("tickets") or () if str(one.get("without") or "").strip()}
         times = {str(one.get("ticket") or "").strip().lstrip("#"): one.get("minutes") for one in given.get("tickets") or ()}
         if unknown := [number for number in times if number not in its["tickets"]]:
             raise AeError(f"Ticket {', '.join(unknown)} isn't in that build.")
@@ -251,7 +258,8 @@ class Reviews:
         whole = self._whole_of(plan, its["id"]) if given.get("add") else ""
         if missing := [one.id for one in found if one.id not in times and one.id not in plan["looked"] and one.id != whole]:
             raise AeError(f"Give a time in minutes for ticket {', '.join(missing)} too.")
-        add = [(line(one.get("title"), "a title"), str(one.get("text") or "").strip(), rules.a_time(one.get("minutes")))
+        add = [(line(one.get("title"), "a title"), str(one.get("text") or "").strip(), rules.a_time(one.get("minutes")),
+                " ".join(str(one.get("without") or "").split())[:LONGEST_LINE])
                for one in given.get("add") or ()]
         if add and review.get("state") != rules.PLANNING:
             raise AeError("Tickets are added only when the owner pressed “Plan it”.", "Give `plan` if it needs planning.")
@@ -266,7 +274,7 @@ class Reviews:
                                          "conversation": review.get("conversation") or self._lead_chat(project)}
         tracker = self._tracker(project)
         added: list[str] = []
-        for title, text, minutes in add:
+        for title, text, minutes, alone in add:
             made = next((one for one in self._tickets(project) if (one.title, one.text) == (title, text)
                          and one.id not in its["tickets"]), None)  # made by a try that failed further on
             if not made:
@@ -277,14 +285,17 @@ class Reviews:
             if rules.running(plan, its["id"]) and made.id not in plan["joining"].get(its["id"], ()):
                 plan["joining"].setdefault(its["id"], []).append(made.id)
             times[made.id] = minutes
+            if alone:
+                without[made.id] = alone
             added.append(made.id)
         self._planned(plan, its, added)
         if whole:
             times.pop(whole, None)
             self._give_way(project, plan, whole)
         for number, minutes in times.items():
-            plan["looked"][number] = {"minutes": minutes}
+            plan["looked"][number] = {"minutes": minutes, **({"without": without[number]} if number in without else {})}
         plan["review"].pop(its["id"], None)
+        return [number for number in without if number in times]
 
     # "Start building".
 
@@ -296,7 +307,7 @@ class Reviews:
             if had:
                 return self._start_again(project, had, once)
             plan, its, found = self._open(project, build)
-            self._still_agreeing(plan, build)
+            self._still_agreeing(project, plan, build)
             shown = self._look(plan, build, found)
             if shown["look"] != rules.READY:
                 raise AeError("Nothing starts before the lead has reviewed all of it.", "Ask for a review first.")
@@ -312,7 +323,10 @@ class Reviews:
                 design)
             plan["builds"] = [one for one in plan["builds"] if one["id"] != build]
             plan["review"].pop(build, None)
-            plan["running"].append({"id": build, "name": its["name"], "outcome": its["outcome"], "decision": decision["id"],
+            # The tickets that the outcome isn't met without, each with what the lead said of doing without it.
+            core = {one.id: {"title": one.title, "without": looked["without"] if looked.get("for") == its["outcome"] else ""}
+                    for one in found if "without" in (looked := plan["looked"].get(one.id, {}))}
+            plan["running"].append({"id": build, "name": its["name"], "outcome": its["outcome"], "decision": decision["id"], "core": core,
                                     "agreed": shown["minutes"], "design": design,
                                     "tickets": [{"id": one.id, "title": one.title, "text": one.text} for one in found]})
             self.store.set_live(project, self._keepable(plan))

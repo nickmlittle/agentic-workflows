@@ -8,6 +8,7 @@ Any thread may use it, one at a time.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import sys
@@ -1954,7 +1955,9 @@ class Store:
                 return found
             before = flows.run_of(found)
             after = move(before)
-            if flows.onto_build(before) and not before.at and after.at and self._built_already(found):
+            if (flows.onto_build(before) and not before.at and after.at and self._built_already(found)
+                    # "Change the design": a running build on its screens waits for the new sign-off.
+                    and not (after.at == "design" and after.face == "front" and self._built_with_its_screens(found))):
                 raise AeError("Its build has started on Plan and backlog, so its design is fixed.")
             for step in found["steps"]:
                 state = after.states[step["block"]]
@@ -2308,6 +2311,16 @@ class Store:
                              options=[{"id": decisions.YES, "label": "Add them"}])
             return self.answer(asked["id"], [decisions.YES])
 
+    def rename_build(self, decision: str, outcome: str) -> None:
+        """What the stream of a build on Plan and backlog delivers, by the owner's press. Their yes goes with the new
+        words, or it would cover nothing more of the build."""
+        with self._change():
+            plan = self._one("plan", self._one("decision", decision)["about"]["plan"])
+            self._put("plan", plan["id"], content=planning.change(plan["content"], {"outcome": outcome},
+                                                                  plan["conversation"], _now())[0])
+            for one in self._plan_yeses(plan):
+                self._put("decision", one["id"], about={**one["about"], "outcome": outcome})
+
     def leave_build(self, decision: str, ticket: str) -> None:
         """A ticket leaves the stream of a build on Plan and backlog, and the yes to its plan covers it no more."""
         with self._change():
@@ -2607,6 +2620,34 @@ class Store:
         started = [each["id"] for one in [*plan.get("running", []), *plan.get("finished", [])] for each in one["tickets"]]
         return bool(set(had["tickets"]) & set(started))
 
+    def _built_with_its_screens(self, flow: Row) -> bool:
+        """Whether a build that isn't over, started or not, is built from a design of this feature's chat."""
+        plan = self.live(self._one("conversation", flow["conversation"])["project"]) or {}
+        designs_ = [*(one.get("design") for one in plan.get("running", ())),
+                    *(plan.get("design", {}).get(one["id"]) for one in plan.get("builds", ()))]
+        return any((one or {}).get("conversation") == flow["conversation"] for one in designs_)
+
+    def redesigning(self, conversation: str) -> bool:
+        """Whether the design that was drawn in this feature's chat is being changed: it's back at a step, or what was
+        signed off there hasn't reached its builds on Plan and backlog yet."""
+        with self._reading():
+            flow = self.flow_of(conversation)
+            if not flow or flow["kind"] != "feature" or not flows.onto_build(flows.run_of(flow)):
+                return False
+            if flow["at"]:
+                return True
+            project = self._one("conversation", conversation)["project"]
+            had = (self.live(project) or {}).get("from_flows", {}).get(flow["id"])
+            built = next((one for one in self.features_built(project) if one["flow"] == flow["id"]), None)
+            return bool(had and built and built["sig"] != had["sig"])
+
+    def _awaits_design(self, project: str, ticket: str) -> bool:
+        """Whether it's in a running build whose design is being changed."""
+        plan = self.live(project) or {}
+        return any((design := one.get("design")) and self.redesigning(design.get("conversation", ""))
+                   for one in plan.get("running", ())
+                   if ticket in [*(each["id"] for each in one["tickets"]), *plan.get("joining", {}).get(one["id"], ())])
+
     def features_built(self, project: str) -> list[Row]:
         """The project's features that are past all their steps and build on Plan and backlog, each with the `title` and
         `text` of a ticket for the whole of it, its `outcome`, and the `design` that was signed off, or None."""
@@ -2630,8 +2671,10 @@ class Store:
                     design = {"name": signed["name"], "version": signed["version"], "key": signed["key"],
                               "set": signed["design"], "conversation": one["conversation"]}
                 title = " ".join((talk["title"] or outcome or "New feature").split())[:80]
+                text = "\n\n".join(filter(None, parts))
                 found.append({"flow": one["id"], "title": title, "outcome": (outcome or title)[:planning.LONGEST_OUTCOME],
-                              "text": "\n\n".join(filter(None, parts)), "design": design})
+                              "text": text, "design": design,  # `sig` says whether it's what a build was made from
+                              "sig": hashlib.sha256(json.dumps([text, design], sort_keys=True).encode()).hexdigest()})
             return found
 
     def build_of(self, flow: str) -> Row | None:
@@ -5051,6 +5094,9 @@ class Store:
                 return going.PAUSED
             if self._being_undone(its["project"], its["ticket"]):
                 return going.UNDOING
+            # What has begun finishes on the old design.
+            if its["state"] == workflow.PROPOSED and not its["base"] and self._awaits_design(its["project"], its["ticket"]):
+                return going.REDESIGN
             return going.STREAM_PAUSED if its["stream"] and self._one("stream", its["stream"])["state"] == streams.PAUSED else ""
 
     def drop(self, task: str, why: str) -> Row:

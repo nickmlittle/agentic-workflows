@@ -415,6 +415,9 @@ EVERY_REQUEST = [
     ("POST", "live_stop", {"project": "{project}", "build": "{build}", "ticket": "{jotted}"}),
     ("POST", "live_finish", {"project": "{project}", "build": "{build}", "to": "backlog"}),
     ("POST", "live_keep", {"project": "{project}", "build": "{build}"}),
+    ("POST", "live_outcome", {"project": "{project}", "build": "{build}", "outcome": "Less."}),
+    ("POST", "live_put_into", {"project": "{project}", "build": "{build}"}),
+    ("POST", "live_redesign", {"project": "{project}", "build": "{build}"}),
     ("POST", "live_tried", {"project": "{project}", "ticket": "{jotted}", "right": True}),
     ("GET", "prototype?project={project}&place=x", None),
     ("POST", "shelve", {"project": "{project}", "id": "kept:{chat}:Beds", "archived": True}),
@@ -444,7 +447,9 @@ def running_build(served, project, given, request, monkeypatch):
 
     def look(build, numbers, minutes):
         chat = plan.review(project, build)["tell"]
-        plan.reviewed(project, chat, build, "ready", {"tickets": [{"ticket": one, "minutes": minutes} for one in numbers]})
+        needed = {"without": "Less."} if request in ("live_outcome", "live_put_into") else {}
+        plan.reviewed(project, chat, build, "ready",
+                      {"tickets": [{"ticket": one, "minutes": minutes, **needed} for one in numbers]})
 
     look(given["{build}"], [given["{jotted}"]], 5)
     decision = plan.start(project, given["{build}"], "s")["decision"]
@@ -459,7 +464,31 @@ def running_build(served, project, given, request, monkeypatch):
             served.store._add("task", project=project, conversation=decision["conversation"], ticket=given["{jotted}"],
                               title="Kale", agreed={}, workflow=[], version=1, state="done", made="2030-01-01T00:00:00",
                               held="", why="")
+    if request in ("live_outcome", "live_put_into"):  # what the outcome names was taken out
+        more = plan.add(project, "Leeks")["backlog"][-1]["id"]
+        plan.move(project, [more], given["{build}"])
+        look(given["{build}"], [more], 5)
+        plan.move(project, [given["{jotted}"]], "backlog")
     served.runner.told.clear()
+
+
+def build_of_a_design(served, project):
+    """A build of a feature whose design was signed off."""
+    chat = served.store.start_flow(project, "feature", "A bigger map.", "prove", "map")["id"]
+    flow = served.store.flow_of(chat)["id"]
+    served.store.flow_step_by_lead(chat, "Interview", "The map is bigger.", False,
+                                   interview={"agreed": ["Bigger"], "still_open": [], "face": "front", "face_why": "Seen."})
+    served.store.flow_agree(flow, "agree")
+    task = served.store.ask_for_designs(chat, ticket="", title="The map", agent=AGENTS["builder"], agreed={
+        "what": "How it looks.", "count": 1, "right": [], "checks": "", "setup": "", "repo": "garden", "into": "main",
+        "lands": "laptop"})
+    drawn = served.store.keep_designs(chat, "The map", 1, repo="/gone", sha="0" * 40, designs=[
+        {"key": "A", "name": "Way A", "line": "x", "good": "", "bad": "", "look": [], "file": "a.html"}],
+        pick="", says="", task=task["id"])["id"]
+    served.store.flow_sign(flow, drawn, "A", "sign the map")
+    served.store.flow_skip(flow, "buildable", "looked")
+    served.runner.told.clear()
+    return next(one["id"] for one in live.of(served.store).view(project)["builds"] if one["redraw"])
 
 
 @pytest.fixture(params=EVERY_REQUEST, ids=[f"{one[0]} {one[1].split('?')[0]}" for one in EVERY_REQUEST])
@@ -505,7 +534,7 @@ def request_of(request, served, chat, monkeypatch):
         added = api(served, "live_add", {"project": project, "title": "Kale"})[1]
         given["{jotted}"], given["{press}"] = added["backlog"][-1]["id"], added["undo"]["press"]
         if request.param[1] in ("live_rename", "live_cancel", "live_review", "live_answer", "live_start", "live_stop",
-                                "live_finish", "live_keep", "live_tried"):
+                                "live_finish", "live_keep", "live_tried", "live_outcome", "live_put_into"):
             moved = api(served, "live_move", {"project": project, "tickets": [given["{jotted}"]], "to": "new"})[1]
             given["{build}"] = moved["builds"][0]["id"]
         if request.param[1] in ("live_answer", "live_start"):  # the lead has looked at it
@@ -518,7 +547,9 @@ def request_of(request, served, chat, monkeypatch):
             served.runner.told.clear()  # what was said to set this up
         if request.param[1] == "live_start":
             monkeypatch.setattr(served.store, "switched", lambda _: {"/garden": {}})
-        if request.param[1] in ("live_stop", "live_finish", "live_keep", "live_tried"):
+        if request.param[1] == "live_redesign":
+            given["{build}"] = build_of_a_design(served, project)
+        if request.param[1] in ("live_stop", "live_finish", "live_keep", "live_tried", "live_outcome", "live_put_into"):
             running_build(served, project, given, request.param[1], monkeypatch)
         if request.param[1] == "live_put_back":
             api(served, "live_drop", {"project": project, "ticket": given["{jotted}"]})

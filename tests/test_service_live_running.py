@@ -377,3 +377,102 @@ def test_what_merged_isnt_in_the_backlog_while_the_list_of_tickets_is_older_than
     r.merge("One", "Two")
     view = r.view()
     assert view["running"] == [] and view["backlog"] == []
+
+
+# "Without it, is the outcome still right?" (v4 of docs/drawings/393-live-plan)
+
+OUTCOME = "Every page, through checkout, has the new look."
+WITHOUT = "Every page up to the basket has the new look."
+
+
+class Named(Running):
+    """A started build whose outcome isn't met without "Checkout"."""
+
+    def __init__(self, made, *names):
+        names = names or ("Basket", "Checkout")
+        self.store, self.project, self.tracker, self.live = made
+        switched(self.store, self.project)
+        view, self.build = a_build(self.live, self.project, *names)
+        view, chat = ask(self.live, self.store, self.project, self.build)
+        rows = view["builds"][0]["tickets"]
+        review_tool(self.store, self.project, chat)({
+            "build": self.build, "verdict": "ready", "outcome": OUTCOME, "tickets": [
+                {"ticket": one["id"], "minutes": 30, **({"without": WITHOUT} if one["title"] == "Checkout" else {})}
+                for one in rows]})
+        view = self.view()
+        self.ids = {one["title"]: one["id"] for one in view["builds"][0]["tickets"]}
+        self.answered = []
+        self.take(self.live.start(self.project, self.build, "a"))
+        self.epic = self.tracker.show(self.ids["Basket"]).parent
+
+
+def test_stopping_a_ticket_the_outcome_names_asks_whether_its_still_right(made):
+    r = Named(made)
+    r.work("Checkout")
+    r.take(r.live.stop(r.project, r.build, r.ids["Checkout"]))
+    its = r.run()
+    assert [one["title"] for one in its["gone"]] == ["Checkout"] and its["without"] == WITHOUT
+    assert r.states() == {"Basket": "waiting"}  # the rest carries on
+
+
+@pytest.mark.parametrize("how", ["backlog", "drop"])
+def test_moving_or_dropping_it_asks_too(made, how):
+    r = Named(made)
+    r.take(r.live.drop(r.project, r.ids["Checkout"]) if how == "drop" else r.live.move(r.project, [r.ids["Checkout"]], "backlog"))
+    assert [one["title"] for one in r.run()["gone"]] == ["Checkout"]
+
+
+def test_taking_out_a_ticket_the_outcome_doesnt_name_asks_nothing(made):
+    r = Named(made)
+    r.take(r.live.move(r.project, [r.ids["Basket"]], "backlog"))
+    assert r.run()["gone"] == []
+
+
+def test_change_the_outcome_says_it_everywhere_and_can_be_undone(made):
+    r = Named(made)
+    r.take(r.live.move(r.project, [r.ids["Checkout"]], "backlog"))
+    view = r.take(r.live.outcome(r.project, r.build, WITHOUT))
+    assert (r.run()["outcome"], r.run()["gone"]) == (WITHOUT, [])
+    plan = r.store.decision(r.answered[0]["id"])["about"]["plan"]
+    with r.store._reading():
+        assert r.store._one("plan", plan)["content"]["outcome"] == WITHOUT
+    r.take(r.live.undo(r.project, view["undo"]["press"]))
+    assert r.run()["outcome"] == OUTCOME and [one["title"] for one in r.run()["gone"]] == ["Checkout"]
+
+
+@pytest.mark.parametrize("how", ["backlog", "drop", "stop"])
+def test_put_it_back_brings_it_into_the_build_again(made, how):
+    r = Named(made)
+    checkout = r.ids["Checkout"]
+    press = {"backlog": lambda: r.live.move(r.project, [checkout], "backlog"),
+             "drop": lambda: r.live.drop(r.project, checkout),
+             "stop": lambda: r.live.stop(r.project, r.build, checkout)}[how]
+    r.take(press())
+    view = r.take(r.live.put_into(r.project, r.build))
+    assert r.states() == {"Basket": "waiting", "Checkout": "waiting"} and r.run()["gone"] == []
+    assert view["builds"] == [] and view["backlog"] == []
+
+
+def test_the_build_doesnt_finish_by_itself_while_the_question_is_open(made):
+    r = Named(made)
+    r.merge("Basket")
+    r.take(r.live.move(r.project, [r.ids["Checkout"]], "backlog"))
+    assert r.run()["gone"] and not r.view()["finished"]
+    r.take(r.live.outcome(r.project, r.build, WITHOUT))
+    assert r.view()["running"] == [] and r.view()["finished"][0]["outcome"] == WITHOUT
+
+
+def test_undo_of_taking_it_out_asks_no_more(made):
+    r = Named(made)
+    view = r.take(r.live.move(r.project, [r.ids["Checkout"]], "backlog"))
+    r.take(r.live.undo(r.project, view["undo"]["press"]))
+    assert r.run()["gone"] == [] and set(r.states()) == {"Basket", "Checkout"}
+
+
+def test_after_change_the_outcome_their_yes_still_covers_the_rest_also_after_undo(made):
+    r = Named(made)
+    r.take(r.live.move(r.project, [r.ids["Checkout"]], "backlog"))
+    view = r.take(r.live.outcome(r.project, r.build, WITHOUT))
+    assert r.ids["Basket"] in r.covered()
+    r.take(r.live.undo(r.project, view["undo"]["press"]))
+    assert r.ids["Basket"] in r.covered()
