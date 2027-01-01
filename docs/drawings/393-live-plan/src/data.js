@@ -79,12 +79,14 @@ function world(name) {
 }
 /** One jotted ticket in a build that hasn't started, at each thing the lead can come back with. */
 function draft(w, how, add, say) {
-  const titles = { looking: 'Order emails arrive twice', ready: 'Order emails arrive twice', plan: 'Gift cards', question: 'Search', failed: 'Sort search by price' };
-  const kinds = { looking: 'bug', ready: 'bug', plan: 'new', question: '', failed: 'better' };
+  const titles = { adding: 'Order emails arrive twice', looking: 'Order emails arrive twice', ready: 'Order emails arrive twice', plan: 'Gift cards', question: 'Search', failed: 'Sort search by price' };
+  const kinds = { adding: 'bug', looking: 'bug', ready: 'bug', plan: 'new', question: '', failed: 'better' };
   const [id] = add([K(130, titles[how], kinds[how], how === 'ready' ? 30 : null, 'No words yet.')]);
-  w.builds = [{ id: 'b1', name: titles[how], outcome: how === 'ready' ? 'A buyer gets one email for each order.' : '', core: [], status: 'planned', tickets: [id], agreedIds: [id], agreed: 0, look: how }];
+  const more = how === 'adding' ? add([K(131, 'Delivery date shows the wrong day', 'bug', null, 'No words yet.')]) : [];
+  if (how === 'adding') w.backlog = add([K(132, 'Sort search by price', 'better', null, 'No words yet.'), K(133, 'Gift cards', 'new', null, 'No words yet.')]);
+  w.builds = [{ id: 'b1', name: titles[how], outcome: how === 'ready' ? 'A buyer gets one email for each order.' : '', core: [], status: 'planned', tickets: [id, ...more], agreedIds: [id], agreed: 0, look: how === 'adding' ? 'draft' : how, auto: true }];
   w.hold = how === 'looking';
-  say('You put one ticket in a build, so I look at it before anything can start.');
+  say(how === 'question' ? 'What should change about Search?' : 'Put in what belongs together, and tell me when you\'re done.');
   return w;
 }
 const STATES = [
@@ -95,9 +97,10 @@ const STATES = [
   ['partly', 'Finished with leftovers'],
   ['done', 'All merged'],
   ['empty', 'Empty'],
-  ['draft-looking', 'Draft: the lead is looking'],
+  ['draft-adding', 'Draft: still adding tickets'],
+  ['draft-looking', 'Draft: the lead is reviewing'],
   ['draft-ready', 'Draft: small, ready to start'],
   ['draft-plan', 'Draft: needs planning'],
   ['draft-question', 'Draft: the lead asks'],
-  ['draft-failed', 'Draft: the lead couldn\'t look'],
+  ['draft-failed', 'Draft: the lead couldn\'t review'],
 ];
