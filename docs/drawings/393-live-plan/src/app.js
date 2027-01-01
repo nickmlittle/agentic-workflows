@@ -205,7 +205,8 @@ function row(id, key) {
   const t = T(id), b = key === 'backlog' ? null : build(key), open = ui.open === id;
   const can = movable(t), mark = t.paused ? 'paused' : held(b || {}, id) ? 'todo' : t.st;
   const quick = t.st === 'merged' && !t.tried ? btn('Try it', () => { ui.open = id; ui.tried = id; draw(); }, '', `try${id}`)
-    : !b && !ui.selecting ? btn('Add to build', () => addToBuild(id), 'hover', `add${id}`) : null;
+    : !b && !ui.selecting ? (W().builds.length ? h('span', { class: 'hover' }, menu(`add${id}`, `Add ${t.title} to a build`, [...W().builds.map((x) => [x.name, () => move([id], x.id), `add${id}-${x.id}`]), ['A new build', () => move([id], 'new'), `add${id}-new`]], 'Add to…'))
+      : btn('Start a build', () => move([id], 'new'), 'hover', `add${id}`)) : null;
   const el = h('li', { class: `row ${t.st}${open ? ' open' : ''}`, 'data-id': id },
     h('div', { class: 'line', draggable: can ? 'true' : null,
       ondragstart: (e) => { e.dataTransfer.setData('text/plain', String(id)); e.dataTransfer.effectAllowed = 'move'; },
@@ -348,7 +349,7 @@ function buildView(b, index) {
   const w = W(), running = b.status === 'building', ts = b.tickets.map(T);
   const merged = ts.filter((t) => t.st === 'merged').length;
   const status = running ? `${merged} of ${ts.length} merged · about ${dur(left(b))} left${b.paused ? ' · paused' : ''}`
-    : [index ? 'Next' : 'Not started', plural(ts.length), b.look === 'ready' && `about ${dur(total(b))}`].filter(Boolean).join(' · ');
+    : status_(b, index, ts);
   const name = ui.edit?.build === b.id ? null : h('h2', {}, b.name);
   let head;
   if (ui.edit?.build === b.id) {
@@ -356,20 +357,22 @@ function buildView(b, index) {
     const o = h('input', { class: 'field', value: b.outcome, 'aria-label': 'What it delivers', 'data-f': 'bout' });
     head = h('div', { class: 'panel' }, n, o, h('div', { class: 'acts' }, btn('Save', () => { const one = n.value.trim(); ui.edit = null; if (one) change(`Renamed to ${one}.`, () => { b.name = one; b.outcome = o.value.trim() || b.outcome; }); else draw(); }, 'go'), btn('Not now', () => { ui.edit = null; draw(); }, 'quiet')));
   }
+  const toReview = running && !b.reviewing ? ts.filter((t) => movable(t) && !t.min).length : 0;
   const cancel = () => { ui.panel = { b: b.id, kind: 'finish', to: 'backlog' }; draw(); };
   return h('section', { class: 'group', 'aria-label': b.name },
     h('div', { class: 'ghead' }, name, h('span', { class: 'count' }, status), h('span', { class: 'gap' }), h('span', { class: 'acts' },
       !running && !w.redesign && nextStep(b, index === 0 && !w.builds.some((x) => x.status === 'building') && !w.finished.length),
-      running && !b.reviewing && ts.some((t) => movable(t) && !t.min) && btn(`Review ${plural(ts.filter((t) => movable(t) && !t.min).length, 'new ticket')}`, () => { b.reviewing = true; draw(); }, 'go', `done${b.id}`),
-      running && !w.redesign && btn(b.paused ? 'Continue' : 'Pause', () => change(`${b.paused ? 'Continued' : 'Paused'} ${b.name}.`, () => { b.paused = !b.paused; if (!b.paused) fill(b); }), '', `pause${b.id}`),
+      toReview > 0 && btn(`Review ${toReview} new`, () => { b.reviewing = true; draw(); }, 'go', `done${b.id}`),
+      running && !w.redesign && !toReview && btn(b.paused ? 'Continue' : 'Pause', () => change(`${b.paused ? 'Continued' : 'Paused'} ${b.name}.`, () => { b.paused = !b.paused; if (!b.paused) fill(b); }), '', `pause${b.id}`),
       menu(`b${b.id}`, `More for ${b.name}`, [
+        toReview > 0 && [b.paused ? 'Continue' : 'Pause', () => change(`${b.paused ? 'Continued' : 'Paused'} ${b.name}.`, () => { b.paused = !b.paused; if (!b.paused) fill(b); }), `pause${b.id}`],
         ['Rename', () => { ui.edit = { build: b.id }; draw(); }, `ren${b.id}`],
         w.design && ['Open the design', () => { ui.receipt = { words: 'In the app this opens the signed-off design “New look”.' }; draw(); }, `open${b.id}`],
         w.design && !w.redesign && ['Change the design', () => { ui.panel = { b: b.id, kind: 'design' }; draw(); }, `des${b.id}`],
         [merged ? 'Finish here' : 'Cancel build', cancel, `fin${b.id}`]]))),
     head,
     (running || merged > 0) && h('div', { class: 'blocks', role: 'img', 'aria-label': `${merged} of ${ts.length} merged` }, ts.map((t) => h('i', { class: held(b, t.id) ? 'held' : t.st }))),
-    !head && (!running && b.look !== 'ready' ? verdict(b) : b.outcome && h('p', { class: 'outcome' }, b.outcome)),
+    !head && b.outcome && h('p', { class: 'outcome' }, b.outcome),
     w.redesign && h('p', { class: 'design' }, 'The design is being changed. This build waits for your sign-off.'),
     panel(b), question(b),
     rows(b.tickets, b.id, 'No tickets.'), picker(b));
@@ -433,18 +436,14 @@ function menu(key, label, items, words_) {
       onclick: () => { ui.menu = open ? null : key; draw(); } }, words_ || '⋯'),
     open && h('span', { class: 'drop', role: 'group', 'aria-label': label }, list.map(([n, fn, f]) => h('button', { type: 'button', 'data-f': f, onclick: () => { ui.menu = null; fn(); draw(); } }, n))));
 }
-function addToBuild(id) {
-  const open = W().builds.filter((b) => b.status === 'planned'), last = W().builds.at(-1);
-  if (open.length) move([id], open[0].id); else if (last) move([id], last.id); else move([id], 'new');
-}
 const small = (t) => { t.min ||= 30; t.kind ||= 'better'; };
 const isBig = (t) => !t.min && (t.kind === 'new' || /\b(and|all|whole|redo|rebuild)\b/i.test(t.title));
 const isUnclear = (t) => !t.min && (t.title.trim().split(/\s+/).length < 2);
 /** What the lead comes back with. Here it goes by the label and the words; the real lead reads the code. */
 function looked(b) {
-  const ts = b.tickets.map(T);
-  if (ts.some(isUnclear)) b.look = 'question';
-  else if (ts.some(isBig)) b.look = 'plan';
+  const ts = b.tickets.map(T), say = (text) => W().chat.push({ who: 'lead', text });
+  if (ts.some(isUnclear)) { b.look = 'question'; say(`What should change about “${ts.find(isUnclear).title}”? The title alone doesn't say, so nothing can start yet.`); }
+  else if (ts.some(isBig)) { b.look = 'plan'; say(`“${ts.find(isBig).title}” is more than one piece of work: a screen, saving it and an email. It needs a plan first.`); }
   else {
     ts.forEach(small);
     b.look = 'ready'; b.seen = signature(b);
@@ -465,6 +464,7 @@ function planned(b) {
     b.outcome ||= `You get: ${title}, from its screen to the email it sends.`;
   }
   b.look = 'ready'; b.seen = signature(b);
+  W().chat.push({ who: 'lead', text: `I've planned ${b.name}: ${plural(b.tickets.length)}, about ${dur(total(b))}.` });
 }
 let waiting;
 function think() {
@@ -486,23 +486,18 @@ function think() {
     draw();
   }, 2500);
 }
-/** One line about a build that hasn't started, where every build says what it delivers. */
-function verdict(b) {
-  const t = b.tickets.map(T);
-  const line = (...kids) => h('p', { class: 'outcome', role: 'status' }, kids);
-  if (b.look === 'draft') return line('Add what belongs here. The lead reviews it when you\'re done.');
-  if (b.look === 'looking') return line(svg('building'), 'The lead is reviewing this.');
-  if (b.look === 'planning') return line(svg('building'), 'The lead is planning this.');
-  if (b.look === 'failed') return line('Not reviewed: Claude is out of reach. Tries again at 14:30.');
-  if (b.look === 'plan') return line(`“${(t.find(isBig) || t[0]).title}” is big, so it needs a plan first.`);
-  if (b.look === 'question') return line(h('span', { class: 'needsdot' }), `The lead asks: what should change about “${(t.find(isUnclear) || t[0]).title}”?`);
-  return null;
+/** What a build that hasn't started waits for, said on its status line. */
+const STATUS = { draft: 'Not reviewed', looking: 'Being reviewed', planning: 'Being planned', plan: 'Needs planning', question: '1 question', failed: 'Couldn\'t look, tries again 14:30' };
+function status_(b, index, ts) {
+  const needs = ['plan', 'question'].includes(b.look);
+  return [needs && h('span', { class: 'needsdot' }), ['looking', 'planning'].includes(b.look) && svg('building'),
+    [STATUS[b.look] || (index ? 'Next' : 'Not started'), plural(ts.length), b.look === 'ready' && `about ${dur(total(b))}`].filter(Boolean).join(' · ')];
 }
 /** The one next step of a build that hasn't started. */
 function nextStep(b, first) {
   const go = (words_, cls, f, fn) => btn(words_, fn, cls, `${f}${b.id}`);
   if (b.look === 'ready') return go('Start building', first ? 'yes' : '', 'start', () => startBuild(b));
-  if (b.look === 'draft') return go('I\'m done, review it', 'go', 'done', () => { b.look = 'looking'; ui.picking = null; draw(); });
+  if (b.look === 'draft') return go('Ask for review', 'go', 'done', () => { b.look = 'looking'; ui.picking = null; draw(); });
   if (b.look === 'plan') return go('Plan it', 'yes', 'plan', () => { b.look = 'planning'; draw(); });
   if (b.look === 'question') return go('Answer', 'yes', 'answer', () => talk());
   if (b.look === 'failed') return go('Try now', '', 'retry', () => { b.look = 'looking'; draw(); });

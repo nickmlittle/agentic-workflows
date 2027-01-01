@@ -39,7 +39,7 @@ function world(name) {
   const a = add(LOOK), n = add(NEW); w.backlog = add(LATER);
   if (name === 'before') {
     const b = look({ name: 'New look and new features', outcome: 'The shop has the new look, and shoppers can save, give and review products.', status: 'planned', tickets: [...a, ...n] });
-    w.builds = [started(b)];
+    w.builds = [started({ ...b, look: 'ready' })];
     say('The plan is written: 11 tickets, about 9 h 20. Start it as it is, or change it first, here or by telling me.');
     return w;
   }
@@ -86,7 +86,7 @@ function draft(w, how, add, say) {
   if (how === 'adding') w.backlog = add([K(132, 'Sort search by price', 'better', null, 'No words yet.'), K(133, 'Gift cards', 'new', null, 'No words yet.')]);
   w.builds = [{ id: 'b1', name: titles[how], outcome: how === 'ready' ? 'A buyer gets one email for each order.' : '', core: [], status: 'planned', tickets: [id, ...more], agreedIds: [id], agreed: 0, look: how === 'adding' ? 'draft' : how, auto: true }];
   w.hold = how === 'looking';
-  say(how === 'question' ? 'What should change about Search?' : 'Put in what belongs together, and tell me when you\'re done.');
+  say({ question: 'What should change about Search? The title alone doesn\'t say, so nothing can start yet.', plan: '“Gift cards” is more than one piece of work: a screen, saving it and an email. It needs a plan first.', failed: 'I couldn\'t look at “Sort search by price”: Claude is out of reach. Your ticket is kept, and I try again at 14:30.' }[how] || 'Put in what belongs together, then ask me to review it.');
   return w;
 }
 const STATES = [
