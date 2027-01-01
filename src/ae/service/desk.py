@@ -174,7 +174,8 @@ class Desk:
                  }, "name", "changes"), self._propose, "proposes", "name"),
             Tool("adjust_plan", "Change a new feature's build plan as the owner says, once it's written and until “Start building”: "
                  "how careful to be with tickets, what they say, their order, and what's left out of the build. Nothing is written "
-                 "or reviewed again, and “Start building” goes by it. With only `quote`, nothing changes and it answers with the "
+                 "or reviewed again, and “Start building” goes by it. While it's being built, `drop` still takes a ticket that "
+                 "isn't merged out of the build: its work ends, and it's back in the backlog. With only `quote`, nothing changes and it answers with the "
                  "plan. A ticket is named by its number in that list, its title, or # and its number in the tracker.",
                  _object({
                      "quote": {"type": "string", "description": "The owner's own words for the change, exactly"},
@@ -546,6 +547,9 @@ class Desk:
         return told
 
     def _adjust_plan(self, given: Given) -> str:
+        flow = self._store.flow_of(self._conversation)
+        if flow and flow["kind"] == "feature" and flow["at"] == "build" and flow["started"]:
+            return self._leave_out(flow, given)
         level, which, drop, order, wording = (given.get(name) or empty for name, empty in
                                               (("level", ""), ("tickets", []), ("drop", []), ("order", []), ("wording", [])))
         words = str(given.get("quote") or "")
@@ -564,6 +568,21 @@ class Desk:
             if self._works:
                 self._works.wake()
         return "\n".join(told)
+
+    def _leave_out(self, flow: Row, given: Given) -> str:
+        """The same once it's being built, where the only change is a ticket left out."""
+        if any(given.get(name) for name in ("level", "tickets", "order", "wording")):
+            raise AeError("While it's being built, the only change is to leave a ticket out, with `drop`.")
+        made = flow["started"]["outcome"]["made"]["tickets"]
+        listed = [{**one, "ticket": made[one["id"]]} for one in flow["started"]["about"]["tickets"] if one["id"] in made]
+        gone = [{one["id"]: one for one in listed}[planning.named(listed, name)] for name in given.get("drop") or ()]
+        if not gone:
+            return "\n".join(f"{at}. {one['title']}, ticket {one['ticket']}" for at, one in enumerate(listed, 1))
+        from ae.service import reviewed  # it reads the tickets by way of this
+        for one in gone:
+            reviewed.leave_out(self._store, self._works, flow["id"], one["ticket"], str(given.get("quote") or ""))
+        return "\n".join(f"Ticket {one['ticket']}, {one['title']}, is out of the build and back in the backlog. Its work has ended."
+                         for one in gone)
 
     def _linked(self) -> dict[str, tuple[str, ...]]:
         """What each ticket of this chat's build plan that's there already waits for."""

@@ -4091,6 +4091,87 @@ def test_a_plan_recorded_without_what_its_ticket_says_is_reviewed_on_try_again(w
     reviewed_ticket(world, chat)
 
 
+# A ticket that the owner takes out of a build that's running (392).
+
+OUT = "Leave that one for later."
+
+
+def leaves_out(world, chat, ticket, words=OUT):
+    says(world, chat, words)
+    reviewed.leave_out(world.store, world.works, world.store.flow_of(chat)["id"], ticket, words)
+    world.works.wake()
+    world.goes_on()
+
+
+def test_a_ticket_left_out_of_a_build_goes_to_the_backlog_and_the_feature_goes_on_to_your_check(world, git):
+    chat, flow = building(world, PLAN)
+    epic = epic_of(world, chat)
+    second = of_the_flow(world)[1]
+    leaves_out(world, chat, second["ticket"])
+    ticket = tracker_of(world, chat).show(second["ticket"])
+    assert (ticket.parent, ticket.status) == ("", "ready") and epic
+    assert world.store.work(second["id"]).task["state"] == rules.DROPPED and at_of(world.store, chat) == "build"
+    (shown,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    assert "Sell one" not in str(shown["build"])
+    merges(world)
+    assert at_of(world.store, chat) == "check" and len(world.store.tasks()) == 2
+
+
+def test_leaving_out_what_the_rest_waits_for_ends_its_work_and_the_rest_is_built(world, git):
+    chat, _ = building(world, PLAN)
+    first, second = of_the_flow(world)
+    assert not world.store.work(second["id"]).attempts
+    leaves_out(world, chat, first["ticket"])
+    assert world.store.work(first["id"]).task["state"] == rules.DROPPED and at_of(world.store, chat) == "build"
+    assert world.store.work(second["id"]).attempts and not tracker_of(world, chat).show(second["ticket"]).blocked_by
+    merges(world)
+    assert at_of(world.store, chat) == "check"
+
+
+def test_a_spike_that_is_left_out_does_not_plan_the_feature_again(world, git):
+    chat, _ = building(world, {**PLAN, "tickets": [{**PLAN["tickets"][0], "spike": True}, PLAN["tickets"][1]]})
+    first, second = of_the_flow(world)
+    revises(world, None)
+    leaves_out(world, chat, first["ticket"])
+    assert at_of(world.store, chat) == "build" and world.store.work(second["id"]).attempts
+    tracker_of(world, chat).drop(first["ticket"], "Not wanted.")
+    world.works.wake()
+    world.goes_on()
+    assert at_of(world.store, chat) == "build"
+
+
+def test_nothing_is_left_out_that_is_merged_or_not_in_the_build_or_the_only_one_or_without_the_owners_word(world, git):
+    chat, flow = building(world, PLAN)
+    first, second = of_the_flow(world)
+    with pytest.raises(AeError):
+        reviewed.leave_out(world.store, world.works, flow, second["ticket"], "Drop it all.")
+    with pytest.raises(AeError, match="isn't in this build"):
+        leaves_out(world, chat, "999")
+    merges(world)
+    with pytest.raises(AeError, match="merged"):
+        leaves_out(world, chat, first["ticket"], "Take the first out.")
+    assert world.store.work(second["id"]).task["state"] != rules.DROPPED
+
+
+def test_the_only_ticket_of_a_build_isnt_left_out(world, git):
+    chat, _ = building(world, {**PLAN, "tickets": [PLAN["tickets"][0]]})
+    (only,) = of_the_flow(world)
+    with pytest.raises(AeError, match="only"):
+        leaves_out(world, chat, only["ticket"])
+    assert world.store.work(only["id"]).task["state"] != rules.DROPPED
+
+
+def test_the_lead_leaves_a_ticket_out_of_a_running_build_with_adjust_plan(world, git):
+    chat, flow = building(world, PLAN)
+    second = of_the_flow(world)[1]
+    says(world, chat, OUT)
+    desk = Desk(world.store, world.store.project_of(chat), chat, works=world.works, make=lambda decision: None)
+    (tool,) = [one for one in desk.tools() if one.name == "adjust_plan"]
+    told = tool.does({"quote": OUT, "drop": ["Sell one"]})
+    assert "backlog" in told and world.store.work(second["id"]).task["state"] == rules.DROPPED
+    assert tracker_of(world, chat).show(second["ticket"]).parent == ""
+
+
 # The owner's word in the chat changes a build plan that's recorded.
 
 CARE = "Make all the tickets everyday while this is alpha."

@@ -195,6 +195,8 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "", asked: str = "", pl
         "tickets or a plan yourself. If the owner says how careful to be, what order, what a ticket should say, or what to leave out, change the "
         "written plan with `adjust_plan`, also if the project's notes say how careful to be and it doesn't. Never ask them "
         "to edit tickets." if run.kind == "feature" and run.at in ("plan", "review") else "",
+        "If the owner wants a ticket out of this build, such as for later, leave it out with `adjust_plan` and `drop`. Its "
+        "work ends and it goes back to the backlog. Don't change or drop the ticket yourself." if (run.kind, run.at) == ("feature", "build") else "",
         "Only the owner's press on “Start building”, on the flow's page, has the tickets made and anything built. Their words "
         "in the talk don't. If work is off in this project, offer to switch it on." if run.kind == "feature" and run.at == "review" else "",
         "A developer of ae's tries the merged feature, and the owner says of each thing on the flow's page whether it works. "

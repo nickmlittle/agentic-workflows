@@ -142,8 +142,8 @@ def adjusted(
     the links to take out of the tracker, each as the ticket and what it waited for."""
     content, said, cut = _copied(content), [], []
     tickets = content["tickets"]
-    chosen, gone, wanted = ([_named(tickets, one) for one in part] for part in (which, drop, order))
-    for id, text in [(_named(tickets, one.get("ticket")), _text(one.get("text"))) for one in wording]:
+    chosen, gone, wanted = ([named(tickets, one) for one in part] for part in (which, drop, order))
+    for id, text in [(named(tickets, one.get("ticket")), _text(one.get("text"))) for one in wording]:
         _found(content, "tickets", id).update(text=text, text_said=True)
     for id in dict.fromkeys(gone):
         title = _found(content, "tickets", id)["title"]
@@ -179,7 +179,7 @@ def adjusted(
     return content, said, cut
 
 
-def _named(tickets: list[Row], given: Any) -> str:
+def named(tickets: list[Row], given: Any) -> str:
     wanted = " ".join(str(given).split()).casefold()
     if wanted.isdigit():
         found = tickets[int(wanted) - 1]["id"] if 0 < int(wanted) <= len(tickets) else ""

@@ -67,6 +67,26 @@ def wrong(store: Store, flow: str, reading: str, once: str) -> None:
         store.plan_again(flow, why, press=once)
 
 
+def leave_out(store: Store, works: Any, flow: str, ticket: str, words: str | None = None) -> None:
+    """A ticket leaves a feature's build that's running: its work ends, and it's back in the backlog, not dropped. It's on
+    the owner's press, or on their `words` in the talk. Asked again after the tracker failed, it finishes."""
+    with _making:
+        found = store.to_leave_out(flow, ticket, words)
+        for task in found["works"]:
+            works.drop(task, "You left it out of the build.")
+        store.left_out_of_build(flow, ticket)  # first, so that no look takes the change of the ticket for one to plan again
+        tracker, epic = tickets_of(found["project"]), found["epic"]
+        there = tracker.show(ticket)
+        if there.parent == epic:
+            tracker.edit(ticket, tickets.Changes(no_parent=True))
+        if there.status in ("in progress", "in review"):
+            tracker.set_status(ticket, "ready")
+        for one in tracker.open_tickets():
+            if one.parent == epic and ticket in one.blocked_by:
+                tracker.edit(one.id, tickets.Changes(not_blocked_by=(ticket,)))
+    works.unblocked()
+
+
 def _now(tracker: tickets.Store, epic: str = "", numbers: Iterable[str] | None = None) -> dict[str, Row]:
     """The open tickets by their numbers, as they're compared. With `numbers`, only those and the ones beneath the epic."""
     wanted = None if numbers is None else set(numbers)
