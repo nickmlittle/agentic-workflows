@@ -18,7 +18,7 @@ from ae.errors import AeError
 from ae.rules import going, rip, worker, workflow
 from ae.service import app_of, copies, looking, reviewed, workers
 from ae.service.desk import _usual_tool, usual_choice
-from ae.service.known import with_folders
+from ae.service.known import tickets_of, with_folders
 from ae.service.leads import LIMIT_AGAIN
 from ae.service.store import Store
 
@@ -132,6 +132,9 @@ class _Reading:
             given = self._store.read_of(self.id)
             project = self._store.project_of(given["conversation"])
             main = _main(project, given["merged"] and given["merged"][0])
+            if given["gives"] in ("review", "fix") and (unsaid := self._store.plan_unsaid(given["flow"])):
+                self._store.plan_said(given["flow"], {number: _says(project, number) for number in unsaid})
+                given = self._store.read_of(self.id)
             tool = self._readings._tool(self.tool)
             if tool.find() is None:
                 raise AeError(f"{tool.label} isn't on this laptop.")
@@ -150,7 +153,12 @@ class _Reading:
             elif changed:
                 why = f"It changed files in its copy, so its report was thrown out: {changed}."
             elif outcome.how == workers.REPORTED:
-                state, report = workflow.DONE, dict(outcome.report)
+                report = dict(outcome.report)
+                if given["gives"] in ("plan", "fix"):
+                    for one in report.get("tickets") or ():
+                        if number := str(one.get("ticket") or "").strip().lstrip("#"):
+                            one["says"] = _says(project, number)
+                state = workflow.DONE
             else:
                 how, why = outcome.how, outcome.why or "It didn't say why."
                 if outcome.how == workers.LIMIT:
@@ -210,6 +218,13 @@ class _Reading:
         self._there.wait()
         with suppress(sessions.Closed, sessions.Over):
             self._worker.answer(event.id, sessions.Answer(yes=False, note=rip.NOT_BY_ITSELF, from_ae=True))
+
+
+def _says(project: dict[str, Any], number: str) -> dict[str, Any]:
+    """What a ticket that a build plan takes in says."""
+    ticket = tickets_of(project).show(number)
+    return {"title": ticket.title, "text": ticket.text, "level": ticket.level,
+            "files": [one.strip() for one in ticket.touches.split(",") if one.strip()]}
 
 
 def _live_data(main: Path, app: Path | None, data: str) -> tuple[Path, ...]:
