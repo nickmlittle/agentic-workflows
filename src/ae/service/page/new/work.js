@@ -8,7 +8,7 @@ import { after, fileList, fold, shut } from './built.js';
 import * as asking from './ask.js';
 import { talk as leadChat } from './backlog.js';
 import * as chat from './chat.js';
-import { refusesYes } from './chat-rules.js';
+import { merging, refusesYes } from './chat-rules.js';
 import { talk } from './now-rules.js';
 import { working } from './moves.js';
 import * as stands from './standing.js';
@@ -150,11 +150,12 @@ function toLead(one) {
 
 export function draw() {
   if (!id) return;
+  const typing = box && document.activeElement === box && [box.selectionStart, box.selectionEnd];
   const one = chat.works.get(id);
   const made = !merge && one && builderChat(ctx.kept, id, one.worker_conversations);
   if (made) { queueMicrotask(() => { if (id) location.replace(talk(made.id)); }); return; }
-  const box = document.getElementById('chat');
-  box.className = 'chat';
+  const screen = document.getElementById('chat');
+  screen.className = 'chat';
   const task = one?.task;
   const stream = task && ctx.kept.streams.get(task.stream);
   const head = h('header', { class: 'chathead' },
@@ -164,12 +165,12 @@ export function draw() {
     one && h('span', { class: 'tools' }, stands.tools(one, context())));
   const steps = h('div', { class: one && !one.attempts.length ? 'steps unbegun' : 'steps' });
   const stage = one?.stages.find((each) => each.plan.role === 'ae')?.id;
-  if (one) chat.stepsInto(steps, task.id, null, false, { viewed: chat.looking(task.id)?.stage || (merge ? stage : ''), press: (step) => chat.toStep(task.id, step, '') });
+  if (one) chat.stepsInto(steps, task.id, null, false, { viewed: chat.looking(task.id)?.stage || (merge ? stage : ''), press: (step) => chat.toStep(task.id, step, merge ? merging(task.id) : '') });
   const later = one && chat.looking(task.id);
   const waits = (ctx.now?.waits || []).filter((w) => w.task === id && !w.quiet);
   const answered = [...ctx.now?.pressed || [], ...ctx.now?.settled || []];
   const here = ctx.forCards('', { phone: matchMedia('(max-width: 899px)').matches });
-  redraw(box, head, steps, one && stands.banners(one, context()),
+  redraw(screen, head, steps, one && stands.banners(one, context()),
     h('div', { class: 'talk' }, h('div', { class: 'column' },
       later ? h('p', { class: 'quietline' }, later.words)
         : one && [merge ? [mergeSteps(one), one.doing && h('p', { class: 'quietline' }, working(), ` ${one.doing}`), saidHere(one)] : agreed(one), after(one, ctx, draw),
@@ -177,6 +178,8 @@ export function draw() {
     h('div', { class: 'below' }, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), one && chat.waitingFor({ task }),
       one && stands.line(one, context(), { chatless: !merge, talk: !merge && task.ticket && (() => leadChat(task.project, ctx, { id: task.ticket, title: task.title })) }),
       merge && !later && one && task.conversation && toLead(one)));
+  // Building it all anew takes the box out of the page for a moment, and the keyboard with it.
+  if (typing) { box.focus(); box.setSelectionRange(...typing); }
   asking.drawn();
 }
 

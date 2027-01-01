@@ -141,9 +141,11 @@ export function toStep(task, step, here) {
   if (to && to !== here) location.replace(step.role === 'ae' ? to : says.talk(to));
   else ctx.draw();
 }
-/** The stage that was tapped and has nobody, with what's said of it. */
+/** The stage that was tapped and has nobody, with what's said of it. Once somebody is at it, theirs opens. */
 export function looking(task) {
   const one = ahead && works.get(task);
+  const begun = one && says.agentOf(one, ahead);
+  if (begun) { ahead = ''; queueMicrotask(() => location.replace(says.talk(begun))); return null; }
   const step = one && says.steps(one, { down: ctx.down })?.list.find((each) => each.stage === ahead);
   return step ? { stage: ahead, words: says.noAgent(step, one.last_times?.[step.key]) } : null;
 }

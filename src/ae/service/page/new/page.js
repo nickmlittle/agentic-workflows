@@ -651,6 +651,8 @@ function panel() {
       h('h2', {}, [name, w.title].filter(Boolean).join(', ')), h('a', { class: 'underlined shut', href: '#now', 'data-f': 'panelshut' }, 'Close')),
     told && told.childNodes.length > 0 && told,
     asking.card(w, forPanel()),
+    // A phone has no list beside the screen, so the way to a merge's steps is here.
+    w.kind === 'merge' && w.task && link(says.merging(w.task), 'mergesteps', 'underlined', 'Read its steps'),
   ];
 }
 
