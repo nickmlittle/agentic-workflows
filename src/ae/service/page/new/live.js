@@ -53,7 +53,8 @@ async function send(name, body) {
     ui.receipt = { words: given.said, press: name === 'live_undo' ? '' : given.undo?.press };
     done = true;
   } catch (error) {
-    ui.receipt = { words: error instanceof api.Down ? 'ae isn\'t running. Nothing changed.' : error.message, bad: true };
+    // An Undo that failed can be pressed again.
+    ui.receipt = { words: error instanceof api.Down ? 'ae isn\'t running. Nothing changed.' : error.message, bad: true, press: name === 'live_undo' ? body.press : '' };
     stale(project); // it may have gone on elsewhere
   }
   busy = false;
@@ -148,7 +149,7 @@ function details(t, key, build) {
     !build && ['A new build', () => move([t.id], 'new'), 'tonew'],
     build && ['Backlog', () => move([t.id], 'backlog', { top: true }), 'toback'],
   ];
-  const edit = (mode, name, text) => () => { ui.edit = { ticket: t.id, mode, name, text }; draw(); };
+  const edit = (mode, name, text) => () => { ui.edit = { ticket: t.id, mode, name, text, was: { title: t.title, text: t.text } }; draw(); };
   return h('div', { class: 'lp-more' },
     h('p', {}, t.text || 'No words yet.'),
     h('div', { class: 'lp-acts' },
@@ -171,8 +172,8 @@ function editor(t) {
     e.preventDefault();
     const name = edit.name.trim(), text = edit.text.trim();
     if (!name || (split && !text)) { ui.receipt = { words: split ? 'Both parts need a title.' : 'A ticket needs a title.', bad: true }; draw(); return; }
-    // Only what they changed, so that what changed elsewhere meanwhile stays.
-    const changed = split ? null : { ...(name !== t.title && { title: name }), ...(text !== t.text && { text }) };
+    // Only what they changed from what they opened, so that what changed elsewhere meanwhile stays.
+    const changed = split ? null : { ...(name !== edit.was.title && { title: name }), ...(text !== edit.was.text.trim() && { text }) };
     if (changed && !Object.keys(changed).length) { ui.edit = null; draw(); return; }
     const done = await send(split ? 'live_split' : 'live_edit', { ticket: t.id, ...(split ? { first: name, second: text } : changed) });
     if (done) { ui.edit = null; draw(); }

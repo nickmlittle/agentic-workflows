@@ -6,7 +6,7 @@ The tickets are the tracker's. A plan keeps only where each stands: `backlog`, a
 
 from __future__ import annotations
 
-import copy
+import json
 from typing import Any, Sequence
 
 from ae.errors import AeError
@@ -19,10 +19,14 @@ NEW: Plan = {"backlog": [], "builds": [], "plain": [], "dropped": [], "next": 1}
 PRIORITIES = {"high": 0, "medium": 1, "low": 2}
 
 
+def copied(plan: Plan) -> Plan:
+    return json.loads(json.dumps(plan))
+
+
 def seen(plan: Plan, tickets: Sequence[dict[str, Any]]) -> Plan:
     """The plan with the tickets that are there now: any that nobody placed joins the end of the backlog, and what isn't
     there is left out. `titles` is for what's said."""
-    plan = copy.deepcopy(plan)
+    plan = copied(plan)
     titles = {one["id"]: one["title"] for one in tickets}
     placed: set[str] = set()
 
@@ -94,7 +98,7 @@ def _without_empty(plan: Plan) -> None:
 def move(plan: Plan, tickets: Sequence[str], to: str, before: str = "", top: bool = False, after: str = "") -> tuple[Plan, str]:
     """Tickets go to a build, the backlog or a new build: before one that's there, to the top, or else to the end. With
     `after`, the new build is that one's follow-up."""
-    plan = copy.deepcopy(plan)
+    plan = copied(plan)
     tickets = list(dict.fromkeys(tickets))
     if not tickets:
         raise AeError("Move what?", "Pick a ticket first.")
@@ -128,11 +132,11 @@ def move(plan: Plan, tickets: Sequence[str], to: str, before: str = "", top: boo
 
 def cancel(plan: Plan, build: str, to: str) -> tuple[Plan, str]:
     """A build that hasn't started goes: its tickets to the top of the backlog, or into a follow-up of it."""
-    plan = copy.deepcopy(plan)
+    plan = copied(plan)
     found = _build(plan, build)
     rest = found["tickets"]
     if to == FOLLOW_UP:
-        _new_build(plan, build, "")["tickets"] = rest
+        _new_build(plan, build, "").update(tickets=rest, outcome=found["outcome"])
         went = "into a follow-up"
     else:
         plan["backlog"][:0] = rest
@@ -142,7 +146,7 @@ def cancel(plan: Plan, build: str, to: str) -> tuple[Plan, str]:
 
 
 def rename(plan: Plan, build: str, name: str, outcome: str) -> tuple[Plan, str]:
-    plan = copy.deepcopy(plan)
+    plan = copied(plan)
     name, outcome = " ".join(name.split()), " ".join(outcome.split())
     if not name:
         raise AeError("A build needs a name.")

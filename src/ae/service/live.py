@@ -5,7 +5,6 @@ taken back for as long as ae runs.
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import secrets
 import threading
@@ -61,17 +60,17 @@ class Live:
 
     def _told(self, project: str, found: list[tickets.Ticket], problem: str = "") -> Row:
         plan = self._plan(project, found)
-        by_id = {one.id: one for one in found}
+        by_id = {one.id: one for one in self._unstarted(project, found)}
 
         def rows(numbers: list[str]) -> list[Row]:
             return [{"id": one, "title": by_id[one].title, "text": by_id[one].text,
                      "type": "" if one in plan["plain"] or by_id[one].type not in LABELS else by_id[one].type,
-                     "level": by_id[one].level} for one in numbers]
+                     "level": by_id[one].level} for one in numbers if one in by_id]
 
         last = self._undo.get(project)
-        return {"project": project, "problem": problem,
-                "builds": [{"id": one["id"], "name": one["name"], "outcome": one["outcome"], "tickets": rows(one["tickets"])}
-                           for one in plan["builds"]],
+        builds = [{"id": one["id"], "name": one["name"], "outcome": one["outcome"], "tickets": rows(one["tickets"])}
+                  for one in plan["builds"]]
+        return {"project": project, "problem": problem, "builds": [one for one in builds if one["tickets"]],
                 "backlog": rows(plan["backlog"]),
                 "dropped": [{"id": one["id"], "title": one["title"]} for one in plan["dropped"] if one["id"] not in by_id],
                 "undo": {"press": last[-1][0], "words": last[-1][1]} if last else None}
@@ -84,7 +83,7 @@ class Live:
         return self._with_own(project, found)
 
     def _with_own(self, project: str, found: list[tickets.Ticket]) -> list[tickets.Ticket]:
-        """Those that haven't started, with what was just written here."""
+        """The open ones, with what was just written here."""
         now, by_id = time.monotonic(), {one.id: one for one in found}
         own = self._own.get(project, {})
         for number, (until, ticket) in list(own.items()):
@@ -92,8 +91,15 @@ class Live:
                 del own[number]
             elif ticket is None:
                 by_id.pop(number, None)
+            elif number in by_id:  # only its words: what's under way goes by what's read
+                by_id[number] = dataclasses.replace(by_id[number], title=ticket.title, text=ticket.text, type=ticket.type)
             else:
                 by_id[number] = ticket
+        return list(by_id.values())
+
+    def _unstarted(self, project: str, found: list[tickets.Ticket]) -> list[tickets.Ticket]:
+        """Those that are shown. One that isn't keeps its place, as it may come back."""
+        by_id = {one.id: one for one in found}
         epics = {one.id for one in by_id.values() if one.type == "epic"}
         worked = {one["ticket"] for one in self.store.worked_on() if one["project"] == project}
         # What's in an epic is a feature or a stream that's under way, and finishes there.
@@ -106,6 +112,16 @@ class Live:
 
     def _tracker(self, project: str) -> tickets.Store:
         return tickets_of(self.store.project(project))
+
+    def _still_free(self, project: str, tracker: tickets.Store, number: str, dropped: bool = False) -> tickets.Ticket:
+        """The ticket as the tracker has it now, before it's closed or opened again: the list may be older than that."""
+        now = tracker.show(number)
+        if dropped:
+            if now.status != "dropped":
+                raise AeError(f"Ticket {number} was opened again since, so it stays as it is.")
+        elif now.status in (*STARTED, *tickets.CLOSED) or {"project": project, "ticket": number} in self.store.worked_on():
+            raise AeError(f"Work on ticket {number} has started, or it's closed, so it stays as it is.")
+        return now
 
     def _wrote(self, project: str, number: str, ticket: tickets.Ticket | None) -> None:
         self._own.setdefault(project, {})[number] = (time.monotonic() + OWN, ticket)
@@ -126,6 +142,7 @@ class Live:
                 plan["plain"].append(made.id)
 
             def back(tracker: tickets.Store) -> None:
+                self._still_free(project, tracker, made.id)
                 tracker.drop(made.id, "Undone right after it was added on Plan and backlog.")
                 self._wrote(project, made.id, None)
 
@@ -162,7 +179,9 @@ class Live:
             if label:
                 plan["plain"] = [one for one in plan["plain"] if one != number]
             new = dataclasses.replace(old, title=title, text=text, type=label or old.type)
-            back = None
+            if label and not old.type:
+                before["plain"].append(number)  # so that Undo shows it with no label again
+            back = self._words_back(project, old, new) if label and not old.type else None
             if changes != tickets.Changes():
                 tracker.edit(number, changes)
                 self._wrote(project, number, new)
@@ -174,12 +193,16 @@ class Live:
     def _words_back(self, project: str, old: tickets.Ticket, new: tickets.Ticket) -> Back:
         def back(tracker: tickets.Store) -> None:
             now = tracker.show(old.id)
+            if (now.title, now.text.strip(), now.type) == (old.title, old.text.strip(), old.type):
+                return  # a try that failed further on did this already
             if (now.title, now.text.strip(), now.type) != (new.title, new.text.strip(), new.type):
                 raise AeError(f"Ticket {old.id} was changed since, so it stays as it is.")
-            tracker.edit(old.id, tickets.Changes(
+            changes = tickets.Changes(
                 title=old.title if old.title != new.title else None, text=old.text if old.text != new.text else None,
-                type=old.type if old.type != new.type else None))
-            self._wrote(project, old.id, old)
+                type=old.type if old.type and old.type != new.type else None)
+            if changes != tickets.Changes():  # a type can't be taken off again
+                tracker.edit(old.id, changes)
+                self._wrote(project, old.id, old)
 
         return back
 
@@ -191,11 +214,17 @@ class Live:
             plan, old, tracker = self._one(project, number)
             before = self._keepable(plan)
             made = tracker.new(tickets.Draft(
-                second, old.text, old.type, old.priority, old.status, old.touches, level=old.level, why=old.why))
+                second, old.text, old.type or NO_LABEL, old.priority or "medium", old.status or "idea", old.touches,
+                level=old.level or tickets.EVERYDAY, why=old.why))
             self._wrote(project, made.id, made)
             new = dataclasses.replace(old, title=first)
             if first != old.title:
-                tracker.edit(number, tickets.Changes(title=first))
+                try:
+                    tracker.edit(number, tickets.Changes(title=first))
+                except AeError:  # or trying again would make a second one
+                    tracker.drop(made.id, f"Ticket {number} couldn't be split.")
+                    self._wrote(project, made.id, None)
+                    raise
                 self._wrote(project, number, new)
             place = next(one for one in [plan["backlog"], *(one["tickets"] for one in plan["builds"])] if number in one)
             place.insert(place.index(number) + 1, made.id)
@@ -206,6 +235,8 @@ class Live:
             def back(tracker: tickets.Store) -> None:
                 if words_back:
                     words_back(tracker)
+                if tracker.show(made.id).status != "dropped":
+                    self._still_free(project, tracker, made.id)
                 tracker.drop(made.id, f"Undone right after ticket {number} was split on Plan and backlog.")
                 self._wrote(project, made.id, None)
 
@@ -215,13 +246,15 @@ class Live:
         with self._lock:
             plan, old, tracker = self._one(project, number)
             before = self._keepable(plan)
+            old = self._still_free(project, tracker, number)
             tracker.drop(number, "Dropped on Plan and backlog.")
             self._wrote(project, number, None)
             rules.take_out(plan, number)
             plan["dropped"].insert(0, {"id": number, "title": old.title, "status": old.status})
 
             def back(tracker: tickets.Store) -> None:
-                tracker.set_status(number, old.status)
+                self._still_free(project, tracker, number, dropped=True)
+                tracker.set_status(number, old.status or "idea")
                 self._wrote(project, number, old)
 
             return self._done(project, plan, before, f"Dropped “{old.title}”.", back)
@@ -234,13 +267,15 @@ class Live:
             its = next((one for one in plan["dropped"] if one["id"] == number), None)
             if its is None:
                 raise AeError("That one isn't among the dropped.")
-            tracker.set_status(number, its["status"])
-            back_again = dataclasses.replace(tracker.show(number), status=its["status"])
+            self._still_free(project, tracker, number, dropped=True)
+            tracker.set_status(number, its["status"] or "idea")
+            back_again = dataclasses.replace(tracker.show(number), status=its["status"] or "idea")
             self._wrote(project, number, back_again)
             plan["dropped"].remove(its)
             plan["backlog"] = [one for one in plan["backlog"] if one != number] + [number]
 
             def back(tracker: tickets.Store) -> None:
+                self._still_free(project, tracker, number)
                 tracker.drop(number, "Dropped on Plan and backlog.")
                 self._wrote(project, number, None)
 
@@ -248,7 +283,7 @@ class Live:
 
     def _one(self, project: str, number: str) -> tuple[rules.Plan, tickets.Ticket, tickets.Store]:
         found = self._tickets(project)
-        old = next((one for one in found if one.id == number), None)
+        old = next((one for one in self._unstarted(project, found) if one.id == number), None)
         if old is None:
             raise AeError("That ticket isn't on the list any more.", "Look at the list as it is now.")
         return self._plan(project, found), old, self._tracker(project)
@@ -256,14 +291,14 @@ class Live:
     @staticmethod
     def _keepable(plan: rules.Plan) -> rules.Plan:
         """A copy of what's saved of a plan."""
-        return {name: copy.deepcopy(plan[name]) for name in rules.NEW}
+        return rules.copied({name: plan[name] for name in rules.NEW})
 
     def _done(self, project: str, plan: rules.Plan, before: rules.Plan, said: str, back: Back | None) -> Row:
         self.store.set_live(project, self._keepable(plan))
         undos = self._undo.setdefault(project, [])
         undos.append((secrets.token_hex(8), said, before, back))
         del undos[:-UNDOS]
-        return {**self._told(project, self._tickets(project)), "said": said}
+        return {**self.view(project), "said": said}  # it went in, whether or not the tickets can be read again
 
     def undo(self, project: str, press: str) -> Row:
         with self._lock:
@@ -276,4 +311,4 @@ class Live:
             undos.pop()
             before["next"] = max(before["next"], (self.store.live(project) or rules.NEW)["next"])
             self.store.set_live(project, before)
-            return {**self._told(project, self._tickets(project)), "said": f"Taken back: {words}"}
+            return {**self.view(project), "said": f"Taken back: {words}"}

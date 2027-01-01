@@ -82,7 +82,9 @@ def test_a_cancelled_builds_tickets_go_to_the_top_of_the_backlog_or_into_a_follo
     back, said = live.cancel(plan, build, live.BACKLOG)
     assert lists(back) == ([], ["2", "3", "1", "4"])
     assert said == "Cancelled New build. 2 tickets went to the top of the backlog."
+    plan, _ = live.rename(plan, build, "New build", "It ships.")
     follow, said = live.cancel(plan, build, live.FOLLOW_UP)
+    assert follow["builds"][0]["outcome"] == "It ships."
     assert lists(follow) == ([["2", "3"]], ["1", "4"]) and follow["builds"][0]["id"] != build
     assert follow["builds"][0]["name"] == "New build: follow-up"
 

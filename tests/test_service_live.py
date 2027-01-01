@@ -1,5 +1,7 @@
 """The live plan against real tickets: what's listed, what a change writes to the tracker, and Undo."""
 
+import dataclasses
+
 import pytest
 
 from ae import tickets
@@ -141,3 +143,92 @@ def test_when_the_tickets_cant_be_read_the_last_list_stays_and_nothing_is_change
     assert titles(view["backlog"]) == ["One"] and view["problem"].startswith("GitHub can't be reached.")
     with pytest.raises(AeError):
         live.move(project, [view["backlog"][0]["id"]], "new")
+
+
+def test_work_that_has_started_since_is_never_dropped_by_drop_or_undo(made):
+    _, project, tracker, live = made
+    view = jot(live, project, "Search")
+    id = number(view, "Search")
+    tracker.set_status(id, "in progress")  # the list on the page is older than this
+    for press in (lambda: live.drop(project, id), lambda: live.undo(project, view["undo"]["press"])):
+        with pytest.raises(AeError):
+            press()
+        assert tracker.show(id).status == "in progress"
+
+
+def test_a_ticket_that_was_reopened_elsewhere_isnt_put_back_over_that(made):
+    _, project, tracker, live = made
+    view = jot(live, project, "Search")
+    id = number(view, "Search")
+    live.drop(project, id)
+    tracker.set_status(id, "ready")
+    with pytest.raises(AeError):
+        live.put_back(project, id)
+    assert tracker.show(id).status == "ready"
+
+
+def test_a_split_that_fails_halfway_leaves_no_second_ticket_and_its_undo_can_be_tried_again(made, monkeypatch):
+    _, project, tracker, live = made
+    view = jot(live, project, "Search")
+    id = number(view, "Search")
+
+    def down(*_):
+        raise AeError("GitHub can't be reached.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(tracker), "edit", down)
+        with pytest.raises(AeError):
+            live.split(project, id, "Box", "Results")
+    assert [one.title for one in tracker.open_tickets()] == ["Search"]
+    view = live.split(project, id, "Box", "Results")
+    with monkeypatch.context() as patch:
+        patch.setattr(type(tracker), "drop", down)
+        with pytest.raises(AeError):
+            live.undo(project, view["undo"]["press"])
+    assert titles(live.undo(project, view["undo"]["press"])["backlog"]) == ["Search"]
+
+
+def test_an_issue_with_no_labels_can_be_split_labelled_and_dropped(made, monkeypatch):
+    _, project, tracker, live = made
+    id = tracker.new(tickets.Draft("Filed on GitHub")).id
+    bare = lambda one: dataclasses.replace(one, type="", priority="", status="") if one.id == id and one.status != "dropped" else one
+    for name in "open_tickets", "show":
+        real = getattr(type(tracker), name)
+        monkeypatch.setattr(type(tracker), name, lambda self, *args, real=real: (
+            [bare(one) for one in real(self)] if not args else bare(real(self, *args))))
+    view = live.split(project, id, "Filed on GitHub", "The rest")
+    assert titles(view["backlog"]) == ["Filed on GitHub", "The rest"]
+    live.undo(project, view["undo"]["press"])
+    view = live.edit(project, id, label="bug")
+    view = live.undo(project, view["undo"]["press"])
+    assert view["backlog"][0]["type"] == ""
+    view = live.drop(project, id)
+    assert titles(live.undo(project, view["undo"]["press"])["backlog"]) == ["Filed on GitHub"]
+
+
+def test_a_change_that_went_in_is_answered_even_if_the_tickets_cant_be_read_after(made, monkeypatch):
+    _, project, tracker, live = made
+    jot(live, project, "One")
+    real = type(tracker).new
+
+    def slow(self, draft):
+        made = real(self, draft)
+        live.stale(project)
+        monkeypatch.setattr(type(tracker), "open_tickets", lambda _: (_ for _ in ()).throw(AeError("Gone.")))
+        return made
+
+    monkeypatch.setattr(type(tracker), "new", slow)
+    assert titles(live.add(project, "Two")["backlog"]) == ["One", "Two"]
+
+
+def test_one_that_is_under_way_for_a_while_keeps_its_place_in_its_build(made):
+    _, project, tracker, live = made
+    view = jot(live, project, "One", "Two")
+    id = number(view, "One")
+    view = live.move(project, [id], "new")
+    tracker.set_status(id, "in progress")
+    live.stale(project)
+    assert shown(live.add(project, "Three")) == ([], ["Two", "Three"])
+    tracker.set_status(id, "ready")
+    live.stale(project)
+    assert shown(live.view(project)) == ([["One"]], ["Two", "Three"])

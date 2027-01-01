@@ -28,7 +28,7 @@ globalThis.fetch = async (path, given = {}) => {
   if (!name) return { text: async () => '' };
   if (given.body) posted.push([name, JSON.parse(given.body)]);
   if (given.body && refused) return { ok: false, status: 400, json: async () => ({ error: refused }) };
-  const said = given.body ? { ...view, said: 'Done that.', undo: { press: 'u1', words: 'Done that.' } } : await (answers[name] || (() => ({})))(path);
+  const said = given.body ? { ...(after || view), said: 'Done that.', undo: { press: 'u1', words: 'Done that.' } } : await (answers[name] || (() => ({})))(path);
   return { ok: true, status: 200, json: async () => said };
 };
 const main = () => document.getElementById('main');
@@ -50,9 +50,9 @@ VIEW = {"project": "p", "problem": "", "builds": [BUILD], "backlog": [ticket("4"
         "dropped": [{"id": "9", "title": "Old idea"}], "undo": None}
 
 
-def page(scenario, view=VIEW, phone=False, refused="", at="#plan/p"):
+def page(scenario, view=VIEW, phone=False, refused="", at="#plan/p", after=None):
     given = "".join(f"let {name} = {json.dumps(value)};\n" for name, value in
-                    {"view": view, "at": at, "phone": phone, "refused": refused}.items())
+                    {"view": view, "at": at, "phone": phone, "refused": refused, "after": after}.items())
     code = f"{BROWSER}{given}{SETUP}const out = [];\nawait import({(NEW / 'page.js').as_uri()!r}); await settle();\n" \
            f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
@@ -77,12 +77,16 @@ def test_the_projects_menu_leads_to_it_and_it_lists_builds_above_the_backlog():
 @pytest.mark.parametrize("phone", [False, True])
 def test_you_split_your_ui_first_example_into_two_builds_on_the_page(phone):
     """1. "You split your UI-first example into two builds on the page, without the lead"."""
-    posts, said = page("""
+    head, *rest = BUILD["tickets"]
+    split = {**VIEW, "builds": [{**BUILD, "tickets": [head]},
+                                {"id": "b2", "name": "New look: follow-up", "outcome": "", "tickets": rest}]}
+    posts, said, heads, builds = page("""
         await tap('select');
         const pick = async (id) => { const box = byF(`sel:${id}`); box.checked = true; box.onchange(); await settle(); };
         await pick('2'); await tap('selallnew'); await tap('selnew');
-        out.push(posted, main().textContent);
-    """, phone=phone)
+        out.push(posted, main().textContent, heads(), main().querySelectorAll('section').map((one) => one.querySelectorAll('li').map((li) => li.dataset.ticket)));
+    """, phone=phone, after=split)
+    assert heads == ["New look", "New look: follow-up", "Backlog"] and builds[:2] == [["1"], ["2", "3"]]
     assert posts == [["live_move", {"project": "p", "tickets": ["2", "3"], "to": "new", "after": "b1"}]]
     assert "Done that." in said and "Undo" in said
 
@@ -144,3 +148,17 @@ def test_an_empty_one_says_so_and_one_that_couldnt_be_read_says_why():
     assert "Nothing in the backlog" in empty
     broken, = page("out.push(main().textContent);", view={**VIEW, "builds": None, "backlog": None, "problem": "No GitHub."})
     assert "No GitHub." in broken and "Try again" in broken
+
+
+def test_an_untouched_field_isnt_sent_back_over_a_newer_one_and_a_failed_undo_can_be_pressed_again():
+    posts, = page("""
+        await tap('t:4'); await tap('editw:4');
+        view.backlog[0].text = 'Written by the lead.';
+        type('edit:name', 'Emails twice'); await submit('lp-more'); out.push(posted.map(([, body]) => body));
+    """)
+    assert posts == [{"project": "p", "ticket": "4", "title": "Emails twice"}]
+    again, = page("""
+        await tap('t:4'); await tap('m:4'); await tap('drop'); refused = 'No GitHub.'; await tap('undo');
+        out.push(Boolean(byF('undo')));
+    """)
+    assert again
