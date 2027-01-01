@@ -32,6 +32,15 @@ def test_is_told_whether_there_is_network(role):
     assert "{" not in worker.told(role, False)
 
 
+@pytest.mark.parametrize("role", worker.ROLES)
+def test_is_told_to_read_only_what_it_needs_but_all_of_a_change_it_reviews(role):
+    told = worker.told(role, False)
+    assert "Search first, then read only the lines you need." in told
+    assert "Don't print a whole large file or diff" in told and "names and sizes first" in told
+    assert "Don't read again what you've seen and that hasn't changed." in told
+    assert "every changed line of a change you review" in told
+
+
 def test_a_whole_report_is_read():
     assert worker.read("builder", {"summary": " Beans count once. ", "finished": True, "unchecked": ["Peas"]}) == (
         {"summary": "Beans count once.", "finished": True, "unchecked": ["Peas"], "seen": "", "left": [], "answers": []}, ())

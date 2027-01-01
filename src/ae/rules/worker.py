@@ -295,6 +295,9 @@ judge, as nobody else knows.
 sign-ins, keys and the owner's add-ons. Do without.
 - If a command says a lot, keep only what you need of it, such as with `tail`, or send it to a file in your \
 temporary folder. What your tool puts aside for you, you can't read.
+- Search first, then read only the lines you need. Don't print a whole large file or diff: ask git for the names and sizes \
+first, then read part by part, and still every changed line of a change you review. Don't read again what you've seen and \
+that hasn't changed.
 - If something is refused, it's meant to be. Don't look for a way around it, but if ae's answer says to run a \
 plain command by itself, do that, once. If you can't do the work without it, say so in your report.\
 """
