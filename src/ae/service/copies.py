@@ -38,15 +38,17 @@ class Copy:
 def make(main: Path, worktree: Path, sha: str, task: str, kind: str = "review", source_only: bool = False) -> Copy:
     """Each time in the same place, as Claude Code finds a conversation by its folder. `kind` is what it's for, in its name.
 
-    A `source_only` one has git's files and objects of its own, and nothing that git ignores, such as the owner's data."""
+    A `source_only` one has git's files and objects of its own, and nothing that git ignores, such as the owner's data.
+    Nor what git only keeps, such as a file that was staged and taken out again."""
     clear(worktree, task, kind)
     folder = next((place for place in _places(worktree, kind) if not os.path.lexists(place)), None)
     if folder is None:
         raise AeError(f"There's no place left for a copy to {kind} beside {worktree}.", "Look at what's in the way there.")
     with tempfile.TemporaryDirectory(prefix="ae-copy-") as template:
         Path(template, COPY_FOR).write_text(task, encoding="utf-8")  # so it's there from the start
-        # `--shared` has git read the objects where they are. A hard link would be the main folder's own file.
-        objects = "--no-hardlinks" if source_only else "--shared"
+        # `--shared` has git read the objects where they are. `--no-local` sends only what a branch or tag leads to,
+        # where git would otherwise copy all that it has.
+        objects = "--no-local" if source_only else "--shared"
         _git(main, "clone", "--quiet", objects, "--no-checkout", f"--template={template}", str(main), str(folder))
     _git(folder, *_without_hooks(folder), "checkout", "--quiet", "--detach", sha)
     if source_only:

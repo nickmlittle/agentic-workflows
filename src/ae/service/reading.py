@@ -132,12 +132,17 @@ class _Reading:
             given = self._store.read_of(self.id)
             project = self._store.project_of(given["conversation"])
             main = _main(project, given["merged"] and given["merged"][0])
-            if self._readings._tool(self.tool).find() is None:
-                raise AeError(f"{self._readings._tool(self.tool).label} isn't on this laptop.")
+            tool = self._readings._tool(self.tool)
+            if tool.find() is None:
+                raise AeError(f"{tool.label} isn't on this laptop.")
+            names_screens = given["gives"] == "screens"
+            if names_screens and tool.no_sandbox():
+                raise AeError(f"{tool.no_sandbox()} So nothing would keep your data from the agent that names the "
+                              "screens, and it wasn't started.", "ae takes a walkthrough's pictures on a Mac only.")
             with self._readings._git_of(main):
                 sha = worktrees._git(main, "rev-parse", _ref(main, given["merged"]))
                 # Who names a walkthrough's screens needs only the code, and must not come to the owner's data.
-                copy = copies.make(main, main, sha, self.id, KIND, source_only=given["gives"] == "screens")
+                copy = copies.make(main, main, sha, self.id, KIND, source_only=names_screens)
             outcome = self._read(main, copy, given)
             changed = copies.changed(copy.folder, sha) if outcome else ""
             if not outcome or self._stop.is_set():

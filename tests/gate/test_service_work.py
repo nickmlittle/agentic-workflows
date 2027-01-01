@@ -3792,6 +3792,21 @@ def test_nor_data_that_is_a_link_in_an_app_that_is_set_up_in_another_folder(worl
     assert saw == [False, False, True]
 
 
+def test_where_a_tool_has_no_sandbox_nobody_is_started_to_name_the_screens(world, monkeypatch):
+    for tool in world.tools.each.values():
+        monkeypatch.setattr(tool, "no_sandbox", lambda: "It has no sandbox here.")
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat = world.store.start_flow(project, "walk", "Cooking", "prove", "walk")["id"]
+    world.works.wake()
+    world.goes_on()
+    assert not world.tools.opened and not world.store.wanted_shoots()
+    (step,) = [one for one in world.store.flow_of(chat)["steps"] if one["block"] == "walk"]
+    assert step["state"] == "stuck"
+    (shown,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    (why,) = [one["reading"]["why"] for one in shown["steps"] if one.get("reading")]
+    assert why.startswith("It has no sandbox here.") and "your data" in why
+
+
 def test_a_designer_and_then_a_developer_answer_about_a_spot_with_its_picture(world, git):
     project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
     chat = world.store.start_flow(project, "walk", "Cooking", "prove", "walk")["id"]

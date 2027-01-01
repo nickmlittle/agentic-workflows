@@ -126,7 +126,7 @@ For the `look` tool `ae` never tries another way. If the container can't be had 
 
 In a walkthrough, a developer of `ae`'s reads the code and names up to 8 screens, with what to click to get to each. Then `ae` takes a picture of each itself, outside any worker, at 390 by 844 points as on a phone. The screens show as tabs beside the talk, with "Take again", and why there's none where one couldn't be taken.
 
-That developer doesn't get your data. Their copy of the project has only what git has, and the project's main folder is shut for them, as is wherever a data file that's a link really is. What you keep elsewhere isn't shut by this.
+That developer doesn't get your data. Their copy of the project has only what git has, and the project's main folder is shut for them, as is wherever a data file that's a link really is. What you keep elsewhere isn't shut by this. Where the AI tool has no sandbox, as Claude Code on Windows, that developer isn't started.
 
 **Where Docker is installed, they're taken in it,** as above, with a practice copy of your data. If it's stopped or not set up, `ae` says so.
 

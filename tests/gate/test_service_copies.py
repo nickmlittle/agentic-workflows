@@ -112,12 +112,18 @@ def test_a_workspaces_own_package_is_taken_from_the_copy(make, tree):
 def test_a_source_only_copy_has_what_git_has_and_stands_by_itself(repo, tree, git):
     installed(tree)
     (tree / "data.gen").write_text("the owner's own")  # git ignores it
+    (repo / "export.csv").write_text("the owner's own export")  # added by mistake and taken out again, git keeps it
+    git("add", "export.csv", cwd=repo)
+    slip = git("rev-parse", ":export.csv", cwd=repo)
+    git("reset", "-q", cwd=repo)
     sha = git("rev-parse", "HEAD", cwd=tree)
     copy = copies.make(repo, tree, sha, "t", source_only=True)
     assert git("rev-parse", "HEAD", cwd=copy.folder) == sha and "WHERE" in (copy.folder / "src/shop/__init__.py").read_text()
     for name in ("data.gen", ".venv", "node_modules"):
         assert not os.path.lexists(copy.folder / name), name
     assert copy.python_path == () and not copy.tests_run and copies.changed(copy.folder, sha) == ""
+    with pytest.raises(subprocess.CalledProcessError):
+        git("cat-file", "-e", slip, cwd=copy.folder)
     away = repo.rename(repo.with_name("away"))  # nothing in the copy leads back to the main folder
     try:
         assert "All" in git("log", "--format=%s", cwd=copy.folder)
