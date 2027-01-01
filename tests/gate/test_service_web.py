@@ -393,6 +393,16 @@ EVERY_REQUEST = [
     ("GET", "design?set={set}&key=A", None),
     ("GET", "prototypes?project={project}", None),
     ("GET", "backlog?project={project}", None),
+    ("GET", "live?project={project}", None),
+    ("POST", "live_add", {"project": "{project}", "title": "Beans"}),
+    ("POST", "live_move", {"project": "{project}", "tickets": ["{jotted}"], "to": "new"}),
+    ("POST", "live_edit", {"project": "{project}", "ticket": "{jotted}", "title": "Peas"}),
+    ("POST", "live_split", {"project": "{project}", "ticket": "{jotted}", "first": "Pea", "second": "Pod"}),
+    ("POST", "live_drop", {"project": "{project}", "ticket": "{jotted}"}),
+    ("POST", "live_put_back", {"project": "{project}", "ticket": "{jotted}"}),
+    ("POST", "live_rename", {"project": "{project}", "build": "{build}", "name": "Garden"}),
+    ("POST", "live_cancel", {"project": "{project}", "build": "{build}", "to": "backlog"}),
+    ("POST", "live_undo", {"project": "{project}", "press": "{press}"}),
     ("GET", "prototype?project={project}&place=x", None),
     ("POST", "shelve", {"project": "{project}", "id": "kept:{chat}:Beds", "archived": True}),
     ("GET", "health?project={project}", None),
@@ -450,6 +460,14 @@ def request_of(request, served, chat, monkeypatch):
         given["{signing}"], given["{drawn}"] = to_sign_off(served, project, monkeypatch)
     if request.param[1].startswith(("flow_pi", "flow_walked", "flow_tickets", "flow_untickets", "flow_draw")):
         given |= at_its_walk(served, project, monkeypatch, request.param[1])
+    if request.param[1].startswith("live_"):  # each needs a ticket that's on the list
+        added = api(served, "live_add", {"project": project, "title": "Kale"})[1]
+        given["{jotted}"], given["{press}"] = added["backlog"][-1]["id"], added["undo"]["press"]
+        if request.param[1] in ("live_rename", "live_cancel"):
+            moved = api(served, "live_move", {"project": project, "tickets": [given["{jotted}"]], "to": "new"})[1]
+            given["{build}"] = moved["builds"][0]["id"]
+        if request.param[1] == "live_put_back":
+            api(served, "live_drop", {"project": project, "ticket": given["{jotted}"]})
     text = json.dumps(request.param)
     for name, id in given.items():
         text = text.replace(name, id)

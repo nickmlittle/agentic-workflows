@@ -13,6 +13,7 @@ import * as decided from './decided.js';
 import * as designs from './design.js';
 import { waitsToSign } from './flow-rules.js';
 import * as health from './health.js';
+import * as live from './live.js';
 import { arrivals, chevron, moving, working } from './moves.js';
 import * as oneline from './oneline.js';
 import * as says from './now-rules.js';
@@ -238,6 +239,7 @@ function projectItems(p, sheet = false) {
     link(says.settingsOf(p.id), `settings:${p.id}`, 'row', words('Settings', 'gear')),
     link(health.address(p.id), `health:${p.id}`, 'row', words('Health', 'pulse', health.slow(p.id) && 'slow tests')),
     link(backlog.address(p.id), `backlog:${p.id}`, 'row', words('Backlog', 'backlog')),
+    link(live.address(p.id), `plan:${p.id}`, 'row', words('Plan and backlog', 'backlog')),
   ];
 }
 
@@ -406,6 +408,7 @@ function side() {
       if (onHealth || health.slow(p.id)) inside.push(h('li', {}, h('a', { class: `row${onHealth ? ' on' : ''}`, href: health.address(p.id), 'data-f': `sidehealth:${p.id}`, 'aria-current': onHealth ? 'page' : null }, h('span', { class: 'name' }, 'Health'), !onHealth && h('span', { class: 'tail' }, 'slow tests'))));
       const here = view === 'backlog' && at.project === p.id;
       if (here) inside.unshift(h('li', {}, h('a', { class: 'row on', href: backlog.address(p.id), 'data-f': 'sidebacklog', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Backlog'))));
+      if (view === 'plan' && at.project === p.id) inside.unshift(h('li', {}, h('a', { class: 'row on', href: live.address(p.id), 'data-f': 'sideplan', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Plan and backlog'))));
       // Listed also with nothing in it, as its menu is how a stream is begun there.
       return h('section', {}, headed(p.id, h('h3', {}, link(backlog.address(p.id), `name:${p.id}`, 'pname', p.name, !quiet && needsDot(p.id))), `${p.name} menu`, projectItems(p)), inside.length > 0 && h('ul', {}, inside));
     }),
@@ -694,6 +697,7 @@ function main() {
   if (!now) return h('p', { class: 'trouble' }, ui.refused || (ui.down ? 'ae isn\'t running.' : ''));
   if (route(location.hash).view === 'new') return []; // `starter.js` has its own part of the page
   if (route(location.hash).view === 'backlog') return backlog.screen(context, route(location.hash));
+  if (route(location.hash).view === 'plan') return live.screen(context, route(location.hash).project);
   if (route(location.hash).view === 'health') return health.screen(route(location.hash).project, () => { wentBack(); location.hash = backFrom('health', '#chats'); });
   if (route(location.hash).view === 'decided') {
     return [ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'), ui.hint && h('p', { class: 'trouble' }, ui.hint),
@@ -771,7 +775,9 @@ function draw() {
 /* ---- leaving, coming back, and the start ---- */
 
 // The backlog is read again now and then while it's looked at.
-setInterval(() => { if (route(location.hash).view === 'backlog' && !document.hidden && !ui.down) draw(); }, 30000);
+setInterval(() => { if (['backlog', 'plan'].includes(route(location.hash).view) && !document.hidden && !ui.down) draw(); }, 30000);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && route(location.hash).view === 'plan' && !ui.menu && !ui.more) live.escape(); });
+addEventListener('click', (e) => { if (route(location.hash).view === 'plan') live.pressed(e); });
 addEventListener('keydown', (e) => { if (route(location.hash).view === 'backlog' && !ui.menu && !ui.more) backlog.keys(e, context, route(location.hash)); });
 
 const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
@@ -796,6 +802,8 @@ addEventListener('hashchange', async (e) => {
   if (from === 'decided' && to !== 'decided') decided.leave();
   if (from === 'new' && to !== 'new') starter.leave();
   if (from !== 'backlog' && to === 'backlog') backlog.stale(route(location.hash).project);
+  if (from !== 'plan' && to === 'plan') live.stale(route(location.hash).project);
+  if (to !== 'plan') { live.leave(); document.body.classList.remove('selecting'); }
   // New is written in at once, so it's drawn before anything is waited for. With a keyboard the box has it straight
   // away. Not on a phone, where that would bring a keyboard up over the screen.
   if (to === 'new') { draw(); if (!matchMedia('(max-width: 899px)').matches) starter.focus(); }
