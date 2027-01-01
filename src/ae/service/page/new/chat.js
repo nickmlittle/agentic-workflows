@@ -645,7 +645,7 @@ function foot() {
   const role = it.task && it.attempt && says.roleOf(it.attempt.role);
   const to = role ? `To the ${role}` : reader?.to || 'Lead';
   const hint = reader?.hint || (role ? `Say something to the ${role}` : 'Say something');
-  parts.box.placeholder = canSend(it) || ctx.down || idle(it) ? hint : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
+  parts.box.placeholder = canSend(it) ? hint : ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
   const ref = backlog.about(id);
   redraw(parts.about, ref && h('p', { class: 'aboutline' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
     h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));
