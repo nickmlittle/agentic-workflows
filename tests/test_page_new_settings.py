@@ -156,7 +156,7 @@ def test_the_projects_say_how_each_stands_by_what_is_saved():
         out.push(lines(), view().textContent); await takes('pstaysno'); out.push(lines()[0]);
     """, at="#settings/projects/p", shops=shops, state={"switches": [on]})
     assert got[0] == ["work on, goes to GitHub", "work off, stays on this laptop", "no answers yet", "no folder"]
-    assert "goes by your yes from then" in got[1] and got[2] == "work on, goes to GitHub"
+    assert "goes by what you said yes to" in got[1] and got[2] == "work on, goes to GitHub"
 
 
 def test_saving_a_project_sends_only_what_was_changed_so_what_is_off_the_page_is_kept():
@@ -236,9 +236,9 @@ def test_settings_are_reached_from_the_new_screens():
 def test_work_that_was_switched_on_before_the_page_was_opened_shows_as_on():
     """ae tells of those in `switches`: `decisions` has only what's still open."""
     on = {"id": "sw", "rev": 1, "conversation": "talk", "project": "p", "kind": "switch", "state": "answered", "choices": ["yes"],
-          "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "laptop", "into": "main"}}
+          "asked": "2026-03-01T10:00:00Z", "outcome": {"try": {"state": "passed"}}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "laptop", "into": "main"}}
     got = shows("out.push(view().textContent);", at="#settings/projects/p", state={"switches": [on], "decisions": []})
-    assert "work on, stays on this laptop" in got[0] and "goes by your yes from then" in got[0]
+    assert "work on, stays on this laptop" in got[0] and "goes by what you said yes to" in got[0]
 
 
 def test_a_save_that_also_changes_what_isnt_on_the_screen_still_says_saved():
@@ -293,7 +293,7 @@ def test_after_no_go_back_the_keyboard_is_on_save():
 
 HOME = "/".join(["", "Users", "sam"])  # made up, and built here as the privacy check looks for such a path
 ON = {"id": "sw", "rev": 1, "conversation": "talk", "project": "p", "kind": "switch", "state": "answered", "choices": ["yes"],
-      "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "laptop", "into": "main"}}
+      "asked": "2026-03-01T10:00:00Z", "outcome": {"try": {"state": "passed"}}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "laptop", "into": "main"}}
 OFF = {**ON, "id": "off", "rev": 2, "choices": ["off"], "asked": "2026-03-02T10:00:00Z", "about": {"ends": ["sw"]}}
 READS = [{"id": name, "rev": 1, "conversation": "talk", "project": "p", "kind": "permission", "state": "answered", "choices": ["opens"],
           "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"opens": f"{HOME}/{name}"}} for name in ("harbor-docs", "prices")]
@@ -388,7 +388,7 @@ def test_on_a_phone_settings_can_change_project(phone):
         await hit('setq'); await goes(location.hash);
         out.push(head().textContent, view().querySelectorAll('.picks button').map((one) => one.attrs['aria-pressed']), location.hash);
     """, at="#settings/projects", phone=phone, shops={"p": SHOP, "q": SHOP})
-    assert got[0].startswith("‹shop") and got[1] == [["shop", "true"], ["q", "false"]]
+    assert got[0].startswith("‹shop") and got[1] == [["shopwork off", "true"], ["qwork off", "false"]]
     assert got[2].startswith("‹q") and "General" in got[2] and got[3] == ["false", "true"] and got[4] == "#settings/projects/q"
 
 
@@ -439,3 +439,149 @@ def test_how_it_was_set_up_stays_in_sight_once_work_is_off():
     assert "Checked withmake" in got[0] and "Have the lead look again" in got[0] and "Not set up yet" not in got[0]
     got = working(scenario=f"await comes({{ decisions: [{json.dumps(OFF)}] }}); out.push(view().textContent);")
     assert "Checked withmake" in got[0] and "Not set up yet" not in got[0]
+
+
+# The rest of a project's settings (ticket 368), as drawn in docs/drawings/367-settings-rest/v2.html.
+
+APPFIELDS = ("page_command", "page_address", "page_files", "page_setup")
+MORE = ("page_data", "page_listen", "install_dependencies", "copy_env_files", "lead_may_merge_small_fixes")
+FULL = {**SHOP, "values": {**SHOP["values"], "page_command": "python3 demo.py", "page_address": "http://127.0.0.1:8000/", "page_files": "demo.py, web",
+                           "page_setup": "npm ci", "page_data": "", "page_listen": ""}}
+APPON = {**ON, "about": {**ON["about"], "checks": "make", "setup": "npm ci", "page_command": "serve", "page_address": "http://127.0.0.1:9000/",
+                         "page_files": "web", "page_setup": "npm ci"}, "outcome": {"try": {"state": "passed"}, "see": {"state": "cant"}}}
+CHANGES = r"""
+const has = (f) => Boolean(field(f));
+const opens = async (f) => { if (!has(f)) await hit(`changep|${f}`); };
+const esc = async () => { for (const run of heard.keydown) run({ key: 'Escape', target: document.activeElement, preventDefault() {} }); await settle(); };
+"""
+
+
+def project(scenario, shop=FULL, switches=(), phone=False, **more):
+    return shows(CHANGES + scenario, at=AT, shops={"p": shop}, state={"switches": list(switches), "conversations": [CHAT], **more}, phone=phone)
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_every_project_setting_and_ai_tool_permission_can_be_edited_on_laptop_and_phone(phone):
+    """Right when 1: all that Today's page can edit."""
+    got = project("""
+        await hit('pmore');
+        await types('pcheck_command', 'make test'); await takes('pmain', 'next');
+        for (const f of ['page_command', 'page_address', 'page_files', 'page_setup']) await types(`p${f}`, f === 'page_address' ? 'http://127.0.0.1:1/' : 'x');
+        await types('ppage_data', 'data'); await types('ppage_listen', '-p {port}');
+        await takes('pinstall_dependencies'); await takes('pcopy_env_files'); await takes('pstaysno'); await takes('plead_may_merge_small_fixes');
+        await takes('pticketsgithub'); await types('ptickets_repo', 'someone/other');
+        await save(); out.push(saves()[0][1].changed);
+        await goes('#settings/tools'); await hit('terminal'); await takes('laptopclaude.permissionsauto'); await save(); out.push(saves()[1][1].changed, bar().textContent);
+    """, phone=phone)
+    assert got[0] == {"check_command": "make test", "main": "next", "page_command": "x", "page_address": "http://127.0.0.1:1/", "page_files": "x",
+                      "page_setup": "x", "page_data": "data", "page_listen": "-p {port}", "install_dependencies": "no", "copy_env_files": "yes",
+                      "stays": "no", "lead_may_merge_small_fixes": "yes", "tickets": "github", "tickets_repo": "someone/other"}
+    assert got[1] == {"claude.permissions": "auto"} and "Claude Code: permissions: ask me → auto" in got[2]
+
+
+def test_while_work_is_on_the_apps_four_settings_cannot_be_changed_there_and_it_says_why():
+    """Right when 2."""
+    got = project("""
+        await hit('pmore');
+        out.push(['page_command', 'page_address', 'page_files', 'page_setup'].map((f) => has(`p${f}`) || Boolean(byF(`changep|${f}`))), view().textContent);
+        out.push(Boolean(byF('changep|check_command')), Boolean(byF('changep|main')), has('ppage_data'));
+    """, switches=[APPON])
+    assert got[0] == [False] * 4
+    assert "These four are what you said yes to. To change them, tell the lead." in got[1] and "Starts the appserve" in got[1] and "Passed" in got[1]
+    assert got[2:] == [True, True, True]
+
+
+def test_with_work_off_the_apps_four_settings_are_changed_where_they_are_shown():
+    got = project("""
+        await hit('changep|page_files'); await types('ppage_files', 'web, x'); await save(); out.push(saves()[0][1].changed);
+    """, switches=[], was_on=[APPON])
+    assert got == [{"page_files": "web, x"}]
+
+
+def test_where_a_yes_covers_no_app_its_four_settings_count_at_once_also_while_work_is_on():
+    got = project("""
+        await hit('pmore'); await types('ppage_command', 'x'); await save(); out.push(view().textContent, bar().textContent);
+    """, switches=[ON])
+    assert "No screen yet" not in got[0] and "Run as set under More settings." in got[0]
+    assert "This counts at once, also for what's open: shop: Starts the app." in got[1]
+
+
+def test_a_check_saved_while_work_is_on_waits_and_the_page_says_so():
+    got = project("""
+        await hit('changep|check_command'); out.push(document.activeElement === field('pcheck_command'));
+        await types('pcheck_command', 'make test'); out.push(saves()); await save(); out.push(view().textContent, bar().textContent);
+    """, switches=[APPON])
+    assert got[0] is True and got[1] == []
+    assert "Saved here: make test. Used when work is next switched on, if the lead names no check." in got[2]
+    assert "The check command is used only when work is next switched on, if the lead names none." in got[3]
+
+
+@pytest.mark.parametrize("answer, said", [
+    ("({ wrong: { page_files: 'Name files inside the project.' } })", "Not saved. Put right what's marked"),
+    ("({ why_not: 'The disk is full.' })", "Not saved. shop: The disk is full."),
+    ("({ elsewhere: 'Changed elsewhere.' })", "Changed elsewhere."),
+])
+def test_a_save_that_fails_says_so_and_keeps_what_was_typed(answer, said):
+    """Right when 3."""
+    got = project(f"""
+        await hit('pmore'); await types('ppage_files', '../web'); out.push(saves());
+        answers.save_project = () => {answer}; await save(); out.push(bar().textContent, String(field('ppage_files').value));
+    """)
+    assert got[0] == [] and said in got[1] and got[2] == "../web"
+
+
+def test_a_save_partly_done_says_what_was_saved_and_keeps_the_rest():
+    got = shows(CHANGES + """
+        await hit('changep|check_command'); await types('pcheck_command', 'new'); await goes('#settings/projects/q');
+        await hit('changeq|check_command'); await types('qcheck_command', 'other');
+        const usual = answers.save_project;
+        answers.save_project = () => (posted.at(-1)[1].project === 'q' ? { wrong: { check_command: 'Give it on one line.' } } : usual());
+        await save(); out.push(bar().textContent, String(field('qcheck_command').value), location.hash);
+    """, at=AT, shops={"p": FULL, "q": FULL}, state={"switches": [ON, {**ON, "id": "sq", "project": "q", "about": {**ON["about"], "repo": "q"}}]})
+    assert "Saved." in got[0] and "Not saved. Put right" in got[0] and "shop: Checked with: make → new" in got[0] and "Not saved yet" in got[0]
+    assert got[1:] == ["other", "#settings/projects/q"]
+
+
+def test_tickets_that_cannot_move_are_named_by_the_bar_and_marked():
+    got = project("""
+        await takes('pticketsgithub'); answers.save_project = () => ({ wrong: { tickets: 'There\\'s work that goes by its tickets: Gift notes. Change this once that\\'s done or dropped.' } });
+        await save(); out.push(bar().textContent, view().textContent, view().querySelector('fieldset[aria-invalid="true"]') !== null);
+    """)
+    assert "Not saved. shop: its tickets can't move yet. Why is under “Its tickets”." in got[0] and "Gift notes" in got[1] and got[2] is True
+
+
+@pytest.mark.parametrize("change, question", [("pstaysno", "Let its work go to GitHub?"), ("pticketsgithub", "May AI tools read and write issues in someone/shop?")])
+def test_leaving_this_laptop_or_a_public_tickets_repo_asks_before_it_saves(change, question):
+    """Right when 4. The server asks; nothing is saved till the yes."""
+    got = project(f"""
+        const usual = answers.save_project; await takes({change!r});
+        answers.save_project = () => (posted.at(-1)[1].agreed.length ? usual() : {{ asks: [{question!r}] }});
+        await save(); out.push(bar().textContent); await hit('agree'); out.push(saves().at(-1)[1].agreed, bar().textContent);
+    """)
+    assert f"shop: {question}" in got[0] and "Yes saves:" in got[0] and got[1] == [question] and got[2].startswith("Saved.")
+
+
+def test_escape_puts_an_opened_line_back_and_enter_saves():
+    got = project("""
+        await hit('changep|check_command'); await types('pcheck_command', 'x'); field('pcheck_command').focus(); await esc();
+        out.push(has('pcheck_command'), location.hash, bar().textContent, document.activeElement === byF('changep|check_command'));
+        await hit('changep|check_command'); await types('pcheck_command', 'y'); field('pcheck_command').onkeydown({ key: 'Enter' }); await settle(); out.push(saves().at(-1)[1].changed);
+    """, switches=[APPON])
+    assert got[:4] == [False, AT, "", True] and got[4] == {"check_command": "y"}
+
+
+def test_on_this_laptop_the_lead_may_not_merge_and_a_yes_for_it_is_taken_back():
+    got = project("""
+        await hit('pmore'); out.push('disabled' in field('plead_may_merge_small_fixes').attrs);
+        await takes('pstaysno'); await takes('plead_may_merge_small_fixes'); await takes('pstaysyes'); out.push(bar().textContent);
+    """)
+    assert got[0] is True and "small fixes" not in got[1]
+
+
+def test_links_down_the_page_and_what_a_project_never_set_up_has_under_more():
+    got = project("""
+        out.push(view().querySelectorAll('nav.jump button').map((one) => one.textContent)); await hit('pmore');
+        out.push(view().querySelectorAll('input').map((one) => one.getAttribute('data-f')));
+    """)
+    assert got[0] == ["Work", "How it's set up", "More settings"]
+    assert {"pcheck_command", "ppage_command", "ppage_data", "pcopy_env_files"} <= set(got[1])
