@@ -134,6 +134,7 @@ def test_a_one_word_edit_leaves_start_building_there(made):
     ready(live, store, project, build, view, chat)
     view = live.edit(project, number(view, "Emails arrive twice"), title="Order emails arrive twice")
     assert view.pop("tell") == chat and view["builds"][0]["look"] == "ready"
+    heard(store, chat)
     review_tool(store, project, chat)({"build": build, "verdict": "small"})
     assert live.view(project)["builds"][0]["look"] == "ready"
 
@@ -144,6 +145,7 @@ def test_an_edit_that_the_lead_judges_bigger_needs_a_new_review(made):
     view, chat = ask(live, store, project, build)
     ready(live, store, project, build, view, chat)
     live.edit(project, number(view, "Emails arrive twice"), text="Also rewrite every email.")
+    heard(store, chat)
     review_tool(store, project, chat)({"build": build, "verdict": "changed", "why": "That changes the work."})
     its = live.view(project)["builds"][0]
     assert (its["look"], its["why"]) == ("draft", "That changes the work.")
@@ -281,3 +283,79 @@ def test_a_start_that_cant_make_its_tickets_says_why_and_can_be_tried_again(made
     assert view["running"][0]["why"] == ""
     planning.start(store, tracker, view["decision"]["id"])
     assert live.view(project)["running"][0]["why"] == ""
+
+
+def heard(store, chat):
+    """The lead has the messages that waited for it."""
+    session = (store.last_session(chat) or store.begin_session(chat, "claude"))["id"]
+    for one in store.waiting(chat):
+        store.given(one["id"], session)
+    return session
+
+
+def test_a_verdict_on_words_that_changed_since_is_refused(made):
+    store, project, _, live = made
+    view, build = a_build(live, project, "Search")
+    view, chat = ask(live, store, project, build)
+    id = number(view, "Search")
+    live.edit(project, id, text="Replace the whole search engine.")
+    with pytest.raises(AeError):
+        review_tool(store, project, chat)({"build": build, "verdict": "ready", "tickets": [{"ticket": id, "minutes": 5}]})
+    assert live.view(project)["builds"][0]["look"] == "draft"
+
+
+def test_nothing_is_ready_that_nobody_asked_about(made):
+    store, project, _, live = made
+    view, build = a_build(live, project, "Search")
+    chat = store.new_chat(project, once=f"first-{project}")["id"]
+    with pytest.raises(AeError):
+        review_tool(store, project, chat)(
+            {"build": build, "verdict": "ready", "tickets": [{"ticket": number(view, "Search"), "minutes": 5}]})
+
+
+def test_a_small_verdict_doesnt_cover_an_edit_that_the_lead_hasnt_heard_of(made):
+    store, project, _, live = made
+    view, build = a_build(live, project, "Search")
+    view, chat = ask(live, store, project, build)
+    ready(live, store, project, build, view, chat)
+    id = number(view, "Search")
+    live.edit(project, id, title="Search box")
+    heard(store, chat)
+    live.edit(project, id, text="Replace the whole search engine.")
+    with pytest.raises(AeError):
+        review_tool(store, project, chat)({"build": build, "verdict": "small"})
+    heard(store, chat)
+    review_tool(store, project, chat)({"build": build, "verdict": "changed", "why": "Much more work."})
+    assert live.view(project)["builds"][0]["look"] == "draft"
+
+
+def test_a_lead_whose_turn_ends_without_a_word_couldnt_look(made):
+    store, project, _, live = made
+    view, build = a_build(live, project, "One")
+    view, chat = ask(live, store, project, build)
+    session = heard(store, chat)
+    assert live.view(project)["builds"][0]["look"] == "looking"  # its turn isn't over
+    store.record(session, {"kind": "turn_began"})
+    store.record(session, {"kind": "turn_ended", "how": "finished"})
+    assert live.view(project)["builds"][0]["look"] == "failed"
+
+
+def test_asking_again_after_an_edit_wants_a_time_for_that_ticket_only(made):
+    store, project, _, live = made
+    view, build = a_build(live, project, "One", "Two")
+    view, chat = ask(live, store, project, build)
+    ready(live, store, project, build, view, chat)
+    live.edit(project, number(view, "Two"), text="Much more.")
+    heard(store, chat)
+    review_tool(store, project, chat)({"build": build, "verdict": "changed", "why": "More work."})
+    view, chat = ask(live, store, project, build)
+    assert f"A time is needed only for #{number(view, 'Two')}." in store.waiting(chat)[-1]["text"]
+
+
+def test_the_chat_that_a_build_starts_in_can_build_its_design(made, tmp_path):
+    store, project, _, live = made
+    chat = store.new_chat(project, once=f"first-{project}")["id"]
+    other = store.new_chat(project, title="Start")["id"]
+    design = {"name": "Cards", "version": 1, "key": "a", "set": "s1", "conversation": chat}
+    store.start_build(other, "b1", "You get cards.", 1, [{"ticket": "1", "title": "Cards"}], design)
+    assert store.designed_in(other, "Cards") == chat and store.designed_in(other, "Another") == other

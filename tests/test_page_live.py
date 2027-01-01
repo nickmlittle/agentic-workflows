@@ -175,7 +175,7 @@ def a_build(**more):
     ({"look": "ready", "minutes": 90}, "Not started · 3 tickets · about 1 h 30", "start:b1"),
     ({"look": "plan", "why": "It needs a plan first."}, "It needs a plan first.", "plan:b1"),
     ({"look": "question", "why": "What should change?"}, "1 question", "answer:b1"),
-    ({"look": "failed", "why": "Claude is out of reach."}, "Couldn't look", "retry:b1"),
+    ({"look": "failed", "why": "Claude is out of reach."}, "Claude is out of reach. Your ticket is kept.", "retry:b1"),
 ])
 def test_each_build_says_where_it_stands_and_offers_one_next_step(look, words, button):
     found = page("""

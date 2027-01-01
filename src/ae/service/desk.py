@@ -1148,8 +1148,9 @@ class Desk:
         if none is not None or not isinstance(chosen, Mapping):
             raise AeError("Give either `design`, with a name and a version, or `designs`.")
         version = chosen.get("version")
+        name = _line(chosen.get("name") or "")
         its = self._store.to_build(
-            self._conversation, _line(chosen.get("name") or ""), version if type(version) is int else 0, str(chosen.get("key") or ""), chosen.get("loose") or ())
+            self._store.designed_in(self._conversation, name), name, version if type(version) is int else 0, str(chosen.get("key") or ""), chosen.get("loose") or ())
         self._must_be_in(main, its["design"])
         problem = drawings.problem(self._store, its["design"]["set"], its["design"]["key"])
         if problem:

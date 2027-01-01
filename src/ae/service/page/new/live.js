@@ -6,7 +6,7 @@ import * as api from '../api.js';
 import { clock, h, say } from '../kit.js';
 import * as says from './live-rules.js';
 import { talk } from './backlog.js';
-import { talk as chatAt } from './now-rules.js';
+import { tryIt } from './design.js';
 
 const STALE = 30000; // ms after which the list is read again while it's on the screen
 const SOON = 3000; // and while the lead is at a build
@@ -266,11 +266,11 @@ function buildView(b, index) {
   return h('section', { class: 'lp-build', 'aria-label': b.name, 'data-build': b.id },
     h('div', { class: 'lp-head' }, !rename && h('h2', {}, b.name),
       h('span', { class: 'lp-count' }, (b.look === 'question' || b.look === 'plan') && h('span', { class: 'needsdot', 'aria-hidden': 'true' }), ' ', says.status(b, index, clock)),
-      h('span', { class: 'lp-acts' }, b.look === 'ready' && b.design && link('Design', `design:${b.id}`, () => { location.hash = chatAt(b.design.conversation); }), nextStep(b, index), menu(`b:${b.id}`, `More for ${b.name}`, [
+      h('span', { class: 'lp-acts' }, b.look === 'ready' && b.design && link('Design', `design:${b.id}`, () => { const set = ctx.kept.design_sets.get(b.design.set); if (set) tryIt(set, b.design.key); }), nextStep(b, index), menu(`b:${b.id}`, `More for ${b.name}`, [
         ['Rename', () => { ui.edit = { build: b.id, name: b.name, outcome: b.outcome }; }, `ren:${b.id}`],
         ['Cancel build', () => { ui.panel = { build: b.id, to: 'backlog' }; }, `fin:${b.id}`],
       ]))),
-    rename ? renaming(b) : (b.why || b.outcome) && h('p', { class: 'lp-outcome' }, b.why || b.outcome),
+    rename ? renaming(b) : (b.why || b.outcome) && h('p', { class: 'lp-outcome' }, says.reason(b)),
     answerBox(b),
     ui.panel?.build === b.id && cancelPanel(b),
     rows(b.tickets, b.id, 'No tickets.'), picker(b));

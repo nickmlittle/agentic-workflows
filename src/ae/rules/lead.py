@@ -520,7 +520,7 @@ def _plan_told(one: Row) -> str:
                           "Say what's in the way, and once it's gone try again with `plan` and `again`."])
     drawn = about.get("design")
     return "\n".join([
-        *([f"It's built from the design “{drawn['name']}”, version {drawn['version']}: give that as `design` for what has screens."]
+        *([f"It's built from the design “{drawn['name']}”, version {drawn['version']}, {drawn['key']}: give that name, version and key as `design` for what has screens."]
           if drawn else []),
         f"The owner agreed to the plan “{about['outcome']}”, and it's a stream under way, with the epic {made['epic']}.", *lines,
         "Now propose the work of those that wait for nothing with `propose_work`, several at once in `pieces`: their yes covers them, so they "

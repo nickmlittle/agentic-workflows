@@ -16,6 +16,9 @@ export function status(build, index, at = String) {
     build.look === 'ready' && `about ${duration(build.minutes)}`].filter(Boolean).join(' · ');
 }
 
+/** The line about a build: why it can't start, or what it delivers. */
+export const reason = (b) => (b.look === 'failed' ? `${b.why} Your ticket is kept.` : b.why || b.outcome);
+
 /** The builds that wait for the owner. A ready one counts only if it's the next to start. */
 export const waiting = (builds, running) => builds.filter((b, index) =>
   b.look === 'question' || b.look === 'plan' || (b.look === 'failed' && !b.tries) || (b.look === 'ready' && !index && !running.length));

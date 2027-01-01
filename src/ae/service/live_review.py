@@ -74,7 +74,8 @@ class Reviews:
         """Why the lead can't look, and when it tries again by itself, if it does."""
         entry = self.store.entry(review["entry"])
         trouble = self.store.trouble_now(review["conversation"])
-        if trouble and (trouble["data"].get("again") or trouble["made"]) >= entry["made"]:
+        # By its place in the chat, as both can be of the same instant. One that came again keeps its place.
+        if trouble and (trouble["place"] > entry["place"] or trouble["data"].get("again", "") > entry["made"]):
             until = trouble["data"].get("until")
             tries = float(until) if trouble["data"]["how"] == "limit" and isinstance(until, (int, float)) else 0
             return trouble["text"] or NOT_FINISHED, tries
@@ -95,7 +96,10 @@ class Reviews:
                          "still missing.")
             elif look in (rules.DRAFT, rules.FAILED):
                 state = before.get("state") if look == rules.FAILED else rules.LOOKING
-                words = (f"Review {quoted(its)}. Its tickets, in order:\n{listed(found)}\nLook at the code as far as you "
+                new = [one for one in found if one.id not in plan["looked"]]
+                only = (f"\nA time is needed only for {', '.join(f'#{one.id}' for one in new)}. The others you've looked at "
+                        "already." if new and len(new) < len(found) else "")
+                words = (f"Review {quoted(its)}. Its tickets, in order:\n{listed(found)}{only}\nLook at the code as far as you "
                          "need, then give `review_build`: `ready` with a rough time in minutes for each ticket, `plan` if it "
                          "needs planning first, or `question` if you need one answer from me. Say the question to me here too.")
             else:
@@ -167,13 +171,19 @@ class Reviews:
             plan, its, found = self._open(project, build)
             review = plan["review"].get(build, {})
             name, outcome = " ".join(str(given.get("name") or "").split()), " ".join(str(given.get("outcome") or "").split())
+            rows = [{"id": one.id, "title": one.title, "text": one.text} for one in found]
+            if verdict in ("ready", rules.QUESTION, rules.PLAN) and review.get("sig") != rules.signature(rows):
+                raise AeError("Nobody asked about the build as it is now: it changed since, or it doesn't wait for a review.",
+                              "Leave it. The owner asks again when they're ready.")
+            if (verdict in ("small", rules.CHANGED) and review.get("state") == rules.CHECKING
+                    and self.store.entry(review["entry"])["state"] == "waiting"):
+                raise AeError("There's a newer message about that build, which you haven't had yet.", "Answer once you have.")
             if verdict == "ready":
                 self._ready(project, plan, its, found, review, given)
                 told = "The build shows “Start building”."
             elif verdict in (rules.QUESTION, rules.PLAN):
                 words = line(given.get("question" if verdict == rules.QUESTION else "why"),
                              "the question" if verdict == rules.QUESTION else "why it needs a plan")
-                rows = [{"id": one.id, "title": one.title, "text": one.text} for one in found]
                 plan["review"][build] = {**review, "state": verdict, "sig": rules.signature(rows), "words": words,
                                          "conversation": conversation}
                 told = ("It's on the build, and the owner answers there or here. Say the question to them now, in a line."
@@ -185,7 +195,6 @@ class Reviews:
                 if verdict == rules.CHANGED:
                     for number in review["tickets"]:
                         plan["looked"].pop(number, None)
-                    rows = [{"id": one.id, "title": one.title, "text": one.text} for one in found]
                     plan["review"][build] = {"state": rules.CHANGED, "sig": rules.signature(rows),
                                              "words": line(given.get("why"), "why it changes the work")}
                 told = "The build is as it was." if verdict == "small" else "The build waits for a new review."
@@ -224,7 +233,7 @@ class Reviews:
             chosen = self.store.to_build(review.get("conversation") or self._lead_chat(project),
                                          " ".join(str(design.get("name") or "").split()),
                                          version if type(version) is int else 0, str(design.get("key") or ""))["design"]
-            plan["design"][its["id"]] = {"name": str(design.get("name")), "version": version, "set": chosen["set"],
+            plan["design"][its["id"]] = {"name": chosen["name"], "version": version, "key": chosen["key"], "set": chosen["set"],
                                          "conversation": review.get("conversation") or self._lead_chat(project)}
         tracker = self._tracker(project)
         for title, text, minutes in add:
@@ -262,7 +271,7 @@ class Reviews:
                 chat, build, (its["outcome"] or its["name"])[:planning.LONGEST_OUTCOME], shown["minutes"] / 60,
                 [{"ticket": one.id, "title": one.title[:LONGEST_LINE], "level": one.level or tickets.EVERYDAY,
                   "files": [each.strip() for each in one.touches.split(",") if each.strip()]} for one in found],
-                design and {"name": design["name"], "version": design["version"]})
+                design)
             plan["builds"] = [one for one in plan["builds"] if one["id"] != build]
             plan["review"].pop(build, None)
             plan["running"].append({"id": build, "name": its["name"], "outcome": its["outcome"], "decision": decision["id"],
