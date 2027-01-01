@@ -109,6 +109,24 @@ def test_a_workspaces_own_package_is_taken_from_the_copy(make, tree):
     assert os.path.samefile(where, copy.folder / "packages/till/index.js") and paint == "green"
 
 
+def test_a_source_only_copy_has_what_git_has_and_stands_by_itself(repo, tree, git):
+    installed(tree)
+    (tree / "data.gen").write_text("the owner's own")  # git ignores it
+    sha = git("rev-parse", "HEAD", cwd=tree)
+    copy = copies.make(repo, tree, sha, "t", source_only=True)
+    assert git("rev-parse", "HEAD", cwd=copy.folder) == sha and "WHERE" in (copy.folder / "src/shop/__init__.py").read_text()
+    for name in ("data.gen", ".venv", "node_modules"):
+        assert not os.path.lexists(copy.folder / name), name
+    assert copy.python_path == () and not copy.tests_run and copies.changed(copy.folder, sha) == ""
+    away = repo.rename(repo.with_name("away"))  # nothing in the copy leads back to the main folder
+    try:
+        assert "All" in git("log", "--format=%s", cwd=copy.folder)
+    finally:
+        away.rename(repo)
+    copies.clear(tree, "t")
+    assert not copy.folder.exists() and (tree / "data.gen").exists()
+
+
 def test_without_a_link_it_goes_on_and_says_that_tests_cannot_run(make, tree, monkeypatch):
     installed(tree)
     monkeypatch.setattr(copies, "_link", lambda there, place: (_ for _ in ()).throw(OSError("not allowed")))

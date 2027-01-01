@@ -106,6 +106,7 @@ class Job:
     session: str = ""  # the conversation to go on with
     copy_of: Path | None = None  # the worktree, for a reviewer whose folder is a copy: see `copies`
     python_path: Sequence[Path] = ()  # what has to be found in that copy, and not in the worktree
+    hides: Sequence[Path] = ()  # what this one can't read, besides what no worker can
     ticks: Callable[[Mapping[str, Any]], str] | None = None  # hears of each finding that a builder is done with
     keeps: Callable[[Mapping[str, str]], Any] | None = None  # hears what a fix's reviewer says it touches and changes
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
@@ -434,6 +435,7 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True, j
         # get more than its files that way has no commands at all.
         keeps=(*(keeps or (*folders, *shared)), *ahead),
         hides=(*(Path.home() / place for place in (*worker.SIGN_INS, *remembers)), settings.config_dir(), settings.data_dir(),
+               *job.hides,
                # By its own place the tools also keep the folders it's in where they are. By its name alone it could
                # be read once one of those was moved to where the names aren't shut.
                *dict.fromkeys(file for one in folders for file in shut.around(one))),

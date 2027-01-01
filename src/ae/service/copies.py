@@ -1,5 +1,6 @@
 """A reviewer's own copy of the commit that it reads, while the project's checks run in the worktree. A developer who
-reads for a step of a flow gets one of the project's main checkout the same way.
+reads for a step of a flow gets one of the project's main checkout the same way. The one who names a walkthrough's
+screens gets a source-only copy: what git has, and nothing that leads to the main folder, which is shut for them.
 
 What those leave behind, or change for a moment, never shows in here. What git ignores was installed or
 made in the worktree, and is linked in, so that a single test can run. The project's own code is always
@@ -34,16 +35,22 @@ class Copy:
     tests_run: bool = True  # whether all that was installed is there
 
 
-def make(main: Path, worktree: Path, sha: str, task: str, kind: str = "review") -> Copy:
-    """Each time in the same place, as Claude Code finds a conversation by its folder. `kind` is what it's for, in its name."""
+def make(main: Path, worktree: Path, sha: str, task: str, kind: str = "review", source_only: bool = False) -> Copy:
+    """Each time in the same place, as Claude Code finds a conversation by its folder. `kind` is what it's for, in its name.
+
+    A `source_only` one has git's files and objects of its own, and nothing that git ignores, such as the owner's data."""
     clear(worktree, task, kind)
     folder = next((place for place in _places(worktree, kind) if not os.path.lexists(place)), None)
     if folder is None:
         raise AeError(f"There's no place left for a copy to {kind} beside {worktree}.", "Look at what's in the way there.")
     with tempfile.TemporaryDirectory(prefix="ae-copy-") as template:
         Path(template, COPY_FOR).write_text(task, encoding="utf-8")  # so it's there from the start
-        _git(main, "clone", "--quiet", "--shared", "--no-checkout", f"--template={template}", str(main), str(folder))
+        # `--shared` has git read the objects where they are. A hard link would be the main folder's own file.
+        objects = "--no-hardlinks" if source_only else "--shared"
+        _git(main, "clone", "--quiet", objects, "--no-checkout", f"--template={template}", str(main), str(folder))
     _git(folder, *_without_hooks(folder), "checkout", "--quiet", "--detach", sha)
+    if source_only:
+        return Copy(folder, worktree, tests_run=False)
     linked, whole = _link_what_git_ignores(worktree, folder)
     return Copy(folder, worktree, tuple(_python_path(worktree.resolve(), folder, linked)), whole)
 
