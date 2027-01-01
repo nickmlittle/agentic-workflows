@@ -739,6 +739,19 @@ def test_the_checkout_of_a_commit_writes_out_only_the_pages_files_and_no_secret_
     assert written == ["server.py", "web/page.html"] and not code.exists()
 
 
+def test_the_checkout_of_a_commit_runs_no_hook(shop, git, tmp_path):
+    hooks, ran = tmp_path / "hooks", tmp_path / "ran"
+    hooks.mkdir()
+    for name in ("post-index-change", "post-checkout"):
+        (hooks / name).write_text(f"#!/bin/sh\necho {name} >> '{ran.as_posix()}'\n", encoding="utf-8")
+        (hooks / name).chmod(0o755)
+    sha = git("rev-parse", "HEAD", cwd=shop)
+    git("config", "--global", "core.hooksPath", hooks.as_posix(), cwd=shop)
+    with pictures._checked_out(shop, sha, tmp_path / "ae", ["server.py"]):
+        pass
+    assert not ran.exists()
+
+
 def test_a_copy_that_isnt_wanted_any_more_while_it_is_made_starts_no_program(monkeypatch, shop, git, tmp_path):
     monkeypatch.setattr(sys, "platform", "darwin")
     launched = []

@@ -583,10 +583,11 @@ def _checked_out(main: Path, commit: str, data: Path, files: Sequence[str]) -> I
     folder = runs / f"{uuid.uuid4().hex}.code"
     try:
         worktrees._git(main, "clone", "--quiet", "--shared", "--no-checkout", "--template=", str(main), str(folder))
-        worktrees._git(folder, "read-tree", commit)  # all are listed, and only those below are written
+        quiet = worktrees._without_hooks(folder)
+        worktrees._git(folder, *quiet, "read-tree", commit)  # all are listed, and only those below are written
         wanted = [name for name in looking._names(folder, files, "--cached") if looking._goes(name)]
         for at in range(0, len(wanted), 500):  # no command is too long that way
-            worktrees._git(folder, "checkout-index", "--force", "--", *wanted[at:at + 500])
+            worktrees._git(folder, *quiet, "checkout-index", "--force", "--", *wanted[at:at + 500])
         yield folder
     finally:
         _delete(folder)
