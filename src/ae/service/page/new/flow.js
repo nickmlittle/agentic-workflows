@@ -29,8 +29,27 @@ const tabWords = (shown) => (shown.tag === 'Skipped' ? shown.tag : shown.tab || 
 
 const urls = new Map(); // a picture's name, which says what's in it -> its data, once it's here
 
-/** A walkthrough's screens as tabs, with the picture of the one that's picked. */
-function pictured(flow, { task, screens }, ctx) {
+/** The spot of a walkthrough that's open, so that what's written is about it. Empty for none. */
+export function openPin(flow) {
+  const pin = flow?.kind === 'walk' && flow.at === 'walk' && of(flow).pin;
+  return pin && flow.spots?.pins.some((one) => one.id === pin) ? pin : '';
+}
+
+/** The owner taps a picture: where, in thousandths of it, so that the spot holds at any width. A key press pins the
+ *  middle. */
+async function tap(flow, ctx, shoot, screen, event) {
+  const at = event.currentTarget.getBoundingClientRect();
+  const along = (px, from, size) => (event.detail ? Math.min(1000, Math.max(0, Math.round(((px - from) / size) * 1000))) : 500);
+  const body = { flow: flow.flow, shoot, screen, x: along(event.clientX, at.left, at.width), y: along(event.clientY, at.top, at.height), once: crypto.randomUUID() };
+  if (busy) return;
+  busy = true;
+  await ctx.tell(async () => { of(flow).pin = (await api.post('flow_pin', body)).id; });
+  busy = false;
+  ctx.draw();
+}
+
+/** A walkthrough's screens as tabs, with the picture of the one that's picked, its pins, and what was suggested there. */
+function pictured(flow, { task, screens, shoot }, ctx, part) {
   const look = of(flow), at = Math.min(look.screen || 0, screens.length - 1), shown = screens[at];
   if (shown.picture && !urls.has(shown.picture)) {
     urls.set(shown.picture, null); // asked once
@@ -38,11 +57,26 @@ function pictured(flow, { task, screens }, ctx) {
   }
   const url = urls.get(shown.picture);
   const tabs = h('div', { class: 'screens', role: 'group', 'aria-label': 'Screens' }, screens.map((one, i) => h('button', { type: 'button', class: 'btn',
-    'data-f': `flow:screen:${i}`, 'aria-pressed': String(i === at), onclick: () => { look.screen = i; ctx.draw(); } }, one.name)));
+    'data-f': `flow:screen:${i}`, 'aria-pressed': String(i === at), onclick: () => { look.screen = i; look.pin = ''; ctx.draw(); } },
+    one.name, one.marked > 0 && h('small', {}, `${one.marked} marked`))));
+  const mark = (pin) => {
+    const dot = h('button', { type: 'button', class: 'pin', 'data-f': `flow:pin:${pin.id}`, 'aria-label': `Spot ${pin.n}`,
+      'aria-pressed': String(look.pin === pin.id), onclick: () => { look.pin = look.pin === pin.id ? '' : pin.id; ctx.draw(); } }, String(pin.n));
+    dot.style.left = `${pin.x / 10}%`; // set here, as the page's policy allows no style in the markup
+    dot.style.top = `${pin.y / 10}%`;
+    return dot;
+  };
+  const tapper = shoot && !ctx.down && h('button', { type: 'button', class: 'tapper', 'data-f': 'flow:tap',
+    'aria-label': `Picture of ${shown.name}. Tap where something is wrong.`, onclick: (event) => tap(flow, ctx, shoot, at, event) });
   const picture = shown.why ? h('p', { class: 'muted' }, shown.why)
-    : url ? h('figure', { class: 'shot small' }, h('img', { src: url, alt: shown.name }))
+    : url ? h('figure', { class: 'shot small picture' }, h('img', { src: url, alt: shown.name }), tapper, shown.pins.map(mark))
       : h('p', { class: 'muted' }, url === '' ? 'ae doesn\'t have this picture any more.' : 'Getting the picture.');
-  return [tabs, picture];
+  const about = openPin(flow) && h('p', { class: 'muted' }, 'What you write in the talk is about that spot. ',
+    h('button', { type: 'button', class: 'underlined', 'data-f': 'flow:close_pin', onclick: () => { look.pin = ''; ctx.draw(); } }, 'Write to the lead instead'));
+  // The picture can show their real data, so they know where a tap sends it before they make one.
+  const sends = tapper && url && !shown.why && h('p', { class: 'muted' }, 'A tap sends this picture, with what\'s on it, to the designer and developer (your AI tool).');
+  const beside = [sends, about, shown.parts.map(part)].flat(4).filter(Boolean);
+  return [tabs, h('div', { class: 'spots' }, picture, beside.length > 0 && h('div', {}, beside))];
 }
 
 /** The owner's press on a step. One at a time, so that two quick ones aren't two moves. */
@@ -61,6 +95,19 @@ function answer(flow, act, ctx) {
   if (act.does === 'choose') return move(ctx, 'flow_choose', { flow: flow.flow, reading: act.reading, choice: act.choice, once: crypto.randomUUID() });
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
   if (act.does === 'retake') return move(ctx, 'flow_retake', { flow: flow.flow, shoot: act.shoot });
+  if (act.does === 'pin_again') return move(ctx, 'flow_pin_again', { flow: flow.flow, pin: act.pin, once: crypto.randomUUID() });
+  if (act.does === 'pick') return move(ctx, 'flow_pick', { flow: flow.flow, pick: act.pick, picked: act.picked });
+  if (act.does === 'pickface') return move(ctx, 'flow_pick_face', { flow: flow.flow, pick: act.pick, face: act.face });
+  if (act.does === 'walked') return move(ctx, 'flow_walked', { flow: flow.flow, once: crypto.randomUUID() });
+  if (act.does === 'walk_back') return move(ctx, 'flow_back', { flow: flow.flow, block: 'walk', once: crypto.randomUUID() });
+  if (act.does === 'tickets') return move(ctx, 'flow_tickets', { flow: flow.flow, shown: act.shown, once: crypto.randomUUID() });
+  if (act.does === 'untickets') return move(ctx, 'flow_untickets', { flow: flow.flow, once: crypto.randomUUID() });
+  if (act.does === 'draw') return move(ctx, 'flow_draw', { flow: flow.flow, once: crypto.randomUUID() });
+  if (act.does === 'pick_sign') return move(ctx, 'flow_pick_sign', { flow: flow.flow, pick: act.pick, set: act.set, key: act.key, once: crypto.randomUUID() });
+  if (act.does === 'pick_sign_example') {
+    const { pick, goes_in, comes_out, failure } = act;
+    return move(ctx, 'flow_pick_sign_example', { flow: flow.flow, pick, goes_in, comes_out, failure, once: crypto.randomUUID() });
+  }
   if (act.does === 'merge') return move(ctx, 'answer', { decision: act.decision, choices: [act.choice] });
   if (act.does === 'wrong') return move(ctx, 'flow_back', { flow: flow.flow, block: 'investigate', once: crypto.randomUUID() });
   if (act.does === 'mode') return move(ctx, 'flow_mode', { flow: flow.flow, mode: act.mode, once: crypto.randomUUID() });
@@ -120,12 +167,21 @@ export function top(flow, ctx, draw, narrow) {
 
 export function writeup(flow, ctx) {
   const { title, tag, text, written, lead, cause, tried, parts = [], acts, left, columns, tries, pictures } = says.pane(flow, of(flow).see);
-  const part = ({ head, text: words, list, none, pre, link, mark, terms }) => {
+  // A design that doesn't open can't be signed off: nobody has seen it.
+  const broken = (act) => ['sign', 'pick_sign'].includes(act.does) && ctx.kept.design_sets.has(act.set) && wrongWith(ctx.kept.design_sets.get(act.set), act.key);
+  // A press under the write-up, or under one part of it, which `of` tells apart from the same words elsewhere.
+  const pressable = (act, of = '') => (broken(act)
+    ? h('button', { type: 'button', class: 'btn', disabled: true }, 'It doesn\'t open, so it can\'t be signed off')
+    : h('button', { type: 'button', class: act.yes ? 'btn yes' : act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${of}${act.words}`,
+      'aria-pressed': act.pressed === undefined ? null : String(act.pressed), onclick: () => answer(flow, act, ctx) }, act.words));
+  const part = ({ head, text: words, list, none, pre, link, mark, terms, acts: its, alone }) => {
     const pairs = terms?.length > 0 && h('dl', { class: 'example' }, terms.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
-    const shown = pairs || (pre ? h('pre', {}, pre) : words ? prose(words) : list?.length > 0 ? bullets(list) : none ? h('p', { class: 'muted' }, none) : null);
-    const all = shown && [head && h('h3', {}, head), shown, link && !ctx.down &&
-      h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}`, onclick: () => answer(flow, link, ctx) }, link.words))];
-    return mark && all ? h('div', { class: 'ends' }, all.filter(Boolean)) : all;
+    const bits = [words && prose(words), pairs, pre && h('pre', {}, pre), list?.length > 0 && bullets(list)].filter(Boolean);
+    const shown = bits.length ? bits : none ? h('p', { class: 'muted' }, none) : null;
+    const presses = its?.length > 0 && !ctx.down && h('div', { class: 'acts' }, its.map((act) => pressable(act, `${act.pick || act.pin}:`)));
+    const all = (shown || presses || alone) && [head && h('h3', {}, head), shown, link && !ctx.down &&
+      h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}${link.pick ? `:${link.pick}` : ''}`, onclick: () => answer(flow, link, ctx) }, link.words)), presses];
+    return mark && all ? h('div', { class: 'ends' }, all.flat().filter(Boolean)) : all;
   };
   // Under Build: a ticket's line, with how far it is. Its title opens the builder's chat.
   const ticket = (one) => {
@@ -149,14 +205,10 @@ export function writeup(flow, ctx) {
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],
     columns && h('div', { class: 'columns' }, columns.map(column)),
     tries?.length > 0 && h('div', {}, tries.map(thing)),
-    pictures && pictured(flow, pictures, ctx),
+    pictures && pictured(flow, pictures, ctx, part),
     parts.map(part),
-  ].flat(2).filter(Boolean);
-  // A design that doesn't open can't be signed off: nobody has seen it.
-  const broken = (act) => act.does === 'sign' && ctx.kept.design_sets.has(act.set) && wrongWith(ctx.kept.design_sets.get(act.set), act.key);
-  const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) => (broken(act)
-    ? h('button', { type: 'button', class: 'btn', disabled: true }, 'It doesn\'t open, so it can\'t be signed off')
-    : h('button', { type: 'button', class: act.yes ? 'btn yes' : act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${act.words}`, onclick: () => answer(flow, act, ctx) }, act.words))),
+  ].flat(4).filter(Boolean);
+  const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) => pressable(act)),
     left && h('span', { class: 'muted' }, left));
   return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body), buttons].filter(Boolean);
 }

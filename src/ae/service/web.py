@@ -35,7 +35,7 @@ from urllib.parse import parse_qsl
 from ae import settings
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import designs, known, looking, preferences, prototypes, reviewed, screens_tried, shut_in
+from ae.service import designs, known, looking, preferences, prototypes, reviewed, screens_tried, shut_in, walk
 from ae.service.desk import as_row, tickets_of
 from ae.service.store import Store, with_pictures
 
@@ -131,6 +131,17 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "flow_pause": ({"flow": TEXT}, {}),
     "flow_read_again": ({"flow": TEXT, "reading": TEXT}, {}),
     "flow_retake": ({"flow": TEXT, "shoot": TEXT}, {}),
+    "flow_pin": ({"flow": TEXT, "shoot": TEXT, "screen": NUMBER, "x": NUMBER, "y": NUMBER, "once": TEXT}, {}),
+    "flow_pin_say": ({"flow": TEXT, "pin": TEXT, "text": TEXT, "once": TEXT}, {}),
+    "flow_pin_again": ({"flow": TEXT, "pin": TEXT, "once": TEXT}, {}),
+    "flow_pick": ({"flow": TEXT, "pick": TEXT, "picked": SWITCH}, {}),
+    "flow_pick_face": ({"flow": TEXT, "pick": TEXT, "face": TEXT}, {}),
+    "flow_walked": ({"flow": TEXT, "once": TEXT}, {}),
+    "flow_tickets": ({"flow": TEXT, "once": TEXT, "shown": TEXT}, {}),
+    "flow_untickets": ({"flow": TEXT, "once": TEXT}, {}),
+    "flow_draw": ({"flow": TEXT, "once": TEXT}, {}),
+    "flow_pick_sign": ({"flow": TEXT, "pick": TEXT, "set": TEXT, "key": TEXT, "once": TEXT}, {}),
+    "flow_pick_sign_example": ({"flow": TEXT, "pick": TEXT, "goes_in": TEXT, "comes_out": TEXT, "failure": TEXT, "once": TEXT}, {}),
     "flow_choose": ({"flow": TEXT, "reading": TEXT, "choice": TEXT, "once": TEXT}, {}),
     "flow_file": ({"flow": TEXT, "text": TEXT}, {}),
     "flow_design": ({"flow": TEXT, "first": SWITCH, "once": TEXT}, {"seen": TEXTS}),
@@ -674,6 +685,44 @@ class Requests:
 
     def flow_retake(self, flow: str, shoot: str) -> dict:
         return self._moved(self.store.flow_retake(flow, shoot))
+
+    def flow_pin(self, flow: str, shoot: str, screen: int, x: int, y: int, once: str) -> dict:
+        return self._moved(self.store.flow_pin(flow, shoot, screen, x, y, once))
+
+    def flow_pin_say(self, flow: str, pin: str, text: str, once: str) -> dict:
+        return self._moved(self.store.flow_pin_say(flow, pin, text, once))
+
+    def flow_pin_again(self, flow: str, pin: str, once: str) -> dict:
+        return self._moved(self.store.flow_pin_again(flow, pin, once))
+
+    def flow_pick(self, flow: str, pick: str, picked: bool) -> dict:
+        return self.store.flow_pick(flow, pick, picked)
+
+    def flow_pick_face(self, flow: str, pick: str, face: str) -> dict:
+        return self.store.flow_pick_face(flow, pick, face)
+
+    def flow_walked(self, flow: str, once: str) -> dict:
+        return self._moved(self.store.flow_walked(flow, once))
+
+    def flow_tickets(self, flow: str, once: str, shown: str) -> dict:
+        walk.make_tickets(self.store, flow, once, self.runner.drop, shown)
+        return self._moved(self.store.flow_row(flow))
+
+    def flow_untickets(self, flow: str, once: str) -> dict:
+        walk.undo_tickets(self.store, flow, once, self.runner.drop)
+        return self._moved(self.store.flow_row(flow))
+
+    def flow_draw(self, flow: str, once: str) -> dict:
+        return self._moved(self.store.flow_draw(flow, once))
+
+    def flow_pick_sign(self, flow: str, pick: str, set: str, key: str, once: str) -> dict:
+        if problem := designs.problem(self.store, set, key):
+            raise AeError(f"That design can't be shown, so it can't be signed off. {problem}")
+        return self._moved(self.store.flow_pick_sign(flow, pick, set, key, once))
+
+    def flow_pick_sign_example(self, flow: str, pick: str, goes_in: str, comes_out: str, failure: str, once: str) -> dict:
+        return self._moved(self.store.flow_pick_sign_example(
+            flow, pick, {"goes_in": goes_in, "comes_out": comes_out, "failure": failure}, once))
 
     def flow_choose(self, flow: str, reading: str, choice: str, once: str) -> dict:
         made = self.store.flow_choose(flow, reading, choice, once)

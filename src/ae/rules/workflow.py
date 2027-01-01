@@ -118,6 +118,9 @@ PLANS = (("feature", "plan"), ("feature", "review"))
 ASKS = (("feature", "buildable"),)
 # Where a developer tries what was merged. What they find waits for the owner, so nothing moves by it.
 TRIALS = (("feature", "check"),)
+# At a walkthrough, a designer and then a developer read about each spot that the owner pins: see `next_pin_reading`.
+PIN_DESIGN, PIN_COST = "pin-design", "pin-cost"
+PIN_READINGS = (PIN_DESIGN, PIN_COST)
 # What ae does next to read for a step. `BEGIN` takes a developer, and the others are only records.
 BEGIN, MOVE, STICK, READ_AGAIN = "begin", "move", "stick", "read again"
 
@@ -153,6 +156,24 @@ def next_reading(run: flows.Run, paused: bool, readings: Sequence[Row], more: bo
     # A limit passes and a restart is nobody's fault. Signed out, only the owner can put right.
     failed = sum(one["state"] == FAILED for one in readings)
     return STICK if last["state"] == FAILED and (last["how"] == SIGNED_OUT or failed >= TRIES) else BEGIN
+
+
+def next_pin_reading(paused: bool, readings: Sequence[Row]) -> tuple[str, str]:
+    """What's to be done about a pin, and for which reading: `BEGIN` it, or the pin is `STICK`. Nothing while one runs or
+    once both have answered. `readings` are those of the pin as it's asked about now."""
+    if paused:
+        return "", ""
+    for block in PIN_READINGS:
+        its = [one for one in readings if one["block"] == block]
+        if not its:
+            return BEGIN, block
+        if its[-1]["state"] == GOING:
+            return "", block
+        if its[-1]["state"] != DONE:
+            failed = sum(one["state"] == FAILED for one in its)
+            last = its[-1]
+            return (STICK if last["state"] == FAILED and (last["how"] == SIGNED_OUT or failed >= TRIES) else BEGIN), block
+    return "", ""
 
 
 # The stages, as data.

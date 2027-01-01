@@ -319,3 +319,10 @@ def test_once_building_has_begun_the_plan_review_cant_be_skipped() -> None:
     run = _at("feature", "review")
     with pytest.raises(AeError, match="can't be skipped"):
         flows.skip(run, {"started": True})
+
+
+def test_a_walkthrough_at_tickets_builds_only_what_is_a_signed_picks_own_work() -> None:
+    run = _at("walk", "tickets")
+    assert _may(run) == {"design", "plan"}
+    assert all(not flows.why_not_do(run, action, own=True) for action in ("build", "review", "merge"))
+    assert flows.why_not_do(_at("walk", "pick"), "build", own=True)

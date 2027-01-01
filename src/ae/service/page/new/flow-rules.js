@@ -28,8 +28,14 @@ const shownExample = (flow) => PARTS.filter(([part]) => flow.example?.[part]).ma
 /** Whether a new feature is at its design or example, where only the owner's press goes on. */
 const atSignOff = (flow) => flow.kind === 'feature' && flow.at === 'design';
 
+/** The picks of a walkthrough that have their tickets: those that are designed, signed off and built at Tickets. */
+const ticketed = (flow) => (flow.spots?.picks || []).filter((one) => one.picked && one.ticket);
+/** Whether the owner can sign off a pick now: its worked example is whole, or its design is there to open. */
+const toSign = (one) => !one.signed && (one.face === 'back' ? PARTS.every(([part]) => one.example?.[part]) : Boolean(one.drawn && !one.drawing));
+
 /** Whether its chat waits for the owner to sign a design or an example off. */
 export function waitsToSign(flow) {
+  if (flow.kind === 'walk') return flow.at === 'tickets' && ticketed(flow).some(toSign);
   if (atSignOff(flow) && flow.face === 'back') return wholeExample(flow) && !flow.to_change;
   const signs = atSignOff(flow) || (flow.at === 'fix' && unsigned(flow));
   return Boolean(signs && flow.design?.set && !flow.design.making);
@@ -197,13 +203,85 @@ function walking(flow, step) {
     return doc('', read ? 'The developer is choosing which screens to picture.' : 'Nothing yet.');
   }
   const again = (words) => (now ? [{ does: 'retake', shoot: taken.id, words }] : []);
+  const spots = flow.spots || { pins: [], picks: [] };
   if (taken.state === 'failed') return doc('', `No pictures. ${taken.why}`, { acts: again('Try again') });
   if (taken.state !== 'done') {
     const count = taken.screens.length === 1 ? '1 screen' : `${taken.screens.length} screens`;
     return doc(flow.paused ? 'Paused' : '', `Taking pictures of ${count}.`);
   }
-  const some = taken.screens.some((one) => one.picture);
-  return doc('', step.write_up, { pictures: { task: taken.task, screens: taken.screens }, acts: again(some ? 'Take again' : 'Try again') });
+  const some = taken.screens.some((one) => one.picture), picked = spots.picks.filter((one) => one.picked).length;
+  const screens = taken.screens.map((screen) => {
+    const pins = spots.pins.filter((pin) => pin.screen === screen.name).map((pin, i) => ({ ...pin, n: i + 1 }));
+    return { ...screen, pins, marked: pins.length, parts: pins.flatMap((pin) => suggested(spots, pin, now)) };
+  });
+  const choose = { does: 'walked', words: picked ? `Choose, ${picked} picked` : 'Choose', go: picked > 0 };
+  return doc('', step.write_up, { pictures: { task: taken.task, screens, shoot: now ? taken.id : '' },
+    acts: [...again(some ? 'Take again' : 'Try again'), ...(now && some ? [choose] : [])] });
+}
+
+const pickIt = (one) => ({ does: 'pick', words: one.picked ? 'Picked' : 'Left out', pick: one.id, picked: !one.picked, pressed: one.picked });
+
+/** What was suggested about one spot, under its screen. */
+function suggested(spots, pin, now) {
+  const its = spots.picks.filter((one) => one.pin === pin.id);
+  const none = { reading: 'The designer and developer are looking at it.', limit: `${pin.why} It goes on once that's over.`,
+    stuck: pin.why }[pin.state] || (its.length ? '' : 'Nothing was suggested here. Say what\'s wrong with it.');
+  const retry = now && pin.state === 'stuck' ? [{ does: 'pin_again', words: 'Try again', pin: pin.id }] : [];
+  return [{ head: `Spot ${pin.n}`, none, acts: retry, alone: true },
+    ...its.map((one) => ({ text: one.text, acts: now && !one.begun ? [{ ...pickIt(one), words: one.picked ? 'Picked' : 'Pick' }] : [] }))];
+}
+
+const ends = (one) => (one.face === 'front' ? 'Front end' : 'Back end only');
+const toWalk = (words) => ({ does: 'walk_back', words });
+
+/** What was picked at a walkthrough, with the end that each is, and the press that makes their tickets. */
+function choosing(flow) {
+  const { picks = [], tickets } = flow.spots || {}, now = flow.at === 'pick';
+  const count = picks.filter((one) => one.picked).length, several = count === 1 ? 'ticket' : 'tickets';
+  const parts = picks.map((one) => ({ head: one.text, text: `${one.screen}. ${ends(one)}${one.begun ? '. Building has begun.' : ''}`,
+    acts: now && !one.begun ? [pickIt(one)] : [],
+    link: now && !one.ticket ? { does: 'pickface', words: `Change to ${one.face === 'front' ? 'back end only' : 'front end'}`,
+      pick: one.id, face: one.face === 'front' ? 'back' : 'front' } : null }));
+  if (now && count) parts.push({ head: 'The tickets will say', pre: tickets });
+  const acts = !now ? [] : count ? [{ does: 'tickets', words: `Make ${count} ${several}`, yes: true, shown: tickets }] : [toWalk('Back to the walkthrough')];
+  return { title: 'Your pick', tag: `${count} picked`, text: count ? '' : 'Nothing picked yet.', written: false, parts, acts };
+}
+
+/** How far one pick is, in a few words. */
+function far(one) {
+  if (one.work === 'done') return 'Built';
+  if (one.building) return 'Building';
+  if (one.signed) return 'Signed off';
+  if (one.face === 'back') return 'An example to sign off';
+  return one.drawing ? 'Being drawn' : one.drawn ? 'Waits for you' : 'A design to sign off';
+}
+
+/** A walkthrough's tickets, each with its own sign-off, which is the only thing that has it built. */
+function ticketing(flow, step) {
+  const picks = ticketed(flow), now = flow.at === 'tickets';
+  if (!picks.length) {
+    return { title: 'Tickets', tag: '', text: 'No tickets.', written: false, parts: [], acts: now ? [toWalk('Back to the walkthrough')] : [] };
+  }
+  const parts = picks.map((one) => {
+    const part = { head: one.text, text: `${one.screen}, ticket ${one.ticket}. ${ends(one)}. ${far(one)}.` };
+    if (!now || one.signed || one.work === 'done') return part;
+    if (one.face === 'back') {
+      return { ...part, terms: shownExample(one), acts: toSign(one) ? [{ does: 'pick_sign_example', words: 'Sign off the example', yes: true, pick: one.id, ...one.example }] : [] };
+    }
+    if (!one.drawn) return part;
+    const its = drawn(one.drawn, '', !one.drawing);
+    return { ...part, list: its.part.list, acts: its.acts.map((act) => (act.does === 'sign' ? { ...act, does: 'pick_sign', pick: one.id } : act)) };
+  });
+  if (step.write_up) parts.push({ none: step.write_up });
+  const waits = picks.filter((one) => !one.signed && one.work !== 'done');
+  const undrawn = picks.filter((one) => one.face === 'front' && !one.design).length;
+  const acts = !now ? [] : [
+    ...(undrawn ? [{ does: 'draw', words: `Start on the ${undrawn === 1 ? 'design' : 'designs'}`, go: true }] : []),
+    ...(picks.some((one) => one.building || one.work === 'done') ? [] : [{ does: 'untickets', words: 'Undo' }]),
+    toWalk('Keep walking through')];
+  const tag = picks.every((one) => one.work === 'done') ? 'Built' : picks.some((one) => one.building) ? 'Building'
+    : waits.some(toSign) ? 'Waits for you' : 'In the backlog';
+  return { title: 'Tickets', tag, text: waits.length ? 'Nothing is built until you sign it off.' : '', written: false, parts, acts };
 }
 
 const BUSY = { walk: { walk: 'The developer is choosing the screens' }, bug: { investigate: 'The developer is making it happen' }, feature: { buildable: 'A developer is checking it can be built',
@@ -213,12 +291,17 @@ const UNTOLD = ['plan', 'review', 'check'];
 
 /** What the talk says while a developer reads for the step it's at. Empty for none. */
 export function atWork(flow) {
+  if (flow?.kind === 'walk' && ['walk', 'pick'].includes(flow.at) && flow.spots?.pins.some((one) => one.state === 'reading')) {
+    return 'The designer and developer are looking at that spot';
+  }
   const step = flow?.steps.find((one) => one.block === flow.at);
   return step?.reading?.state === 'going' ? BUSY[flow.kind]?.[step.block] || '' : '';
 }
 
-/** Who the box says it's to, and its hint: the developer at a step that's read for, and the lead at your check. */
-export function box(flow) {
+/** Who the box says it's to, and its hint: the developer at a step that's read for, and the lead at your check. `pin` is
+ *  the spot of a walkthrough that's open, if one is. */
+export function box(flow, pin) {
+  if (pin) return { to: 'Designer and developer', hint: 'What\'s wrong with it?' };
   if (flow && atSignOff(flow) && flow.face === 'back') return { to: 'Lead', hint: 'Say what\'s wrong with it' };
   if (flow && (atSignOff(flow) || (flow.at === 'fix' && unsigned(flow))) && flow.design?.set) return { to: 'Designer', hint: 'Say what to change' };
   if (flow?.at === 'check' && flow.fix) return { to: 'Lead', hint: 'Say if it\'s still wrong' };
@@ -364,6 +447,8 @@ export function pane(flow, see) {
   if (flow.kind === 'feature' && step.block === 'build' && flow.at === 'build' && !flow.started && flow.plan) return planned(flow, step);
   if (flow.kind === 'feature' && step.block === 'check' && step.state !== 'skipped' && (step.reading || flow.at === 'check')) return trying(flow, step);
   if (flow.kind === 'walk' && step.block === 'walk' && step.state !== 'skipped') return walking(flow, step);
+  if (flow.kind === 'walk' && step.block === 'pick' && step.state !== 'skipped') return choosing(flow);
+  if (flow.kind === 'walk' && step.block === 'tickets' && step.state !== 'skipped') return ticketing(flow, step);
   if (step.state === 'skipped' && !(flow.fix?.done && step.block === 'check')) return { title: step.title, tag: 'Skipped', text: 'This step wasn\'t done, so there\'s nothing to show.', written: false, acts: [] };
   const [title, empty] = PANES[flow.kind]?.[step.block] || [step.title, 'Nothing yet.'];
   if (step.reading && step.state !== 'done') return flow.kind === 'feature' ? buildable(flow, step) : reading(step, empty);

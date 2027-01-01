@@ -88,6 +88,12 @@ def aliases(folder: Path, never: Sequence[str]) -> tuple[str, ...]:
     return ()
 
 
+def published(project: dict[str, Any]) -> bool:
+    """Whether a ticket that's made for this project leaves the laptop."""
+    name = project["settings"]
+    return bool(name) and settings.load_project(name).tickets == "github"
+
+
 def tickets_of(project: dict[str, Any]) -> tickets.Store:
     """A project that was made on the page has its tickets in files, under its own id."""
     name = project["settings"] or project["id"]

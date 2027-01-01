@@ -967,7 +967,7 @@ def test_a_walkthrough_says_that_its_screens_are_being_chosen_and_then_pictured(
 @needs_node
 def test_the_pictures_show_with_take_again_and_a_failure_with_try_again():
     title, text, acts, pictures = pane(walking(take("done")))
-    assert (title, text, acts) == ("Screenshots", "Two screens.", [("retake", "Take again")])
+    assert (title, text, acts) == ("Screenshots", "Two screens.", [("retake", "Take again"), ("walked", "Choose")])
     assert [one["name"] for one in pictures["screens"]] == ["Recipes", "A step"]
     nothing = take("done", screens=(("Recipes", "", "Nothing matches."),))
     assert pane(walking(nothing))[2] == [("retake", "Try again")]

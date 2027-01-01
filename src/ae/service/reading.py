@@ -13,7 +13,7 @@ from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 from typing import Any, Callable
 
-from ae import sessions, tickets, worktrees
+from ae import sessions, settings, tickets, worktrees
 from ae.errors import AeError
 from ae.rules import going, rip, worker, workflow
 from ae.service import app_of, copies, looking, reviewed, workers
@@ -34,8 +34,8 @@ class Readings:
         """`git_of` keeps others from changing a repo meanwhile, and `wake` is told once there's more to do."""
         self._store, self._tool, self._clock, self._git_of, self._wake = store, tool, clock, git_of, wake
         self._lock = threading.RLock()
-        self._going: dict[str, _Reading] = {}  # by their flow
-        self._ready_at: dict[str, float] = {}  # when a flow's limit is over
+        self._going: dict[str, _Reading] = {}  # by their flow, or by the pin that they're about
+        self._ready_at: dict[str, float] = {}  # when such a one's limit is over
         self._swept = self._closing = False
 
     def look(self) -> None:
@@ -54,7 +54,13 @@ class Readings:
                     continue
                 row = self._store.begin_reading(flow, _usual_tool())
                 if row:
-                    self._going[flow] = _Reading(self, row)
+                    self._going[flow] = _Reading(self, row, flow)
+            for pin in self._store.pins_to_read():
+                if pin in self._going or self._clock() < self._ready_at.get(pin, 0):
+                    continue
+                row = self._store.begin_pin_reading(pin, _usual_tool())
+                if row:
+                    self._going[pin] = _Reading(self, row, pin)
 
     def going(self) -> list[threading.Thread]:
         with self._lock:
@@ -96,19 +102,19 @@ class Readings:
             with suppress(AeError, OSError):
                 copies.clear(_main(self._store.project_of(conversation)), reading, KIND)
 
-    def _over(self, flow: str, until: float) -> None:
+    def _over(self, key: str, until: float) -> None:
         with self._lock:
-            self._going.pop(flow, None)
+            self._going.pop(key, None)
             if until:
-                self._ready_at[flow] = until
+                self._ready_at[key] = until
         self._wake()
 
 
 class _Reading:
     """One developer's reading, from the copy to the record of what came of it."""
 
-    def __init__(self, readings: Readings, row: dict[str, Any]) -> None:
-        self._readings, self._store = readings, readings._store
+    def __init__(self, readings: Readings, row: dict[str, Any], key: str) -> None:
+        self._readings, self._store, self._key = readings, readings._store, key
         self.id, self.flow, self.tool = row["id"], row["flow"], row["tool"]
         self._stop = threading.Event()
         self._there = threading.Event()  # its worker
@@ -161,7 +167,7 @@ class _Reading:
             if main:
                 with suppress(AeError, OSError):
                     copies.clear(main, self.id, KIND)
-            self._readings._over(self.flow, until)
+            self._readings._over(self._key, until)
 
     def _read(self, main: Path, copy: copies.Copy, given: dict[str, Any]) -> workers.Outcome | None:
         """None if it was stopped before anyone began."""
@@ -182,7 +188,7 @@ class _Reading:
         job = workers.Job(
             role=worker.READER, name=f"read-{given['block']}-{self.id[:8]}", folder=copy.folder, asked=asked, tool=self.tool,
             model=choice.model, effort=choice.effort, most=MOST, copy_of=main, python_path=copy.python_path,
-            must_ask=(given["kind"], given["block"]) in workflow.ASKS, gives=gives)
+            must_ask=(given["kind"], given["block"]) in workflow.ASKS, gives=gives, shown=_pictures(given.get("picture")))
         self._worker = workers.Worker(job, self._hear, self._readings._tool)
         self._there.set()
         while (outcome := self._worker.wait(0.1)) is None:
@@ -197,6 +203,15 @@ class _Reading:
         self._there.wait()
         with suppress(sessions.Closed, sessions.Over):
             self._worker.answer(event.id, sessions.Answer(yes=False, note=rip.NOT_BY_ITSELF, from_ae=True))
+
+
+def _pictures(named: tuple[str, str, str] | None) -> tuple[tuple[str, bytes], ...]:
+    """The picture that a spot was pinned on, for whoever answers about it: what it shows, and its bytes."""
+    if not named:
+        return ()
+    task, name, what = named
+    content = looking.kept(settings.data_dir(), task, name)
+    return ((what, content),) if content else ()
 
 
 def _main(project: dict[str, Any], repo: str | None = None) -> Path:

@@ -18,7 +18,7 @@ from ae import service, settings, tickets
 from ae.errors import AeError
 from ae.rules import flows, now
 from ae.rules.counting import Counting
-from ae.service import designs, looking, planning, web
+from ae.service import designs, looking, planning, walk, web
 from ae.service.desk import tickets_of
 
 
@@ -267,6 +267,43 @@ def to_sign_off(served, project, monkeypatch):
     return flow, drawn
 
 
+def at_its_walk(served, project, monkeypatch, name):
+    """A walkthrough with a pin that's answered, brought to where the request of that name is pressed. What it names."""
+    store = served.store
+    talk = store.start_flow(project, "walk", "Cooking.", "prove", "walked")["id"]
+    flow = store.flow_of(talk)["id"]
+    ended = {"items": [], "found": True, "question": {"ask": "", "choices": [], "pick": ""}, "sensitive": "no",
+             "changes_screen": "no"}
+    screen = {"name": "A step", "path": "/cook", "clicks": []}
+    store.end_reading(store.begin_reading(flow, "claude")["id"], "done", report={**ended, "summary": "One.", "screens": [screen]})
+    (shoot,) = store.wanted_shoots()
+    store.begin_shoot(shoot["id"])
+    store.end_shoot(shoot["id"], "done", "", [{**screen, "picture": "step.png", "why": ""}])
+    pin = store.flow_pin(flow, shoot["id"], 0, 500, 500, "tapped")["id"]
+    example = {"goes_in": "One.", "comes_out": "Two.", "failure": "Three."}
+    option = {"text": "Show it larger", "files": ["cook.py"], "back_end": name != "flow_pick_sign", **example}
+    for report in ({"summary": "Small.", "suggestions": []}, {"summary": "Cheap.", "options": [option]}):
+        store.end_reading(store.begin_pin_reading(pin, "claude")["id"], "done", report={**ended, **report})
+    (pick,) = store.picks_of(flow)
+    given = {"{walk}": flow, "{shoot}": shoot["id"], "{pin}": pin, "{pick}": pick["id"]}
+    if name in ("flow_tickets", "flow_untickets", "flow_draw", "flow_pick_sign", "flow_pick_sign_example"):
+        store.flow_pick(flow, pick["id"], True)
+        store.flow_walked(flow, "chosen")
+    if name in ("flow_untickets", "flow_draw", "flow_pick_sign", "flow_pick_sign_example"):
+        walk.make_tickets(store, flow, "made", drop=lambda task: None)
+    if name == "flow_pick_sign":
+        store.flow_draw(flow, "drawing")
+        called = store.picks_of(flow)[0]["design"]
+        made = store.ask_for_designs(talk, ticket="", title=called, agent=AGENTS["builder"], agreed={
+            "what": "How it looks.", "count": 1, "right": [], "checks": "", "setup": "", "repo": "shop", "into": "main",
+            "lands": "laptop"})
+        given["{drawn}"] = store.keep_designs(talk, called, 1, repo="/gone", sha="0" * 40, designs=[
+            {"key": "A", "name": "Way A", "line": "Bigger.", "good": "", "bad": "", "look": [], "file": "a.html"}],
+            pick="", says="", task=made["id"])["id"]
+        monkeypatch.setattr(designs, "problem", lambda store, id, key: "")  # it has no repo to be read from
+    return given
+
+
 EVERY_REQUEST = [
     ("GET", "state", None),
     ("GET", "now", None),
@@ -310,6 +347,17 @@ EVERY_REQUEST = [
     ("POST", "flow_resume", {"flow": "{flow}"}),
     ("POST", "flow_read_again", {"flow": "{flow}", "reading": "r"}),
     ("POST", "flow_retake", {"flow": "{flow}", "shoot": "s"}),
+    ("POST", "flow_pin", {"flow": "{walk}", "shoot": "{shoot}", "screen": 0, "x": 700, "y": 660, "once": "wp"}),
+    ("POST", "flow_pin_say", {"flow": "{walk}", "pin": "{pin}", "text": "Too small.", "once": "ws"}),
+    ("POST", "flow_pin_again", {"flow": "{walk}", "pin": "{pin}", "once": "wa"}),
+    ("POST", "flow_pick", {"flow": "{walk}", "pick": "{pick}", "picked": True}),
+    ("POST", "flow_pick_face", {"flow": "{walk}", "pick": "{pick}", "face": "front"}),
+    ("POST", "flow_walked", {"flow": "{walk}", "once": "wc"}),
+    ("POST", "flow_tickets", {"flow": "{walk}", "once": "wt", "shown": "As shown."}),
+    ("POST", "flow_untickets", {"flow": "{walk}", "once": "wu"}),
+    ("POST", "flow_draw", {"flow": "{walk}", "once": "wd"}),
+    ("POST", "flow_pick_sign", {"flow": "{walk}", "pick": "{pick}", "set": "{drawn}", "key": "A", "once": "wg"}),
+    ("POST", "flow_pick_sign_example", {"flow": "{walk}", "pick": "{pick}", "goes_in": "One.", "comes_out": "Two.", "failure": "Three.", "once": "wx"}),
     ("POST", "flow_file", {"flow": "{flow}", "text": "What the owner saw"}),
     ("POST", "flow_design", {"flow": "{flow}", "first": True, "once": "fd"}),
     ("POST", "flow_sign", {"flow": "{signing}", "set": "{drawn}", "key": "A", "once": "fg"}),
@@ -383,6 +431,8 @@ def request_of(request, served, chat, monkeypatch):
         given["{feature}"] = served.store.flow_of(talk)["id"]
     if request.param[1] == "flow_sign":
         given["{signing}"], given["{drawn}"] = to_sign_off(served, project, monkeypatch)
+    if request.param[1].startswith(("flow_pi", "flow_walked", "flow_tickets", "flow_untickets", "flow_draw")):
+        given |= at_its_walk(served, project, monkeypatch, request.param[1])
     text = json.dumps(request.param)
     for name, id in given.items():
         text = text.replace(name, id)

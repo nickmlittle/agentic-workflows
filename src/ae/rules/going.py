@@ -211,6 +211,16 @@ BRIEFS = {
         "whole app's main screens: for each its path, and what to click from there, by CSS selectors that are in the "
         "code. Don't start the app, and don't suggest changes."
     ),
+    ("walk", "pin-design"): (
+        "The owner is walking through this app, looking at a picture of one of its screens, and tapped a spot where "
+        "something bothers them. Answer as its designer. Look at the picture, read the code of that screen, and say what "
+        "you make of that spot and what would help. If they said what's wrong, answer that. Change nothing."
+    ),
+    ("walk", "pin-cost"): (
+        "The owner is walking through this app, looking at a picture of one of its screens, and tapped a spot where "
+        "something bothers them. Answer as its developer. Read the code of that screen, and say what each change that "
+        "would help costs here, with the files that it changes. Plan nothing more, and change nothing."
+    ),
     ("bug", "investigate"): (
         "The owner says that something goes wrong. Make it happen, or find in the code why it does, and say why. If you "
         "can't, say what you tried, and ask the one thing that would help most, with choices to pick from."
