@@ -241,7 +241,7 @@ A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it 
 
 **Type "/" to see the commands**, each with what it does.
 
-**The lead answers in about five lines.** "/more", or just "more", gives the rest of its last answer. Something that's wrong, or that only you can decide, is in the short answer too.
+**The lead answers in about five lines** when you ask how things stand or something simple. For a bug, a "why" or a choice, it takes the room it needs, and says what it hasn't checked. "/more", or just "more", gives the rest of its last answer. Something that's wrong, or that only you can decide, is in the short answer too.
 
 **Nothing is built in a project until you switch work on there**, each by itself. [Your first piece of work](first-work.md) goes through it from the start. The lead looks up how a fresh copy is got ready and checked, and asks you. Before your yes you see those commands, what the checks leave out, whether work leaves this laptop, what holds an agent, and who may still be open in a terminal. A yes that you write in the talk doesn't count, only the button does. The project's settings show it again, and switch it off.
 
