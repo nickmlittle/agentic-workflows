@@ -42,7 +42,13 @@ def talk(home, monkeypatch):
 
 def desk(talk):
     project = {**talk.store.project(talk.project), "settings": "shop"}  # one that has notes
-    return Desk(talk.store, project, talk.chat, works=SimpleNamespace(tool=talk.tools, wake=lambda: None), make=talk.make)
+    return Desk(talk.store, project, talk.chat, works=works(talk), make=talk.make)
+
+
+def works(talk):
+    """What the desk uses of the engine. A plan has it look at the app again, which has tests of its own."""
+    trials = SimpleNamespace(planning=lambda project, conversation: None)
+    return SimpleNamespace(tool=talk.tools, wake=lambda: None, trials=trials)
 
 
 def uses(talk, name, /, **given):
@@ -105,7 +111,7 @@ def test_the_recommender_can_read_nothing_of_the_owners(talk, name, tmp_path):
     checkout = tmp_path / "work" / "shop"
     checkout.mkdir(parents=True)
     project = {**talk.store.project(talk.project), "folders": [str(checkout)]}
-    at = Desk(talk.store, project, talk.chat, works=SimpleNamespace(tool=talk.tools, wake=lambda: None))
+    at = Desk(talk.store, project, talk.chat, works=works(talk))
     worked, told = sessions.use(at.tools(), "ask_owner", ASKED)
     assert worked, told
     (session,) = talk.tools.opened

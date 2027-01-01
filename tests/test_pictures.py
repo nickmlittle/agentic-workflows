@@ -73,6 +73,7 @@ def stock(path):
         return db.execute("SELECT * FROM stock ORDER BY name").fetchall()
 
 
+@posix
 def test_before_the_apps_real_data_it_gets_only_what_git_tracks_and_no_data_file(shop, tmp_path, git):
     (shop / "seed.db").write_bytes(b"made up")
     git("add", "-f", "seed.db", cwd=shop)
@@ -752,6 +753,7 @@ def test_the_checkout_of_a_commit_runs_no_hook(shop, git, tmp_path):
     assert not ran.exists()
 
 
+@posix
 def test_a_copy_that_isnt_wanted_any_more_while_it_is_made_starts_no_program(monkeypatch, shop, git, tmp_path):
     monkeypatch.setattr(sys, "platform", "darwin")
     launched = []
