@@ -3216,6 +3216,28 @@ def test_a_plain_chat_starts_nothing_on_a_features_start_building(world, git):
     assert task["state"] == rules.PROPOSED and [one["kind"] for one in world.open_questions()] == ["work"]
 
 
+@pytest.mark.parametrize("state", ["planned", "done"])
+def test_start_building_a_feature_of_a_stream_builds_in_that_stream(world, git, state):
+    chat, flow = ready_to_start(world)
+    project = world.store.project_of(chat)
+    tracker = tickets_of(project)
+    epic = tracker.new(tickets.Draft("Gifts", "", "epic", status="in progress")).id
+    assert streams.look(world.store, project["id"], tracker, wanted=epic) == ""
+    its = world.store.stream_of(project["id"], epic)
+    if state == "done":
+        tracker.set_status(epic, "done")
+        assert streams.look(world.store, project["id"], tracker) == ""
+        world.store.change_stream(its["id"], state="under way")  # as the press that started the feature leaves it
+    world.store.tie(chat, its["id"])
+    builds_each(world)
+    presses_start(world, flow)
+    world.goes_on()
+    assert [one["id"] for one in world.store.streams(project["id"])] == [its["id"]]
+    assert world.store.stream(its["id"])["state"] == "under way"
+    assert {tracker.show(one["ticket"]).parent for one in of_the_flow(world)} == {epic}
+    assert {one["stream"] for one in of_the_flow(world)} == {its["id"]}
+
+
 def test_a_dropped_ticket_isnt_shown_as_merged(world, git):
     chat, flow = ready_to_start(world)
     builds_each(world)

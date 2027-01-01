@@ -43,7 +43,9 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
               if streams.shows(one, records["plans"], records["tasks"], records["conversations"])]
 
     # A piece of work can be approved before its stream's plan is, so such a stream is shown as any other.
-    begun = {one["stream"] for one in going}
+    # So is one that a flow is going on in, also while it waits for the owner and nothing is being built or drawn.
+    talks = {one["id"]: one["stream"] for one in records["conversations"]}
+    begun = {one["stream"] for one in going} | {talks.get(one["conversation"]) for one in records["flows"] if one["at"]}
     projects, planned = [], []
     for project in records["projects"]:
         its = [one for one in records["tasks"] if one["project"] == project["id"]]
@@ -416,12 +418,15 @@ def _waits(records: Mapping[str, Any], asked: Sequence[Row]) -> list[dict[str, A
     tasks = {one["id"]: one for one in records["tasks"]}
     talks = {one["id"]: one for one in (*records["conversations"], *records["worker_conversations"])}
     by_id = {one["id"]: one for one in records["streams"]}
+    flowing = {one["conversation"] for one in records["flows"]}
     found = []
     for one in sorted(asked, key=lambda one: one["asked"]):
         task = tasks.get(_task_of(one, records) or "")
         stream = by_id.get((task or talks.get(one["conversation"]) or {}).get("stream") or "")
-        # A plan to agree to, and any question in a chat of a stream that nobody has begun, which is about its plan.
-        plan = one["kind"] == PLAN or (not task and bool(stream) and stream["state"] == streams.PLANNED and one["kind"] in (QUESTION, TICKETS))
+        # A plan to agree to, and any question in a chat of a stream that nobody has begun, which is about its plan. One
+        # of a flow's chat is about that flow.
+        plan = one["kind"] == PLAN or (not task and bool(stream) and stream["state"] == streams.PLANNED
+                                       and one["conversation"] not in flowing and one["kind"] in (QUESTION, TICKETS))
         title = task["title"] if task else stream["title"] if stream else (talks.get(one["conversation"]) or {}).get("title", "")
         work = records["works"].get(task["id"]) if task and one["kind"] == HELD else None
         found.append({

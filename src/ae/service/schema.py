@@ -38,6 +38,30 @@ def _note_what_streams_had(db: sqlite3.Connection) -> None:
         db.execute("UPDATE stream SET had = ? WHERE id = ?", (json.dumps(had), stream["id"]))
 
 
+def _tie_features_to_their_streams(db: sqlite3.Connection) -> None:
+    """A feature started from a stream's plan had a chat, and designs, of no stream. One that has started building has a
+    stream of its own by now, and one of a stream that's done would be hidden under it, so both stay as they are."""
+    built = {json.loads(about).get("flow") for (about,) in db.execute(
+        "SELECT about FROM decision WHERE kind = 'plan' AND state = 'answered' AND choices = '[\"yes\"]'")}
+    rev = db.execute("SELECT rev FROM clock").fetchone()[0] + 1
+    for asked, about, outcome in db.execute(
+            "SELECT conversation, about, outcome FROM decision WHERE kind = 'plan' AND state = 'answered' "
+            "AND choices = '[\"feature\"]' ORDER BY rowid").fetchall():
+        chat = json.loads(outcome).get("feature")
+        stream = db.execute(
+            "SELECT id FROM stream WHERE state NOT IN ('done', 'dropped') AND id = COALESCE("
+            "(SELECT stream FROM plan WHERE id = ?), (SELECT stream FROM conversation WHERE id = ?))",
+            (json.loads(about)["plan"], asked)).fetchone()
+        flow = db.execute("SELECT id FROM flow WHERE conversation = ?", (chat,)).fetchone()
+        if not stream or not flow or flow[0] in built:
+            continue
+        if db.execute("UPDATE conversation SET stream = ?, rev = ? WHERE id = ? AND stream IS NULL",
+                      (stream[0], rev, chat)).rowcount:
+            db.execute("UPDATE task SET stream = ?, rev = ? WHERE conversation = ? AND stream IS NULL AND ticket = ''",
+                       (stream[0], rev, chat))
+    db.execute("UPDATE clock SET rev = ?", (rev,))
+
+
 # Each step makes the next version. Never change one that people have: add another.
 STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
     (
@@ -671,6 +695,8 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
     (
         "ALTER TABLE flow ADD COLUMN practice TEXT",
     ),
+    # Features that were started from a stream's plan are that stream's.
+    (_tie_features_to_their_streams,),
 )
 
 

@@ -691,11 +691,24 @@ class Store:
                 # The new feature is there, or the answer isn't.
                 feature = self.start_flow(asked["project"], "feature", planning.as_words(asked["about"]), "prove", f"plan:{decision}")
                 answered = self._put("decision", decision, outcome={**answered["outcome"], "feature": feature["id"]})
+                self._of_its_stream(asked, feature["id"])
             if asked["kind"] == decisions.SWITCH:
                 if before != self._switched(asked["project"]):  # the lead hears of the new one, and not of the old
                     self._nobody_waits_for(before.get(asked["about"]["repo"]))
                 self._look_at_questions(asked["project"])
             return answered
+
+    def _of_its_stream(self, asked: Row, feature: str) -> None:
+        """A new feature's chat is the stream's that its plan is of, or else the one that it was planned in. A stream that
+        was done has more to do after all."""
+        stream = (self._one("plan", asked["about"]["plan"])["stream"]
+                  or self._one("conversation", asked["conversation"])["stream"])
+        its = stream and self._one("stream", stream)
+        if not its or its["state"] == streams.DROPPED:
+            return
+        self.tie(feature, its["id"])
+        if its["state"] == streams.DONE:
+            self._set_stream(its, streams.UNDER_WAY)
 
     def _may_answer(self, asked: Row, choices: list[str] | None, words: str) -> None:
         _must_fit(asked, choices, words)
@@ -2076,9 +2089,13 @@ class Store:
     def _build_first(self, found: Row) -> Row:
         """The stream's plan of a feature's first, and the owner's yes to it."""
         chat = found["conversation"]
-        content = planning.started(found["plan"]["content"], self._one("conversation", chat)["title"], chat, _now())
-        project = self._one("conversation", chat)["project"]
-        its = self._add("plan", project=project, conversation=chat, content=content, stream=None, made=_now())
+        talk = self._one("conversation", chat)
+        content = planning.started(found["plan"]["content"], talk["title"], chat, _now())
+        stream = self._live_stream(talk)
+        if stream:  # it's built beneath that stream's epic, and makes no second one
+            content = {**content, "epic": self._one("stream", stream)["epic"]}
+        project = talk["project"]
+        its = self._add("plan", project=project, conversation=chat, content=content, stream=stream, made=_now())
         asked = self.ask(chat, f"Start building: {content['outcome']}", kind=decisions.PLAN,
                          about={**planning.asked_about(content, None), "plan": its["id"], "flow": found["id"],
                                 "approval": found["approval"]},
