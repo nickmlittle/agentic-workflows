@@ -995,7 +995,8 @@ COPY = {"state": "up", "url": "http://127.0.0.1:5001/cart", "commit": "012345678
 def test_your_check_says_where_to_open_the_practice_copy_and_what_your_browser_doesnt_hold():
     pane = js("r.pane(f, 3)", f=fixed() | {"copy": COPY})
     assert pane["copy"]["open"] == {"url": COPY["url"], "words": "Open the practice copy"}
-    for words in ("0123456789ab", "changes nothing real", "your own browser", "could send that data"):
+    for words in ("0123456789ab", "changes nothing real", "your own browser", "could send that data",
+                  "cookies that other apps on 127.0.0.1"):
         assert words in pane["copy"]["text"]
     assert pane["title"] == "Try it" and buttons(pane) == ["It works, merge", "Still wrong"]  # as before
     assert "copy" not in js("r.pane(f, 2)", f=fixed() | {"copy": COPY})  # another step that's looked at

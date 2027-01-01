@@ -26,6 +26,7 @@ from ae.errors import AeError
 from ae.rules import now, worker, workflow
 from ae.service import looking, pictures
 from ae.service.store import Store
+from ae.service.work import Works
 
 try:
     import pwd
@@ -726,6 +727,33 @@ def test_where_there_can_be_no_practice_copy_it_says_why_before_anything_is_copi
     assert not (tmp_path / "ae").exists()
 
 
+@posix
+def test_the_checkout_of_a_commit_writes_out_only_the_pages_files_and_no_secret_one(shop, git, commit, tmp_path):
+    commit(shop, "web/token.key", "made up\n")
+    git("add", "-f", ".env", cwd=shop)
+    git("commit", "-qm", "Keep a secret by mistake", cwd=shop)
+    sha = git("rev-parse", "HEAD", cwd=shop)
+    with pictures._checked_out(shop, sha, tmp_path / "ae", ["server.py", "web"]) as code:
+        written = sorted(str(one.relative_to(code)) for one in code.rglob("*")
+                         if one.is_file() and one.relative_to(code).parts[0] != ".git")
+    assert written == ["server.py", "web/page.html"] and not code.exists()
+
+
+def test_a_copy_that_isnt_wanted_any_more_while_it_is_made_starts_no_program(monkeypatch, shop, git, tmp_path):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    launched = []
+    monkeypatch.setattr(pictures._Started, "_held", lambda self, words, *rest, **pipes: launched.append(words))
+    monkeypatch.setattr(pictures, "runtimes", lambda *given: ([], []))
+    monkeypatch.setattr(pictures, "_end", lambda *given: True)
+    app = pictures.App(main=shop, command="python3 server.py", address="http://127.0.0.1:8000/", files=["server.py"],
+                       listen="{port}")
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(AeError, match=pictures.STOPPED):
+        pictures.serve(app, git("rev-parse", "HEAD", cwd=shop), tmp_path / "ae", stop, lambda url: None, docker=False)
+    assert not launched
+
+
 # When ae starts one, and when it stops it. The app itself is a stand-in here.
 
 SHOP = {**AGREED, "repo": "shop"}
@@ -887,7 +915,9 @@ def test_why_it_could_not_start_and_how_to_run_it_show_until_the_owner_tries_aga
     looks(checks, "failed")
     failed, work = copy_of(checks), checks.store.work(checks.task)
     assert failed["why"] == checks.problem and not failed["url"]
-    assert work.sha[:12] in failed["how"] and "`python3 server.py`" in failed["how"] and work.task["branch"] in failed["how"]
+    assert work.sha[:12] in failed["how"] and work.task["branch"] in failed["how"]
+    assert "`python3 server.py 127.0.0.1 8000`" in failed["how"]  # with how it takes where to listen
+    assert "your own data" in failed["how"]  # run so, it isn't on a copy
     checks.problem = ""
     checks.practice.look()
     assert not checks.served and copy_of(checks)["state"] == "failed"
@@ -903,6 +933,22 @@ def test_a_copy_that_ends_says_so_and_is_not_started_over_by_itself(checks):
     looks(checks, "failed")
     checks.practice.look()
     assert len(checks.served) == 1 and "stopped by itself" in copy_of(checks)["why"]
+
+
+def test_a_copy_is_looked_at_after_each_thing_that_is_done_for_a_piece_of_work(checks, monkeypatch):
+    works = Works(checks.store, lambda: [], time.time, runs=False)
+    done, seen, left = [], [], iter([True, True, False])
+
+    def one_thing(lane):  # such as bringing main in, which makes what's to be merged another commit
+        done.append(lane)
+        return next(left)
+
+    monkeypatch.setattr(works, "_one_thing", one_thing)
+    monkeypatch.setattr(works.practice, "look", lambda: seen.append(len(done)))
+    lane = works._lane("a-piece-of-work")
+    lane.again = True
+    works._go(lane)
+    assert seen[:2] == [1, 2]  # not only once there's nothing left to do, which checks can keep off for long
 
 
 def test_a_finished_feature_is_tried_from_main_with_its_tickets(checks, shop, git):

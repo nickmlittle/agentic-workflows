@@ -34,6 +34,7 @@ from contextlib import AbstractContextManager, closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from ae import process, settings, worktrees
 from ae.errors import AeError
@@ -243,7 +244,7 @@ class Practice:
         try:
             self._store.record_copy(flow, of, "starting")
             here, main = app_of.app(self._store, wanted["project"], wanted["repo"])
-            how = _how_to_run(wanted, here.page_command, main)
+            how = _how_to_run(wanted, here, main)
             if not (here.page_command and here.page_address and here.page_files):
                 raise AeError(NOT_SET_UP)
             if not main or not main.is_dir():
@@ -276,16 +277,19 @@ class Practice:
             self._wake()
 
 
-def _how_to_run(wanted: Mapping[str, Any], command: str, main: Path | None) -> str:
+def _how_to_run(wanted: Mapping[str, Any], here: settings.ProjectSettings, main: Path | None) -> str:
     """How the owner runs it themselves, where ae can't."""
+    command = here.page_command
+    with suppress(ValueError):  # an address that can't be read says no port: the command is given as it is
+        if command and "{port}" in here.page_listen and (port := urlsplit(here.page_address).port):
+            command = _started_by(command, here.page_listen, port)
     start = f"start it with `{command}`" if command else "start it as you usually do"
     if wanted["commit"]:
-        return (f"To try it yourself, check out commit {wanted['commit'][:12]} of the branch {wanted['branch']} and "
-                f"{start}.")
-    _, into, _ = wanted["merged"]
-    where = f" in {main.name}" if main else ""
-    return (f"To try it yourself, check out {into}{where}, with the merged tickets, and {start}. There it runs on your "
-            "own data, not on a copy.")
+        what = f"commit {wanted['commit'][:12]} of the branch {wanted['branch']}"
+    else:
+        what = f"{wanted['merged'][1]}{f' in {main.name}' if main else ''}, with the merged tickets,"
+    return (f"To try it yourself, check out {what} and {start}. Run like that it isn't on a copy: what you do there may "
+            "change your own data.")
 
 
 # The practice copy.
@@ -562,7 +566,7 @@ def serve(
         raise AeError(NO_LISTEN)
     main, data = app.main.resolve(), data.resolve()
     until = _Until(stop, time.monotonic() + TAKES_WITHIN, TOOK_TOO_LONG)
-    with _checked_out(main, commit, data) as code:
+    with _checked_out(main, commit, data, app.files) as code:
         with _Started(app, main, data, until, real=False, code=code):
             pass
         with _Started(app, main, data, until, real=True, code=code) as run:
@@ -571,14 +575,18 @@ def serve(
 
 
 @contextmanager
-def _checked_out(main: Path, commit: str, data: Path) -> Iterator[Path]:
-    """That commit's files, in a folder among the runs, where `sweep` also finds it."""
+def _checked_out(main: Path, commit: str, data: Path, files: Sequence[str]) -> Iterator[Path]:
+    """What that commit has of the page's `files`, without the secret-named, in a folder among the runs, where `sweep`
+    also finds it."""
     runs = data / RUNS
     runs.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder = runs / f"{uuid.uuid4().hex}.code"
     try:
         worktrees._git(main, "clone", "--quiet", "--shared", "--no-checkout", "--template=", str(main), str(folder))
-        worktrees._git(folder, *worktrees._without_hooks(folder), "checkout", "--quiet", "--detach", commit)
+        worktrees._git(folder, "read-tree", commit)  # all are listed, and only those below are written
+        wanted = [name for name in looking._names(folder, files, "--cached") if looking._goes(name)]
+        for at in range(0, len(wanted), 500):  # no command is too long that way
+            worktrees._git(folder, "checkout-index", "--force", "--", *wanted[at:at + 500])
         yield folder
     finally:
         _delete(folder)
@@ -644,8 +652,8 @@ class _Started:
         self._env = {"PATH": os.pathsep.join(path), "HOME": str(self.folder / "home"),
                      "TMPDIR": str(self.folder / "tmp"), "LANG": os.environ.get("LANG") or "en_US.UTF-8"}
         self._read, self.port = [self._mark, *read, *linked], _free_port()
-        listen = app.listen.replace("{address}", "127.0.0.1").replace("{port}", str(self.port))
-        command = f"export {listen}; {app.command}" if re.match(r"\w+=", listen) else f"{app.command} {listen}"
+        command = _started_by(app.command, app.listen, self.port)
+        self._until.check()  # it may have stopped being wanted while the files were copied
         self._app_process = self._held(["/bin/sh", "-c", command], here, stdout=self._log, stderr=self._log)
         self._listens()
 
@@ -723,6 +731,12 @@ def _packages(main: Path, here: Path) -> list[Path]:
             (folder / ".venv").symlink_to(environment)
             linked.append(environment)
     return linked
+
+
+def _started_by(command: str, listen: str, port: int) -> str:
+    """The command that starts the app's page, so that it listens on this port and on this Mac only."""
+    listen = listen.replace("{address}", "127.0.0.1").replace("{port}", str(port))
+    return f"export {listen}; {command}" if re.match(r"\w+=", listen) else f"{command} {listen}"
 
 
 def _free_port() -> int:

@@ -443,7 +443,8 @@ function practice(copy) {
   if (copy.state === 'up') {
     return { head, open: { url: copy.url, words: 'Open the practice copy' },
       text: `It runs commit ${copy.commit} on a copy of your data, so what you do in it changes nothing real.\n\n`
-        + 'It opens in your own browser, which ae doesn\'t hold: a script in its page could send that data, which is your real data, anywhere.' };
+        + 'It opens in your own browser, which ae doesn\'t hold: a script in its page could send that data, which is your real data, anywhere. '
+        + 'Your browser also sends it the cookies that other apps on 127.0.0.1 have set.' };
   }
   return { head: 'No practice copy', text: [copy.why, copy.how].filter(Boolean).join('\n\n'), acts: [{ does: 'copy_again', words: 'Try again' }] };
 }

@@ -502,8 +502,8 @@ class Works:
                 lane.again = False
             try:
                 while self._one_thing(lane):
-                    pass
-                self.practice.look()  # what's to be merged may be another commit now
+                    self.practice.look()  # such as main brought in, so that it's another commit that would merge
+                self.practice.look()
             except Exception:  # such as a full disk. It tries again when something happens
                 if not self._closing:
                     traceback.print_exc()
