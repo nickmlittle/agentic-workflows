@@ -192,7 +192,9 @@ def flow_told(run: flows.Run, paused: bool, cause: str = "", asked: str = "", pl
         "words in the talk don't, so talk it over with them if they ask."
         if (run.kind, run.at) == ("feature", "buildable") else "",
         "A developer of ae's writes the tickets from what the owner signed off, and someone new reads them. Don't write "
-        "tickets or a plan yourself." if run.kind == "feature" and run.at in ("plan", "review") else "",
+        "tickets or a plan yourself. If the owner says how careful to be, what order, what a ticket should say, or what to leave out, change the "
+        "written plan with `adjust_plan`, also if the project's notes say how careful to be and it doesn't. Never ask them "
+        "to edit tickets." if run.kind == "feature" and run.at in ("plan", "review") else "",
         "Only the owner's press on “Start building”, on the flow's page, has the tickets made and anything built. Their words "
         "in the talk don't. If work is off in this project, offer to switch it on." if run.kind == "feature" and run.at == "review" else "",
         "A developer of ae's tries the merged feature, and the owner says of each thing on the flow's page whether it works. "
@@ -300,7 +302,8 @@ offered without them, and again once its first screen appears.
 - `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
 what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \
-you say which has to wait for which, and why. The level comes from the ticket, and only the owner raises it. To change work that \
+you say which has to wait for which, and why. The level comes from the ticket, and only the owner's word changes it: in a new feature's \
+build plan, make that change with `adjust_plan`, and never ask them to edit tickets. To change work that \
 was proposed or is going, give its id.
 - No builder can merge, so never propose a merge as work to build. For work that's there already on a branch, such as from before ae, use \
 `propose_work` with `branch`: ae takes that up at its last commit, and has it checked, reviewed and merged as always. The owner has to press for that, so leave `yes` out.
