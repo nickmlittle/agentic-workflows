@@ -12,7 +12,7 @@ const STALE = 30000; // ms after which the list is read again while it's on the 
 const SOON = 3000; // and while the lead is at a build
 const lists = new Map(); // project -> when it was asked for, and the answer
 // What's open, picked or being typed on the screen. It isn't kept.
-const fresh = () => ({ open: '', menu: '', edit: null, picked: new Set(), selecting: false, picking: null, panel: null, receipt: null, dropped: false, answering: null, words: '', jumped: -1 });
+const fresh = () => ({ open: '', menu: '', edit: null, picked: new Set(), selecting: false, picking: null, panel: null, shown: '', receipt: null, dropped: false, answering: null, words: '', jumped: -1 });
 let ui = fresh();
 const jots = new Map(); // project -> what's half typed, and its label
 let on = '', busy = false, ctx = null, again = 0;
@@ -52,7 +52,7 @@ async function send(name, body) {
   try {
     const given = await api.post(name, { project, ...body });
     lists.set(project, { asked: Date.now(), answer: given });
-    ui.receipt = { words: given.said, press: name === 'live_undo' ? '' : given.undo?.press };
+    ui.receipt = { words: given.said, press: name === 'live_undo' ? '' : given.undo?.press, joined: name === 'live_move' ? body.to : '' };
     done = true;
   } catch (error) {
     // An Undo that failed can be pressed again.
@@ -72,7 +72,10 @@ async function move(tickets, to, where = {}) {
 
 /* ---- finding ---- */
 
-const lists_ = () => [...answer().builds.map((b) => [b.id, b.tickets]), ['backlog', answer().backlog]];
+const running = () => answer().running || [];
+const lists_ = () => [...running().map((b) => [b.id, b.tickets]), ...answer().builds.map((b) => [b.id, b.tickets]), ['backlog', answer().backlog]];
+/** Every build that a ticket can be put in. */
+const targets = () => [...running(), ...answer().builds];
 const where = (id) => lists_().find(([, tickets]) => tickets.some((t) => t.id === id))?.[0];
 const listOf = (key) => lists_().find(([one]) => one === key)?.[1] || [];
 
@@ -97,11 +100,15 @@ function menu(key, label, items, words) {
     open && h('span', { class: 'lp-drop', role: 'group', 'aria-label': label }, list.map(([name, run, f]) => h('button', { type: 'button', 'data-f': f, onclick: () => { ui.menu = ''; run(); draw(); } }, name))));
 }
 
-function circle() {
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), ring = document.createElementNS(NS, 'circle');
+const DRAWN = { merged: 'M2 6.5l3 3 5-6', building: 'M6 1.5a4.5 4.5 0 1 1-4.5 4.5', paused: 'M4 2v8M8 2v8' };
+
+/** The mark before a ticket: a ring for what hasn't started, and else how far it got. */
+function mark(state) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', '0 0 12 12'); svg.setAttribute('class', 'lp-mark'); svg.setAttribute('aria-hidden', 'true');
-  for (const [name, value] of [['cx', 6], ['cy', 6], ['r', 4], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', 1.5]]) ring.setAttribute(name, value);
-  svg.append(ring);
+  const shape = document.createElementNS(NS, DRAWN[state] ? 'path' : 'circle');
+  for (const [name, value] of Object.entries({ ...(DRAWN[state] ? { d: DRAWN[state] } : { cx: 6, cy: 6, r: 4 }), fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round' })) shape.setAttribute(name, value);
+  svg.append(shape);
   return svg;
 }
 
@@ -118,32 +125,32 @@ const dragged = (e) => { const [what, id] = String(e.dataTransfer.getData('text/
 
 function row(t, key) {
   const build = key === 'backlog' ? null : answer().builds.find((b) => b.id === key), open = ui.open === t.id;
-  const places = [...answer().builds.map((b) => [b.name, () => move([t.id], b.id), `add:${t.id}:${b.id}`]), ['A new build', () => move([t.id], 'new'), `add:${t.id}:new`]];
-  const quick = !build && !ui.selecting && h('span', { class: 'lp-hover' }, answer().builds.length
+  const places = [...targets().map((b) => [b.name, () => move([t.id], b.id), `add:${t.id}:${b.id}`]), ['A new build', () => move([t.id], 'new'), `add:${t.id}:new`]];
+  const quick = !build && !ui.selecting && h('span', { class: 'lp-hover' }, targets().length
     ? menu(`add:${t.id}`, `Add ${t.title} to a build`, places, 'Add to…')
     : btn('Start a build', `start:${t.id}`, () => move([t.id], 'new')));
   const picked = (yes) => { if (yes) ui.picked.add(t.id); else ui.picked.delete(t.id); draw(); };
-  const box = h('input', { type: 'checkbox', 'aria-label': `Select ${t.title}`, 'data-f': `sel:${t.id}`, onchange: () => picked(box.checked) });
-  box.checked = ui.picked.has(t.id);
   const el = h('li', { class: `lp-row${open ? ' open' : ''}`, 'data-ticket': t.id },
     h('div', { class: 'lp-line', draggable: 'true', ondragstart: drag(t.id),
       ondragover: (e) => { e.preventDefault(); el.classList.add('drop-here'); }, ondragleave: () => el.classList.remove('drop-here'),
       ondrop: (e) => { e.preventDefault(); e.stopPropagation(); const from = dragged(e); if (from && from !== t.id) move([from], key, { before: t.id }); } },
       h('span', { class: 'lp-grip', 'aria-hidden': 'true' }, '⠿'),
-      ui.selecting && h('label', { class: 'lp-pick' }, box),
+      ui.selecting && h('label', { class: 'lp-pick' }, selectBox(t)),
       h('button', { type: 'button', class: 'lp-name', 'data-f': `t:${t.id}`, 'aria-expanded': String(open),
         onclick: () => { if (ui.selecting) { picked(!ui.picked.has(t.id)); return; } ui.open = open ? '' : t.id; ui.edit = null; ui.menu = ''; draw(); },
         onkeydown: (e) => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); step(t.id, e.key === 'ArrowUp' ? -1 : 1); } } },
-        circle(), t.title, t.type && h('span', { class: 'lp-tag' }, says.LABELS[t.type])),
+        mark(), t.title, (t.type || t.stopped) && h('span', { class: 'lp-tag' }, [says.LABELS[t.type], t.stopped && 'stopped part-way'].filter(Boolean).join(' · '))),
       h('span', { class: 'lp-quick' }, t.minutes ? h('span', { class: 'lp-hint lp-time' }, says.duration(t.minutes)) : quick)),
     open && details(t, key, build));
   return el;
 }
 
+const editing = (t) => (mode, name, text) => () => { ui.edit = { ticket: t.id, mode, name, text, was: { title: t.title, text: t.text } }; draw(); };
+
 function details(t, key, build) {
   if (ui.edit?.ticket === t.id) return editor(t);
   const list = listOf(key), at = list.findIndex((one) => one.id === t.id), below = build ? list.slice(at).map((one) => one.id) : [];
-  const others = answer().builds.filter((b) => b.id !== key);
+  const others = targets().filter((b) => b.id !== key);
   const last = build && answer().builds.at(-1) === build;
   const places = [
     ...others.map((b) => [b.name, () => move([t.id], b.id), `to:${b.id}`]),
@@ -151,9 +158,10 @@ function details(t, key, build) {
     !build && ['A new build', () => move([t.id], 'new'), 'tonew'],
     build && ['Backlog', () => move([t.id], 'backlog', { top: true }), 'toback'],
   ];
-  const edit = (mode, name, text) => () => { ui.edit = { ticket: t.id, mode, name, text, was: { title: t.title, text: t.text } }; draw(); };
+  const edit = editing(t);
   return h('div', { class: 'lp-more' },
     h('p', {}, t.text || 'No words yet.'),
+    t.stopped && h('p', { class: 'lp-hint' }, 'Stopped part-way. The half-built code is kept. For now, building it again starts afresh.'),
     h('div', { class: 'lp-acts' },
       btn('Edit', `editw:${t.id}`, edit('edit', t.title, t.text)),
       menu(`v:${t.id}`, `Move ${t.title}`, places, build ? 'Move' : 'Add to'),
@@ -216,10 +224,18 @@ function renaming(b) {
   h('div', { class: 'lp-acts' }, h('button', { type: 'submit', class: 'btn go', 'data-f': 'renok' }, 'Save'), btn('Not now', 'renno', () => { ui.edit = null; draw(); }, 'quiet')));
 }
 
+/** The tick that selects a ticket. */
+function selectBox(t) {
+  const box = h('input', { type: 'checkbox', 'aria-label': `Select ${t.title}`, 'data-f': `sel:${t.id}`, onchange: () => { if (box.checked) ui.picked.add(t.id); else ui.picked.delete(t.id); draw(); } });
+  box.checked = ui.picked.has(t.id);
+  return box;
+}
+
 /** Several at once, ticked in the backlog. */
 function picker(b) {
   const backlog = answer().backlog;
-  if (!backlog.length || b.look === 'looking' || b.look === 'planning') return null;
+  const look = b.review ? b.review.look : b.look;
+  if (!backlog.length || look === 'looking' || look === 'planning') return null;
   if (ui.picking?.build !== b.id) return h('p', { class: 'lp-addmore' }, link('+ Add from the backlog', `pick:${b.id}`, () => { ui.picking = { build: b.id, ids: new Set() }; draw(); }));
   const ids = ui.picking.ids;
   return h('div', { class: 'lp-picker' },
@@ -278,14 +294,118 @@ function buildView(b, index) {
 
 /* ---- one that was started ---- */
 
-/** What has become of each ticket. Nothing here changes it. */
+const pause = async (body, paused) => {
+  try { await api.post(paused ? 'resume' : 'pause', body); } catch (error) { ui.receipt = { words: error.message, bad: true }; }
+  stale(on);
+  draw();
+};
+
+/** One of its tickets. What's offered goes by how far it got. */
+function runningRow(t, b) {
+  const open = ui.open === t.id;
+  const el = h('li', { class: `lp-row${open ? ' open' : ''}`, 'data-ticket': t.id },
+    h('div', { class: 'lp-line' },
+      h('span', { class: 'lp-grip', 'aria-hidden': 'true' }),
+      ui.selecting && (t.state === 'merged' || t.state === 'building' ? null : h('label', { class: 'lp-pick' }, selectBox(t))),
+      h('button', { type: 'button', class: 'lp-name', 'data-f': `t:${t.id}`, 'aria-expanded': String(open), onclick: () => { ui.open = open ? '' : t.id; ui.edit = null; ui.menu = ''; draw(); } }, mark(t.paused ? 'paused' : t.state), t.title, t.type && h('span', { class: 'lp-tag' }, says.LABELS[t.type])),
+      h('span', { class: 'lp-quick lp-state' }, h('span', { class: 'lp-hint' }, says.state(t, b)),
+        t.state === 'merged' && !t.tried && btn('Try it', `try:${t.id}`, () => { ui.open = t.id; draw(); }))),
+    open && runningDetails(t, b));
+  return el;
+}
+
+const tryActs = (t) => !t.tried && h('div', { class: 'lp-acts' },
+  btn('Looks right', `right:${t.id}`, () => send('live_tried', { ticket: t.id, right: true })),
+  btn('Not right', `wrong:${t.id}`, () => send('live_tried', { ticket: t.id, right: false })));
+
+function runningDetails(t, b) {
+  if (ui.edit?.ticket === t.id) return editor(t);
+  const words = h('p', {}, t.text || 'No words yet.');
+  if (t.state === 'merged') return h('div', { class: 'lp-more' }, words, h('p', { class: 'lp-hint' }, 'Merged, so it can\'t be taken out. If it\'s wrong, say “Not right” and it becomes a fix.'), tryActs(t));
+  const edit = editing(t);
+  if (t.state === 'building') {
+    return h('div', { class: 'lp-more' }, words, h('p', { class: 'lp-hint' }, 'Work has begun. Stopping it keeps the half-built code, but building it again starts afresh.'),
+      h('div', { class: 'lp-acts' }, btn(`Stop and move to ${b.follow}`, `stop:${t.id}`, () => send('live_stop', { build: b.id, ticket: t.id })),
+        menu(`m:${t.id}`, `More for ${t.title}`, [
+          [t.paused ? 'Continue' : 'Pause', () => pause({ task: t.task }, t.paused), 'pause'],
+          ['Edit words', edit('edit', t.title, t.text), 'editw'],
+        ])));
+  }
+  const places = [
+    ...targets().filter((each) => each.id !== b.id).map((each) => [each.name, () => move([t.id], each.id), `to:${each.id}`]),
+    ['A follow-up build', () => move([t.id], 'new', { after: b.id }), 'tonext'],
+    ['Backlog', () => move([t.id], 'backlog', { top: true }), 'toback'],
+  ];
+  return h('div', { class: 'lp-more' }, words,
+    h('div', { class: 'lp-acts' }, btn('Edit', `editw:${t.id}`, edit('edit', t.title, t.text)), menu(`v:${t.id}`, `Move ${t.title}`, places, 'Move'),
+      menu(`m:${t.id}`, `More for ${t.title}`, [
+        ['Split in two', edit('split', `${t.title}: first part`, `${t.title}: the rest`), 'split'],
+        ...Object.entries(says.LABELS).filter(([type]) => type !== t.type).map(([type, name]) => [`Label: ${name}`, () => send('live_edit', { ticket: t.id, label: type }), `lb:${type}`]),
+        ['Drop', () => send('live_drop', { ticket: t.id }), 'drop'],
+      ])));
+}
+
+/** The one question about time: asked only when a running build gets much longer. */
+function timeQuestion(b) {
+  if (!b.ask) return null;
+  const held = b.tickets.filter((t) => t.state === 'held'), next = answer().builds[0];
+  return h('div', { class: 'lp-panel' }, h('h3', {}, h('span', { class: 'needsdot', 'aria-hidden': 'true' }), ` ${b.name} takes ${says.duration(b.ask.longer)} longer. Keep it all in this build?`),
+    h('p', {}, `${says.plural(held.length)} more than you agreed to: ${held.map((t) => t.title).join(', ')}. The rest carries on meanwhile.`),
+    h('div', { class: 'lp-acts' },
+      btn(`Keep, about ${says.duration(b.ask.total)}`, `keep:${b.id}`, () => send('live_keep', { build: b.id }), 'yes'),
+      btn(next ? 'Put them in the next build' : 'Put them in a follow-up', `putnext:${b.id}`, () => move(held.map((t) => t.id), next ? next.id : 'new', next ? {} : { after: b.id })),
+      btn('Talk about it', `talkq:${b.id}`, () => talk(on, ctx), 'quiet')));
+}
+
+function finishPanel(b) {
+  const p = ui.panel, count = (state) => b.tickets.filter((t) => t.state === state).length;
+  const merged = count('merged'), going = count('building'), rest = b.tickets.length - merged - going;
+  const choice = (to, words) => {
+    const radio = h('input', { type: 'radio', name: 'lp-to', 'data-f': `to:${to}`, onchange: () => { p.to = to; } });
+    radio.checked = p.to === to;
+    return h('label', {}, radio, words);
+  };
+  return h('div', { class: 'lp-panel' }, h('h3', {}, merged ? `Finish ${b.name} here?` : `Cancel ${b.name}?`),
+    h('p', {}, [merged ? `${says.plural(merged)} merged, and stay merged.` : 'Nothing has merged.', going ? `${says.plural(going)} being built ${going === 1 ? 'is' : 'are'} stopped, with the work kept.` : '', rest ? `${says.plural(rest)} not started.` : ''].filter(Boolean).join(' ')),
+    h('div', {}, h('p', { class: 'lp-hint' }, `What's left, ${says.plural(going + rest)}, goes`), choice('backlog', 'to the top of the backlog'), choice('follow', 'into a follow-up build')),
+    h('p', { class: 'lp-hint' }, 'This can\'t be undone.'),
+    h('div', { class: 'lp-acts' }, btn(merged ? 'Finish here' : 'Cancel the build', 'dofinish', async () => { if (await send('live_finish', { build: b.id, to: p.to })) { ui.panel = null; draw(); } }, 'go'),
+      btn('Keep it as it is', 'keepit', () => { ui.panel = null; draw(); }, 'quiet')));
+}
+
+const reviewNew = (b) => b.review?.look === 'draft' && btn(`Review ${b.review.new} new`, `review:${b.id}`, () => send('live_review', { build: b.id }), 'go');
+
 function runningView(b) {
+  // What the lead is asked or says of the new ones reads as it does on a build that hasn't started.
+  const asked = { id: b.id, look: b.review?.look, why: b.review?.why, tries: b.review?.tries };
+  const merged = b.tickets.some((t) => t.state === 'merged');
   return h('section', { class: 'lp-build', 'aria-label': b.name, 'data-build': b.id },
-    h('div', { class: 'lp-head' }, h('h2', {}, b.name), h('span', { class: 'lp-count' }, says.merged(b)),
-      h('span', { class: 'lp-acts' }, b.why && btn('Try again', `restart:${b.id}`, () => send('live_start', { build: b.id, once: `${b.id}-${Date.now()}` })))),
+    h('div', { class: 'lp-head' }, h('h2', {}, b.name), h('span', { class: 'lp-count' }, says.running(b)),
+      h('span', { class: 'lp-acts' },
+        b.why && btn('Try again', `restart:${b.id}`, () => send('live_start', { build: b.id, once: `${b.id}-${Date.now()}` })),
+        reviewNew(b) || (['question', 'plan', 'failed'].includes(asked.look) && nextStep(asked, 0)),
+        !b.review?.new && b.stream && btn(b.paused ? 'Continue' : 'Pause', `pause:${b.id}`, () => pause({ stream: b.stream }, b.paused)),
+        menu(`b:${b.id}`, `More for ${b.name}`, [
+          b.review?.new && b.stream && [b.paused ? 'Continue' : 'Pause', () => pause({ stream: b.stream }, b.paused), `pause:${b.id}`],
+          b.design && ['Open the design', () => { const set = ctx.kept.design_sets.get(b.design.set); if (set) tryIt(set, b.design.key); }, `open:${b.id}`],
+          [merged ? 'Finish here' : 'Cancel build', () => { ui.panel = { build: b.id, to: 'backlog' }; }, `fin:${b.id}`],
+        ]))),
     (b.why || b.outcome) && h('p', { class: 'lp-outcome' }, b.why || b.outcome),
-    h('ul', { class: 'lp-rows', 'aria-label': 'Tickets' }, b.tickets.map((t) => h('li', { class: 'lp-row' },
-      h('div', { class: 'lp-line' }, h('span', { class: 'lp-grip', 'aria-hidden': 'true' }), h('span', { class: 'lp-name' }, circle(), t.title), h('span', { class: 'lp-hint' }, says.STATES[t.state]))))));
+    asked.why && h('p', { class: 'lp-outcome' }, says.reason(asked)),
+    answerBox(asked),
+    ui.panel?.build === b.id && finishPanel(b),
+    timeQuestion(b),
+    h('ul', { class: 'lp-rows', 'aria-label': 'Tickets' }, b.tickets.map((t) => runningRow(t, b))),
+    picker(b));
+}
+
+/** The ones that are over, with what merged. */
+function finishedView(done) {
+  return done.length > 0 && h('section', { class: 'lp-build' }, done.map((f) => h('div', { 'data-build': f.id },
+    h('button', { type: 'button', class: 'muted', 'data-f': `done:${f.id}`, 'aria-expanded': String(ui.shown === f.id), onclick: () => { ui.shown = ui.shown === f.id ? '' : f.id; draw(); } }, `${f.name}, finished. ${f.note}`),
+    ui.shown === f.id && h('ul', { class: 'lp-rows' }, f.tickets.map((t) => h('li', { class: 'lp-row' },
+      h('div', { class: 'lp-line' }, h('span', { class: 'lp-grip', 'aria-hidden': 'true' }), h('span', { class: 'lp-name' }, mark('merged'), t.title), h('span', { class: 'lp-hint lp-state' }, says.state({ ...t, state: 'merged' }, f))),
+      h('div', { class: 'lp-more' }, tryActs(t))))))));
 }
 
 /** To each build that waits for the owner, one press after another. */
@@ -329,7 +449,7 @@ function selbar() {
   return h('div', { class: 'lp-selbar', role: 'group', 'aria-label': 'Selected' },
     h('b', {}, `${ids.length} selected`),
     btn(from === 'backlog' ? 'Make a new build' : 'Move to a follow-up', 'selnew', () => move(ids, 'new', from === 'backlog' ? {} : { after: from }), 'go'),
-    given.builds.filter((b) => ids.some((id) => where(id) !== b.id)).map((b) => btn(`To ${b.name}`, `sel-to:${b.id}`, () => move(ids, b.id))),
+    targets().filter((b) => ids.some((id) => where(id) !== b.id)).map((b) => btn(`To ${b.name}`, `sel-to:${b.id}`, () => move(ids, b.id))),
     ids.some((id) => where(id) !== 'backlog') && btn('To backlog', 'selback', () => move(ids, 'backlog', { top: true })),
     news.some((t) => !ui.picked.has(t.id)) && link(`Select all ${news.length} new features`, 'selallnew', () => { news.forEach((t) => ui.picked.add(t.id)); draw(); }),
     link('Clear', 'selclear', () => { ui.picked.clear(); draw(); }));
@@ -338,7 +458,8 @@ function selbar() {
 function plan() {
   const given = answer();
   const running = given.running || [];
-  if (!given.builds.length && !running.length && !given.backlog.length && !given.dropped.length) {
+  const done = given.finished || [];
+  if (!given.builds.length && !running.length && !given.backlog.length && !given.dropped.length && !done.length) {
     return h('div', { class: 'lp-blank' }, h('h2', {}, 'Nothing in the backlog'), h('p', { class: 'muted' }, 'Jot an idea, or tell the lead what you want.'));
   }
   return [
@@ -348,6 +469,7 @@ function plan() {
       h('div', { class: 'lp-head' }, h('h2', {}, 'Backlog'), h('span', { class: 'lp-count' }, `${says.plural(given.backlog.length)}, most wanted first`)),
       h('p', { class: 'lp-hint' }, 'Not in a build. Nothing here starts by itself.'),
       rows(given.backlog, 'backlog', 'Nothing waits here.')),
+    finishedView(done),
     given.dropped.length > 0 && h('section', { class: 'lp-build' },
       h('button', { type: 'button', class: 'muted', 'data-f': 'dropped', 'aria-expanded': String(ui.dropped), onclick: () => { ui.dropped = !ui.dropped; draw(); } }, `Dropped, ${given.dropped.length}`),
       ui.dropped && h('ul', { class: 'lp-rows' }, given.dropped.map((t) => h('li', { class: 'lp-row' }, h('div', { class: 'lp-more' }, h('div', { class: 'lp-acts' }, h('span', {}, t.title), link('Put back', `back:${t.id}`, () => send('live_put_back', { ticket: t.id })))))))),
@@ -362,7 +484,8 @@ export function screen(context, project) {
   const name = ctx.kept.projects.get(project)?.name || '';
   const given = answer(), receipt = ui.receipt;
   // While the lead is at one, what it says shows soon.
-  if (!again && given?.builds?.some((b) => b.look === 'looking' || b.look === 'planning' || b.checking)) {
+  const looking = (look) => look === 'looking' || look === 'planning';
+  if (!again && (given?.builds?.some((b) => looking(b.look) || b.checking) || given?.running?.some((b) => looking(b.review?.look)))) {
     again = setTimeout(() => { again = 0; stale(project); draw(); }, SOON);
   }
   const top = h('div', { class: 'lp-top' },
@@ -372,6 +495,7 @@ export function screen(context, project) {
       btn(matchMedia('(max-width: 899px)').matches ? 'Lead' : 'Talk to the lead', 'talklead', () => talk(project, context), '', { 'aria-label': 'Talk to the lead' })),
     ctx.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'),
     receipt && h('div', { class: `lp-receipt${receipt.bad ? ' bad' : ''}`, role: 'status' }, h(receipt.bad ? 'b' : 'span', {}, receipt.words),
+      receipt.joined && reviewNew(given?.running?.find((b) => b.id === receipt.joined) || {}),
       receipt.press && link('Undo', 'undo', () => send('live_undo', { press: receipt.press }))),
     given?.problem && h('p', { class: 'trouble' }, given.problem, ' ', link('Try again', 'again', () => { stale(project); draw(); })));
   const ready = Boolean(given?.builds);

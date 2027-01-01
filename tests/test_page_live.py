@@ -201,9 +201,53 @@ def test_a_question_is_answered_on_the_build_and_counts_as_waiting():
     assert posts == [["live_answer", {"project": "p", "build": "b1", "words": "By price."}]]
 
 
-def test_a_started_build_shows_what_has_become_of_each_ticket_and_nothing_to_change_it():
-    rows = [{"id": "1", "title": "New header", "state": "merged"}, {"id": "2", "title": "Wishlist", "state": "building"}]
-    running = [{"id": "b9", "name": "New look", "outcome": "Every page has it.", "tickets": rows, "why": ""}]
-    text, buttons = page("""out.push(main().textContent, ['t:1', 'm:1', 'start:b9'].filter((f) => byF(f)));""",
-                         view={**VIEW, "builds": [], "running": running})
-    assert "1 of 2 merged" in text and "Building" in text and buttons == []
+def a_running(*rows, **more):
+    its = {"id": "b9", "name": "New look", "outcome": "Every page has it.", "why": "", "stream": "s1", "paused": False, "left": 90,
+           "follow": "New look: follow-up", "review": {"look": "", "why": "", "tries": 0, "new": 0}, "ask": None, "design": None,
+           "tickets": [{"type": "", "text": "", "minutes": 30, "tried": "", **row} for row in rows], **more}
+    return {**VIEW, "builds": [], "running": [its], "finished": []}
+
+
+ROWS = ({"id": "1", "title": "New header", "state": "merged"}, {"id": "2", "title": "Wishlist", "state": "building", "task": "t2", "paused": False},
+        {"id": "3", "title": "Gift cards", "state": "waiting"})
+
+
+def test_a_running_build_says_what_has_become_of_each_ticket():
+    text, found = page("""out.push(main().textContent, ['pause:b9', 'try:1', 'b:b9'].filter((f) => byF(f)));""", view=a_running(*ROWS))
+    assert "1 of 3 merged · about 1 h 30 left" in text and "Building" in text and "Waiting" in text
+    assert found == ["pause:b9", "try:1", "b:b9"]
+
+
+def test_you_stop_a_ticket_thats_being_built_with_one_press_that_names_where_it_goes():
+    """2. "You stop a ticket that's being built: it goes to that build's follow-up, and the rest carries on"."""
+    words, posts = page("""await tap('t:2'); out.push(byF('stop:2').textContent); await tap('stop:2'); out.push(posted);""",
+                        view=a_running(*ROWS))
+    assert words == "Stop and move to New look: follow-up"
+    assert posts == [["live_stop", {"project": "p", "build": "b9", "ticket": "2"}]]
+
+
+def test_you_finish_a_build_with_work_left_over_and_it_goes_back_to_the_backlog():
+    """4. "You finish a build with work left over, and it goes back to the backlog"."""
+    text, posts = page("""await tap('b:b9'); await tap('fin:b9'); out.push(main().textContent); await tap('dofinish'); out.push(posted);""",
+                       view=a_running(*ROWS))
+    assert "1 ticket merged, and stay merged." in text and "What's left, 2 tickets, goes" in text
+    assert posts == [["live_finish", {"project": "p", "build": "b9", "to": "backlog"}]]
+
+
+def test_what_joined_is_reviewed_on_a_press_and_a_much_longer_build_asks():
+    view = a_running({"id": "5", "title": "Fix the menu", "state": "new"}, review={"look": "draft", "why": "", "tries": 0, "new": 1})
+    text, posts = page("""out.push(byF('review:b9').textContent); await tap('review:b9'); out.push(posted);""", view=view)
+    assert text == "Review 1 new" and posts == [["live_review", {"project": "p", "build": "b9"}]]
+    view = a_running({"id": "5", "title": "Redo payment", "state": "held"}, ask={"longer": 90, "total": 290, "count": 1})
+    text, posts = page("""out.push(main().textContent); await tap('keep:b9'); out.push(posted);""", view=view)
+    assert "New look takes 1 h 30 longer. Keep it all in this build?" in text and "1 waits for you" in text
+    assert posts == [["live_keep", {"project": "p", "build": "b9"}]]
+
+
+def test_a_merged_ticket_is_tried_and_a_finished_build_is_listed():
+    posts = page("""await tap('try:1'); await tap('wrong:1'); out.push(posted);""", view=a_running(*ROWS))[0]
+    assert posts == [["live_tried", {"project": "p", "ticket": "1", "right": False}]]
+    done = {**VIEW, "finished": [{"id": "b1", "name": "Old", "outcome": "", "note": "All 1 merged.",
+                                  "tickets": [{"id": "7", "title": "Header", "tried": ""}]}]}
+    text = page("""await tap('done:b1'); out.push(main().textContent);""", view=done)[0]
+    assert "Old, finished. All 1 merged." in text and "Looks right" in text

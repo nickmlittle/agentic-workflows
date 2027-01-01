@@ -406,6 +406,10 @@ EVERY_REQUEST = [
     ("POST", "live_review", {"project": "{project}", "build": "{build}"}),
     ("POST", "live_answer", {"project": "{project}", "build": "{build}", "words": "By price."}),
     ("POST", "live_start", {"project": "{project}", "build": "{build}", "once": "1"}),
+    ("POST", "live_stop", {"project": "{project}", "build": "{build}", "ticket": "{jotted}"}),
+    ("POST", "live_finish", {"project": "{project}", "build": "{build}", "to": "backlog"}),
+    ("POST", "live_keep", {"project": "{project}", "build": "{build}"}),
+    ("POST", "live_tried", {"project": "{project}", "ticket": "{jotted}", "right": True}),
     ("GET", "prototype?project={project}&place=x", None),
     ("POST", "shelve", {"project": "{project}", "id": "kept:{chat}:Beds", "archived": True}),
     ("GET", "health?project={project}", None),
@@ -424,6 +428,32 @@ EVERY_REQUEST = [
     ("POST", "save_settings", {"mark": "", "changed": {"agents_at_once": "2"}}),
     ("POST", "save_project", {"project": "{project}", "mark": "", "changed": {}, "agreed": []}),
 ]
+
+
+def running_build(served, project, given, request, monkeypatch):
+    """The build is started and its stream made. For "keep" another ticket that takes long waits to be agreed, and for
+    "tried" the ticket is merged."""
+    plan = live.of(served.store)
+    monkeypatch.setattr(served.store, "switched", lambda _: {"/garden": {}})
+
+    def look(build, numbers, minutes):
+        chat = plan.review(project, build)["tell"]
+        plan.reviewed(project, chat, build, "ready", {"tickets": [{"ticket": one, "minutes": minutes} for one in numbers]})
+
+    look(given["{build}"], [given["{jotted}"]], 5)
+    decision = plan.start(project, given["{build}"], "s")["decision"]
+    tracker = tickets_of(next(one for one in served.store.state()["projects"] if one["id"] == project))
+    planning.start(served.store, tracker, decision["id"])
+    if request == "live_keep":
+        more = plan.add(project, "Leeks")["backlog"][-1]["id"]
+        plan.move(project, [more], given["{build}"])
+        look(given["{build}"], [more], 600)
+    if request == "live_tried":
+        with served.store._change():
+            served.store._add("task", project=project, conversation=decision["conversation"], ticket=given["{jotted}"],
+                              title="Kale", agreed={}, workflow=[], version=1, state="done", made="2030-01-01T00:00:00",
+                              held="", why="")
+    served.runner.told.clear()
 
 
 @pytest.fixture(params=EVERY_REQUEST, ids=[f"{one[0]} {one[1].split('?')[0]}" for one in EVERY_REQUEST])
@@ -466,7 +496,8 @@ def request_of(request, served, chat, monkeypatch):
     if request.param[1].startswith("live_"):  # each needs a ticket that's on the list
         added = api(served, "live_add", {"project": project, "title": "Kale"})[1]
         given["{jotted}"], given["{press}"] = added["backlog"][-1]["id"], added["undo"]["press"]
-        if request.param[1] in ("live_rename", "live_cancel", "live_review", "live_answer", "live_start"):
+        if request.param[1] in ("live_rename", "live_cancel", "live_review", "live_answer", "live_start", "live_stop",
+                                "live_finish", "live_keep", "live_tried"):
             moved = api(served, "live_move", {"project": project, "tickets": [given["{jotted}"]], "to": "new"})[1]
             given["{build}"] = moved["builds"][0]["id"]
         if request.param[1] in ("live_answer", "live_start"):  # the lead has looked at it
@@ -479,6 +510,8 @@ def request_of(request, served, chat, monkeypatch):
             served.runner.told.clear()  # what was said to set this up
         if request.param[1] == "live_start":
             monkeypatch.setattr(served.store, "switched", lambda _: {"/garden": {}})
+        if request.param[1] in ("live_stop", "live_finish", "live_keep", "live_tried"):
+            running_build(served, project, given, request.param[1], monkeypatch)
         if request.param[1] == "live_put_back":
             api(served, "live_drop", {"project": project, "ticket": given["{jotted}"]})
     text = json.dumps(request.param)

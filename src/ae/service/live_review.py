@@ -8,11 +8,11 @@ stream's lead has them built as it does any other stream's.
 from __future__ import annotations
 
 import secrets
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from ae import tickets
 from ae.errors import AeError
-from ae.rules import backlog, live as rules, planning, streams, workflow
+from ae.rules import backlog, live as rules, planning
 
 Row = dict[str, Any]
 
@@ -51,11 +51,17 @@ class Reviews:
         return self.store.say(chat, words, secrets.token_hex(12))
 
     def _open(self, project: str, build: str) -> tuple[rules.Plan, Row, list[tickets.Ticket]]:
-        """The saved plan, and a build of it that hasn't started, with its tickets."""
+        """The saved plan, and a build of it with the tickets that the lead is to look at: all of one that hasn't started,
+        and of a running one those that were put in it since."""
         found = self._tickets(project)
         plan = self._plan(project, found)
-        its = rules._build(plan, build)
-        by_id = {one.id: one for one in self._unstarted(project, found)}
+        if running := rules.running(plan, build):
+            new = [one for one in plan["joining"].get(build, ()) if one not in plan["looked"]]
+            its = {"id": build, "name": running["name"], "outcome": running["outcome"], "tickets": new}
+            by_id = {one.id: one for one in found}
+        else:
+            its = rules._build(plan, build)
+            by_id = {one.id: one for one in self._unstarted(project, found)}
         return plan, its, [by_id[one] for one in its["tickets"] if one in by_id]
 
     def _look(self, plan: rules.Plan, build: str, its: list[tickets.Ticket]) -> Row:
@@ -130,9 +136,15 @@ class Reviews:
 
     def _check_edit(self, project: str, plan: rules.Plan, number: str, old: tickets.Ticket, new: tickets.Ticket) -> str:
         """A changed title or text of a ticket that the lead looked at. In a build that's ready, the lead judges whether
-        it changes the work, and the build stays ready meanwhile. Elsewhere it's looked at again. Gives the chat to tell."""
+        it changes the work, and the build stays ready meanwhile. Elsewhere it's looked at again. One that's in a running
+        build's stream is said to that build's lead. Gives the chat to tell."""
         looked = plan["looked"].get(number)
-        if not looked or (old.title, old.text) == (new.title, new.text):
+        if (old.title, old.text) == (new.title, new.text):
+            return ""
+        if build := self._in_a_stream(plan, number):
+            return self._tell_build(rules.running(plan, build), f"I changed the words of ticket #{number}: it's now “{new.title}”"
+                                    f"{f': {new.text}' if new.text else ''}. If it has work, give its builder the new words.")
+        if not looked:
             return ""
         its = next((one for one in plan["builds"] if number in one["tickets"]), None)
         if its:
@@ -165,8 +177,10 @@ class Reviews:
                         f"it and one sentence on what I get:\n{each}\n{TOOL}")
         return chat
 
-    def reviewed(self, project: str, conversation: str, build: str, verdict: str, given: Mapping[str, Any]) -> str:
-        """The lead's verdict on a build. Gives what the lead is told."""
+    def reviewed(self, project: str, conversation: str, build: str, verdict: str, given: Mapping[str, Any],
+                 answered: Callable[[Row], None] = lambda _: None) -> str:
+        """The lead's verdict on a build. Gives what the lead is told. `answered` has a yes made into its stream, where the
+        verdict lets a ticket join a running build."""
         with self._lock:
             plan, its, found = self._open(project, build)
             review = plan["review"].get(build, {})
@@ -204,7 +218,10 @@ class Reviews:
                 told = "Done."
             else:
                 raise AeError("A verdict is ready, question, plan, small, changed or named.")
-            saved = rules._build(plan, build)
+            running = rules.running(plan, build)
+            saved = {"outcome": "running"} if running else rules._build(plan, build)
+            if running:
+                name = outcome = ""
             if name:
                 saved["name"] = name[:LONGEST_LINE]
             if outcome:
@@ -212,6 +229,13 @@ class Reviews:
             elif verdict == "ready" and not saved["outcome"]:
                 saved["outcome"] = f"You get: {', '.join(plan['titles'][one] for one in saved['tickets'])}."[:LONGEST_LINE]
             self.store.set_live(project, self._keepable(plan))
+            if running and verdict == "ready":
+                joins = self._settle_all(project)
+                for decision in joins.get("decisions", ()):
+                    answered(decision)
+                held = self.store.live(project).get("held")
+                told = ("It makes the build much longer, so the owner is asked on the build first." if held else
+                        "It joins the build. Its chat is told to have it built.")
             return told
 
     def _ready(self, project: str, plan: rules.Plan, its: Row, found: list[tickets.Ticket], review: Row,
@@ -244,6 +268,8 @@ class Reviews:
                 self._wrote(project, made.id, made)
             plan["titles"][made.id] = made.title
             its["tickets"].append(made.id)
+            if rules.running(plan, its["id"]) and made.id not in plan["joining"].get(its["id"], ()):
+                plan["joining"].setdefault(its["id"], []).append(made.id)
             times[made.id] = minutes
         for number, minutes in times.items():
             plan["looked"][number] = {"minutes": minutes}
@@ -275,6 +301,7 @@ class Reviews:
             plan["builds"] = [one for one in plan["builds"] if one["id"] != build]
             plan["review"].pop(build, None)
             plan["running"].append({"id": build, "name": its["name"], "outcome": its["outcome"], "decision": decision["id"],
+                                    "agreed": shown["minutes"], "design": design,
                                     "tickets": [{"id": one.id, "title": one.title} for one in found]})
             self.store.set_live(project, self._keepable(plan))
             return {**self.view(project), "decision": decision, "said": f"Started {its['name']}."}
@@ -285,22 +312,3 @@ class Reviews:
         if decision["outcome"].get("made", {}).get("state") == backlog.FAILED:
             decision = self.store.make_again(decision["id"])
         return {**self.view(project), "decision": decision}
-
-    def _running(self, project: str, plan: rules.Plan) -> list[Row]:
-        """The builds that were started, with what has become of each ticket."""
-        if not plan["running"]:
-            return []
-        tasks = [one for one in self.store.tasks(project) if not workflow.is_design(one)]
-        done = {one["ticket"] for one in tasks if one["state"] == workflow.DONE}
-        going = {one["ticket"] for one in tasks if one["state"] == workflow.GOING}
-        found = []
-        for its in plan["running"]:
-            how = self.store.decision(its["decision"])["outcome"].get("made", {})
-            epic = how.get("epic")
-            stream = epic and self.store.stream_of(project, epic)
-            over = {one["ticket"] for one in self.store.tickets_of(stream["id"]) if one["status"] in streams.OVER} if stream else set()
-            rows = [{**one, "state": "merged" if one["id"] in done | over else "building" if one["id"] in going else "waiting"}
-                    for one in its["tickets"]]
-            why = how.get("why", "") if how.get("state") == backlog.FAILED else ""
-            found.append({"id": its["id"], "name": its["name"], "outcome": its["outcome"], "tickets": rows, "why": why})
-        return found

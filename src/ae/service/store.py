@@ -2276,6 +2276,37 @@ class Store:
                              options=[{"id": decisions.YES, "label": "Start building"}])
             return self.answer(asked["id"], [decisions.YES])
 
+    # A build on Plan and backlog that's changed while it runs: see `ae.service.live_run`.
+
+    def join_build(self, decision: str, items: Sequence[Mapping[str, Any]], hours: float | None = None) -> Row:
+        """These tickets join the stream that the yes of `decision` started, on a yes of the owner's that covers them, also
+        ones that work was stopped on before. Whoever calls has the stream made of it, as of any yes to a plan."""
+        with self._change():
+            first = self._one("decision", decision)
+            plan = self._one("plan", first["about"]["plan"])
+            given = {"tickets": list(items), **({"hours": hours} if hours else {})}
+            content = planning.change(plan["content"], given, plan["conversation"], _now())[0]
+            plan = self._put("plan", plan["id"], content=content)
+            asked = self.ask(plan["conversation"], f"Add to the build: {content['outcome']}", kind=decisions.PLAN,
+                             about={**planning.asked_about(content, first["about"]), "plan": plan["id"],
+                                    "build": first["about"]["build"], "anew": [one["ticket"] for one in items]},
+                             options=[{"id": decisions.YES, "label": "Add them"}])
+            return self.answer(asked["id"], [decisions.YES])
+
+    def leave_build(self, decision: str, ticket: str) -> None:
+        """A ticket leaves the stream of a build on Plan and backlog, and the yes to its plan covers it no more."""
+        with self._change():
+            first = self._one("decision", decision)
+            plan = self._one("plan", first["about"]["plan"])
+            content = plan["content"]
+            gone = {one["id"] for one in content["tickets"] if one.get("ticket") == ticket}
+            left = [{**one, "after": [each for each in one.get("after", ()) if each not in gone]}
+                    for one in content["tickets"] if one["id"] not in gone]
+            self._put("plan", plan["id"], content={**content, "tickets": left,
+                                                   **({"own": [id for id in content["own"] if id not in gone]} if "own" in content else {})})
+            for one in self._all("stream_ticket", "project = ? AND ticket = ?", plan["project"], ticket):
+                self._put("stream_ticket", one["id"], stream=None, status="ready")
+
     # A ticket that the owner takes out of a build that's running: see `ae.service.reviewed.leave_out`.
 
     def builds_of(self, project: str) -> list[Row]:
@@ -4456,6 +4487,8 @@ class Store:
                 # A feature's plan that was made again counts anew: what it has for a ticket was reviewed since.
                 first = made[-1] if made[-1]["about"].get("flow") else next(
                     (one for one in made if ticket in one["outcome"]["made"]["tickets"].values()), made[-1])
+                # Put into a build on Plan and backlog by a press since: that counts, also after work on it was stopped.
+                first = next((one for one in reversed(made) if ticket in one["about"].get("anew", ())), first)
                 return first, plan["id"]
         return None
 

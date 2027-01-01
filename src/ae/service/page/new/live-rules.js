@@ -19,10 +19,26 @@ export function status(build, index, at = String) {
 /** The line about a build: why it can't start, or what it delivers. */
 export const reason = (b) => (b.look === 'failed' ? `${b.why} Your ticket is kept.` : b.why || b.outcome);
 
+const needs = (look, tries) => look === 'question' || look === 'plan' || (look === 'failed' && !tries);
+
 /** The builds that wait for the owner. A ready one counts only if it's the next to start. */
-export const waiting = (builds, running) => builds.filter((b, index) =>
-  b.look === 'question' || b.look === 'plan' || (b.look === 'failed' && !b.tries) || (b.look === 'ready' && !index && !running.length));
+export const waiting = (builds, running) => [
+  ...running.filter((b) => b.ask || needs(b.review?.look, b.review?.tries)),
+  ...builds.filter((b, index) => needs(b.look, b.tries) || (b.look === 'ready' && !index && !running.length)),
+];
 
-export const merged = (build) => `${build.tickets.filter((t) => t.state === 'merged').length} of ${build.tickets.length} merged`;
+/** The line under the name of a build that's running. */
+export const running = (build) => [
+  `${build.tickets.filter((t) => t.state === 'merged').length} of ${build.tickets.length} merged`,
+  build.left ? `about ${duration(build.left)} left` : '', build.paused ? 'paused' : '',
+].filter(Boolean).join(' · ');
 
-export const STATES = { merged: 'Merged', building: 'Building', waiting: 'Waiting' };
+const STATES = { building: 'Building', waiting: 'Waiting', held: 'Waits for your yes' };
+
+/** What's said of a ticket in a running build. */
+export function state(t, build) {
+  if (t.state === 'merged') return t.tried === 'ok' ? 'Merged, looks right' : t.tried === 'no' ? 'Merged, a fix is lined up' : 'Merged';
+  if (t.state === 'building' && t.paused) return 'Paused by you';
+  if (t.state !== 'new') return STATES[t.state];
+  return build.review?.look === 'looking' || build.review?.look === 'planning' ? 'Being reviewed' : 'Not reviewed yet';
+}

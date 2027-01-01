@@ -181,6 +181,10 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "live_answer": ({"project": TEXT, "build": TEXT, "words": TEXT}, {}),
     "live_start": ({"project": TEXT, "build": TEXT, "once": TEXT}, {}),
     "live_undo": ({"project": TEXT, "press": TEXT}, {}),
+    "live_stop": ({"project": TEXT, "build": TEXT, "ticket": TEXT}, {}),
+    "live_finish": ({"project": TEXT, "build": TEXT, "to": TEXT}, {}),
+    "live_keep": ({"project": TEXT, "build": TEXT}, {}),
+    "live_tried": ({"project": TEXT, "ticket": TEXT, "right": SWITCH}, {}),
     "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
     "save_project": ({"project": TEXT, "changed": NAMED, "agreed": TEXTS}, {"mark": TEXT}),
 }
@@ -360,7 +364,9 @@ class Requests:
         return self._live.view(project)
 
     def _told_lead(self, view: dict) -> dict:
-        """What was just written for a lead on Plan and backlog is passed on to it."""
+        """What was just written for a lead on Plan and backlog is passed on to it, and what was agreed to is made."""
+        for decision in view.pop("decisions", ()):
+            self._answered(decision)
         if chat := view.pop("tell", ""):
             self._tell(self.runner.said, chat)
         return view
@@ -382,17 +388,17 @@ class Requests:
         return self._live.add(project, title, label)
 
     def live_move(self, project: str, tickets: list[str], to: str, before: str = "", top: bool = False, after: str = "") -> dict:
-        return self._told_lead(self._live.move(project, tickets, to, before, top, after))
+        return self._told_lead(self._live.move(project, tickets, to, before, top, after, self.runner.drop))
 
     def live_edit(self, project: str, ticket: str, title: str | None = None, text: str | None = None,
                   label: str | None = None) -> dict:
         return self._told_lead(self._live.edit(project, ticket, title, text, label))
 
     def live_split(self, project: str, ticket: str, first: str, second: str) -> dict:
-        return self._live.split(project, ticket, first, second)
+        return self._told_lead(self._live.split(project, ticket, first, second))
 
     def live_drop(self, project: str, ticket: str) -> dict:
-        return self._live.drop(project, ticket)
+        return self._told_lead(self._live.drop(project, ticket, self.runner.drop))
 
     def live_put_back(self, project: str, ticket: str) -> dict:
         return self._live.put_back(project, ticket)
@@ -404,7 +410,19 @@ class Requests:
         return self._live.cancel(project, build, to)
 
     def live_undo(self, project: str, press: str) -> dict:
-        return self._live.undo(project, press)
+        return self._told_lead(self._live.undo(project, press))
+
+    def live_stop(self, project: str, build: str, ticket: str) -> dict:
+        return self._told_lead(self._live.stop(project, build, ticket, self.runner.drop))
+
+    def live_finish(self, project: str, build: str, to: str) -> dict:
+        return self._told_lead(self._live.finish(project, build, to, self.runner.drop))
+
+    def live_keep(self, project: str, build: str) -> dict:
+        return self._told_lead(self._live.keep(project, build))
+
+    def live_tried(self, project: str, ticket: str, right: bool) -> dict:
+        return self._live.tried(project, ticket, right)
 
     def project(self, name: str, folders: list[str], once: str) -> dict:
         # As people write them. From `~` on, it's this laptop's own user.

@@ -70,12 +70,14 @@ class Desk:
     def __init__(
         self, store: Store, project: Row, conversation: str, works: Any = None, notes: Notes | None = None,
         make: Callable[[str], Row] | None = None, look: Callable[[], None] = lambda: None,
+        answered: Callable[[Row], None] = lambda _: None,
     ) -> None:
         """`works` is what keeps pieces of work moving, if the lead may propose one. `notes` are the project's, as this
         lead read them. `make` makes the ticket changes of a decision, and comes back once that's done. `look` has ae look at the
         project's streams, in the background."""
         self._store, self._project, self._conversation, self._works = store, project, conversation, works
         self._notes, self._make, self._look = notes, make, look
+        self._answered = answered  # has a yes that was given elsewhere made, and its chat told
         self._seen_to = False  # whether the app was looked at since this session began to plan
 
     def tools(self) -> tuple[Tool, ...]:
@@ -258,7 +260,8 @@ class Desk:
 
     def _review_build(self, given: Given) -> str:
         return live.of(self._store).reviewed(
-            self._project["id"], self._conversation, str(given.get("build") or ""), str(given.get("verdict") or ""), given)
+            self._project["id"], self._conversation, str(given.get("build") or ""), str(given.get("verdict") or ""), given,
+            self._answered)
 
     def _for_notes(self) -> tuple[Tool, ...]:
         return (
