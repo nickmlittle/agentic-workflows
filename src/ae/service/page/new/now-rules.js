@@ -163,10 +163,6 @@ export function talkAbout(wait, opens, conversations, plans = []) {
   const to = its && !asker?.attempt && waitsHere([wait], its, conversations, plans).length ? its.id : wait.conversation;
   return talk(to, wait.kind === 'plan' ? wait.about.plan : '', wait.decision);
 }
-/** Today's page, for what isn't drawn here yet. */
-export const today = (conversation = '') => `../index.html${conversation ? `#${encodeURIComponent(conversation)}` : ''}`;
-/** Today's page opens only a lead's talk by its own id, so a worker's goes by its piece of work. */
-export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
 /** A project's settings. */
 export const settingsOf = (project) => `#settings/projects/${encodeURIComponent(project)}`;
 /** The current project once a `view` shows, where `of` is the project of its chat. Now is of no one project, so going there

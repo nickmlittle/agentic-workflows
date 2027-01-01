@@ -14,7 +14,9 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import pytest
-from designs_tools import a_design, a_set, played
+from designs_tools import a_design
+from test_page_approve import SET, run
+from test_page_approve import a_design as a_work_with_a_design
 from test_page_rules import NODE, NODE_MAY_TAKE
 
 import ae.service
@@ -198,7 +200,7 @@ def test_a_design_that_has_no_key_gets_nothing_from_ae(served, shown):
 
 def test_the_page_itself_loads_no_design_in_any_other_way():
     """A frame that has `srcdoc` or `allow-same-origin` would be part of ae's page. And it's sent nothing, ever."""
-    code = "\n".join(file.read_text(encoding="utf-8") for file in (SERVICE / "page").glob("*.js"))
+    code = "\n".join(file.read_text(encoding="utf-8") for file in (SERVICE / "page").rglob("*.js"))
     code = re.sub(r"^\s*//.*$|\s// .*$", "", code, flags=re.M)
     assert code.count("'iframe'") == 1 and "sandbox: 'allow-scripts', " in code
     assert not re.search(r"srcdoc|allow-same|allow-top|allow-popups|allow-forms|allow-downloads|allow-modals", code)
@@ -207,64 +209,48 @@ def test_the_page_itself_loads_no_design_in_any_other_way():
 
 # What the page takes from a design
 
+# The work with a design is opened, and the design is tried. Its frame has a window, and what's sent to that is noted.
+TRIED = """
+const sent_to_it = [], before = framed();
+await opening('work'); const not_yet = framed(); await tap('work:try');
+const frame = framed(); frame.contentWindow = { postMessage: (...what) => sent_to_it.push(what) };
+const tells = async (data, more = {}) => { for (const run of heard.message) run({ source: frame.contentWindow, origin: 'null', data, ...more }); await settle(); };
+const view = () => document.getElementById('tryview'), dead = () => view().querySelectorAll('.shutdown').filter((one) => !one.hidden).length;
+"""
+
 
 @needs_node
 def test_the_page_takes_two_words_and_only_from_the_frame_they_are_about():
-    got = played("""
-        await click('A. Way A', log); room = true; await click('Phone', el('tools')); await click('Side by side');
-        const [a, b, c] = frames(), look = () => out.push([over().length, failures().length]);
-        for (const one of [a, b, c]) one.onload();
-        for (const data of [null, 'opened', 7, [], {}, { ae: 'key' }, { ae: ['failed'] }, { ae: 'FAILED' }, { ae: { toString: () => 'failed' } }, { opened: true }, { set: 's1', key: 'B', opened: false }]) await says_(b, data);
-        look();
-        await says_({ contentWindow: {} }, { ae: 'failed' });                                  // from another window
-        await says_({ contentWindow: null }, { ae: 'failed' });
-        await says_(b, { ae: 'failed' }, { origin: 'http://127.0.0.1:1' });                    // not from an origin that's nobody's
-        look();
-        await says_(c, { ae: 'failed', words: 'A is broken <b>x</b>\\u202e\\n\\n' + 'y'.repeat(9999), key: 'A', set: 's2', opened: true });
-        await says_(a, { ae: 'opened', words: 'and B too' });
-        look(); out.push(failures()[0], frames().length, stage().querySelectorAll('b').some((one) => one.textContent === 'x'), sent.length, el('about').textContent.includes('and B too'));
-    """, [a_set()])
-    assert got[0] == got[1] == [0, 0]
-    assert got[2] == [1, 1]
-    words = got[3].pop("words")
-    assert got[3] == {"set": "s1", "key": "C", "opened": False}  # the one it came from, whatever it says
+    quiet, words, told, after = run(TRIED + """
+        frame.onload();
+        for (const data of [null, 'opened', 7, [], {}, { ae: 'key' }, { ae: ['failed'] }, { ae: 'FAILED' }, { ae: { toString: () => 'failed' } }, { opened: true }, { set: 's1', key: 'B', opened: false }]) await tells(data);
+        await tells({ ae: 'failed' }, { source: {} });                                  // from another window
+        await tells({ ae: 'failed' }, { source: null });
+        await tells({ ae: 'failed' }, { origin: 'http://127.0.0.1:1' });                // not from an origin that's nobody's
+        out.push([dead(), sent('design_opened')]);
+        await tells({ ae: 'failed', words: 'A is broken <b>x</b>\\u202e\\n\\n' + 'y'.repeat(9999), key: 'B', set: 's2', opened: true });
+        await tells({ ae: 'opened', words: 'and then it did' });
+        const [one] = sent('design_opened'); out.push(one.words, sent('design_opened').map(({ set, key, opened }) => [set, key, opened]),
+            [dead(), view().querySelectorAll('b').length, view().textContent.includes('and then it did'), framed()]);
+    """, [a_work_with_a_design()], sets=[SET])
+    assert quiet == [0, []]
     assert words.startswith("A is broken <b>x</b> yyy") and len(words) == 300
-    assert got[4:] == [2, False, 0, False]
+    assert told == [["s1", "A", False]]  # the one it came from, whatever it says
+    assert after == [1, 0, False, None]
 
 
 @needs_node
 def test_every_frame_is_shut_in_and_gets_its_address_and_nothing_else():
-    """At once and in every browser. Whether that one stops WebRTC isn't asked: docs/designs-shut-in.md says so."""
-    talk, tried, sent, key = played("""
-        const all = (where) => frames(where).map((one) => one.attrs);
-        out.push(all(log)); await click('A. Way A', log); await word(frames()[0], 'opened'); out.push(all(), sent, 'the-key');
-    """, [a_set()])
-    for one in (*talk, *tried):
-        assert one["sandbox"] == "allow-scripts" and one["referrerpolicy"] == "no-referrer"
-        assert re.fullmatch(r"/design/s1-[ABC]-word", one["src"])
-        assert set(one) <= {"sandbox", "referrerpolicy", "title", "src", "inert", "tabindex", "aria-hidden", "loading"}
-    assert len(talk) == 3 and len(tried) == 1 and sent == []
-
-
-@needs_node
-@pytest.mark.parametrize("when", [
-    "document.activeElement = frame; blurs();",
-    "blurs(); document.activeElement = frame; await passes(1);",  # a browser may say who has it only after that
-    "document.activeElement = frame; for (const run of every) run();",  # it was taken while the owner was in another window
-])
-def test_a_design_in_the_talk_does_not_get_what_is_typed_to_the_lead(when):
-    """Its script can take the keyboard, though its frame is inert. So that one stops, and can still be tried by itself."""
-    got = played("""
-        const box = el('say'), blurs = () => { for (const run of heard.blur) run({ type: 'blur' }); }, takes = async (frame) => { WHEN await settle(); };
-        const [a, b] = frames(log); await word(a, 'opened');
-        box.focus(); for (const run of every) run(); blurs(); await passes(1); out.push(names(log)); // to another window, and nothing took it
-        await takes(a); out.push(document.activeElement === box, names(log), log.textContent.includes('It takes the keyboard'), log.textContent.includes('Try A'));
-        await takes(b); out.push(document.activeElement === box, names(log), log.textContent.includes('Three to try'), failures());
-        await click('It takes the keyboard', log); const tried = frames()[0]; await word(tried, 'opened'); await takes(tried);
-        out.push(document.activeElement === tried, names());                                   // there you may type in it
-        await pressed('Escape'); out.push(names(log), log.textContent.includes('It takes the keyboard')); // and back in the talk it doesn't begin again
-    """.replace("WHEN", when), [a_set()])
-    assert got == [["A", "B", "C"], True, ["B", "C"], True, True, True, ["C"], True, [], True, ["A"], ["C"], True]
+    """At once and in every browser. Whether that one stops WebRTC isn't asked: docs/designs-shut-in.md says so.
+    There's none before the owner asks to try one, so no design can take what's typed elsewhere."""
+    first, attrs, got = run(TRIED + """
+        frame.onload(); await tells({ ae: 'opened' });
+        out.push([before, not_yet], frame.attrs, sent_to_it);
+    """, [a_work_with_a_design()], sets=[SET])
+    assert first == [None, None] and got == []
+    assert attrs["sandbox"] == "allow-scripts" and attrs["referrerpolicy"] == "no-referrer"
+    assert re.fullmatch(r"/design/A-word", attrs["src"])
+    assert set(attrs) <= {"sandbox", "referrerpolicy", "title", "src"}
 
 
 # ae's own page around a design

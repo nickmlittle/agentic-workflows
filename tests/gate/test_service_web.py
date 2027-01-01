@@ -21,7 +21,6 @@ from ae.rules.counting import Counting
 from ae.service import designs, looking, planning, walk, web
 from ae.service.desk import tickets_of
 
-
 NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
 
 
@@ -122,7 +121,8 @@ class StandIn(service.Runner):
 def page(tmp_path):
     page = tmp_path / "page"
     (page / "parts").mkdir(parents=True)
-    (page / "index.html").write_text("<p>the page</p>", encoding="utf-8")
+    (page / "new").mkdir()
+    (page / "new" / "index.html").write_text("<p>the page</p>", encoding="utf-8")
     (page / "app.js").write_text("1", encoding="utf-8")
     (page / "parts" / "look.css").write_text("p {}", encoding="utf-8")
     (page / ".hidden.js").write_text("secret", encoding="utf-8")
@@ -523,15 +523,12 @@ def test_a_step_thats_signed_off_is_offered_no_skip_and_the_post_is_refused(serv
     assert status == 400 and api(served, "now")[1]["flows"] == [at]
 
 
-def test_the_front_page_is_the_new_one_where_the_page_has_it(served, page):
-    assert ask(f"{here(served)}/").status == 200  # a page without one is served as it is
-    (page / "new").mkdir()
-    (page / "new" / "index.html").write_text("<p>new</p>", encoding="utf-8")
-    moved = ask(f"{here(served)}/")
-    assert (moved.status, moved.getheader("Location")) == (302, "/new/index.html")
-    assert moved.getheader("Content-Security-Policy")  # with all the other headers
-    assert ask(f"{here(served)}/new/index.html").body == b"<p>new</p>"
-    assert ask(f"{here(served)}/index.html").body == b"<p>the page</p>"  # today's, still
+def test_the_front_page_and_an_old_link_to_the_page_before_lead_to_the_screens(served, page):
+    for old in ("/", "/index.html"):
+        moved = ask(f"{here(served)}{old}")
+        assert (moved.status, moved.getheader("Location")) == (302, "/new/index.html"), old
+        assert moved.getheader("Content-Security-Policy")  # with all the other headers
+    assert ask(f"{here(served)}/new/index.html").body == b"<p>the page</p>"
 
 
 def test_a_new_chat_can_be_a_streams(served, chat):
@@ -545,7 +542,7 @@ def test_a_new_chat_can_be_a_streams(served, chat):
 
 
 def test_the_page_and_its_files(served):
-    page = ask(served.url)
+    page = ask(f"{here(served)}/new/index.html")
     assert (page.status, page.body) == (200, b"<p>the page</p>")
     assert page.getheader("Content-Type") == "text/html; charset=utf-8"
     assert ask(here(served) + "/app.js?v=2").getheader("Content-Type").startswith("text/javascript")
@@ -904,7 +901,7 @@ def test_a_page_may_run_only_its_own_files_and_reach_only_ae(served):
     assert set(rules.values()) == {"'none'"}
     assert answer.getheader("Cache-Control") == "no-store"
     assert answer.getheader("Referrer-Policy") == "no-referrer"
-    assert not re.search("python", answer.getheader("Server") or "", re.I)
+    assert not re.search("python", answer.getheader("Server") or "", re.IGNORECASE)
 
 
 # The page's folder, and nothing else.

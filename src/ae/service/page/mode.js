@@ -1,6 +1,6 @@
 // Light or dark, before anything is drawn. So it's a plain script in the head, above the styles: as a module it would run
 // too late, and the page would show the other one first. The page's own rules allow no script that's written into it.
-// Each browser keeps its own choice. `settings.js` has the buttons for it.
+// Each browser keeps its own choice. `new/settings.js` has the buttons for it.
 (() => {
   'use strict';
   const KEY = 'ae-mode', ALL = ['dark', 'light', 'system'], computer = matchMedia('(prefers-color-scheme: light)');

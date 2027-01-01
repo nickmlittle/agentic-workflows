@@ -28,7 +28,8 @@ def served(home, tmp_path, gh):
     gh.when("--version", stdout="gh version 2.80.0")
     page = tmp_path / "page"
     page.mkdir()
-    (page / "index.html").write_text("<p>the page</p>", encoding="utf-8")
+    (page / "new").mkdir()
+    (page / "new" / "index.html").write_text("<p>the page</p>", encoding="utf-8")
     with service.start(page, Offers, port=0) as served:
         yield served
 

@@ -4,7 +4,7 @@ import json
 import subprocess
 
 import pytest
-from test_page_copy import BROWSER
+from stand_in import BROWSER
 from test_page_now import NEW
 from test_page_rules import NODE, NODE_MAY_TAKE
 
@@ -51,10 +51,10 @@ const missing = () => setup().querySelector('p.missing').textContent;
 """
 
 
-def page(scenario, stored=None, at="#new", phone=False):
+def page(scenario, stored=None, at="#new", phone=False, before=""):
     given = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
                     {"stored": stored or {}, "at": at, "phone": phone}.items())
-    code = f"{BROWSER}{given}{SETUP}const out = [];\nawait import({(NEW / 'page.js').as_uri()!r}); await settle();\n" \
+    code = f"{BROWSER}{given}{SETUP}{before}const out = [];\nawait import({(NEW / 'page.js').as_uri()!r}); await settle();\n" \
            f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
                           encoding="utf-8", timeout=NODE_MAY_TAKE)

@@ -198,8 +198,8 @@ class Store:
     ) -> Row:
         """A project with a conversation. With the `once` of an earlier one, that one.
 
-        `settings` is what the terminal ae calls it, if that can have it too. Only today's page asks for
-        this, and it opens that conversation. A project that's found by `know` has none till the owner
+        `settings` is what the terminal ae calls it, if that can have it too. With it, the project gets that
+        conversation, which the screens don't ask for. A project that's found by `know` has none till the owner
         starts one.
         """
         name = name.strip()

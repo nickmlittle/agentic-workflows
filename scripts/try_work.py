@@ -87,8 +87,8 @@ def main() -> int:
     make_project(own, given.model, given.effort)
     program.end_leftovers()
     page = own / "page"
-    page.mkdir(exist_ok=True)
-    (page / "index.html").write_text("There's no page here.", encoding="utf-8")
+    (page / "new").mkdir(parents=True, exist_ok=True)
+    (page / "new" / "index.html").write_text("There's no page here.", encoding="utf-8")
     with service.start(page, work.Team, PORT) as running:
         talk = Talk(running.url, given.yes, given.designs, given.build)
         try:

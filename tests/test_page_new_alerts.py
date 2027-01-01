@@ -5,9 +5,27 @@ words are those of `docs/drawings/355-todays-rest/v2.html`."""
 import json
 
 import pytest
-from test_page_alerts import BUILDS, MERGED, READY
 from test_page_new_settings import shows
 from test_page_rules import NODE
+from test_page_work import work
+from test_page_work import attempt
+from test_page_work import question
+
+LATER = "2999-01-01T10:00:00.000Z"
+def one(now, id="t1", title="A till", **more):
+    this = work(now, **more)
+    this["task"].update(id=id, title=title, conversation="lead", made=LATER, ended=LATER)
+    for stage in this["stages"]:
+        stage.update(id=f"{id}-{stage['id']}", began=LATER if stage["state"] == "done" else None, ended=LATER)
+    for each in (*this["attempts"], *this["evidence"], *this["findings"]):
+        each["stage"] = f"{id}-{each['stage']}"
+    for each in this["decisions"]:
+        each.update(id=f"{id}-{each['id']}", task=id, project="p", asked=LATER)
+    return this
+BUILDS = one("build", attempts=[attempt("build", state="going")])
+READY = one("done", decisions=[question("merge", fits=True, sha="a" * 40, version=1)])
+MERGED = one("over", state="done", tidied="yes")
+
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 

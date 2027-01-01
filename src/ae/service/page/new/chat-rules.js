@@ -18,6 +18,15 @@ export function route(hash) {
   return { view: view === 'chats' || view === 'decided' || view === 'new' ? view : 'now', id: '' };
 }
 
+/** Where an address of the page that was here before leads now, so that an old link or bookmark still does. `chat` says
+ *  whether ae has a chat by that id. Any other is left as it is, and `route` takes what it can. */
+export function newAddress(hash, chat) {
+  const [first = '', second = ''] = hash.slice(1).split('/');
+  if (first === 'inbox') return second.startsWith('work-') ? `#work/${second.slice(5)}` : second ? `#now/${second}` : '#now';
+  if (first && chat(first)) return second ? `#work/${second}` : `#chat/${first}`;
+  return hash;
+}
+
 const byMade = (a, b) => (a.made < b.made ? -1 : a.made > b.made ? 1 : 0);
 
 /** The streams that have chats under them in the list: a dropped one isn't listed. */
@@ -169,7 +178,7 @@ export function answeredLine(d, also = []) {
   return `${said}${more}: ${[d, ...also].map(of).join(', ')}`;
 }
 
-/** The steps above a builder's chat: the same ones, with the same words, as the piece of work has in today's page.
+/** The steps above a builder's chat: the same ones, with the same words, as `work-rules.js` has for the piece of work.
  *  `one` is its /api/work, and `more` is what `work-rules.js` needs besides. ae's runs of the tests aren't segments of
  *  their own: each that goes on, then each that failed, is told by itself. Null for work that only makes designs. */
 export function steps(one, more = {}) {

@@ -7,7 +7,7 @@ import { $, draft, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as backlog from './backlog.js';
 import * as chat from './chat.js';
-import { loose, namesApart, route } from './chat-rules.js';
+import { loose, namesApart, newAddress, route } from './chat-rules.js';
 import { alreadyThere } from './covered.js';
 import * as decided from './decided.js';
 import * as designs from './design.js';
@@ -29,7 +29,7 @@ const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
 // `project` is the one whose chat was open last, until they go to Now.
 // `shown` is the line that's open beside Now. `lost` are those whose answer didn't get through.
-const ui = { down: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set(), apart: new Set() };
+const ui = { down: '', problem: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set(), apart: new Set() };
 const scrolled = new Map(); // how far each opened one was read
 const came = new Map(); // view -> where it was opened from, and the address it was opened at
 let goingBack = false; // an arrow of a screen was pressed
@@ -53,6 +53,7 @@ async function load() {
   const state = await api.get('state');
   for (const map of [...Object.values(kept), wasOn]) map.clear();
   merge(state); rev = state.rev;
+  ui.problem = state.problem;
   alreadyThere(kept.plans.values()); // before the wait, so that nothing is drawn first
   now = await askNow() || now;
   health.forget();
@@ -71,7 +72,7 @@ async function listen() {
   let ready = false;
   while (mine === round) {
     try {
-      if (!ready) { await load(); ready = true; ui.down = ''; chat.forget(); settings.forget(); draw(); open(); alerts.follow(null, true); }
+      if (!ready) { await load(); ready = true; ui.down = ui.refused = ''; chat.forget(); settings.forget(); moved(); draw(); open(); alerts.follow(null, true); }
       const changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== rev) {
@@ -83,6 +84,8 @@ async function listen() {
       if (mine !== round) return;
       ready = false;
       ui.down = error instanceof api.Locked ? 'locked' : 'down';
+      // ae answered and said no, as with a settings file that it can't read. Then it runs, and why is said.
+      ui.refused = error instanceof api.Down || error instanceof api.Locked ? '' : ui.problem || error.message;
       draw();
       await new Promise((then) => { setTimeout(then, 1500); });
     }
@@ -296,6 +299,14 @@ const forPanel = () => context.forCards('', {
   lost(w) { ui.answering = ''; ui.lost.add(w.decision); draw(); },
 });
 
+/** Goes on to where an old address leads. Says whether there was somewhere to go. */
+function moved() {
+  const to = newAddress(location.hash, (id) => kept.conversations.has(id));
+  if (to === location.hash) return false;
+  location.replace(to);
+  return true;
+}
+
 /** The chat in the address, if it names one. */
 function open() {
   const at = route(location.hash);
@@ -393,7 +404,7 @@ function side() {
       held('side'),
       h('ul', {}, h('li', {}, link('#settings', 'settings', `row${view === 'settings' ? ' on' : ''}`, h('span', { class: 'name' }, 'Settings'), settings.unsaved() ? h('span', { class: 'tail' }, notSaved()) : alerts.trouble() && h('span', { class: 'tail' }, alerts.trouble())))),
       headed('projects', h('div', { class: 'allwork' }, stopControls('side')), 'Projects menu',
-        [press('addproject', openAdd, 'row', 'New project'), link(says.today(), 'today', 'row todays', 'Backlog and the rest')])),
+        [press('addproject', openAdd, 'row', 'New project')])),
   ];
 }
 
@@ -420,7 +431,7 @@ function held(where) {
 /* ---- how a stream's items are getting on, beside its chat ---- */
 
 /** A piece of work that's done: it opens its builder's chat. If there's none, the chat that asked for it where that's
- *  told, or else the work in today's page. */
+ *  told, or else the screen of the work. */
 function doneLink(one, f) {
   if (!one.task) return one.title;
   const chat = one.chat || one.conversation;
@@ -638,7 +649,7 @@ function focusPanel(had) {
 
 function main() {
   if (ui.down === 'locked') return h('p', { class: 'trouble' }, 'This page has no key. Open ae again with `ae`, or from a page of it that works.');
-  if (!now) return h('p', { class: 'trouble' }, ui.down ? 'ae isn\'t running.' : '');
+  if (!now) return h('p', { class: 'trouble' }, ui.refused || (ui.down ? 'ae isn\'t running.' : ''));
   if (route(location.hash).view === 'new') return []; // `starter.js` has its own part of the page
   if (route(location.hash).view === 'backlog') return backlog.screen(context, route(location.hash));
   if (route(location.hash).view === 'health') return health.screen(route(location.hash).project, () => { wentBack(); location.hash = backFrom('health', '#chats'); });
@@ -647,13 +658,16 @@ function main() {
       decided.screen({ now, kept, tell, down: Boolean(ui.down), start })];
   }
   return [
-    ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'),
+    ui.down && h('p', { class: 'trouble' }, ui.refused || 'ae isn\'t running. This is how it was.'),
     header(),
     held('main'),
+    ui.problem && ui.problem !== ui.refused && h('p', { class: 'trouble' }, ui.problem),
     ui.hint && !ui.shown && h('p', { class: 'trouble' }, ui.hint),
     ui.open.has('since') && h('div', { class: 'since-list' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.done.map((one) => h('li', {}, doneLink(one, `pop:${one.task}`))))))),
     list(),
-    !now.projects.length && !now.waits.length && !now.planned.length && h('p', { class: 'muted' }, 'Nothing is under way.'),
+    !kept.projects.size
+      ? h('div', { class: 'first-one' }, h('p', { class: 'muted' }, 'A project is where work begins.'), press('firstproject', newProject, 'btn', 'New project'))
+      : !now.projects.length && !now.waits.length && !now.planned.length && h('p', { class: 'muted' }, 'Nothing is under way.'),
   ];
 }
 
@@ -668,8 +682,8 @@ function tabs() {
     h('div', { class: 'bar' },
       tab('now', 'Now', view === 'now' && !ui.more, () => go('now')),
       tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
-      // With no project there's no backlog, and today's page is where one begins.
-      link(its ? backlog.address(its) : says.today(), 'tab:backlog', view === 'backlog' && !ui.more ? 'on' : '', icon('backlog'), h('span', {}, 'Backlog')),
+      // With no project there's no backlog, and New says that one comes first.
+      link(its ? backlog.address(its) : '#new', 'tab:backlog', view === 'backlog' && !ui.more ? 'on' : '', icon('backlog'), h('span', {}, 'Backlog')),
       tab('more', 'More', ui.more, () => { ui.more = !ui.more; ui.menu = ''; asking.stir(); draw(); }, settings.unsaved())),
     press('fab', () => go('new'), 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
   ];
@@ -684,8 +698,7 @@ const sheet = () => ui.more && [
     stopControls('more'),
     // A phone's Chats has no Projects menu, so what was in it is here.
     press('moreproject', () => { go('chats'); openAdd(); }, '', 'New project'),
-    link('#settings', 'moresettings', '', 'Settings', settings.unsaved() && notSaved()),
-    link(says.today(), 'moretoday', '', 'Backlog and the rest')),
+    link('#settings', 'moresettings', '', 'Settings', settings.unsaved() && notSaved())),
 ];
 
 const more = () => { const at = route(location.hash); return backlog.picking() && at.view === 'backlog' ? backlog.picker(context, at, needsDot) : projectSheet() || sheet(); };
@@ -726,6 +739,7 @@ matchMedia('(max-width: 899px)').addEventListener?.('change', () => draw());
 
 // From one screen to another inside this page. What was seen on Now is said as it's left.
 addEventListener('hashchange', async (e) => {
+  if (moved()) return; // and this comes again, for where it went
   const before = new URL(e.oldURL).hash, from = route(before).view, to = route(location.hash).view;
   remember(before, location.hash);
   ui.more = false;

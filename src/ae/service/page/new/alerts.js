@@ -1,6 +1,5 @@
 // The browser's alerts while these screens are open, turned on and off in Settings. What's told, in which words and where
-// a press goes is `alert-rules.js`, as on today's page. The choices and what was told are kept in the browser under the
-// same names, so the two pages share them and never tell of the same thing twice.
+// a press goes is `alert-rules.js`. The choices and what was told are kept in the browser.
 
 import * as api from '../api.js';
 import * as rules from '../alert-rules.js';

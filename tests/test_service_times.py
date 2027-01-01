@@ -772,7 +772,8 @@ def at_home(monkeypatch):
 def test_the_owner_takes_it_out_with_one_command_also_while_ae_runs(ae, at_home, home, path, tmp_path):
     page = tmp_path / "page"
     page.mkdir()
-    (page / "index.html").write_text("<p>")
+    (page / "new").mkdir()
+    (page / "new" / "index.html").write_text("<p>")
     with service.start(page, port=0) as running:
         running.store.make_project("Gärten")
         running.store.over(running.store.begins("push"), "finished")

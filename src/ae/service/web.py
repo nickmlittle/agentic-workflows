@@ -813,8 +813,8 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if path.startswith(shut_in.PLACE):
             return self._design(self.path)  # with all that's behind it: a design's address has nothing there
-        if path == "/" and NEW in _files(self.server.page):
-            # The new screens are the front page. Today's page is still at /index.html.
+        if path in ("/", "/index.html"):
+            # The screens are the front page, and an old link or bookmark goes on to them. The browser keeps what's after #.
             return self._send(302, KINDS[".html"], b"", {**self.server.headers, "Location": NEW})
         if not path.startswith("/api/"):
             kind, body = self._file(path)
@@ -922,7 +922,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _file(self, path: str) -> tuple[str, bytes]:
         """One of the page's own files. Only a name that's exactly one of them will do."""
-        file = _files(self.server.page).get("/index.html" if path == "/" else path)
+        file = _files(self.server.page).get(path)
         if file is None:
             raise Refused(404, "There's nothing here.")
         return KINDS[file.suffix], file.read_bytes()
@@ -970,7 +970,7 @@ class Server(ThreadingHTTPServer):
         self.key = secrets.token_urlsafe(32)
         self._connected: set[socket.socket] = set()
         self._thread = threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True)
-        if "/index.html" not in _files(page):
+        if NEW not in _files(page):
             raise AeError(f"There's no page in {page}.", "Install ae again.")
         for each in range(port, port + 40) if port else (0,):
             try:

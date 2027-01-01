@@ -5,7 +5,7 @@ import json
 import subprocess
 
 import pytest
-from test_page_copy import BROWSER
+from stand_in import BROWSER
 from test_page_new import SETUP
 from test_page_now import NEW
 from test_page_rules import NODE, NODE_MAY_TAKE

@@ -161,7 +161,7 @@ components:
 
 # Design System: ae
 
-**Version 3, chosen by the owner (ticket 269).** This is the look of the new app, the one in `docs/drawings/255-directions/`. Today's page doesn't follow it. To see and try it all, open `docs/drawings/269-guidelines/index.html`. Versions 1 and 2 there are kept as they were.
+**Version 3, chosen by the owner (ticket 269).** This is the look of the new app, the one in `docs/drawings/255-directions/`. To see and try it all, open `docs/drawings/269-guidelines/index.html`. Versions 1 and 2 there are kept as they were.
 
 ## Overview
 
