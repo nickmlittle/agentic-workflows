@@ -1,0 +1,73 @@
+/* What the phone's page has over `new/look.css`, which has the app's narrow layout. One column at any width: a tablet is
+   paired the same way. */
+
+body.phone { -webkit-text-size-adjust: 100%; }
+body.phone input, body.phone textarea, body.phone select { font-size: 16px; } /* smaller, and an iPhone zooms in */
+
+.page { padding: env(safe-area-inset-top) var(--space-lg) calc(96px + env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
+.page > header { padding-block: var(--space-md) var(--space-lg); }
+.page h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight: var(--fw-find); line-height: 30px; }
+.page > .nowhead { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 0; }
+.page .nowhead h1 .needsdot { margin-right: var(--space-sm); vertical-align: 3px; }
+.page .receipt { flex-basis: 100%; height: 44px; }
+.page .receipt button { min-width: 44px; min-height: 44px; }
+.page .nl { grid-template-columns: 14px minmax(0, 1fr); min-height: 44px; padding-inline: 0 var(--space-xs); }
+.page .nr.ag .nl { grid-template-columns: 14px minmax(0, 1fr) auto; }
+.page .nl > .nw { grid-area: auto / 2; font-size: var(--fs-small); }
+.page .nr.ag.sub .nl { padding-inline-start: 20px; }
+.page .group > h2 { padding-inline: 0; }
+.page .more { width: 116px; min-height: 44px; padding: 0; }
+.page .thin { width: 48px; }
+
+/* Chats */
+.chats > h1 { padding-block: var(--space-md) var(--space-sm); }
+.chats .pname { display: flex; align-items: center; min-height: 36px; margin-top: var(--space-sm); padding-inline: var(--space-sm); color: var(--quiet); font-size: var(--fs-small); }
+.chats .row { min-height: 44px; padding-left: 26px; }
+.chats .row > .new { position: absolute; left: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-strong); }
+
+/* Now and Chats, at the bottom */
+body.phone .tabs { display: block; }
+body.phone .tabs:empty { display: none; }
+body.phone .bar { position: fixed; z-index: 4; left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(2, 1fr); padding: 4px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-float); }
+body.phone .bar > a { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 48px; border-radius: var(--r); color: var(--quiet); font-size: var(--fs-mini); line-height: 16px; }
+body.phone .bar > a.on { background: var(--selected); color: var(--ink-strong); }
+
+/* A question, and a chat: the whole screen, with what's pressed or typed at the bottom. */
+#screen > .screen { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding-top: env(safe-area-inset-top); overflow-wrap: anywhere; }
+.screen > div:first-child:empty { display: none; }
+.screen .chathead { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 0; flex: none; min-height: 48px; padding: 0 var(--space-lg); border-bottom: 1px solid var(--line); }
+.screen .chathead h1 { flex: 1; max-width: none; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-read); line-height: 20px; }
+.screen .back { display: flex; align-items: center; justify-content: center; flex: none; width: 44px; min-height: 44px; margin: 0 0 0 -12px; color: var(--quiet); font-size: 28px; }
+.screen .btn, .screen a.block { min-height: 44px; }
+.screen > .read { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-lg); }
+.screen > .read > .asked { border: 0; padding: 0; }
+.screen > .read > .asked > .what > h3 { font-size: var(--fs-large); line-height: 25px; }
+.screen > .foot { flex: none; display: block; max-height: 60%; overflow-y: auto; margin: 0; padding: var(--space-sm) var(--space-lg) calc(var(--space-md) + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.screen > .foot > p { margin-bottom: var(--space-xs); font-size: var(--fs-small); }
+.screen > .foot .do { justify-content: flex-start; max-width: none; margin-top: var(--space-sm); }
+.screen > .foot .btn:disabled, .screen > .foot .btn.go:disabled, .screen > .foot .btn.yes:disabled { background: transparent; border-color: var(--line); color: var(--quiet); }
+.screen > .foot textarea { min-height: 44px; }
+.screen .settling .btn { opacity: .4; }
+.screen .points .kind { margin-left: var(--space-sm); color: var(--quiet); font-size: var(--fs-small); }
+.screen > .talk { padding: var(--space-lg); font-size: var(--fs-title); line-height: 22px; }
+.screen > .below { padding: 0 var(--space-lg) calc(var(--space-md) + env(safe-area-inset-bottom)); }
+.screen .box textarea { min-height: 44px; }
+.screen .send { width: 44px; height: 44px; }
+
+/* The Mac can't be reached: what's shown is from before. */
+.banner { display: grid; flex: none; justify-items: start; gap: 6px; padding: var(--space-md) var(--space-lg); background: var(--mine); font-size: var(--fs-small); line-height: 18px; }
+.banner b { color: var(--bad); font-weight: var(--fw-find); }
+.banner .btn { min-height: 44px; }
+#screen > .banner { padding-top: calc(var(--space-md) + env(safe-area-inset-top)); }
+
+/* Pairing, and a Mac that can't be reached at all */
+.pair { display: grid; align-content: start; justify-items: start; gap: var(--space-md); max-width: 480px; margin: 0 auto; padding: calc(40px + env(safe-area-inset-top)) var(--space-lg) calc(40px + env(safe-area-inset-bottom)); font-size: var(--fs-title); line-height: 22px; }
+.pair h1 { color: var(--ink-strong); font-size: var(--fs-heading); font-weight: var(--fw-find); line-height: 26px; }
+.pair b { color: var(--ink-strong); font-weight: var(--fw-find); }
+.pair label { margin-bottom: calc(-1 * var(--space-sm)); color: var(--quiet); font-size: var(--fs-small); }
+body.phone .pair input { width: 100%; min-height: 48px; padding: 0 var(--space-md); border: 1px solid var(--edge); border-radius: var(--r); background: var(--raised); color: var(--ink-strong); font-family: var(--mono); font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
+body.phone .pair input.wrong { border-color: var(--bad); }
+.pair .btn.go { width: 100%; min-height: 44px; }
+
+.loading { padding: var(--space-2xl) var(--space-lg); }
+.err { color: var(--bad); }

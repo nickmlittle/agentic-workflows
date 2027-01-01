@@ -14,8 +14,8 @@ export function route(hash) {
     if (view === 'health' && id) return { view, project: decodeURIComponent(id) };
     if (view === 'work' && id) return { view, id: decodeURIComponent(id), ...(plan && { step: decodeURIComponent(plan) }) };
     if (view === 'now' && id) return { view, id: decodeURIComponent(id) };
-    // `#settings`, `#settings/tools`, `#settings/projects/<id>`.
-    if (view === 'settings') return { view, id: id === 'tools' || id === 'projects' ? id : 'general', project: plan ? decodeURIComponent(plan) : '' };
+    // `#settings`, `#settings/tools`, `#settings/projects/<id>`, `#settings/phone`.
+    if (view === 'settings') return { view, id: ['tools', 'projects', 'phone'].includes(id) ? id : 'general', project: plan ? decodeURIComponent(plan) : '' };
   } catch { return { view: 'now', id: '' }; }
   return { view: view === 'chats' || view === 'decided' || view === 'new' ? view : 'now', id: '' };
 }

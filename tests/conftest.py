@@ -18,6 +18,7 @@ from prompt_toolkit.output import DummyOutput
 os.environ["TERM"] = "dumb"
 
 from own_home import nobodys_home, own_threads  # noqa: F401
+from standin_tailscale import stood_in  # noqa: F401
 from standins import StandInGh, StandInTerminal, StandInTool
 from typer.testing import CliRunner
 

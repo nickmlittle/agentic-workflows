@@ -176,7 +176,7 @@ export function card(w, ctx) {
   const sure = twice && h('div', { class: 'sure2 endask', role: 'group', 'aria-label': 'End this work?' },
     h('p', {}, h('b', {}, 'End this work? '), twice.twice),
     button('endit', 'btn', answer(() => twice), 'End it'));
-  const toggle = (one) => h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:${one.id}`, 'aria-expanded': String(one.open), onkeydown: held, onclick: () => { one.turn(!one.open); draw(); document.querySelector(`[data-f="${w.decision}:box:${one.id}"]`)?.focus(); } }, one.toggle);
+  const toggle = (one) => h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:${one.id}`, 'aria-expanded': String(one.open), disabled: ctx.away && down, onkeydown: held, onclick: () => { one.turn(!one.open); draw(); document.querySelector(`[data-f="${w.decision}:box:${one.id}"]`)?.focus(); } }, one.toggle);
   const written = (one) => {
     const area = h('textarea', { rows: '3', 'data-f': `${w.decision}:box:${one.id}`, oninput: () => {
       const had = Boolean(drafts[one.draftKey]?.trim()), has = Boolean(area.value.trim());

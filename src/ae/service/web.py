@@ -1,7 +1,8 @@
 """Serves the page's files, and its requests as JSON, to this laptop only.
 
 Any site that's open in the browser can reach this address, and so can any program here. So each
-request needs the key, comes under this address's own name, and from ae's own page. There are four
+request needs the key, comes under this address's own name, and from ae's own page. The owner's phone
+comes to another port, which has its own way in and far fewer requests: see `ae.service.phone`. There are four
 exceptions. The page's own files: they hold nothing private, and a browser can't send a key for
 them. `key` gives the page its key, for a code that works once and for a few seconds. `open` has
 ae open one more page in the owner's browser. It tells whoever asks nothing. And a design, which a
@@ -29,7 +30,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
-from typing import Any, Callable, Union
+from typing import Any, Callable, Sequence, Union
 from urllib.parse import parse_qsl
 
 from ae import settings
@@ -94,6 +95,8 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "settings": ({}, {}),
     "project_settings": ({"project": TEXT}, {}),
     "worktrees": ({"project": TEXT}, {}),
+    "unseen": ({}, {}),
+    "phone": ({}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -187,6 +190,10 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "live_tried": ({"project": TEXT, "ticket": TEXT, "right": SWITCH}, {}),
     "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
     "save_project": ({"project": TEXT, "changed": NAMED, "agreed": TEXTS}, {"mark": TEXT}),
+    "phone_setup": ({}, {}),
+    "phone_pair": ({}, {}),
+    "phone_cancel": ({}, {}),
+    "phone_remove": ({"id": TEXT}, {}),
 }
 # Without the key.
 OPEN, KEY = "/api/open", "/api/key"
@@ -265,6 +272,7 @@ class Requests:
         self._looked: dict[str, float] = {}  # project -> when its epics were last looked at
         self._looks: list[threading.Thread] = []
         self._stopping = threading.Event()
+        self.access: Any = None  # the owner's phone: see `ae.service.phone`
 
     def state(self) -> dict:
         problems = []
@@ -496,6 +504,27 @@ class Requests:
 
     def take_back(self, entry: str) -> dict:
         return {"entry": self.runner.take_back(entry)}
+
+    def unseen(self) -> dict:
+        """The chats in which the lead said something that the owner hasn't had on a screen."""
+        return {"conversations": self.store.unseen()}
+
+    # The owner's phone. Only the Mac's page leads to these: a phone can't let in or remove a phone.
+
+    def phone(self) -> dict:
+        return self.access.state()
+
+    def phone_setup(self) -> dict:
+        return self.access.setup()
+
+    def phone_pair(self) -> dict:
+        return self.access.pair()
+
+    def phone_cancel(self) -> dict:
+        return self.access.cancel()
+
+    def phone_remove(self, id: str) -> dict:
+        return self.access.remove(id)
 
     def seen(self, conversation: str, place: int) -> dict:
         self.store.see(conversation, place)
@@ -1061,26 +1090,21 @@ class Handler(BaseHTTPRequestHandler):
         pass  # what's asked can have the key in it by mistake
 
 
-class Server(ThreadingHTTPServer):
+class Listener(ThreadingHTTPServer):
+    """A server on this computer only, which ends also while it's used."""
+
     daemon_threads = True
     # So that a second one is told the port is taken, rather than sharing it.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(
-        self, page: Path, store: Store, runner: Any, port: int, show: Callable[[], Any] = lambda: None
-    ) -> None:
-        self.codes, self._show, self._shown = Codes(), show, float("-inf")
-        self._showing = threading.Lock()
-        self.page, self.closed = page, False
-        self.requests = Requests(store, runner)
-        self.key = secrets.token_urlsafe(32)
+    def __init__(self, ports: Sequence[int], handler: type[BaseHTTPRequestHandler]) -> None:
+        """On the first of `ports` that's free."""
+        self.closed = False
         self._connected: set[socket.socket] = set()
         self._thread = threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True)
-        if NEW not in _files(page):
-            raise AeError(f"There's no page in {page}.", "Install ae again.")
-        for each in range(port, port + 40) if port else (0,):
+        for each in ports:
             try:
-                super().__init__((HERE, each), Handler)
+                super().__init__((HERE, each), handler)
                 break
             except OSError as error:
                 # Windows says "not allowed" for a port that another program keeps to itself.
@@ -1088,12 +1112,8 @@ class Server(ThreadingHTTPServer):
                     raise
         else:
             raise AeError(
-                f"Ports {port} to {port + 39} are all in use.", "Close what uses them and try again."
+                f"Ports {ports[0]} to {ports[-1]} are all in use.", "Close what uses them and try again."
             )
-        self.name = f"{HERE}:{self.server_address[1]}"
-        self.address = f"http://{self.name}"
-        policy = POLICY.format(address=self.address, place=shut_in.PLACE)
-        self.headers = {**HEADERS, "Content-Security-Policy": policy}
 
     def server_bind(self) -> None:
         if sys.platform == "win32":  # or another program could take the port over
@@ -1101,16 +1121,7 @@ class Server(ThreadingHTTPServer):
         TCPServer.server_bind(self)  # not HTTPServer's, which looks the name up and can take long
 
     def start(self) -> None:
-        self.requests.settle_pressed()
         self._thread.start()
-
-    def show_page(self) -> None:
-        """Not many at once, whoever keeps asking."""
-        with self._showing:
-            if time.monotonic() - self._shown < OPENS_AGAIN:
-                return
-            self._shown = time.monotonic()
-        self._show()
 
     def close(self) -> None:
         """It ends also for a page that's connected or waits for a change.
@@ -1120,7 +1131,6 @@ class Server(ThreadingHTTPServer):
         with the store.
         """
         self.closed = True
-        self.requests.stop_looking()
         if self._thread.ident:
             self.shutdown()
             self._thread.join()
@@ -1148,6 +1158,49 @@ class Server(ThreadingHTTPServer):
     def handle_error(self, request: Any, client_address: Any) -> None:
         if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
             traceback.print_exc()
+
+
+class Server(Listener):
+    """The Mac's own page."""
+
+    def __init__(
+        self, page: Path, store: Store, runner: Any, port: int, show: Callable[[], Any] = lambda: None
+    ) -> None:
+        from ae.service import phone  # it builds on what's here
+
+        self.codes, self._show, self._shown = Codes(), show, float("-inf")
+        self._showing = threading.Lock()
+        self.page = page
+        self.requests = Requests(store, runner)
+        self.requests.access = phone.Access(self.requests, page)
+        self.access = self.requests.access
+        self.key = secrets.token_urlsafe(32)
+        if NEW not in _files(page):
+            raise AeError(f"There's no page in {page}.", "Install ae again.")
+        super().__init__(range(port, port + 40) if port else (0,), Handler)
+        self.name = f"{HERE}:{self.server_address[1]}"
+        self.address = f"http://{self.name}"
+        policy = POLICY.format(address=self.address, place=shut_in.PLACE)
+        self.headers = {**HEADERS, "Content-Security-Policy": policy}
+
+    def start(self) -> None:
+        self.requests.settle_pressed()
+        self.access.start()
+        super().start()
+
+    def show_page(self) -> None:
+        """Not many at once, whoever keeps asking."""
+        with self._showing:
+            if time.monotonic() - self._shown < OPENS_AGAIN:
+                return
+            self._shown = time.monotonic()
+        self._show()
+
+    def close(self) -> None:
+        self.closed = True
+        self.requests.stop_looking()
+        self.access.close()
+        super().close()
 
 
 def _files(page: Path) -> dict[str, Path]:

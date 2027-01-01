@@ -134,3 +134,13 @@ export function patch(old, fresh) {
   b.forEach((el, i) => { if (!a[i]) old.append(el); else if (!a[i].isEqualNode(el)) a[i].replaceWith(el); });
   a.slice(b.length).forEach((el) => el.remove());
 }
+
+/** The kit's font is inside its style sheet as data, which the page's policy doesn't load from there. So its bytes are
+ *  handed to the browser, which fetches nothing for them. */
+export async function font(at) {
+  const sheetText = await (await fetch(at)).text();
+  const data = sheetText.match(/base64,([A-Za-z0-9+/=]+)/)?.[1];
+  if (!data) return;
+  const face = new FontFace('Inter Kit', Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { weight: '100 900' });
+  document.fonts.add(await face.load());
+}

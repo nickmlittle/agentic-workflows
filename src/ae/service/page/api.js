@@ -5,6 +5,7 @@ let key = '';
 
 export class Down extends Error {} // ae isn't running
 export class Locked extends Error {} // it is, but this page has no key for it
+export class Unpaired extends Locked {} // and this is a phone that it doesn't know, or doesn't any more
 
 /** Swaps the code in the address for the key. Other ae pages that are open get it too. */
 export async function unlock() {
@@ -24,12 +25,20 @@ pages.onmessage = ({ data }) => { if (typeof data === 'string') { keep(data); he
 export const onKey = (then) => { heard = then; };
 function keep(newer) { key = newer; try { sessionStorage.setItem(KEPT, key); } catch { /* it works until a reload */ } }
 
+let patience = 0; // ms that a request may take. 0 is any
+/** For the phone, which goes by a cookie of its own and not by a key. Its Mac may be asleep, and then a request must
+ *  give up in the end. */
+export function asPhone(ms) { key = 'phone'; patience = ms; }
+
 async function ask(path, body, signal) {
   let answer;
+  // `changes` waits for something to happen, for 20 seconds.
+  const limit = patience && AbortSignal.timeout(path.startsWith('/api/changes') ? patience + 20000 : patience);
   try {
-    answer = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-AE-Key': key, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body), signal, cache: 'no-store' });
+    answer = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-AE-Key': key, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body), signal: signal || limit || undefined, cache: 'no-store' });
   } catch (error) { throw signal?.aborted ? error : new Down(); }
   const said = await answer.json().catch(() => { throw new Down(); });
+  if (answer.status === 401) throw new Unpaired(said.error);
   if (answer.status === 403) throw new Locked(said.error);
   if (!answer.ok) throw new Error(said.error);
   return said;
