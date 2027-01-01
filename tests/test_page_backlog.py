@@ -116,7 +116,7 @@ def test_the_leads_chat_is_the_oldest_of_the_project_that_is_no_streams_and_no_w
 
 # The page itself
 
-from test_page_copy import BROWSER  # noqa: E402
+from stand_in import BROWSER  # noqa: E402
 import json  # noqa: E402
 import subprocess  # noqa: E402
 

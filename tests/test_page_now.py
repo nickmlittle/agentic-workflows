@@ -178,11 +178,8 @@ def test_done_since_by_stream():
 
 
 @needs_node
-def test_a_chat_has_a_screen_here_and_the_rest_is_in_todays_page():
+def test_a_chat_has_a_screen_here():
     assert js("r.talk('c 1')") == "#chat/c%201"
-    assert js("r.today()") == "../index.html"
-    assert js("r.today('c 1')") == "../index.html#c%201"
-    assert js("r.work('t 1')") == "../index.html#work/t%201"
 
 
 @needs_node

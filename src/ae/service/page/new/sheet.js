@@ -1,6 +1,6 @@
 // What's on the card of each kind of question: what's read, what stands by the buttons, and what each button sends. A
 // yes covers what's here, so there's no button before all of it is. What a merge or a stuck step covers comes from the
-// same rules as in today's page. Text from agents and tickets only ever goes in as text.
+// same rules as everywhere. Text from agents and tickets only ever goes in as text.
 
 import * as api from '../api.js';
 import * as drawn from '../design-rules.js';

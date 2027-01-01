@@ -24,14 +24,14 @@ There are two frames. `ae`'s page shows a small page of `ae`'s own, and that one
 | `frame-ancestors` with `ae`'s address | No other site can show it | `shut_in.py` |
 | An address with a long random word | Nobody can guess it. It isn't `ae`'s key and says nothing about it, and it's another one each time `ae` starts | `web.py` |
 | `Permissions-Policy` | No camera, microphone, place, clipboard and so on, and no question to you about them | `shut_in.py` |
-| A design in the talk that takes the keyboard is stopped there | Its script can do that, though the card can't be used, and would get what you type to the lead. The page takes that frame away at once and gives the keyboard back. The design doesn't run in the talk again until the page is loaded anew, and can still be tried by itself. A key pressed in that very moment can go to the design | `page/designs.js` |
-| The second time a frame loads, it's closed | It was led somewhere, or began again. This is a second lock behind `frame-src`. If the browser didn't say that it stopped it, `ae` says that too | `around_a_design.js`, `page/designs.js`, `page/new/design.js` |
+| A design runs only while you try it | It's over the whole screen then, and none is shown in the talk. So no design can take what you type elsewhere | `page/new/design.js` |
+| The second time a frame loads, it's closed | It was led somewhere, or began again. This is a second lock behind `frame-src`. If the browser didn't say that it stopped it, `ae` says that too | `around_a_design.js`, `page/new/design.js` |
 
 The page's own scripts are held as before: only `ae`'s files, no HTML from text, and requests to `ae` alone. One thing was added to its rules: that `frame-src`.
 
 **What the page takes from a design** is one of two words, `opened` or `failed`, once, and only from the frame it's about. The page right around it passes only those on, and says itself if the design left or was stopped on its way. Text that comes with `failed` is shortened and shown as text, as what the design said. A design can lie about itself, so the words change only what's shown for that design. The page never sends a design anything.
 
-**A prototype from before** is only in the project's git, and `ae` didn't check it when it was made. It's sent in the same way, with all of the above. The page can only ask for one that's in the list `ae` makes. It gets exactly the file and the commit that the list said, also if it was changed since. The list only has pages right in a folder of `docs/drawings` or `drawings`, as a commit has them. A link isn't in it, and neither is what's only in a folder. If a clone left a file out, `ae` says that it can't read it, and has git fetch nothing. How it went is not kept.
+**A prototype from before** is only in the project's git, and `ae` didn't check it when it was made. No screen asks for one now. It would be sent in the same way, with all of the above. The page can only ask for one that's in the list `ae` makes. It gets exactly the file and the commit that the list said, also if it was changed since. The list only has pages right in a folder of `docs/drawings` or `drawings`, as a commit has them. A link isn't in it, and neither is what's only in a folder. If a clone left a file out, `ae` says that it can't read it, and has git fetch nothing. How it went is not kept.
 
 ## What a browser can't be made to stop
 

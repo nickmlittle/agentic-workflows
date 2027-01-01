@@ -1,12 +1,40 @@
 """What the page says of a designer's work, in the words that were signed off. Its designs are in `test_page_designs.py`."""
 
 import pytest
-from test_page_alerts import SETUP
 from test_page_copy import page
 from test_page_rules import NODE
 from test_page_work import SHA, TOOLS, attempt, question, r, saw
 
 from ae.rules import going, workflow
+
+SETUP = r"""
+const later = () => new Date(Date.now() + 1000).toISOString(), before = '2026-03-01T10:00:00.000Z';
+const notes = []; let hidden = false, focused = true, asked = 0;
+globalThis.Notification = class { constructor(title, more) { Object.assign(this, { title, ...more }); notes.push(this); } close() { this.closed = true; } static permission = permission; static async requestPermission() { asked++; Notification.permission = says_; return says_; } };
+Object.defineProperty(document, 'hidden', { get: () => hidden }); document.hasFocus = () => focused;
+globalThis.window = { focus() { focused = true; hidden = false; } };
+if (on) kept['ae-alerts'] = JSON.stringify({ on: true, kinds });
+location.hash = '#lead';
+const bare = (one) => ({ ...one.task, project: 'p', rev });
+let ones = [], sessions = [], decisions = [];
+const projects = [{ id: 'p', rev: 1, name: 'shop', folders: [], settings: '' }, { id: 'o', rev: 1, name: 'garden', folders: [], settings: '' }];
+const conversations = [{ id: 'lead', rev: 1, project: 'p', seen: 99 }, { id: 'other', rev: 1, project: 'o', seen: 99 }];
+answers.state = () => ({ ...none(), rev, problem: '', projects, conversations, sessions, tasks: ones.map(bare), decisions: [...decisions, ...ones.flatMap((one) => one.decisions)] });
+answers.conversation = (path) => ({ entries: entries.filter((one) => path.includes(`id=${one.conversation}&`)), decisions: [], earlier: 0, more: false });
+answers.work = (path) => { const { task, stages, attempts, evidence, findings, decisions, next, waits, ...rest } = ones.find((one) => path.includes(`id=${one.task.id}`)); return { work: { task: { ...task, project: 'p', rev }, stages, attempts, evidence, findings, decisions, next, waits }, worker_conversations: [], ...rest }; };
+answers.files = () => ({ files: [], problem: '' });
+const $$ = (id) => document.getElementById(id);
+const change = async (more) => { rev++; hears.then({ ...none(), rev, ...more }); await settle(); };
+const has = async (one) => { ones = [...ones.filter((had) => had.task.id !== one.task.id), one]; await change({ tasks: [bare(one)], decisions: one.decisions.map((each) => ({ ...each, rev: rev + 1 })) }); };
+const ask = (id, more = {}) => ({ id, rev: rev + 1, project: 'p', conversation: 'lead', kind: 'question', state: 'open', question: 'SECRET?', about: {}, options: [], pick: [], choices: null, words: '', asked: later(), answered: null, why: '', outcome: {}, ...more });
+const asks = async (...all) => { decisions = [...decisions.filter((had) => !all.some((one) => one.id === had.id)), ...all]; await change({ decisions: all }); };
+const talks = async (state, ...all) => { entries = [...entries.filter((had) => !all.some((one) => one.id === had.id)), ...all]; sessions = [{ id: 's', rev: rev + 1, conversation: 'lead', state, tool: 'claude' }]; await change({ sessions, entries: all }); };
+const line = (place, by, more = {}) => ({ id: `e${place}`, conversation: 'lead', place, kind: 'message', by, text: 'SECRET', state: 'done', decision: null, session: 's', rev: rev + 1, data: {}, made: new Date(Date.now() + place).toISOString(), ...more });
+const away = () => { hidden = true; focused = false; };
+const told = () => notes.splice(0).map((one) => [one.title, one.body]);
+const hit = async (el) => { el.onclick(); await settle(); };
+"""
+
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
@@ -88,24 +116,3 @@ def seen(this, does="", **given):
         """ + does + """
         out.push({ view: $$('view').textContent, head: $$('deskof').textContent + '|' + $$('deskstate').textContent, agreed: $$('agreed').textContent });
     """, setup=SETUP, on=True, kinds={}, permission="granted", says_="granted", this_=this, **given)[0]
-
-
-def test_the_owner_looks_in_and_sees_what_was_asked_and_can_stop_it():
-    told = seen(AT_IT, "$$('agreed').onclick(); await settle();")
-    assert told["head"] == "shop|designer: working" and told["agreed"] == "What was asked"
-    for words in ("The lead asked for this. It needs no yes from you, as nothing is built.", "How it looks.", "can't use the network", "design-the-list"):
-        assert words in told["view"], words
-    assert "Ticket" not in told["view"] and "approved" not in told["view"] and "undefined" not in told["view"]
-
-
-def test_designs_that_are_done_are_never_told_as_merged():
-    out = page("""
-        await has(at_it); away(); await has(done); await passes(3000); out.push(...told());
-    """, setup=SETUP, on=True, kinds={}, permission="granted", says_="granted", at_it=AT_IT, done={**DONE, "task": {**DONE["task"], "ended": "2999-01-01T10:00:00.000Z"}})
-    assert out == []
-
-
-def test_a_stuck_designer_is_told_as_one():
-    out = page("await has(at_it); away(); await has(stuck); await passes(3000); out.push(...told());", setup=SETUP, on=True, kinds={}, permission="granted", says_="granted",
-               at_it=AT_IT, stuck=drawing(attempts=[draws("failed")], decisions=[{**HELD, "project": "p", "asked": "2999-01-01T10:00:00.000Z"}]))
-    assert out == [["shop", "The designer of “The list” couldn't finish, and needs you."]]

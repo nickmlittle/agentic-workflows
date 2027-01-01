@@ -4,7 +4,7 @@
 import * as api from '../api.js';
 import { clock, h, homeless, prose, redraw, when } from '../kit.js';
 import * as work from '../work-rules.js';
-import { fileList, shut } from './built.js';
+import { after, fileList, shut } from './built.js';
 import * as asking from './ask.js';
 import { talk as leadChat } from './backlog.js';
 import * as chat from './chat.js';
@@ -97,7 +97,7 @@ export function draw() {
   const answered = [...ctx.now?.pressed || [], ...ctx.now?.settled || []];
   const here = ctx.forCards('', { phone: matchMedia('(max-width: 899px)').matches });
   redraw(box, head, steps, one && stands.banners(one, context()),
-    h('div', { class: 'talk' }, h('div', { class: 'column' }, one && agreed(one),
+    h('div', { class: 'talk' }, h('div', { class: 'column' }, one && agreed(one), after(one, ctx, draw),
       one && asking.cards(waits, (w) => w.task === id && answered.includes(w), here))),
     h('div', { class: 'below' }, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), one && chat.waitingFor({ task }),
       one && stands.line(one, context(), { chatless: true, talk: task.ticket && (() => leadChat(task.project, ctx, { id: task.ticket, title: task.title })) })));

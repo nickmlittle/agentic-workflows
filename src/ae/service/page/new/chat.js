@@ -14,7 +14,7 @@ import * as flows from './flow.js';
 import * as flowSays from './flow-rules.js';
 import * as setup from './setup.js';
 import { bring, chevron, working } from './moves.js';
-import { answerable, need, today, work } from './now-rules.js';
+import { answerable, need } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
 import * as stands from './standing.js';
@@ -153,7 +153,7 @@ export function waitingFor(it) {
       hand && choice('handover', ask('review_with', { task, tool: review.other, stage: review.stage }, null), `Have ${hand} review this one`))];
 }
 
-// What ae itself is doing isn't kept, so nothing tells of it: as today's page does, it's asked.
+// What ae itself is doing isn't kept, so nothing tells of it: it's asked.
 setInterval(() => {
   const it = id && ctx && !ctx.down && !document.hidden && look(), task = watched || it?.task?.id, one = task && ctx && !ctx.down && !document.hidden && works.get(task);
   if (!one) return;
@@ -188,6 +188,7 @@ export async function show(conversation, context, plan = '', at = '') {
   }
   if (changed) {
     build();
+    oldDraft(id);
     parts.box.value = drafts[keyOf(id)] || '';
     grow();
   }
@@ -300,6 +301,13 @@ function keyOf(conversation) {
   const attempt = ctx.kept.attempts.get(ctx.kept.conversations.get(conversation)?.attempt);
   return attempt?.role === 'builder' ? `task:${attempt.task}` : conversation;
 }
+/** The page before kept what was typed to whoever is at a step under the step's own name. */
+function oldDraft(conversation) {
+  const old = `w-${ctx.kept.attempts.get(ctx.kept.conversations.get(conversation)?.attempt)?.stage}`;
+  if (!drafts[old]) return;
+  draft(keyOf(conversation), [drafts[keyOf(conversation)], drafts[old]].filter(Boolean).join('\n'));
+  draft(old, '');
+}
 /** A later try of the work has this builder's place. */
 const superseded = (it) => it.attempt?.role === 'builder' && [...ctx.kept.attempts.values()].some((one) => one.task === it.attempt.task && one.role === 'builder' && one.number > it.attempt.number);
 const closed = (it) => Boolean(it.task) && ['ended', 'merged'].includes(stands.stateOf(works.get(it.task.id), context()));
@@ -384,7 +392,6 @@ function header(it) {
     says.hasPane(it) && planOpen('underlined planopen', 'The plan'),
     holds,
     tools,
-    h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
   ];
 }
 
@@ -429,16 +436,23 @@ function question(it, one) {
   return [answered, setup.card(d, { down: ctx.down, tell: ctx.tell, draw })];
 }
 
+/** What came of a step. Where ae kept a file shut, that's said in ae's words, whatever was printed. */
+function cameOf(step) {
+  const kept = rules.keptShut(step);
+  if (!kept) return step.out && h('pre', {}, step.out);
+  return h('p', {}, 'Read nothing. ae kept ', h('code', {}, kept), ' shut. By its name it may hold sign-ins or keys. ae doesn\'t let the lead read such files in a folder that you opened for it.');
+}
+
 function item(it, one) {
   if (one.k === 'me') return h('div', { class: 'me' }, h('p', {}, one.text));
-  if (one.k === 'lead') return h('div', { class: 'reply' }, prose(one.text, { live: one.live }));
+  if (one.k === 'lead') return h('div', { class: 'reply' }, prose(one.text, { live: one.live, copy: one.id }));
   if (one.k === 'act') {
     const last = one.steps.at(-1);
     const head = one.live ? (last ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 80)}` : 'Thinking') : rules.sumUp(one.steps);
     const shown = open.has(one.id);
     return h('div', { class: 'act' },
       h('button', { type: 'button', class: 'quiet', 'data-f': `act:${one.id}`, 'aria-expanded': String(shown), onclick: toggle(one.id) }, head),
-      shown && h('ol', {}, one.steps.map((step) => h('li', {}, h('b', {}, rules.DID[step.what] || 'Used'), ' ', step.about, step.out && h('pre', {}, step.out)))));
+      shown && h('ol', {}, one.steps.map((step) => h('li', {}, h('b', {}, rules.DID[step.what] || 'Used'), ' ', step.about, cameOf(step)))));
   }
   if (['ask', 'set', 'kept', 'work'].includes(one.k)) return question(it, one);
   if (['designs', 'shown', 'dropped', 'picked'].includes(one.k)) {
@@ -484,14 +498,15 @@ function talkOf(it) {
   const waiting = rules.waiting(it.entries);
   const reads = !ctx.down && flowSays.atWork(it.flow);
   return h('div', { class: 'column' },
-    // A phone's header has no room for it, so it stands over the talk.
-    narrow.matches && h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
     it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
     inTalk(it),
     reviewOf(it) && h('p', { class: 'quietline' }, h('b', {}, reviewOf(it).line)),
     it.task && stands.takenOver(works.get(it.task.id), it.attempt) && h('p', { class: 'quietline' }, stands.takenOver(works.get(it.task.id), it.attempt)),
+    it.attempt?.role === 'builder' && built.after(works.get(it.task?.id), ctx, draw),
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), !it.task && again({ limit: 'Try now', "can't start": 'Try again' }[it.trouble.how] || 'Check again')),
+    it.list.length > 0 && rules.canCarryOn(it.list, it.list.at(-1)) && !it.working && !waiting.length && canSend(it)
+      && h('p', {}, press('goon', () => ctx.tell(() => api.post('say', { conversation: id, text: 'Carry on where you stopped.', once: crypto.randomUUID() })), 'btn', 'Carry on')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       // A developer who reads for a flow's step has it as soon as they begin, so it can't be taken back then.
       h('span', { class: 'quietline' }, entry.data.developer ? 'Waiting for the lead. The developer has it.'

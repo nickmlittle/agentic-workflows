@@ -7,11 +7,29 @@ import json
 import subprocess
 
 import pytest
-from test_page_copy import BROWSER
+from stand_in import BROWSER
 from test_page_new import SETUP
 from test_page_now import NEW
 from test_page_rules import NODE, NODE_MAY_TAKE
-from test_page_settings import LAPTOP, NASTY, SHOP
+
+NASTY = "<img src=x onerror=alert(1)>"
+TOOL = {"there": True, "install": "", "efforts": ["auto", "high"]}
+LAPTOP = {
+    "mark": "m1", "most": 6, "folder_note": "",
+    "tools": [{**TOOL, "name": "claude", "label": "Claude Code", "models": ["auto", "opus"], "terminal": True},
+              {**TOOL, "name": "codex", "label": "Codex", "models": ["auto"], "terminal": False}],
+    "values": {"tool": "claude", "projects_folder": "~/Projects", "agents_at_once": "3", "claude.everyday.model": "mine", "claude.everyday.effort": "auto",
+               "claude.reviews.model": "auto", "claude.reviews.effort": "high", "claude.risky.model": "auto", "claude.risky.effort": "high",
+               "claude.permissions": "ask", "codex.everyday.model": "auto", "codex.everyday.effort": "auto", "codex.reviews.model": "auto",
+               "codex.reviews.effort": "auto", "codex.risky.model": "auto", "codex.risky.effort": "high",
+               "reviewers": "codex,claude", "review_out": "next"},
+}
+SHOP = {
+    "mark": "p1", "answered": True, "branches": ["main", "next"], "may_leave": True, "on_github": True, "has_gh": True, "origin": "someone/shop", "gone": "",
+    "values": {"stays": "yes", "main": "main", "tickets": "files", "tickets_repo": "", "check_command": "make", "copy_env_files": "no",
+               "install_dependencies": "yes", "lead_may_merge_small_fixes": "no"},
+}
+
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
@@ -222,12 +240,12 @@ def test_settings_are_reached_from_the_new_screens():
     got = shows("""
         const href = (f) => byF(f)?.getAttribute('href') || '';
         out.push(href('settings'));
-        await hit('menu:projects'); out.push(href('today'), byF('today').textContent);
+        await hit('menu:projects'); out.push(Boolean(byF('today')));
         await hit('menu:p'); out.push(href('settings:p'));
         await hit('tab:more'); out.push(href('moresettings'));
     """, at="#now", phone=True)
-    assert got[:2] == ["#settings", "../index.html"] and got[2] == "Backlog and the rest"
-    assert got[3:] == ["#settings/projects/p", "#settings"]
+    assert got[:2] == ["#settings", False]
+    assert got[2:] == ["#settings/projects/p", "#settings"]
 
 
 # What the review found.

@@ -5,9 +5,27 @@ words are those of `docs/drawings/355-todays-rest/v2.html`."""
 import json
 
 import pytest
-from test_page_alerts import BUILDS, MERGED, READY
 from test_page_new_settings import shows
 from test_page_rules import NODE
+from test_page_work import work
+from test_page_work import attempt
+from test_page_work import question
+
+LATER = "2999-01-01T10:00:00.000Z"
+def one(now, id="t1", title="A till", **more):
+    this = work(now, **more)
+    this["task"].update(id=id, title=title, conversation="lead", made=LATER, ended=LATER)
+    for stage in this["stages"]:
+        stage.update(id=f"{id}-{stage['id']}", began=LATER if stage["state"] == "done" else None, ended=LATER)
+    for each in (*this["attempts"], *this["evidence"], *this["findings"]):
+        each["stage"] = f"{id}-{each['stage']}"
+    for each in this["decisions"]:
+        each.update(id=f"{id}-{each['id']}", task=id, project="p", asked=LATER)
+    return this
+BUILDS = one("build", attempts=[attempt("build", state="going")])
+READY = one("done", decisions=[question("merge", fits=True, sha="a" * 40, version=1)])
+MERGED = one("over", state="done", tidied="yes")
+
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
@@ -146,3 +164,24 @@ def test_a_browser_that_cannot_make_one_is_not_said_to_have_them_on():
         await press_(); out.push(text(), document.getElementById('tell').textContent);
     """.replace("press_()", "hits('Turn them on')"))
     assert "Alerts are blocked" in words and "alerts blocked" in words and told_ != "Alerts are on."
+
+
+# A question of the lead of a project, as it comes up.
+ASKS = """
+const ask = (id, more = {}) => ({ id, rev: rev + 1, project: 'p', conversation: 'lead', kind: 'question', state: 'open', question: 'SECRET?', about: {}, options: [], pick: [], choices: null, asked: later(), outcome: {}, ...more });
+const asks = async (...each) => { decisions_ = [...decisions_, ...each]; await change({ decisions: each }); };
+"""
+
+
+def test_several_at_once_are_one():
+    got, = alerts(ASKS + "away(); await asks(ask('q')); await passes(1000); await asks(ask('r')); await passes(3000); out.push(told());",
+                  at="#now", on=True, how="granted")
+    assert len(got) == 1 and got[0][1].count("The lead has a question.") == 2
+
+
+def test_what_another_page_told_or_showed_is_not_told_again():
+    got, ids = alerts(ASKS + """
+        away(); await asks(ask('q')); kept['ae-alerted'] = JSON.stringify(['asks q']); await passes(3000); const first = told();
+        await asks(ask('n')); await passes(3000); out.push([...first, ...told()], JSON.parse(kept['ae-alerted']));
+    """, at="#now", on=True, how="granted")
+    assert got == [["shop", "The lead has a question."]] and ids == ["asks q", "asks n"]

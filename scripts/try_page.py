@@ -58,7 +58,7 @@ OWN = ("data", "settings", "projects", "home")  # only what this makes
 
 STATES = {
     "start": "A normal day: approve the work, then go on talking to the lead",
-    "off": 'Work is off in every project. Open "work: off" beside the name',
+    "off": "Work is off in every project. Switch it on in a project's settings",
     "switch": "The lead asks to switch work on, in a project with secrets and an agent in a terminal. Then ae tries its checks",
     "github": "The same for a project that goes to GitHub, and whose checks need the network",
     "stuck": "Work is on, and the project's checks didn't pass when ae tried them",
@@ -123,9 +123,9 @@ STATES = {
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
     "unopened": "Three designs. One goes wrong once it runs, and one's file isn't there",
-    "prototypes": "Prototypes in play and in the archive, most of them from before ae kept any. Press prototypes at the top of recipe-box",
-    "health": "Tests that have become slower, what the time of ten pieces of work went to, and worktrees to clear. Press health at the top of recipe-box",
-    "settings": "The settings: press settings at the top. One project goes to GitHub, one has no answers yet and one has no folder",
+    "prototypes": "Prototypes in play and in the archive, most of them from before ae kept any. No screen lists them now",
+    "health": "Tests that have become slower, what the time of ten pieces of work went to, and worktrees to clear. Open Health in recipe-box's menu",
+    "settings": "The settings: open Settings. One project goes to GitHub, one has no answers yet and one has no folder",
     "hostile": "A design that tries each way out, and shows for each whether it got out. Only WebRTC may",
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they

@@ -9,11 +9,22 @@ import json
 import subprocess
 
 import pytest
-from test_page_copy import BROWSER
-from test_page_health import TREES, told
+from stand_in import BROWSER
 from test_page_new import SETUP
 from test_page_now import NEW
 from test_page_rules import NODE, NODE_MAY_TAKE
+
+SHARE = {"building": 1200, "reviews": 600, "tests": 600, "owner": 32700, "waiting": 0, "rest": 900}
+def told(seconds=(40, 50, 90), **more):
+    runs = [{"seconds": one, "ended": f"2026-03-01T10:{at:02}:00.000Z", "busy": False} for at, one in enumerate(seconds)]
+    return {"runs": runs, "limit": None, "says": [], "pieces": 1, "middle": 50, "average": 60, "share": SHARE, **more}
+def tree(id, why="", **more):
+    kind = "merged" if not why else "unmerged"
+    return {"id": id, "name": f"shop-{id}", "branch": id, "changed": 1767225600, "size": 340_000_000, "whole": True, "kind": kind, "pull": 7 if not why else None,
+            "why": why, "ticked": not why, "branch_goes": not why, "origin_goes": not why, "origin_stays": False, "agents": 0, **more}
+TREES = {"worktrees": [tree("fix"), tree("later", kind="empty", pull=None, ticked=False), tree("search", "It isn't merged: 2 commits of it are not on main.", size=2_400_000_000, whole=False)],
+         "problems": [{"name": "shop-odd", "why": "It has submodules."}]}
+
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 

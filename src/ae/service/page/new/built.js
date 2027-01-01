@@ -2,9 +2,12 @@
 // ae's tests and the builder's report. What it says comes from `built-rules.js`. Whatever an agent wrote goes in as text.
 
 import * as api from '../api.js';
-import { h, prose } from '../kit.js';
+import { h, homeless, prose } from '../kit.js';
+import { drawLooks } from '../looked.js';
+import { which } from '../rules.js';
 import * as work from '../work-rules.js';
 import * as says from './built-rules.js';
+import { tryIt } from './design.js';
 import { chevron, working } from './moves.js';
 
 const NAMES = { found: 'Findings', files: 'Changed files', tests: 'Tests', report: 'The builder\'s report' };
@@ -138,4 +141,38 @@ export function panel(name, one, { files, down, entries, draw, shut }) {
   const inside = name === 'found' ? findings(one, down, draw) : name === 'tests' ? testing(one, down, entries, draw) : name === 'report' ? report(one)
     : [h('h2', {}, live ? 'Its changes so far' : 'What it changed'), fileList('file:', files, draw)];
   return h('aside', { class: 'read panel', 'data-id': name, 'aria-label': NAMES[name] }, h('button', { type: 'button', class: 'underlined shut2', 'data-f': 'shutpanel', onclick: shut }, 'Close'), inside);
+}
+
+/* ---- once it's merged: what only the owner can check, and what's left behind ---- */
+
+const LOOKS = { claimed: ['An agent says that it saw how it looks', 'ae can\'t tell whether it did, so look yourself.'], nobody: ['No agent has seen this', 'On this laptop you look yourself.'] };
+
+/** Design work that merged by itself: what to look at, with a tick for each, and what the agents say differs. */
+function toCheck(one, kept, draw) {
+  const look = work.toLookAt(one), design = one.task.agreed.design;
+  if (!look.length) return null;
+  const [head, why] = LOOKS[work.isClaimed(one) ? 'claimed' : 'nobody'], set = kept.design_sets.get(design.set);
+  const differs = work.differsIn(one), before = work.differsIn(one, true);
+  const list = (items) => h('ul', {}, items.map((it) => h('li', {}, it.head && h('b', {}, `${it.head} `), it.text, h('span', { class: 'muted' }, ` ${it.by.includes(' and ') ? 'Say' : 'Says'} ${it.by}.`))));
+  return [
+    h('h2', {}, head), h('p', { class: 'muted' }, `${why} It's merged by itself, so look at these now:`), drawLooks(`built/${one.task.id}`, look, draw),
+    h('h2', {}, 'Different from what you chose'),
+    differs.length ? list(differs) : h('p', {}, before.length ? 'The last reviewer names nothing.' : 'Nothing, as far as the agents say.'),
+    before.length > 0 && [h('p', { class: 'muted' }, 'Said before the last review, so it may have been put right since:'), list(before)],
+    h('p', { class: 'muted' }, 'The agents compared the code of both. Nobody has seen them side by side, so there may be more. ',
+      set && h('button', { type: 'button', class: 'underlined', 'data-f': 'aftersee', onclick: () => tryIt(set, design.key) }, `See ${which(design)}`)),
+  ];
+}
+
+/** Why the folder of merged work is still there. While ae asks whether to keep it, the question says so. */
+function leftOver(one, waits) {
+  const { task } = one;
+  if (['', 'yes', 'kept'].includes(task.tidied) || waits.some((w) => w.task === task.id && w.kind === 'folder')) return null;
+  return [h('h2', {}, 'Its folder is still there'), h('p', {}, h('code', {}, homeless(task.worktree))), h('p', {}, `The work is merged. ${task.tidied}`)];
+}
+
+export function after(one, { kept, now }, draw) {
+  if (!one || one.task.state !== 'done') return null;
+  const parts = [toCheck(one, kept, draw), leftOver(one, now?.waits || [])].filter(Boolean);
+  return parts.length > 0 && h('div', { class: 'after' }, parts);
 }
