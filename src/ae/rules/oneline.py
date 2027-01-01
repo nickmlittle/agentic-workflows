@@ -6,6 +6,7 @@ The lead says in one line what it's starting, and the parts. Nothing is pressed.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 from ae.errors import AeError
@@ -18,6 +19,11 @@ MOST = 8  # parts in one line
 HELD, STARTING, STARTED, DROPPED = "held", "starting", "started", "dropped"
 # Why one was dropped.
 YOU, MORE, STOPPED, WAS_LATE, REPLACED = "you", "more", "stopped", "late", "replaced"
+
+
+def says_no(words: str) -> bool:
+    """Whether a message of theirs reads as "don't", as the signed-off drawing takes it."""
+    return bool(re.match(r"\s*(no\b|stop|don't|do not|wait|cancel)", words, re.IGNORECASE))
 
 
 def parts(given: Any) -> list[dict[str, Any]]:

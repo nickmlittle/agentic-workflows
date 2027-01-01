@@ -805,6 +805,8 @@ class Desk:
             # or it could pass for a small fix
             streams.look(self._store, self._project["id"], tickets_of(self._project), wanted=ticket.parent)
         agreed = {**self._agreed(given, {}), workflow.LEVEL: ticket.level}
+        if self._from_one_line(ticket.id):  # also what's built later, once a screen part's design is picked
+            agreed[workflow.ASKS_MERGE] = True
         _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool(), ticket.level)
         reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]), ticket.level)
@@ -816,6 +818,10 @@ class Desk:
             workflow.BUILDER: builder, first_review: reviewer,
             second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"], ticket.level) if second else reviewer,
         }}
+
+    def _from_one_line(self, ticket: str) -> bool:
+        return any(part.get("ticket") == ticket for one in self._store.held_starts()
+                   if one["project"] == self._project["id"] for part in one["parts"])
 
     def fix_piece(self, what: str, right: list[str], repo: str, level: str, design: Row | None = None,
                   without: bool = False) -> tuple[Row, dict[str, Row]]:
@@ -832,7 +838,7 @@ class Desk:
     def start_fix(self, ticket: str, part: Given, repo: str, held: Row) -> str:
         """The work of one fix that was held and not stopped, approved. It asks before it merges. Gives its id."""
         piece = self._piece({"ticket": ticket, "what": part["what"], "right": part["right"], "repo": repo, "designs": designs.NONE})
-        piece["agreed"][workflow.ASKS_MERGE] = True
+        piece["agreed"][workflow.ASKS_MERGE] = True  # its part isn't on record as this ticket's yet
         (made,) = self._store.propose_together(self._conversation, [piece], held=held)
         return made["id"]
 

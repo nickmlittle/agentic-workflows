@@ -228,7 +228,7 @@ export function heldCard(held, now, writing) {
   const words = held.state === 'dropped' ? NOT_STARTED[held.why] || '' : held.state === 'starting' ? 'Starting.'
     : held.state === 'started' && outs.length ? `Left out: ${outs.join(', ')}.` : '';
   return {
-    parts, count, words, again: held.state === 'dropped' && ['you', 'late'].includes(held.why),
+    parts, count, words, again: held.state === 'dropped' && ['you', 'stopped', 'late'].includes(held.why),
     started: held.state === 'started' ? parts.filter((one) => !one.out) : [],
   };
 }

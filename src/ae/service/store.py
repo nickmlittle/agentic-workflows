@@ -257,7 +257,7 @@ class Store:
                     raise AeError("That agent is done, so it can't be told anything.", "Tell the lead instead.")
                 if looking:
                     self._its_design(conversation, looking["set"], looking["key"])
-                self.call_off(conversation, oneline.MORE)
+                self.call_off(conversation, oneline.YOU if oneline.says_no(text) else oneline.MORE)
                 its_chat = self._one("conversation", conversation)
                 # Only a chat that a press made, which has its `once`: an old lead chat is known by having neither.
                 unnamed = (not its_chat["attempt"] and not its_chat["stream"] and its_chat["title"] in UNNAMED

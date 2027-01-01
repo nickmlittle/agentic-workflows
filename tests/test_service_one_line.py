@@ -7,6 +7,7 @@ from team_tools import chat, office, on  # noqa: F401
 
 from ae.errors import AeError
 from ae.rules import workflow
+from ae.service.desk import Desk
 from ae.service.desk import tickets_of
 
 pytestmark = pytest.mark.git
@@ -216,3 +217,45 @@ def test_the_owners_stop_to_the_lead_holds_the_work(office, chat, lead):
     worked, told = lead.uses("stop_work", work=[first["id"][:8]])
     assert worked, told
     assert office.store.work(first["id"]).task["held"]
+
+
+def test_the_screen_part_asks_before_it_merges_once_its_built_too(office, chat, lead):
+    given = {"line": "Starting the fix. The totals get drawn first.", "parts": [FIXES["parts"][0], SCREEN]}
+    held = starts(office, chat, lead, given, "Fix the double email and show totals on the order list.")
+    passes(office, 11)
+    office.until(lambda: the(office, held)["state"] == "started", "started")
+    ticket = the(office, held)["parts"][1]["ticket"]
+    says(office, chat, lead, "Build the totals.")
+    worked, told = lead.uses("propose_work", ticket=ticket, what="Totals on top.", right=["Each day has its total."], designs="none")
+    assert worked, told
+    (built,) = [one for one in work(office) if one["ticket"] == ticket]
+    assert built["agreed"][workflow.ASKS_MERGE]
+
+
+def test_one_that_breaks_while_its_made_says_so_and_the_rest_start(office, chat, lead, monkeypatch):
+    held = starts(office, chat, lead)
+    real = Desk.start_fix
+
+    def breaks(desk, ticket, part, *rest, **more):
+        if part["title"] == FIXES["parts"][0]["title"]:
+            raise OSError("The disk is full.")
+        return real(desk, ticket, part, *rest, **more)
+
+    monkeypatch.setattr(Desk, "start_fix", breaks)
+    passes(office, 11)
+    going(office, 1)
+    assert the(office, held)["state"] == "started" and "disk is full" in the(office, held)["parts"][0]["problem"]
+
+
+def test_after_stop_all_it_can_be_started_after_all(office, chat, lead):
+    held = starts(office, chat, lead)
+    office.team.pause()
+    office.team.resume()
+    office.team.start_now(held["id"])
+    going(office, 2)
+
+
+def test_a_message_that_says_no_reads_as_dont_start(office, chat, lead):
+    held = starts(office, chat, lead)
+    office.say(chat, "no, wait")
+    assert (the(office, held)["state"], the(office, held)["why"]) == ("dropped", "you")

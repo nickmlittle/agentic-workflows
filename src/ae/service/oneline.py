@@ -68,7 +68,7 @@ class OneLine:
         """Also after "Don't start", or after ae was off: "Start it after all"."""
         with self._lock:
             one = self._store.held_start(held)
-            if one["state"] == oneline.DROPPED and one["why"] not in (oneline.YOU, oneline.WAS_LATE):
+            if one["state"] == oneline.DROPPED and one["why"] not in (oneline.YOU, oneline.STOPPED, oneline.WAS_LATE):
                 raise AeError("That's over already.")
             self._store.change_held(held, (oneline.HELD, oneline.DROPPED), state=oneline.HELD, why="", at=self._clock())
 
@@ -109,8 +109,8 @@ class OneLine:
             except MadeInPart as error:
                 part["ticket"], part["problem"] = error.made, str(error)
                 continue
-            except AeError as error:
-                part["problem"] = f"{error} {error.next_step or ''}".strip()
+            except Exception as error:  # whatever it is, the others still start, and this one says why not
+                part["problem"] = _why(error)
                 continue
             part["ticket"] = ticket
             try:
@@ -120,6 +120,10 @@ class OneLine:
                                         if each["ticket"] == ticket)
                 else:
                     part["task"] = desk.start_fix(ticket, part, one["repo"], held=one)
-            except AeError as error:
-                part["problem"] = f"{error} {error.next_step or ''}".strip()
+            except Exception as error:
+                part["problem"] = _why(error)
         self._store.change_held(held, (oneline.STARTING,), state=oneline.STARTED, parts=parts)
+
+
+def _why(error: Exception) -> str:
+    return f"{error} {getattr(error, 'next_step', '') or ''}".strip()
