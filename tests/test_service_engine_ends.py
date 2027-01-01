@@ -35,15 +35,21 @@ def never_hears_the_owner(bench, session):
 ], ids=["limit", "unheard", "lost", "crash", "words", "interrupted", "no use", "signed out"])
 def test_no_stage_begins_over_and_over_without_the_owner(approved, repo, commit, stage, ends):  # noqa: F811
     does, began = approved.does, set()  # the attempts, as what the owner says is another turn in the same one
+    # A review's limit is never a question: it's tried again each time the limit is over (327).
+    waits = stage == "first review" and ends is ends_by_a_limit_that_is_over
+    most = 26 if waits else 10  # each of the two reviewers, the first time and after each of the 12 days below
 
     def then(session, text):
         if approved.at_work.stage["name"] != stage:
             return does(session, text)
         began.add(approved.at_work.going["id"])
-        assert len(began) <= 10, "it goes on and on"
+        assert len(began) <= most, "it goes on and on"
         approved.asked.append((session, text))
         try:
-            ends(approved, session)
+            if waits:  # `ends` moves the clock a day with each try, which would never let the review wait
+                session.ends(sessions.LIMIT, "The limit was over at 6.", 1)
+            else:
+                ends(approved, session)
         except AssertionError:  # it's told that its report is no use
             session.says("Hm.")
 
@@ -57,4 +63,8 @@ def test_no_stage_begins_over_and_over_without_the_owner(approved, repo, commit,
     for _ in range(12):  # each time that a limit is over
         approved.now += 24 * 60 * 60
         approved.goes_on()
-    assert began and len(began) <= 10 and len(approved.open_questions()) == 1
+        tried = len(began)
+        approved.goes_on()  # no time has passed
+        assert len(began) == tried
+    assert began and len(began) <= most and len(approved.open_questions()) == (0 if waits else 1)
+    assert not waits or len(began) == most  # it's really tried again, and not left to wait for good
