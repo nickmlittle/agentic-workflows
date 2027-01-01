@@ -258,6 +258,12 @@ class Works:
         return (self.trials.running() or bool(self.readings.going()) or bool(self.takes.going())
                 or any(agent.asks() != OPEN for agent in agents))
 
+    def silent(self) -> dict[str, float]:
+        """See `ae.service.Runner`. One that waits for the owner's answer has nothing to say."""
+        with self._new:
+            agents = [lane.agent for lane in self._lanes.values() if lane.agent]
+        return {one.task: max(0.0, self.clock() - one.heard) for one in agents if one.asks() != OPEN}
+
     def _must_be_on(self, task: str) -> None:
         if workflow.is_off(self.store.work(task)):
             raise AeError(workflow.OFF_HERE)
@@ -1384,6 +1390,7 @@ class Agent:
         self._why_stopped = ""
         self._began = False
         self.checks_too = True  # beside it, unless that couldn't be done
+        self.heard = works.clock()  # when it was last heard from
 
     def begin(self, job: workers.Job) -> None:
         try:
@@ -1458,6 +1465,7 @@ class Agent:
 
     def _hear(self, event: sessions.Event) -> None:
         self._there.wait()
+        self.heard = self._works.clock()
         if isinstance(event, workers.Outcome):
             try:
                 self._ended(event)
@@ -1666,6 +1674,9 @@ class Team(Runner):
 
     def running(self) -> bool:
         return self.works.running() or self.leads.running()
+
+    def silent(self) -> dict[str, float]:
+        return self.works.silent()
 
     def pause(self, task: str = "", stream: str = "", now: bool = False) -> None:
         self.works.pause(task, stream, now)

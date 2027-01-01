@@ -78,7 +78,7 @@ def test_work_that_was_only_proposed_and_never_approved_has_no_line():
 
 def rows(flights=(), waits=()):
     found = now_js("r.rows(given)", given=now(fixes={"flight": list(flights), "next": [], "done_since": 0}, waits=waits))
-    return [(row["name"], row["says"], row.get("stands")) for group in found for row in group["rows"]]
+    return [(row["name"], row["says"], row.get("stands")) for group in found for row in group["rows"] if row["type"] == "agent"]
 
 
 def one(stands, **more):
@@ -88,10 +88,10 @@ def one(stands, **more):
 def test_now_says_in_plain_words_how_each_piece_of_work_stands():
     said = {stands: rows([one(stands)])[0][1] for stands in ("running", "paused", "pausing", "stopped", "refused", "off", "turn", "ready")}
     assert said == {
-        "running": "Gift notes: Build, at work", "paused": "Gift notes: Paused by you, in Build",
-        "pausing": "Gift notes: Build, pauses after this step", "stopped": "Gift notes: Stopped by you",
-        "refused": "Gift notes: You said no to the merge", "off": "Gift notes: Work is switched off",
-        "turn": "Gift notes: Waits its turn", "ready": "Gift notes: Getting its copy ready",
+        "running": "Build, at work", "paused": "Paused by you, in Build",
+        "pausing": "Build, pauses after this step", "stopped": "Stopped by you in Build",
+        "refused": "You said no to the merge", "off": "Work is switched off",
+        "turn": "Waits its turn", "ready": "Getting its copy ready",
     }
 
 
@@ -104,7 +104,7 @@ def test_a_builders_usage_limit_says_until_when():
 def test_a_question_that_only_waits_is_not_counted_and_its_work_keeps_its_row():
     stopped = {**held("stopped"), "decision": "d9"}
     assert now_js("r.answerable(given)", given=now(waits=[stopped])) == []
-    assert rows([one("stopped")], waits=[stopped]) == [("Small fixes", "Gift notes: Stopped by you", "stopped")]
+    assert rows([one("stopped")], waits=[stopped]) == [("Gift notes", "Stopped by you in Build", "stopped")]
 
 
 def test_work_with_no_builder_chat_opens_on_the_new_screens():

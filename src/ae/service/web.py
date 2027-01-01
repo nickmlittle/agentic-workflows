@@ -259,7 +259,7 @@ class Requests:
         """All that Now shows. The page asks again when `changes` says something moved."""
         from ae.service import now  # as `checks` below
 
-        answer = now.answer(self.store)
+        answer = now.answer(self.store, self.runner.silent())
         at = datetime.fromisoformat(answer["at"].replace("Z", "+00:00"))
         for one in answer["pressed"]:  # how long it can still be taken back, by ae's own clock
             ago = at - datetime.fromisoformat(one["press"].replace("Z", "+00:00"))

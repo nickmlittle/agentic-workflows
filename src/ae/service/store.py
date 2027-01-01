@@ -4890,6 +4890,12 @@ class Store:
                 "SELECT task FROM decision WHERE kind = ? AND state = 'answered'", (decisions.WORK,))}
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
+                "latest": self._latest_steps(),
+                # Seconds that agents have been at each piece of work, all their tries together. Waiting between them
+                # doesn't count.
+                "worked": dict(self._db.execute(
+                    "SELECT task, CAST(round(sum(max(0, julianday(coalesce(ended, 'now')) - julianday(began))) * 86400) "
+                    "AS INTEGER) FROM attempt GROUP BY task").fetchall()),
                 "no_pictures": looking.never(),
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
                 "pressed": self.pressed_answers(), "settled": self._settled(),
@@ -4914,6 +4920,21 @@ class Store:
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (
                               one["held"] or one["paused"] or one["flow"] or one["id"] in approved))},
             }
+
+    def _latest_steps(self) -> dict[str, Row]:
+        """For each piece of work with an agent at it: the last thing that agent did or said."""
+        found = self._db.execute(
+            "SELECT attempt.task, entry.kind, entry.text, entry.data, entry.state FROM attempt "
+            "JOIN conversation ON conversation.attempt = attempt.id "
+            "JOIN entry ON entry.conversation = conversation.id "
+            "WHERE attempt.state = ? AND entry.kind IN ('activity', 'message') AND entry.by != 'owner' "
+            "ORDER BY attempt.rowid, conversation.rowid, entry.place", (workflow.GOING,))
+        latest = {}
+        for one in found:
+            data = json.loads(one["data"])
+            latest[one["task"]] = {"kind": one["kind"], "text": one["text"], "state": one["state"],
+                                   "what": data.get("what") or "", "tests": bool(data.get("tests"))}
+        return latest
 
     def _fixes_shown(self) -> dict[str, Row]:
         """Bug flow -> what its page says of its fix."""
