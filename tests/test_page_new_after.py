@@ -147,3 +147,19 @@ def test_what_was_typed_to_a_builder_on_the_page_before_is_in_the_box():
     box, = page("out.push(document.getElementById('chat').querySelector('textarea').value);", at="#chat/c1",
                 before=BUILDER + "kept['ae-drafts'] = JSON.stringify({ 'w-s1': 'Use the old colours.' });")
     assert box == "Use the old colours."
+
+
+CUT = (
+    "answers.state = () => ({ ...none(), rev, problem: '', projects: [{ id: 'p', rev: 1, name: 'p', folders: [], settings: '' }], "
+    "conversations: [{ id: 'c1', rev: 1, project: 'p', made: '1', stream: null, title: '', away: null, seen: 9 }] });"
+    "answers.conversation = () => ({ entries: [{ id: 'e1', rev: 1, conversation: 'c1', session: 's', place: 1, kind: 'note', by: 'ae', "
+    "text: '', state: 'done', made: '2026-03-01T10:00:00Z', design_set: null, data: { how: 'interrupted' } }], "
+    "decisions: [], earlier: 0, more: false, of: {} });"
+)
+
+
+def test_an_answer_that_was_cut_off_can_be_carried_on():
+    sent, = page("await document.getElementById('chat').querySelectorAll('button').find((one) => one.textContent === 'Carry on').onclick();"
+                 "await settle(); out.push(posted.filter(([name]) => name === 'say').map(([, body]) => [body.conversation, body.text]));",
+                 at="#chat/c1", before=CUT)
+    assert sent == [["c1", "Carry on where you stopped."]]

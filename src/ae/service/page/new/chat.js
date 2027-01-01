@@ -505,6 +505,8 @@ function talkOf(it) {
     it.task && stands.takenOver(works.get(it.task.id), it.attempt) && h('p', { class: 'quietline' }, stands.takenOver(works.get(it.task.id), it.attempt)),
     it.attempt?.role === 'builder' && built.after(works.get(it.task?.id), ctx, draw),
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), !it.task && again({ limit: 'Try now', "can't start": 'Try again' }[it.trouble.how] || 'Check again')),
+    it.list.length > 0 && rules.canCarryOn(it.list, it.list.at(-1)) && !it.working && !waiting.length && canSend(it)
+      && h('p', {}, press('goon', () => ctx.tell(() => api.post('say', { conversation: id, text: 'Carry on where you stopped.', once: crypto.randomUUID() })), 'btn', 'Carry on')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       // A developer who reads for a flow's step has it as soon as they begin, so it can't be taken back then.
       h('span', { class: 'quietline' }, entry.data.developer ? 'Waiting for the lead. The developer has it.'
