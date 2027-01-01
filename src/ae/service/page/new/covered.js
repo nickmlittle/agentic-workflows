@@ -32,7 +32,7 @@ export function plan(it, ctx) {
   return [
     about.outcome && [h('h3', {}, 'Outcome'), h('p', { class: 'outcome' }, about.outcome)],
     part('Agreed', about.agreed, (one, said) => [one.what, said]),
-    part(many(about.tickets.length, 'ticket'), about.tickets, (one, said) => [one.title, said, one.why && h('span', { class: 'text' }, `Why it's added: ${one.why}`), (one.text || one.as_written) && h('span', { class: 'text' }, one.text || one.as_written)],
+    part(many(about.tickets.length, 'ticket'), about.tickets, (one, said) => [one.title, said, one.why && h('span', { class: 'text' }, `Why it's added: ${one.why}`), (one.text || one.as_written) && h('div', { class: 'text' }, prose(one.text || one.as_written, { headings: true }))],
       (one) => [!one.ticket ? `new ${one.type || 'ticket'}` : one.text ? `#${one.ticket}` : `#${one.ticket}, from the backlog`, one.costs_money && 'costs money', one.cant_be_undone && 'can\'t be undone', ...waits(one)].filter(Boolean), 'tickets'),
     part('Still open', about.open, (one, said) => [one.what, said]),
     about.hours > 0 && h('p', { class: 'muted' }, `About ${many(about.hours, 'hour')}.`, about.tickets.some((one) => waits(one).length) && ' What waits starts once you\'ve decided it.'),

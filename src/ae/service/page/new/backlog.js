@@ -2,7 +2,7 @@
 // lead's chat about it. What it says is in `backlog-rules.js`. Text from tickets only ever goes in as text.
 
 import * as api from '../api.js';
-import { $, clock, draft, drafts, h, say } from '../kit.js';
+import { $, clock, draft, drafts, h, prose, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as says from './backlog-rules.js';
 import { talk as chatOf } from './now-rules.js';
@@ -233,11 +233,11 @@ function reading(t, ctx, project, tickets) {
     steps.length > 0 && h('div', { class: 'sixparts', role: 'img', 'aria-label': `Step ${going.step} of 6, ${going.name}${stuck ? ', stuck' : ''}${t.level === 'risky' ? '' : '. The second review and the final fixes are for risky work only'}` },
       steps.map((one) => h('span', { class: { done: 'd', current: 'c', stuck: 's', off: 'off' }[one.how] || '' }, h('i'), one.how === 'stuck' ? `! ${one.name}` : one.name, one.how === 'off' && h('small', {}, 'Risky only')))),
     stuck && h('p', { class: 'bad' }, stuck),
-    h('p', {}, t.text || 'Only the title so far. The lead can fill it in.'),
+    t.text ? prose(t.text, { headings: true }) : h('p', {}, 'Only the title so far. The lead can fill it in.'),
     parent && h('p', { class: 'meta' }, `Part of “${parent.title}”`),
     waits.length > 0 && h('p', { class: 'meta links' }, 'Waits for ', links(waits)),
     after.length > 0 && h('p', { class: 'meta links' }, 'Needed by ', links(after)),
-    t.comments.length > 0 && [h('h4', {}, `${t.comments.length} ${t.comments.length === 1 ? 'comment' : 'comments'}`), h('ul', {}, t.comments.map((c) => h('li', { class: 'c' }, c)))]);
+    t.comments.length > 0 && [h('h4', {}, `${t.comments.length} ${t.comments.length === 1 ? 'comment' : 'comments'}`), h('ul', { class: 'comments' }, t.comments.map((c) => h('li', { class: 'c' }, prose(c, { headings: true }))))]);
 }
 
 /** The same card as beside Now for a question about it: what's read of it, and what's pinned under that. */

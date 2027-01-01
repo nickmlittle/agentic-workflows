@@ -385,12 +385,13 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .outcome { color: var(--ink-strong); font-weight: var(--fw-find); }
 .plan .outcome { font-size: var(--fs-title); line-height: 21px; }
 .plan .points.agreed, .plan .points.tickets { gap: var(--space-xs); counter-reset: ticket; }
-.plan .points.agreed li, .plan .points.tickets li { display: flow-root; position: relative; padding-left: 15px; }
-.plan .points.agreed li::before { content: ""; position: absolute; left: 0; top: 8px; width: 5px; height: 5px; background: var(--quiet); }
-.plan .points.tickets li::before { counter-increment: ticket; content: counter(ticket); position: absolute; left: 0; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.plan .points.agreed > li, .plan .points.tickets > li { display: flow-root; position: relative; padding-left: 15px; }
+.plan .points.agreed > li::before { content: ""; position: absolute; left: 0; top: 8px; width: 5px; height: 5px; background: var(--quiet); }
+.plan .points.tickets > li::before { counter-increment: ticket; content: counter(ticket); position: absolute; left: 0; color: var(--quiet); font-variant-numeric: tabular-nums; }
 .plan .points .note { float: right; margin-left: var(--space-sm); font-size: var(--fs-small); }
 .points { display: grid; gap: var(--space-sm); }
-.points .text { display: block; color: var(--quiet); font-size: var(--fs-small); white-space: pre-wrap; }
+.points .text { display: block; color: var(--quiet); font-size: var(--fs-small); }
+.points div.text h4 { margin-top: var(--space-sm); font-size: inherit; font-weight: var(--fw-find); }
 .plan .blocks { grid-template-columns: minmax(0, 1fr); }
 .items { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-sm); }
 .items > .points { align-self: stretch; }
@@ -892,11 +893,12 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
 .ticket { display: grid; gap: var(--space-md); max-width: 640px; overflow-wrap: anywhere; }
 .ticket h3.tt { color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); line-height: 25px; }
 .ticket h4 { margin: var(--space-sm) 0 0; color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-read); }
-.ticket p { margin: 0; white-space: pre-wrap; }
+.ticket p { margin: 0; }
+.ticket .prose h4 { color: var(--ink-strong); font-size: inherit; font-weight: var(--fw-find); }
 .ticket .meta { color: var(--quiet); font-size: var(--fs-small); }
 .ticket .links a { display: inline-flex; align-items: center; min-height: 32px; margin-right: var(--space-sm); }
-.ticket ul { display: grid; gap: var(--space-sm); }
-.ticket li.c { padding-left: var(--space-md); border-left: 2px solid var(--line-strong); white-space: pre-wrap; }
+.ticket ul.comments { display: grid; gap: var(--space-md); list-style: none; }
+.ticket li.c { padding-left: var(--space-md); border-left: 2px solid var(--line-strong); }
 .ticket .tt:focus-visible, .backhead h1:focus-visible { border-radius: var(--r-tiny); }
 .sixparts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; font-size: var(--fs-mini); color: var(--quiet); }
 .sixparts i { display: block; height: 8px; margin-bottom: 4px; border: 1px solid var(--edge); background: var(--raised); }

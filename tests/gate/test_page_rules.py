@@ -109,6 +109,14 @@ def test_what_a_lead_wrote_is_taken_apart_and_never_html():
     assert js("r.prose('**open and `not closed')") == [{"words": [{"text": "**open and `not closed"}]}]
 
 
+def test_a_tickets_headings_are_headings_and_without_asking_the_words_are_as_before():
+    text = "### What **happens**\r\nIt fails.\n## Next\n- one\n\n```\n# kept\n```"
+    assert js("r.prose(t, false, true)", t=text) == [
+        {"head": [{"text": "What "}, {"bold": "happens"}]}, {"words": [{"text": "It fails."}]}, {"head": [{"text": "Next"}]},
+        {"list": [[{"text": "one"}]]}, {"block": "# kept", "closed": True}]
+    assert js("r.prose(t)", t="## A\nb") == [{"words": [{"text": "A"}, {"text": " "}, {"text": "b"}]}]
+
+
 def test_what_a_project_has_that_is_new():
     said = [entry(3, by="lead", text="**Done**"), entry(4, text="Fine"), entry(5, by="lead", state="going")]
     assert [js("r.unread(all, seen)", all=said, seen=seen) for seen in (0, 3)] == [1, 0]

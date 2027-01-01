@@ -213,14 +213,15 @@ const FENCE = /^((?:\s*(?:[-*]|\d+[.)])\s+)?[ \t]*)(`{3,}(?!.*`)|~{3,})/;
 /** What a lead wrote, as parts: paragraphs, lists, tables and blocks, with bold and code in all but the last. Never HTML.
     A list with numbers keeps them, just as they were written.
     A block has its lines just as they were written, also if its fence is indented.
-    While it's `live`, the last line can still grow, so a fence there closes nothing yet. */
-export function prose(text, live = false) {
+    While it's `live`, the last line can still grow, so a fence there closes nothing yet. With `headings`, as for a ticket,
+    a line that begins with # is a part of its own. Without, it goes with the words. */
+export function prose(text, live = false, headings = false) {
   const parts = [], lines = text.split('\n'), whole = live ? lines.length - 1 : lines.length;
   let from = 0;
   for (let i = 0; i < lines.length; i++) {
     const [, before, fence] = lines[i].match(FENCE) || [];
     if (!fence) continue;
-    addWords(parts, lines.slice(from, i).join('\n'));
+    addWords(parts, lines.slice(from, i).join('\n'), headings);
     const indent = `^[ \\t]{0,${before.length + 3}}`, begins = new RegExp(`${indent}${fence[0]}+$`);
     const ends = new RegExp(`${indent}${fence[0]}{${fence.length},}\\s*$`);
     let end = i + 1;
@@ -232,26 +233,30 @@ export function prose(text, live = false) {
     i = closed ? end : lines.length;
     from = i + 1;
   }
-  addWords(parts, lines.slice(from).join('\n'));
+  addWords(parts, lines.slice(from).join('\n'), headings);
   return parts;
 }
 const ROW = /^\s*\|.*\|\s*$/, RULE = /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/;
 const cells = (line) => line.trim().slice(1, -1).split(/(?<!\\)\|/).map((one) => inline(one.trim().replaceAll('\\|', '|')));
-function addWords(parts, text) {
+function addWords(parts, text, headings) {
   for (const block of text.split(/\n\s*\n/)) {
     const lines = block.split('\n'), from = lines.findIndex((line, i) => ROW.test(line) && RULE.test(lines[i + 1] || ''));
     if (from >= 0) { // a table, with what's before and after it
       let end = from + 2;
       while (ROW.test(lines[end] || '')) end++;
-      addWords(parts, lines.slice(0, from).join('\n'));
+      addWords(parts, lines.slice(0, from).join('\n'), headings);
       parts.push({ table: [lines[from], ...lines.slice(from + 2, end)].map(cells) });
-      addWords(parts, lines.slice(end).join('\n'));
+      addWords(parts, lines.slice(end).join('\n'), headings);
       continue;
     }
     let list = null, words = null;
     for (const line of lines) {
       const point = line.match(/^\s*(?:[-*]|(\d+[.)]))\s+(.*)$/);
-      if (point) {
+      const head = headings && line.match(/^ {0,3}#{1,6}[ \t]+(.*\S)/);
+      if (head) {
+        parts.push({ head: inline(head[1]) });
+        list = words = null;
+      } else if (point) {
         if (!list || Boolean(list.numbers) !== Boolean(point[1])) parts.push(list = { list: [], ...(point[1] && { numbers: [] }) });
         list.list.push(inline(point[2]));
         list.numbers?.push(point[1]);

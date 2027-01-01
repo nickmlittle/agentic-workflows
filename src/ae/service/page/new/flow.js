@@ -175,9 +175,9 @@ export function writeup(flow, ctx) {
     ? h('button', { type: 'button', class: 'btn', disabled: true }, 'It doesn\'t open, so it can\'t be signed off')
     : h('button', { type: 'button', class: act.yes ? 'btn yes' : act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${of}${act.words}`,
       'aria-pressed': act.pressed === undefined ? null : String(act.pressed), onclick: () => answer(flow, act, ctx) }, act.words));
-  const part = ({ head, text: words, list, none, pre, link, open, mark, terms, acts: its, alone }) => {
+  const part = ({ head, text: words, list, none, pre, link, open, mark, terms, acts: its, alone, ticket }) => {
     const pairs = terms?.length > 0 && h('dl', { class: 'example' }, terms.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
-    const bits = [words && prose(words), pairs, pre && h('pre', {}, pre), list?.length > 0 && bullets(list)].filter(Boolean);
+    const bits = [words && prose(words, { headings: ticket }), pairs, pre && h('pre', {}, pre), list?.length > 0 && bullets(list)].filter(Boolean);
     const shown = bits.length ? bits : none ? h('p', { class: 'muted' }, none) : null;
     const presses = its?.length > 0 && !ctx.down && h('div', { class: 'acts' }, its.map((act) => pressable(act, `${act.pick || act.pin}:`)));
     // Apart from ae's own page, which it mustn't be able to reach back to.
