@@ -177,7 +177,7 @@ export function writeup(flow, ctx) {
       'aria-pressed': act.pressed === undefined ? null : String(act.pressed), onclick: () => answer(flow, act, ctx) }, act.words));
   const part = ({ head, text: words, list, none, pre, link, open, mark, terms, acts: its, alone }) => {
     const pairs = terms?.length > 0 && h('dl', { class: 'example' }, terms.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
-    const bits = [words && prose(words), pairs, pre && h('pre', {}, pre), list?.length > 0 && bullets(list)].filter(Boolean);
+    const bits = [words && prose(words, { headings: true }), pairs, pre && h('pre', {}, pre), list?.length > 0 && bullets(list)].filter(Boolean);
     const shown = bits.length ? bits : none ? h('p', { class: 'muted' }, none) : null;
     const presses = its?.length > 0 && !ctx.down && h('div', { class: 'acts' }, its.map((act) => pressable(act, `${act.pick || act.pin}:`)));
     // Apart from ae's own page, which it mustn't be able to reach back to.

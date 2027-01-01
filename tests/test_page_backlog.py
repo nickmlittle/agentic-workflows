@@ -190,6 +190,31 @@ def test_a_ticket_opens_beside_the_list_with_its_text_and_comments():
     assert "Start it" in got
 
 
+MARKED = "### The fault\nIt shows **raw** marks.\n\n- first\n- second\n\n<script>alert(1)</script> <img src=x onerror=alert(1)>"
+
+
+def test_a_tickets_text_and_comments_are_shown_as_markdown_and_never_run():
+    heads, points, bold, made, text = page("""
+        const all = (tag) => beside().querySelectorAll(tag).map((one) => one.textContent);
+        out.push(all('h4'), all('li'), all('strong'), all('script').length + all('img').length, beside().textContent);
+    """, tickets=[ticket(70, text=MARKED, comments=["## Decided\nDo `this`."])], at="#backlog/p/70")
+    assert heads == ["The fault", "1 comment", "Decided"] and points[:2] == ["first", "second"] and bold == ["raw"]
+    assert made == 0 and "<script>alert(1)</script>" in text and "<img src=x onerror=alert(1)>" in text
+    assert "###" not in text and "**" not in text
+
+
+def test_a_plans_card_shows_each_tickets_text_as_markdown():
+    """Where work is approved: both a new ticket's text and what one from the backlog says now."""
+    about = {"outcome": "Neat", "agreed": [], "open": [], "tickets": [
+        {"id": "a", "title": "New one", "text": MARKED}, {"id": "b", "title": "Old one", "ticket": "7", "as_written": "## Why\nBecause."}]}
+    heads, made, text = page(f"""
+        const {{ covered }} = await import({(NEW / 'covered.js').as_uri()!r});
+        const card = covered({{ kind: 'plan', about: {json.dumps(about)}, conversation: 'talk' }}, {{ kept: {{ conversations: new Map() }} }});
+        out.push(card.querySelectorAll('h4').map((one) => one.textContent), card.querySelectorAll('script').length + card.querySelectorAll('img').length, card.textContent);
+    """)
+    assert heads == ["The fault", "Why"] and made == 0 and "<script>alert(1)</script>" in text and "###" not in text
+
+
 def test_talk_about_it_opens_the_leads_chat_with_the_ticket_attached_and_sends_nothing():
     """2. "Talk about it" opens the lead's chat with that ticket attached, and nothing is sent by itself."""
     hash_, about, sent, after = page("""
