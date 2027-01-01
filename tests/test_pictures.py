@@ -9,14 +9,17 @@ import sys
 import tarfile
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext, suppress
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.request import ProxyHandler, build_opener
 from uuid import uuid4
 
 import pytest
 from outside import commit  # noqa: F401
 from session_contract import soon
+from simulated_work import switched_on
+from test_service_work import AGREED, World, come_to, propose
 
 from ae import settings
 from ae.errors import AeError
@@ -168,6 +171,7 @@ def stock():
     return left
 
 LEFT = stock()
+OPENED = []
 HELD = not any(map(reads, SHUT)) and not any(map(reaches, SERVERS))
 PAGE = """<!doctype html><meta name="viewport" content="width=device-width"><h1>Shop</h1>%%s
 <button id="sell" onclick="document.body.insertAdjacentHTML('beforeend', '<button id=sold>Sold</button>')">Sell</button>
@@ -175,6 +179,14 @@ PAGE = """<!doctype html><meta name="viewport" content="width=device-width"><h1>
 
 class Shop(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/quit":
+            os._exit(0)
+        if self.path == "/open" and BIND == "later":  # only once it has been tried for a while
+            more = socket.socket()
+            more.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            more.bind(("0.0.0.0", port))
+            more.listen()
+            OPENED.append(more)
         said = ('<p id="stock-%%s"></p>' %% LEFT) + ('<p id="held"></p>' if HELD else "")
         body = (PAGE %% said).encode()
         self.send_response(404 if self.path == "/gone" else 200)
@@ -187,7 +199,7 @@ class Shop(http.server.BaseHTTPRequestHandler):
 
 if CHILD:  # one that takes a session of its own, and outlives the one that started it
     subprocess.Popen(["/bin/sh", "-c", "/bin/sleep %%s &" %% CHILD], start_new_session=True)
-where = {"": address, "always": "0.0.0.0", "without-data": address if LEFT != "none" else "0.0.0.0",
+where = {"": address, "later": address, "always": "0.0.0.0", "without-data": address if LEFT != "none" else "0.0.0.0",
          "with-data": "0.0.0.0" if LEFT != "none" else address}[BIND]
 http.server.ThreadingHTTPServer((where, port), Shop).serve_forever()
 '''
@@ -608,3 +620,302 @@ def test_ae_ending_stops_the_take_that_runs(walk):
     walk.takes.closing()
     walk.takes.join()
     assert not walk.takes.going()
+
+
+# Your check: a practice copy that the owner tries in their own browser.
+
+
+def fetched(url):
+    with build_opener(ProxyHandler({})).open(url, timeout=10) as answer:
+        return answer.read().decode()
+
+
+@contextmanager
+def tried(app, commit, data):
+    """A practice copy as ae serves one, until the step is left."""
+    stop, urls, failed = threading.Event(), [], []
+
+    def serves():
+        try:
+            pictures.serve(app, commit, data, stop, urls.append, docker=False)
+        except AeError as error:
+            failed.append(str(error))
+
+    thread = threading.Thread(target=serves, daemon=True)
+    thread.start()
+    try:
+        soon(lambda: urls or failed)
+        yield SimpleNamespace(url=urls[0] if urls else "", failed=failed, thread=thread)
+    finally:
+        stop.set()
+        thread.join(30)
+        assert not thread.is_alive()
+
+
+def a_fix_on_a_branch(app, git, commit, was, now_is):
+    """The commit of a fix, on a branch of its own. Main stays as it was."""
+    git("checkout", "-q", "-b", "fix", cwd=app.main)
+    sha = commit(app.main, "server.py", (app.main / "server.py").read_text(encoding="utf-8").replace(was, now_is))
+    git("checkout", "-q", "main", cwd=app.main)
+    return sha
+
+
+def left_over(data):
+    return sorted(one.name for one in (data / "walk-runs").iterdir())
+
+
+@pytest.mark.unheld
+def test_a_made_up_fix_can_be_tried_from_its_own_commit_on_a_copy_of_the_data_and_nothing_is_left(made_up, git, commit):
+    app = made_up()
+    sha = a_fix_on_a_branch(app, git, commit, "<h1>Shop</h1>", "<h1>Shop, fixed</h1>")
+    real, beside = app.main / "data" / "shop.db", sorted(app.main.parent.iterdir())
+    was = real.read_bytes(), Path(f"{real}-wal").read_bytes()
+    with tried(app, sha, made_up.data) as copy:
+        assert not copy.failed and copy.url.startswith("http://127.0.0.1:") and copy.url.endswith("/")
+        page = fetched(copy.url)
+        assert "Shop, fixed" in page and 'id="stock-3"' in page and 'id="held"' in page
+        assert "Shop, fixed" not in (app.main / "server.py").read_text(encoding="utf-8")
+    assert not running(made_up.token) and left_over(made_up.data) == ["none.mark"]
+    assert (real.read_bytes(), Path(f"{real}-wal").read_bytes()) == was
+    assert sorted(app.main.parent.iterdir()) == sorted({*beside, made_up.data})
+    with pytest.raises(OSError):
+        fetched(copy.url)
+
+
+@pytest.mark.unheld
+@pytest.mark.parametrize(("bind", "asked", "said"), [
+    ("later", "/open", "listens beyond this Mac"), ("", "/quit", "stopped by itself")])
+def test_a_practice_copy_that_opens_beyond_this_mac_or_ends_is_stopped_and_says_so(made_up, git, bind, asked, said):
+    child = f"{900 + os.getpid() % 100}.{len(said)}"
+    app = made_up(child=child, bind=bind)
+    with tried(app, git("rev-parse", "HEAD", cwd=app.main), made_up.data) as copy:
+        with suppress(OSError):
+            fetched(copy.url.rstrip("/") + asked)
+        soon(lambda: copy.failed)
+        assert said in copy.failed[0]
+        assert not running(made_up.token) and not running(f"sleep {child}") and left_over(made_up.data) == ["none.mark"]
+
+
+@posix
+def test_a_practice_copy_has_the_commits_code_and_the_main_folders_data(shop, tmp_path, git, commit):
+    (shop / "web" / "built.js").write_text("built()\n", encoding="utf-8")  # untracked, as set-up leaves it
+    (shop / "web" / "new.js").write_text("as it is in the main folder\n", encoding="utf-8")
+    checkout = tmp_path / "checkout"
+    git("clone", "-q", str(shop), str(checkout), cwd=tmp_path)
+    commit(checkout, "web/new.js", "as it was committed\n")
+    commit(checkout, "web/page.html", "<h1>Shop, fixed</h1>\n")
+    to = tmp_path / "run"
+    pictures.practice_copy(shop, ["server.py", "web"], ["data"], to, real=True, code=checkout)
+    assert names(to) == ["data/stock.json", "server.py", "web/built.js", "web/new.js", "web/page.html"]
+    assert (to / "web" / "page.html").read_text(encoding="utf-8") == "<h1>Shop, fixed</h1>\n"
+    assert (to / "web" / "new.js").read_text(encoding="utf-8") == "as it was committed\n"
+
+
+@pytest.mark.parametrize(("system", "docker", "more", "said"), [
+    ("linux", False, {}, "only on a Mac without Docker"), ("win32", False, {}, "only on a Mac without Docker"),
+    ("darwin", True, {}, "only on a Mac without Docker"), ("darwin", False, {"command": ""}, "isn't set up"),
+    ("darwin", False, {"listen": ""}, "address and port")])
+def test_where_there_can_be_no_practice_copy_it_says_why_before_anything_is_copied(
+        monkeypatch, tmp_path, system, docker, more, said):
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(pictures, "has_docker", lambda: docker)
+    app = pictures.App(**{"main": tmp_path, "command": "node server.js", "address": "http://127.0.0.1:8000/",
+                          "files": ["server.js"], "listen": "{port}", **more})
+    with pytest.raises(AeError, match=said):
+        pictures.serve(app, "0" * 40, tmp_path / "ae", threading.Event(), lambda url: None)
+    assert not (tmp_path / "ae").exists()
+
+
+# When ae starts one, and when it stops it. The app itself is a stand-in here.
+
+SHOP = {**AGREED, "repo": "shop"}
+
+
+@pytest.fixture
+def checks(tmp_path, shop, monkeypatch):
+    """A project with its app set up and work switched on, and a stand-in for the app. `served` and `stopped` keep the
+    commit of each start and stop."""
+    settings.save_settings(settings.Settings(projects_folder=str(tmp_path)))
+    settings.save_project("shop", settings.ProjectSettings(
+        page_command="python3 server.py", page_address="http://127.0.0.1:8000/cart", page_files="server.py, web",
+        page_listen="{address} {port}", page_data="data"))
+    made = SimpleNamespace(served=[], stopped=[], problem="", ends=threading.Event())
+
+    def serve(app, commit, data, stop, up):
+        if made.problem:
+            raise AeError(made.problem)
+        made.served.append((app, commit))
+        up(f"http://127.0.0.1:{5000 + len(made.served)}/cart")
+        while not stop.wait(0.01):
+            if made.ends.is_set():
+                raise AeError("The app stopped by itself.")
+        made.stopped.append(commit)
+
+    monkeypatch.setattr(pictures, "serve", serve)
+
+    def opened():
+        made.store = Store(tmp_path / "ae.db")
+        made.practice = pictures.Practice(made.store, lambda main: nullcontext(), lambda: None)
+
+    made.opened = opened
+    opened()
+    made.project = made.store.make_project("Shop", [str(shop)], settings="shop")["project"]["id"]
+    yield made
+    made.practice.closing()
+    made.practice.join()
+    made.store.close()
+
+
+def a_flow(checks, kind="bug"):
+    made = checks.store.start_flow(checks.project, kind, "The till is wrong.", "prove", f"once {kind}")["id"]
+    checks.chat, checks.flow = made, checks.store.flow_of(made)["id"]
+    switched_on(checks.store, made, SHOP)
+
+
+def a_fix_being_made(checks):
+    """A Quick bug fix with work for it that isn't reviewed yet."""
+    a_flow(checks)
+    come_to(checks.store, checks.flow, "fix")
+    checks.task = propose(checks.store, checks.chat, agreed=SHOP)["id"]
+
+
+class Reports(World):
+    """Its agents report as a flow's do: by name, not in one line of words."""
+
+    def does(self, store, attempt):
+        ended = store.ended
+        store.ended = lambda id, state, said: ended(id, state, said={"summary": said})
+        try:
+            super().does(store, attempt)
+        finally:
+            store.ended = ended
+
+
+def goes(checks, world):
+    """The work goes on until its flow has to, or ae would ask about merging it."""
+    while (step := workflow.next_step(checks.store.work(checks.task))).do != "flow" and not (step.do == "ask" and step.stage):
+        assert world.step(checks.store, checks.task)
+
+
+def reviewed_and_checked(checks):
+    """All that comes before the merge is over, and the flow is at Your check."""
+    world = Reports()
+    for block in ("review", "check"):
+        goes(checks, world)
+        come_to(checks.store, checks.flow, block)
+
+
+def copy_of(checks):
+    (flow,) = now.answer(checks.store.records_of_now())["flows"]
+    return flow["copy"]
+
+
+def looks(checks, state):
+    """ae looks at what's wanted, until the step shows this. None is for nothing."""
+    def there():
+        checks.practice.look()
+        return (copy_of(checks) or {}).get("state") == state
+
+    soon(there)
+
+
+def test_nothing_of_a_fix_starts_before_its_reviews_and_checks_pass_and_then_its_commit_does(checks):
+    a_fix_being_made(checks)
+    world = Reports()
+    goes(checks, world)  # built, and not yet reviewed
+    come_to(checks.store, checks.flow, "check")  # as where the owner skipped the review step
+    checks.practice.look()
+    assert not checks.practice.going() and not checks.served and copy_of(checks) is None
+    goes(checks, world)
+    looks(checks, "up")
+    ((app, commit),) = checks.served
+    assert commit == checks.store.work(checks.task).sha and app.command == "python3 server.py"
+    assert copy_of(checks)["url"] == "http://127.0.0.1:5001/cart" and copy_of(checks)["commit"] == commit[:12]
+    checks.practice.look()
+    assert len(checks.served) == 1  # nothing runs twice
+
+
+def test_a_new_commit_to_merge_stops_the_copy_until_that_one_is_checked(checks):
+    a_fix_being_made(checks)
+    reviewed_and_checked(checks)
+    looks(checks, "up")
+    work = checks.store.work(checks.task)
+    was, now_is, last = work.sha, "9" * 40, work.last and work.last["id"]
+    checks.store.saw(checks.task, "main", now_is, True, {"main": "8" * 40, "from": was}, last)
+    looks(checks, None)
+    assert checks.stopped == [was]
+    checks.store.saw(checks.task, "checks", now_is, True, {"command": SHOP["checks"]}, last)
+    looks(checks, "up")
+    assert [commit for _, commit in checks.served] == [was, now_is]
+
+
+@pytest.mark.parametrize("leaves", [
+    lambda checks: checks.store.flow_back(checks.flow, "fix", "back"),
+    lambda checks: checks.store.flow_pause(checks.flow),
+    lambda checks: checks.store.stop_all(),
+    lambda checks: checks.store.switch_off(checks.project),
+    lambda checks: checks.store.drop(checks.task, "Not after all."),
+], ids=["gone back", "paused", "all stopped", "switched off", "dropped"])
+def test_the_copy_is_stopped_when_the_step_is_left(checks, leaves):
+    a_fix_being_made(checks)
+    reviewed_and_checked(checks)
+    looks(checks, "up")
+    leaves(checks)
+    looks(checks, None)
+    soon(lambda: len(checks.stopped) == 1 and not checks.practice.going())
+    assert len(checks.served) == 1
+
+
+def test_ae_ending_stops_the_copy_and_a_restart_starts_it_once(checks):
+    a_fix_being_made(checks)
+    reviewed_and_checked(checks)
+    looks(checks, "up")
+    checks.practice.closing()
+    checks.practice.join()
+    assert len(checks.stopped) == 1
+    checks.store.close()
+    checks.opened()
+    looks(checks, "up")
+    checks.practice.look()
+    assert len(checks.served) == 2 and copy_of(checks)["url"].endswith("5002/cart")
+
+
+def test_why_it_could_not_start_and_how_to_run_it_show_until_the_owner_tries_again(checks):
+    a_fix_being_made(checks)
+    reviewed_and_checked(checks)
+    checks.problem = "The app didn't start: nothing answered at its address."
+    looks(checks, "failed")
+    failed, work = copy_of(checks), checks.store.work(checks.task)
+    assert failed["why"] == checks.problem and not failed["url"]
+    assert work.sha[:12] in failed["how"] and "`python3 server.py`" in failed["how"] and work.task["branch"] in failed["how"]
+    checks.problem = ""
+    checks.practice.look()
+    assert not checks.served and copy_of(checks)["state"] == "failed"
+    checks.store.flow_copy_again(checks.flow)
+    looks(checks, "up")
+
+
+def test_a_copy_that_ends_says_so_and_is_not_started_over_by_itself(checks):
+    a_fix_being_made(checks)
+    reviewed_and_checked(checks)
+    looks(checks, "up")
+    checks.ends.set()
+    looks(checks, "failed")
+    checks.practice.look()
+    assert len(checks.served) == 1 and "stopped by itself" in copy_of(checks)["why"]
+
+
+def test_a_finished_feature_is_tried_from_main_with_its_tickets(checks, shop, git):
+    a_flow(checks, "feature")
+    come_to(checks.store, checks.flow, "build")
+    task = propose(checks.store, checks.chat, agreed=SHOP)["id"]
+    checks.practice.look()
+    assert not checks.practice.going()  # still being built
+    Reports().go(checks.store, task)
+    come_to(checks.store, checks.flow, "check")
+    looks(checks, "up")
+    ((_, commit),) = checks.served
+    assert commit == git("rev-parse", "main", cwd=shop)
+    checks.store.flow_back(checks.flow, "build", "back")
+    looks(checks, None)
+    soon(lambda: len(checks.stopped) == 1)

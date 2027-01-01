@@ -984,3 +984,44 @@ def test_a_walkthrough_whose_screens_couldnt_be_named_says_why_and_offers_to_try
 @needs_node
 def test_the_box_is_to_the_lead_once_there_are_pictures():
     assert js("r.box(f)", f=walking(take("done"))) is None
+
+
+# Your check's practice copy.
+
+COPY = {"state": "up", "url": "http://127.0.0.1:5001/cart", "commit": "0123456789ab", "why": "", "how": ""}
+
+
+@needs_node
+def test_your_check_says_where_to_open_the_practice_copy_and_what_your_browser_doesnt_hold():
+    pane = js("r.pane(f, 3)", f=fixed() | {"copy": COPY})
+    assert pane["copy"]["open"] == {"url": COPY["url"], "words": "Open the practice copy"}
+    for words in ("0123456789ab", "changes nothing real", "your own browser", "could send that data"):
+        assert words in pane["copy"]["text"]
+    assert pane["title"] == "Try it" and buttons(pane) == ["It works, merge", "Still wrong"]  # as before
+    assert "copy" not in js("r.pane(f, 2)", f=fixed() | {"copy": COPY})  # another step that's looked at
+    assert "copy" not in js("r.pane(f, 3)", f=fixed(at="") | {"copy": COPY})
+    assert "copy" not in js("r.pane(f, 3)", f=fixed() | {"copy": None})
+    feature = js("r.pane(f, 6)", f=tried({}, state="going") | {"copy": COPY})  # while a developer still tries it
+    assert feature["copy"]["open"]["url"] == COPY["url"]
+
+
+@needs_node
+def test_the_practice_copy_opens_apart_from_aes_page():
+    link, = page("""
+        const a = chat().querySelectorAll('a').find((one) => one.textContent === 'Open the practice copy');
+        out.push([a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel')]);
+    """, fixed() | {"copy": COPY})
+    assert link == [COPY["url"], "_blank", "noopener noreferrer"]
+
+
+@needs_node
+def test_where_no_practice_copy_could_start_your_check_says_why_and_how_and_tries_again_on_the_press():
+    failed = {**COPY, "state": "failed", "url": "", "why": "The app didn't start.", "how": "To try it yourself, run it."}
+    seen, sent = page("""
+        out.push(text()); await pressed('Try again');
+        out.push(posted.filter(([name]) => name === 'flow_copy_again').map(([, body]) => body));
+    """, fixed() | {"copy": failed})
+    assert "No practice copy" in seen and "The app didn't start." in seen and "To try it yourself, run it." in seen
+    assert sent == [{"flow": "f"}]
+    starting = js("r.pane(f, 3)", f=fixed() | {"copy": {**COPY, "state": "starting", "url": ""}})["copy"]
+    assert "starting" in starting["text"] and not starting.get("open") and not starting.get("acts")

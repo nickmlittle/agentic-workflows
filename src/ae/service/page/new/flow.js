@@ -94,6 +94,7 @@ function answer(flow, act, ctx) {
   if (act.does === 'say') return move(ctx, 'say', { conversation: flow.conversation, text: act.words, once: crypto.randomUUID() });
   if (act.does === 'choose') return move(ctx, 'flow_choose', { flow: flow.flow, reading: act.reading, choice: act.choice, once: crypto.randomUUID() });
   if (act.does === 'retry') return move(ctx, 'flow_read_again', { flow: flow.flow, reading: act.reading });
+  if (act.does === 'copy_again') return move(ctx, 'flow_copy_again', { flow: flow.flow });
   if (act.does === 'retake') return move(ctx, 'flow_retake', { flow: flow.flow, shoot: act.shoot });
   if (act.does === 'pin_again') return move(ctx, 'flow_pin_again', { flow: flow.flow, pin: act.pin, once: crypto.randomUUID() });
   if (act.does === 'pick') return move(ctx, 'flow_pick', { flow: flow.flow, pick: act.pick, picked: act.picked });
@@ -166,7 +167,7 @@ export function top(flow, ctx, draw, narrow) {
 }
 
 export function writeup(flow, ctx) {
-  const { title, tag, text, written, lead, cause, tried, parts = [], acts, left, columns, tries, pictures } = says.pane(flow, of(flow).see);
+  const { title, tag, text, written, lead, cause, tried, parts = [], acts, left, columns, tries, pictures, copy } = says.pane(flow, of(flow).see);
   // A design that doesn't open can't be signed off: nobody has seen it.
   const broken = (act) => ['sign', 'pick_sign'].includes(act.does) && ctx.kept.design_sets.has(act.set) && wrongWith(ctx.kept.design_sets.get(act.set), act.key);
   // A press under the write-up, or under one part of it, which `of` tells apart from the same words elsewhere.
@@ -174,12 +175,14 @@ export function writeup(flow, ctx) {
     ? h('button', { type: 'button', class: 'btn', disabled: true }, 'It doesn\'t open, so it can\'t be signed off')
     : h('button', { type: 'button', class: act.yes ? 'btn yes' : act.go ? 'btn go' : 'btn', 'data-f': `flow:${act.does}:${of}${act.words}`,
       'aria-pressed': act.pressed === undefined ? null : String(act.pressed), onclick: () => answer(flow, act, ctx) }, act.words));
-  const part = ({ head, text: words, list, none, pre, link, mark, terms, acts: its, alone }) => {
+  const part = ({ head, text: words, list, none, pre, link, open, mark, terms, acts: its, alone }) => {
     const pairs = terms?.length > 0 && h('dl', { class: 'example' }, terms.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
     const bits = [words && prose(words), pairs, pre && h('pre', {}, pre), list?.length > 0 && bullets(list)].filter(Boolean);
     const shown = bits.length ? bits : none ? h('p', { class: 'muted' }, none) : null;
     const presses = its?.length > 0 && !ctx.down && h('div', { class: 'acts' }, its.map((act) => pressable(act, `${act.pick || act.pin}:`)));
-    const all = (shown || presses || alone) && [head && h('h3', {}, head), shown, link && !ctx.down &&
+    // Apart from ae's own page, which it mustn't be able to reach back to.
+    const opens = open && !ctx.down && h('p', {}, h('a', { class: 'btn', href: open.url, target: '_blank', rel: 'noopener noreferrer', 'data-f': 'flow:open_copy' }, open.words));
+    const all = (shown || presses || alone) && [head && h('h3', {}, head), shown, opens, link && !ctx.down &&
       h('p', {}, h('button', { type: 'button', class: 'underlined', 'data-f': `flow:${link.does}${link.pick ? `:${link.pick}` : ''}`, onclick: () => answer(flow, link, ctx) }, link.words)), presses];
     return mark && all ? h('div', { class: 'ends' }, all.flat().filter(Boolean)) : all;
   };
@@ -200,6 +203,7 @@ export function writeup(flow, ctx) {
     one.open && !ctx.down ? h('div', { class: 'acts' }, mark(one, 'works', 'Works'), mark(one, 'not', 'Not right'))
       : h('span', { class: 'muted' }, one.mark === 'not' ? 'Not right' : one.mark === 'works' ? 'Worked' : ''));
   const body = [
+    copy && part(copy),
     cause && [h('h3', {}, 'What was wrong'), prose(cause), parts.every((one) => one.aside) && h('h3', {}, title)],
     written ? prose(text) : text && h('p', { class: lead ? 'lead-line' : 'muted' }, text),
     tried?.length > 0 && [h('h3', {}, 'Tried'), bullets(tried)],

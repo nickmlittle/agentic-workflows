@@ -347,6 +347,7 @@ EVERY_REQUEST = [
     ("POST", "flow_resume", {"flow": "{flow}"}),
     ("POST", "flow_read_again", {"flow": "{flow}", "reading": "r"}),
     ("POST", "flow_retake", {"flow": "{flow}", "shoot": "s"}),
+    ("POST", "flow_copy_again", {"flow": "{flow}"}),
     ("POST", "flow_pin", {"flow": "{walk}", "shoot": "{shoot}", "screen": 0, "x": 700, "y": 660, "once": "wp"}),
     ("POST", "flow_pin_say", {"flow": "{walk}", "pin": "{pin}", "text": "Too small.", "once": "ws"}),
     ("POST", "flow_pin_again", {"flow": "{walk}", "pin": "{pin}", "once": "wa"}),

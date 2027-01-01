@@ -436,8 +436,26 @@ function planned(flow, step) {
     { lead: true, parts: [...asks, ...outcome, ...list, ...changed, ...(ready && other ? [{ none: AGAIN }] : [])], acts: ready ? [starts(flow)] : [] });
 }
 
-/** The step's write-up, beside the talk. `cause` is what was found wrong, at the steps after. */
+/** Your check's practice copy: where it's opened, or why there's none and how to run it. See `ae.service.pictures`. */
+function practice(copy) {
+  const head = 'Practice copy';
+  if (copy.state === 'starting') return { head, text: 'ae is starting one.' };
+  if (copy.state === 'up') {
+    return { head, open: { url: copy.url, words: 'Open the practice copy' },
+      text: `It runs commit ${copy.commit} on a copy of your data, so what you do in it changes nothing real.\n\n`
+        + 'It opens in your own browser, which ae doesn\'t hold: a script in its page could send that data, which is your real data, anywhere.' };
+  }
+  return { head: 'No practice copy', text: [copy.why, copy.how].filter(Boolean).join('\n\n'), acts: [{ does: 'copy_again', words: 'Try again' }] };
+}
+
+/** The step's write-up, beside the talk, and at your check where its practice copy is. */
 export function pane(flow, see) {
+  const shown = written(flow, see);
+  return flow.copy && flow.at === 'check' && flow.steps[see].block === 'check' ? { ...shown, copy: practice(flow.copy) } : shown;
+}
+
+/** `cause` is what was found wrong, at the steps after. */
+function written(flow, see) {
   const step = flow.steps[see];
   // Also when it was skipped, as this is where the mark is changed.
   if (flow.kind === 'feature' && step.block === 'interview') return interview(flow, step);
