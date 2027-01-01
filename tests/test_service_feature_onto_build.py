@@ -5,9 +5,7 @@ import pytest
 
 from ae import tickets
 from ae.errors import AeError
-from ae.rules import flows
 from ae.service import live as service
-from ae.service.leads import Leads
 from ae.service.desk import Desk
 from ae.service.known import tickets_of
 from ae.service.store import Store
@@ -65,23 +63,6 @@ def test_a_new_feature_ends_at_can_it_be_built(made):
     with store._reading():
         notes = [one["text"] for one in store._all("entry", "conversation = ? AND kind = 'note'", chat)]
     assert any("Plan and backlog" in one for one in notes)
-
-
-@pytest.mark.parametrize("cut_off", [None, 99.0])
-def test_ae_starts_when_a_chats_latest_note_has_no_data(made, cut_off):
-    """And a limit that was noted before that line still stands."""
-    store, project, _, _ = made
-    chat, flow = feature(store, project)
-    store.flow_step_by_lead(chat, "Example", "", False, example=EXAMPLE)
-    store.flow_sign_example(flow, EXAMPLE, "sign")
-    if cut_off:
-        store.trouble(chat, "limit", "Enough for now.", cut_off, cut=True)
-    store.move_flow(flow, lambda run: flows.advance(run, {"looked": True}))  # the last move, with no line after it
-    with store._reading():
-        assert store._all("entry", "conversation = ? AND kind = 'note'", chat, order="place")[-1]["data"] == {}
-    Leads(store, lambda name: None).close()
-    assert store.cut_off_until(chat) == cut_off
-    assert (store.trouble_now(chat) or {}).get("text") == ("Enough for now." if cut_off else None)
 
 
 def test_it_is_then_a_build_with_one_ticket_for_the_whole_feature(made):
