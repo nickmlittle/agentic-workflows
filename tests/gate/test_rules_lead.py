@@ -98,6 +98,16 @@ def test_a_lead_is_told_to_answer_in_about_five_lines_and_shows_it(builds):
         assert answer.startswith("**") and len([line for line in answer.splitlines() if line]) <= 5
 
 
+@pytest.mark.parametrize("builds", [False, True])
+def test_a_lead_is_told_to_say_more_when_digging_into_something(builds):
+    rules = lead.role("Garden", True, builds).partition("How you write")[2].partition("For example,")[0]
+    assert "Status and simple questions take about five lines" in rules
+    assert "For a bug, a “why” or a choice to make, take the room it needs" in rules
+    assert "what you found and why, what you haven't checked and what you'd do" in rules
+    assert "how ae works inside only where that explains it" in rules
+    assert "for a hard question" not in rules and "Say nothing of how ae works inside" not in rules
+
+
 def test_a_lead_is_told_how_to_look_things_up_without_a_question_for_each():
     told = lead.role("Garden", True)
     assert "use your own tools for that. They ask nobody." in told and "`git log --oneline -20`" in told
