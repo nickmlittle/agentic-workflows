@@ -786,6 +786,13 @@ def test_a_reviewed_plan_shows_its_tickets_and_what_the_review_changed():
 
 
 @needs_node
+def test_only_a_tickets_own_text_gets_headings_in_a_plan():
+    tickets = [PLAN["tickets"][0], PLAN["tickets"][1] | {"text": "## Why\nNow."}]
+    heads, = page("out.push(chat().querySelectorAll('h4').map((one) => one.textContent));", planned(tickets=tickets, outcome="## Goal"))
+    assert heads == ["Why"]
+
+
+@needs_node
 def test_what_changes_what_was_approved_waits_for_the_owner():
     pane = js("r.pane(f, 4)", f=planned(asks=["“Sell one” costs money."]))
     assert pane["tag"] == "Waits for you" and pane["parts"][0]["list"] == ["“Sell one” costs money."]

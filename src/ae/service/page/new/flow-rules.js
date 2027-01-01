@@ -421,7 +421,7 @@ function planned(flow, step) {
   if (!plan) return doc(read ? 'Being written' : 'Nothing yet', read ? 'The developer is writing the tickets from what you signed off.' : 'Nothing yet.');
   const count = plan.tickets.length;
   // Each with its text, which the press approves and the tracker gets.
-  const list = plan.tickets.map((one) => ({ head: `${one.number}. ${one.title}`, text: [one.text, [
+  const list = plan.tickets.map((one) => ({ ticket: true, head: `${one.number}. ${one.title}`, text: [one.text, [
     one.files.join(', '), one.after.length ? `after ${one.after.join(', ')}` : '', one.level === 'risky' ? 'risky' : '',
     one.spike ? 'spike' : '', ...one.marks].filter(Boolean).join(' · ')].filter(Boolean).join('\n\n') }));
   // The tracker gets it with the tickets, so it's read before the press.

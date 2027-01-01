@@ -203,6 +203,12 @@ def test_a_tickets_text_and_comments_are_shown_as_markdown_and_never_run():
     assert "###" not in text and "**" not in text
 
 
+def test_a_numbered_list_keeps_its_numbers_also_past_a_block():
+    got, = page("out.push(beside().querySelectorAll('li').map((one) => one.getAttribute('value')));",
+                tickets=[ticket(70, text="1. a\n\n```\nrun\n```\n\n2. b\n3) c")], at="#backlog/p/70")
+    assert got == ["1", "2", "3"]
+
+
 def test_a_plans_card_shows_each_tickets_text_as_markdown():
     """Where work is approved: both a new ticket's text and what one from the backlog says now."""
     about = {"outcome": "Neat", "agreed": [], "open": [], "tickets": [
