@@ -11,20 +11,24 @@ window.work = {
   title: "Start fixes from one line to the app's lead",
   version: "v1",
   page: "../383-watch/v1.html",
-  finished: "b0863f5",
+  finished: "8e1d93c",
 
   examples: [
-    { says: "You type two fixes and do nothing: both start after 10 seconds, with no button pressed.", mark: "", how: "a test", note: "" },
-    { says: "You press Don't start in time: nothing starts.", mark: "", how: "a test", note: "" },
-    { says: "Your sentence includes a screen change: the fix starts, and the screen part goes to a designer first.", mark: "", how: "a test", note: "" },
-    { says: "Now shows a row per agent with what it's doing, how long it's been, and whether it's stuck.", mark: "", how: "a test from ticket 389, and looked at with made-up work", note: "" },
-    { says: "You tap a review or a merge and read its steps.", mark: "", how: "a test from ticket 390, and looked at with made-up work", note: "" },
+    { says: "You type two fixes and do nothing: both start after 10 seconds, with no button pressed.", mark: "", how: "a test", note: "The reviewer marked it the same. Code that starts the work changed after that (one that breaks now says so), so the mark is empty. Its test passes." },
+    { says: "You press Don't start in time: nothing starts.", mark: "", how: "a test", note: "The reviewer marked it the same. Stopping changed after that (Stop all, and a message like \"no, wait\", now offer Start it after all), so the mark is empty. Its test passes." },
+    { says: "Your sentence includes a screen change: the fix starts, and the screen part goes to a designer first.", mark: "", how: "a test", note: "The reviewer marked the start the same, and found that the screen part's later build would have merged without your yes. That's fixed with a test, and not reviewed again." },
+    { says: "Now shows a row per agent with what it's doing, how long it's been, and whether it's stuck.", mark: "same", how: "a test from ticket 389, and looked at with made-up work", note: "" },
+    { says: "You tap a review or a merge and read its steps.", mark: "same", how: "a test from ticket 390, and looked at with made-up work", note: "Laid out as ticket 390 built these screens." },
   ],
 
   others: [
     "Now keeps its streams, with the agent rows under them, as you decided after the drawing.",
-    "The review and merge screens are those ticket 390 built. The merge question is the one ae already had, not the short \"Merge it?\" of the drawing.",
+    "The merge question is the one ae already had, not the short \"Merge it?\" of the drawing.",
     "Under the card, the lead may still write a sentence of its own. The one in the pictures is the made-up lead's.",
+    "The lead isn't told when you stop a start or when it starts. It sees it when it next looks at the work.",
+    "Work started this way always gets the everyday level of review. It still asks before merging.",
+    "The pictures of what started show three rows where a screen part was in the sentence; the drawing's shows two fixes.",
+    "The red \"Daily totals\" row in some pictures is the made-up designer of the try page failing, not this work.",
   ],
 
   pictures: [
@@ -50,7 +54,7 @@ window.work = {
     "A project whose tickets are on GitHub: starting makes the issues there from the lead's wording.",
   ],
   open: [
-    "uv run python scripts/try_page.py none (its made-up lead doesn't start from one line, so the card needs a real lead)",
+    "Once this is merged and ae is updated, open ae and ask a project's lead for two small fixes in one sentence.",
   ],
 };
 </script>
