@@ -441,9 +441,9 @@ function doneLink(one, f) {
 }
 
 /** Each item of a stream: done, being built with its step, and lined up. What a finished stream didn't do is left in the
- *  backlog. */
+ *  backlog, and what's left of one still in planning is not started. */
 function building(s) {
-  const rest = s.state === 'done' ? 'left in the backlog' : 'lined up';
+  const rest = s.state === 'done' ? 'left in the backlog' : s.state === 'planned' ? 'not started' : 'lined up';
   const doneKey = `pane-done:${s.id}`, nextKey = `pane-next:${s.id}`;
   const bar = (kinds) => h('span', { class: 'strips', 'aria-hidden': 'true' }, kinds.map((kind) => h('span', { class: `strip ${kind}` })));
   const next = queued(s.id, s.next);
@@ -537,7 +537,7 @@ function inside(s, next, lone) {
   const paused = s.state === 'paused';
   return h('li', { class: 'inside' },
     beingBuiltLink(lone),
-    s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', {}, next)],
+    s.next.length > 0 && [h('h3', {}, `${s.next.length} ${s.state === 'planned' ? 'not started' : 'lined up'}`), h('ul', {}, next)],
     done.length > 0 && [h('h3', {}, 'Done'), h('ul', {}, done.map((one) => h('li', {}, doneLink(one, `was:${one.ticket}`))))],
     !ui.down && s.state !== 'planned' && h('p', {},
       press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'btn', paused ? 'Continue' : 'Pause'),
