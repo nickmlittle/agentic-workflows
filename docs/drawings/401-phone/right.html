@@ -15,31 +15,31 @@ window.work = {
   "examples": [
     {
       "says": "You pair your phone with the code, and it shows what needs you.",
-      "mark": "",
+      "mark": "same",
       "how": "a test (tests/gate/test_phone_access.py), and tried in Chrome at phone size: code typed, then the list. The QR code was read back by a decoder.",
       "note": ""
     },
     {
       "says": "You approve a merge from the phone, and the Mac shows it approved.",
-      "mark": "",
+      "mark": "same",
       "how": "a test with a real merge, and tried in Chrome: approved on the phone's page, the Mac's chat says it's merged and main has the commit.",
       "note": ""
     },
     {
       "says": "You remove the phone on the Mac, and it can't see or do anything.",
-      "mark": "",
+      "mark": "same",
       "how": "a test, and tried in Chrome: the page changes by itself and its next request is refused.",
-      "note": "The first review found that a request begun before the removal, and finished after it, still did what it asked. Fixed, with a test."
+      "note": "The first review marked this different: a request begun before the removal, and finished after it, still did what it asked. Fixed, with a test. The second review checked the fix and marked it same."
     },
     {
       "says": "With the Mac asleep, the phone says it can't reach it, and what you typed is kept.",
-      "mark": "",
+      "mark": "same",
       "how": "a test of the page, and tried in Chrome by stopping ae: the banner, a fresh open, and the typed words after it was started again. A sleeping Mac itself wasn't tried.",
       "note": ""
     },
     {
       "says": "A phone on your Tailscale network that isn't paired is refused.",
-      "mark": "",
+      "mark": "same",
       "how": "a test, and tried in Chrome: a second browser got 401 for everything it asked for.",
       "note": ""
     }
@@ -51,7 +51,9 @@ window.work = {
     "A design or an example that waits to be signed off has its dot in Chats, but is signed off on the Mac.",
     "A start that ae holds for a moment (\"Don't start\") isn't shown on the phone, and a screen can't be tried running there.",
     "\"Try them\" opens the app's own design viewer, with Back, the designs' full names and Phone or Laptop. The drawing had a narrow A, B, C strip.",
-    "The busy day in the pictures has other made-up content than the drawing's: it has no merge waiting, so that one is from another trial."
+    "The busy day in the pictures has other made-up content than the drawing's: it has no merge waiting, so that one is from another trial.",
+    "Found by the second review and not fixed: a finished builder's chat, after the phone reloads, is titled \"New chat\" and says \"To the lead\". Nothing goes to the wrong place: ae refuses what's sent there, and says to tell the lead.",
+    "Found by the second review and not fixed: if an older part of a long chat fails to load, \"Earlier\" stands over an empty chat, and pressing it shows an error in code words. Leaving the chat and coming back puts it right."
   ],
   "pictures": [
     {
@@ -181,7 +183,10 @@ window.work = {
     "The real Tailscale: the command was never run on a Mac, and no phone has come through Serve. A stand-in answered for it.",
     "HTTPS certificates have to be switched on for the network. Setting up says so until they are, but that was only tried with the stand-in.",
     "Adding ae to the Home Screen.",
-    "Scanning the code with a phone's camera."
+    "Scanning the code with a phone's camera.",
+    "Light mode.",
+    "How long it takes to load with a lot of work, over mobile data.",
+    "A builder's question in a running trial."
   ],
   "open": [
     "Merge, then update ae (./update.sh), which also installs the one new package, segno.",
