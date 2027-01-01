@@ -147,3 +147,78 @@ def test_a_front_end_features_signed_design_goes_with_the_build(made):
     looked(store, flow)
     (build,) = live.view(project)["builds"]
     assert (build["design"]["set"], build["design"]["key"], build["design"]["conversation"]) == (drawn, "A", chat)
+    ticket = build["tickets"][0]["id"]
+    live.move(project, [ticket], "backlog")
+    live.move(project, [ticket], "new")
+    assert live.view(project)["builds"][0]["design"]["set"] == drawn
+
+
+def reviewed(store, project, live, build, **more):
+    view = live.review(project, build)
+    chat = view.pop("tell")
+    its = next(one for one in view["builds"] if one["id"] == build)
+    tool(store, project, chat)({"build": build, "verdict": "ready",
+                               "tickets": [{"ticket": one["id"], "minutes": 30} for one in its["tickets"]], **more})
+
+
+def sign_anew(store, chat, flow):
+    anew = {**EXAMPLE, "comes_out": "A file at 03:00."}
+    store.flow_back(flow, "design", "back")
+    store.flow_step_by_lead(chat, "Example", "", False, example=anew)
+    store.flow_sign_example(flow, anew, "sign anew")
+    looked(store, flow, "looked anew")
+
+
+def test_start_building_does_not_go_by_a_review_from_before_a_new_sign_off(made):
+    store, project, _, live = made
+    chat, flow = finished(store, project)
+    build = live.view(project)["builds"][0]["id"]
+    reviewed(store, project, live, build)
+    switched(store)
+    sign_anew(store, chat, flow)  # and they press on a page that was read before
+    with pytest.raises(AeError, match="reviewed"):
+        live.start(project, build, "go")
+
+
+def test_a_new_sign_off_after_planning_reaches_the_tickets_that_the_lead_wrote(made):
+    store, project, tracker, live = made
+    chat, flow = finished(store, project)
+    build = live.view(project)["builds"][0]["id"]
+    view = live.review(project, build)
+    tool(store, project, view.pop("tell"))({"build": build, "verdict": "plan", "why": "Two pieces."})
+    view = live.review(project, build)
+    tool(store, project, view.pop("tell"))({"build": build, "verdict": "ready", "tickets": [], "add": [
+        {"title": "Write the file", "text": "At 02:00.", "minutes": 30}]})
+    sign_anew(store, chat, flow)
+    (its,) = live.view(project)["builds"]
+    words = tracker.show(its["tickets"][0]["id"]).text
+    assert its["look"] == "draft" and "At 02:00." in words and "03:00" in words and "counts over" in words
+
+
+def test_moving_the_features_ticket_to_another_build_keeps_its_design_locked(made):
+    store, project, _, live = made
+    chat, flow = finished(store, project)
+    ticket = live.view(project)["builds"][0]["tickets"][0]["id"]
+    live.move(project, [ticket], "backlog")
+    build = live.move(project, [ticket], "new")["builds"][0]["id"]
+    reviewed(store, project, live, build)
+    switched(store)
+    live.start(project, build, "go")
+    with pytest.raises(AeError, match="has started"):
+        store.flow_back(flow, "design", "too late")
+
+
+def test_both_halves_of_a_split_feature_stay_the_features(made):
+    store, project, _, live = made
+    chat, flow = finished(store, project)
+    first = live.view(project)["builds"][0]["tickets"][0]["id"]
+    view = live.split(project, first, "The file", "The retry")
+    second = view["builds"][0]["tickets"][1]["id"]
+    live.move(project, [first], "backlog")
+    build = view["builds"][0]["id"]
+    reviewed(store, project, live, build)
+    switched(store)
+    live.start(project, build, "go")
+    assert second != first
+    with pytest.raises(AeError, match="has started"):
+        store.flow_back(flow, "design", "too late")

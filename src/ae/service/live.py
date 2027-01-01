@@ -288,6 +288,7 @@ class Live(Features, Reviews, Running):
                 place.insert(place.index(number) + 1, made.id)
             if number in plan["plain"]:
                 plan["plain"].append(made.id)
+            self._halved(plan, number, made.id)
             words_back = self._words_back(project, old, new) if first != old.title else None
             if looked := plan["looked"].get(number):  # each half has had half of the look
                 half = max(1, looked["minutes"] // 2)

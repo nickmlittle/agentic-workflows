@@ -2594,7 +2594,10 @@ class Store:
         project = self._one("conversation", flow["conversation"])["project"]
         plan = self.live(project) or {}
         had = plan.get("from_flows", {}).get(flow["id"])
-        return bool(had) and any(one["id"] == had["build"] for one in [*plan.get("running", []), *plan.get("finished", [])])
+        if not had:
+            return False
+        started = [each["id"] for one in [*plan.get("running", []), *plan.get("finished", [])] for each in one["tickets"]]
+        return bool(set(had["tickets"]) & set(started))
 
     def features_built(self, project: str) -> list[Row]:
         """The project's features that are past all their steps and build on Plan and backlog, each with the `title` and

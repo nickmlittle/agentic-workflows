@@ -53,6 +53,7 @@ class Reviews:
     def _open(self, project: str, build: str) -> tuple[rules.Plan, Row, list[tickets.Ticket]]:
         """The saved plan, and a build of it with the tickets that the lead is to look at: all of one that hasn't started,
         and of a running one those that were put in it since."""
+        self._take_features(project)  # what's signed off may have changed since the page was read
         found = self._tickets(project)
         plan = self._plan(project, found)
         if running := rules.running(plan, build):
@@ -264,6 +265,7 @@ class Reviews:
             plan["design"][its["id"]] = {"name": chosen["name"], "version": version, "key": chosen["key"], "set": chosen["set"],
                                          "conversation": review.get("conversation") or self._lead_chat(project)}
         tracker = self._tracker(project)
+        added: list[str] = []
         for title, text, minutes in add:
             made = next((one for one in self._tickets(project) if (one.title, one.text) == (title, text)
                          and one.id not in its["tickets"]), None)  # made by a try that failed further on
@@ -275,6 +277,8 @@ class Reviews:
             if rules.running(plan, its["id"]) and made.id not in plan["joining"].get(its["id"], ()):
                 plan["joining"].setdefault(its["id"], []).append(made.id)
             times[made.id] = minutes
+            added.append(made.id)
+        self._planned(plan, its, added)
         if whole:
             times.pop(whole, None)
             self._give_way(project, plan, whole)

@@ -21,7 +21,7 @@ BACKLOG, A_NEW_BUILD, FOLLOW_UP = "backlog", "new", "follow"
 # each with the tickets that are `in` its stream and the minutes that were `agreed`. `joining` has what was put in a
 # running one since, which isn't in its stream yet, and `held` those of them that take the owner's yes, as they make it
 # much longer. `stopped` were stopped part-way, `finished` are the builds that are over, and `tried` what the owner said
-# of a merged ticket. `from_flows` are the new features that became builds, each with its `build` and `ticket`.
+# of a merged ticket. `from_flows` are the new features that became builds, each with its `tickets`.
 NEW: Plan = {"backlog": [], "builds": [], "plain": [], "dropped": [], "next": 1,
              "looked": {}, "review": {}, "design": {}, "running": [],
              "joining": {}, "held": [], "stopped": [], "finished": [], "tried": {}, "from_flows": {}}
