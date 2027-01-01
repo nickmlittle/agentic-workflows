@@ -1,8 +1,12 @@
-"""The pictures of a walkthrough, which ae takes itself, outside any worker. See docs/agents-see-screens.md.
+"""A project's app on a practice copy of the owner's data, which ae runs itself, outside any worker: for the pictures of a
+walkthrough, and for the owner to try at a flow's Your check. See docs/agents-see-screens.md.
 
 With Docker, a picture is taken in the shut container of `ae.service.looking`. On a Mac without it, the app and a headless
 browser run on the laptop itself, each held by a sandbox of the Mac's, on a practice copy of the owner's data. That's
 less tight than the container, and the owner accepted it only where there's no Docker. Elsewhere there's no picture.
+
+The copy that's tried at Your check is started the same way and stays up: see `serve`. The owner opens it in their own
+browser, which nothing holds.
 """
 
 from __future__ import annotations
@@ -26,15 +30,16 @@ import threading
 import time
 import traceback
 import uuid
-from contextlib import closing, suppress
+from contextlib import AbstractContextManager, closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
+from urllib.parse import urlsplit
 
-from ae import process, settings
+from ae import process, settings, worktrees
 from ae.errors import AeError
 from ae.rules import secrets, worker
-from ae.service import app_of, checks, looking, shut
+from ae.service import app_of, checks, looking, reading, shut
 from ae.service.store import Store
 
 WIDE, HIGH, SCALE = 390, 844, 3  # a phone's size in points, and its pixels to a point
@@ -43,6 +48,7 @@ STARTS_WITHIN = 60.0  # seconds, for the app to listen
 TAKES_WITHIN = 5 * 60.0  # seconds, for all of one take
 ANSWERS_WITHIN = 30.0  # seconds, for one thing that's asked of the browser
 CLICKS_WITHIN = 10.0  # seconds, for what's to be clicked to be there
+LOOKS_AGAIN = 2.0  # seconds, between two looks at a practice copy that's up
 # What a program needs to read of the system, besides its own folders. All else is shut.
 SYSTEM_READS = ("/System", "/usr", "/bin", "/sbin", "/Library/Developer/CommandLineTools", "/private/var/db",
                 "/private/var/select", "/dev")
@@ -57,15 +63,20 @@ NO_APP = ("This project's app isn't set up for pictures. Give the command that s
           "the files it needs, in the project's settings.")
 NO_LISTEN = ("Say in the project's settings how its app takes the address and port, such as "
              "--host {address} --port {port}.")
-BEYOND = ("The app listens beyond this Mac, on %s, so ae stopped it and took no picture. Others on your network could "
-          "have reached it. Its command has to make it listen on 127.0.0.1 only.")
+BEYOND = ("The app listens beyond this Mac, on %s, so ae stopped it. Others on your network could have reached it. Its "
+          "command has to make it listen on 127.0.0.1 only.")
 STOPPED = "The pictures were stopped before they were done."
-UNSURE = ("ae couldn't be sure that all the app started is stopped, so there are no pictures. Stop ae and start it "
-          "again, which stops what's left.")
+UNSURE = ("ae couldn't be sure that all the app started is stopped. Stop ae and start it again, which stops what's "
+          "left.")
 DIDNT_START = "The app didn't start: nothing answered at its address."
 NEVER_HAD_DATA = ("The app didn't start without your data: nothing answered at its address. It's first started without "
                   "it, to see what it listens on, so its command has to start it with made-up data then.")
 NO_FOLDER = "This project has no folder with its app in it."
+NOT_FOR_YOU = "ae starts a practice copy for you only on a Mac without Docker."
+NOT_SET_UP = ("This project's app isn't set up for a practice copy. Give the command that starts its page, where that "
+              "answers and the files it needs, in the project's settings.")
+TOOK_TOO_LONG = "Starting the practice copy took too long, so ae stopped it."
+ENDED = "The app stopped by itself."
 
 SQLITE = b"SQLite format 3\0"
 BESIDE = ("-wal", "-shm", "-journal")  # what SQLite keeps beside a database
@@ -90,7 +101,7 @@ class Takes:
         with self._lock:
             if self._closing:
                 return
-            self._sweep()
+            self.sweep_once()
             for shoot, (_, stop) in list(self._going.items()):
                 if not self._store.shoot_wanted(shoot):
                     stop.set()
@@ -120,13 +131,14 @@ class Takes:
         for thread in self.going():
             thread.join()
 
-    def _sweep(self) -> None:
-        """What was going as ae was killed. Once, as nothing of this one is going yet."""
-        if not self._swept:
-            self._swept = True
-            self._store.lose_shoots()
-            if sys.platform == "darwin":
-                sweep(settings.data_dir())
+    def sweep_once(self) -> None:
+        """What was going as ae was killed, also practice copies. Once, before anything of this one is going."""
+        with self._lock:
+            if not self._swept:
+                self._swept = True
+                self._store.lose_shoots()
+                if sys.platform == "darwin":
+                    sweep(settings.data_dir())
 
     def _run(self, made: Mapping[str, Any], stop: threading.Event) -> None:
         state, why, shots = "failed", "", None
@@ -159,9 +171,12 @@ class Takes:
             raise AeError(NO_APP)
         if not main or not main.is_dir():
             raise AeError(NO_FOLDER)
-        return App(main, here.page_command, here.page_address, looking.declared(here.page_files),
-                   looking.declared(here.page_data), here.page_listen,
-                   looking.project_image(main.name, here.page_setup))
+        return _app_of(here, main)
+
+
+def _app_of(here: settings.ProjectSettings, main: Path) -> App:
+    return App(main, here.page_command, here.page_address, looking.declared(here.page_files),
+               looking.declared(here.page_data), here.page_listen, looking.project_image(main.name, here.page_setup))
 
 
 def _kept(task: str, screen: Mapping[str, Any], picture: bytes) -> str:
@@ -173,19 +188,127 @@ def _kept(task: str, screen: Mapping[str, Any], picture: bytes) -> str:
     return looking.records(settings.data_dir(), task)[-1]["picture"]
 
 
+# The copies that are up for the owner to try at Your check.
+
+
+class Practice:
+    """Keeps a practice copy up for each flow that's at Your check with something to try, and stops it once that step is
+    left. What's up, or why not, is on record with the flow: see `Store.wanted_copies`."""
+
+    def __init__(
+        self, store: Store, git_of: Callable[[Path], AbstractContextManager[None]], wake: Callable[[], None],
+        first: Callable[[], None] = lambda: None,
+    ) -> None:
+        """`git_of` keeps others from changing a repo meanwhile. `first` is done before anything is started."""
+        self._store, self._git_of, self._wake, self._first = store, git_of, wake, first
+        self._lock = threading.RLock()
+        self._going: dict[str, tuple[threading.Thread, threading.Event, list[str]]] = {}  # by the flow, with what it's of
+        self._lost = self._closing = False
+
+    def look(self) -> None:
+        """Begin those that are wanted, and stop those that aren't any more."""
+        with self._lock:
+            if self._closing:
+                return
+            if not self._lost:  # what's on record of one that went as ae was ended
+                self._lost = True
+                self._first()
+                self._store.lose_copies()
+            wanted = {one["flow"]: one for one in self._store.wanted_copies()}
+            for flow, (_, stop, of) in self._going.items():
+                if flow not in wanted or wanted[flow]["of"] != of:
+                    stop.set()
+            for flow, one in wanted.items():
+                if flow not in self._going and not one["failed"]:  # one that failed waits for the owner's Try again
+                    stop = threading.Event()
+                    thread = threading.Thread(target=self._run, args=(one, stop), daemon=True)
+                    self._going[flow] = thread, stop, one["of"]
+                    thread.start()
+
+    def going(self) -> list[threading.Thread]:
+        with self._lock:
+            return [thread for thread, _, _ in self._going.values()]
+
+    def closing(self) -> None:
+        with self._lock:
+            self._closing = True
+            for _, stop, _ in self._going.values():
+                stop.set()
+
+    def join(self) -> None:
+        for thread in self.going():
+            thread.join()
+
+    def _run(self, wanted: Mapping[str, Any], stop: threading.Event) -> None:
+        flow, of, why, how = wanted["flow"], wanted["of"], "", ""
+        try:
+            self._store.record_copy(flow, of, "starting")
+            here, main = app_of.app(self._store, wanted["project"], wanted["repo"])
+            how = _how_to_run(wanted, here, main)
+            if not (here.page_command and here.page_address and here.page_files):
+                raise AeError(NOT_SET_UP)
+            if not main or not main.is_dir():
+                raise AeError(NO_FOLDER)
+            app = _app_of(here, main)
+            commit = wanted["commit"]
+            if not commit:  # a feature's: what its tickets were merged into, as that is now
+                with self._git_of(main):
+                    commit = worktrees._git(main, "rev-parse", reading._ref(main, wanted["merged"]))
+            serve(app, commit, settings.data_dir(), stop,
+                  lambda url: self._store.record_copy(flow, of, "up", url=url, commit=commit[:12]))
+        except Exception as error:
+            if not isinstance(error, (AeError, OSError)):
+                traceback.print_exc()
+            why = f"{error} {getattr(error, 'next_step', '') or ''}".strip()
+        finally:
+            try:
+                if stop.is_set():
+                    if why and why != STOPPED:
+                        print(why, file=sys.stderr)  # such as that something may be left running
+                    self._store.record_copy(flow, of)
+                else:
+                    self._store.record_copy(flow, of, "failed", why=why or ENDED, how=how)
+            except AeError:
+                pass  # ae is stopping
+            except Exception:
+                traceback.print_exc()
+            with self._lock:
+                self._going.pop(flow, None)
+            self._wake()
+
+
+def _how_to_run(wanted: Mapping[str, Any], here: settings.ProjectSettings, main: Path | None) -> str:
+    """How the owner runs it themselves, where ae can't."""
+    command = here.page_command
+    with suppress(ValueError):  # an address that can't be read says no port: the command is given as it is
+        if command and "{port}" in here.page_listen and (port := urlsplit(here.page_address).port):
+            command = _started_by(command, here.page_listen, port)
+    start = f"start it with `{command}`" if command else "start it as you usually do"
+    if wanted["commit"]:
+        what = f"commit {wanted['commit'][:12]} of the branch {wanted['branch']}"
+    else:
+        what = f"{wanted['merged'][1]}{f' in {main.name}' if main else ''}, with the merged tickets,"
+    return (f"To try it yourself, check out {what} and {start}. Run like that it isn't on a copy: what you do there may "
+            "change your own data.")
+
+
 # The practice copy.
 
 
-def practice_copy(main: Path, files: Sequence[str], data: Sequence[str], to: Path, real: bool) -> None:
+def practice_copy(
+    main: Path, files: Sequence[str], data: Sequence[str], to: Path, real: bool, code: Path | None = None,
+) -> None:
     """What the app runs on, copied from the project's main folder into the new folder `to`: what git tracks of the
     files that the project names for its page. With `real`, also what it doesn't track of those, and the data files that
     the project names, a database by SQLite's own copy. No link is followed and no secret-named file is taken.
 
-    Without `real` there's nothing of the owner's in it, so that the app can be seen to listen as it should."""
+    Without `real` there's nothing of the owner's in it, so that the app can be seen to listen as it should. With `code`, a
+    checkout of another commit, what git tracks is taken from there, and only what that lacks from `main`."""
     def is_data(name: str) -> bool:
         return any(name == one or name.startswith(f"{one}/") for one in data)
 
-    tracked = set(looking._names(main, files, "--cached")) if files else set()
+    code = code or main
+    tracked = set(looking._names(code, files, "--cached")) if files else set()
     plain = {name for name in tracked if looking._goes(name) and not is_data(name)}
     others: set[str] = set()
     if real:
@@ -207,7 +330,7 @@ def practice_copy(main: Path, files: Sequence[str], data: Sequence[str], to: Pat
     for name in sorted(plain | others):
         if name in databases:
             _database(main, name, to / name, room)
-        elif (content := looking._read(main, name, room.size)) is not None:
+        elif (content := looking._read(code if name in plain else main, name, room.size)) is not None:
             room.fill(len(content[0]))
             (to / name).parent.mkdir(parents=True, exist_ok=True)
             (to / name).write_bytes(content[0])
@@ -429,24 +552,67 @@ def _on_the_mac(app: App, screens: Sequence[Mapping[str, Any]], data: Path, stop
         return run.pictures(program, screens)
 
 
+def serve(
+    app: App, commit: str, data: Path, stop: threading.Event, up: Callable[[str], None], docker: bool | None = None,
+) -> None:
+    """A practice copy of the app as it is in `commit`, for the owner to try in their own browser: the start for pictures,
+    without ae's browser. `up` hears its address once it listens. It returns once `stop` is set, and raises once anything
+    is wrong. On the way out all that was started is stopped, and the copy deleted."""
+    if sys.platform != "darwin" or (has_docker() if docker is None else docker):
+        raise AeError(NOT_FOR_YOU)
+    if not (app.command and app.address and app.files):
+        raise AeError(NOT_SET_UP)
+    if "{port}" not in app.listen:
+        raise AeError(NO_LISTEN)
+    main, data = app.main.resolve(), data.resolve()
+    until = _Until(stop, time.monotonic() + TAKES_WITHIN, TOOK_TOO_LONG)
+    with _checked_out(main, commit, data, app.files) as code:
+        with _Started(app, main, data, until, real=False, code=code):
+            pass
+        with _Started(app, main, data, until, real=True, code=code) as run:
+            up(f"http://127.0.0.1:{run.port}{looking.path_of(app.address)}")
+            run.watch(stop)
+
+
+@contextmanager
+def _checked_out(main: Path, commit: str, data: Path, files: Sequence[str]) -> Iterator[Path]:
+    """What that commit has of the page's `files`, without the secret-named, in a folder among the runs, where `sweep`
+    also finds it."""
+    runs = data / RUNS
+    runs.mkdir(parents=True, exist_ok=True, mode=0o700)
+    folder = runs / f"{uuid.uuid4().hex}.code"
+    try:
+        worktrees._git(main, "clone", "--quiet", "--shared", "--no-checkout", "--template=", str(main), str(folder))
+        quiet = worktrees._without_hooks(folder)
+        worktrees._git(folder, *quiet, "read-tree", commit)  # all are listed, and only those below are written
+        wanted = [name for name in looking._names(folder, files, "--cached") if looking._goes(name)]
+        for at in range(0, len(wanted), 500):  # no command is too long that way
+            worktrees._git(folder, *quiet, "checkout-index", "--force", "--", *wanted[at:at + 500])
+        yield folder
+    finally:
+        _delete(folder)
+
+
 @dataclass
 class _Until:
     stop: threading.Event
     end: float
+    late: str = "Taking the pictures took too long, so ae stopped it."
 
     def check(self) -> None:
         if self.stop.is_set():
             raise AeError(STOPPED)
         if time.monotonic() > self.end:
-            raise AeError("Taking the pictures took too long, so ae stopped it.")
+            raise AeError(self.late)
 
 
 class _Started:
     """The app, started in a sandbox of its own in a new folder, and seen to listen on this Mac only. All that's in that
     sandbox is stopped and the folder deleted on the way out, so nothing of one start is left for the next."""
 
-    def __init__(self, app: App, main: Path, data: Path, until: _Until, real: bool) -> None:
+    def __init__(self, app: App, main: Path, data: Path, until: _Until, real: bool, code: Path | None = None) -> None:
         self._app, self._main, self._data, self._until, self._real = app, main, data, until, real
+        self._code = code  # a checkout of the commit to run, where that isn't what's in the main folder
 
     def __enter__(self) -> _Started:
         self._mine: list[subprocess.Popen] = []
@@ -481,14 +647,14 @@ class _Started:
         for name in ("app", "home", "tmp"):
             (self.folder / name).mkdir()
         here = self.folder / "app"
-        practice_copy(self._main, app.files, app.data, here, self._real)
+        practice_copy(self._main, app.files, app.data, here, self._real, self._code)
         linked = _packages(self._main, here)
         read, path = runtimes(app.command, self._main, self._data)
         self._env = {"PATH": os.pathsep.join(path), "HOME": str(self.folder / "home"),
                      "TMPDIR": str(self.folder / "tmp"), "LANG": os.environ.get("LANG") or "en_US.UTF-8"}
         self._read, self.port = [self._mark, *read, *linked], _free_port()
-        listen = app.listen.replace("{address}", "127.0.0.1").replace("{port}", str(self.port))
-        command = f"export {listen}; {app.command}" if re.match(r"\w+=", listen) else f"{app.command} {listen}"
+        command = _started_by(app.command, app.listen, self.port)
+        self._until.check()  # it may have stopped being wanted while the files were copied
         self._app_process = self._held(["/bin/sh", "-c", command], here, stdout=self._log, stderr=self._log)
         self._listens()
 
@@ -512,12 +678,22 @@ class _Started:
             over = self._app_process.poll() is not None and not ours
             # An app that listens on another port can't, as the sandbox lets it have this one only.
             if over or time.monotonic() > end:
-                self._log.seek(max(self._log.seek(0, os.SEEK_END) - 1_500, 0))
-                said = self._log.read().decode("utf-8", "replace").strip()
                 why = DIDNT_START if self._real else NEVER_HAD_DATA
-                raise AeError(f"{why} It said: {said or 'nothing'}")
+                raise AeError(f"{why} It said: {self._said()}")
             time.sleep(0.1)
         self.safe()
+
+    def _said(self) -> str:
+        """The end of what the app wrote."""
+        self._log.seek(max(self._log.seek(0, os.SEEK_END) - 1_500, 0))
+        return self._log.read().decode("utf-8", "replace").strip() or "nothing"
+
+    def watch(self, stop: threading.Event) -> None:
+        """Until `stop`, look again and again that the app is still there and listens on this Mac only."""
+        while not stop.wait(LOOKS_AGAIN):
+            if not _on_port(self.port):  # also where it left something else of its running
+                raise AeError(f"{ENDED} It said: {self._said()}")
+            self.safe()
 
     def safe(self) -> None:
         """Stop everything here if anything listens where another computer could reach it."""
@@ -556,6 +732,12 @@ def _packages(main: Path, here: Path) -> list[Path]:
             (folder / ".venv").symlink_to(environment)
             linked.append(environment)
     return linked
+
+
+def _started_by(command: str, listen: str, port: int) -> str:
+    """The command that starts the app's page, so that it listens on this port and on this Mac only."""
+    listen = listen.replace("{address}", "127.0.0.1").replace("{port}", str(port))
+    return f"export {listen}; {command}" if re.match(r"\w+=", listen) else f"{command} {listen}"
 
 
 def _free_port() -> int:

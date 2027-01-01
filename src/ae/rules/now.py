@@ -93,6 +93,7 @@ def _flows(records: Mapping[str, Any]) -> list[dict[str, Any]]:
             "design": _design(flow, run),
             "started": flow["started"] and {"same": flow["started"]["same"]},
             "build": _build(flow, run, records), "check": _marked_to_try(flow, run), "walk": _walk(flow),
+            "copy": _copy(flow, run),
             "spots": _spots(flow),
             "steps": [{"block": one.name, "title": one.title, "note": one.note, "state": run.states[one.name],
                        "signs": one.signs, "changed": step["changed"], "write_up": step["write_up"], "reading": _read(flow, step)}
@@ -154,6 +155,16 @@ def _marked_to_try(flow: Row, run: flows.Run) -> dict[str, Any] | None:
     last = _read(flow, next(one for one in flow["steps"] if one["block"] == "check"))
     kept = flow["tried"] or {}
     return {"marks": kept["marks"] if last and kept.get("reading") == last["id"] else {}}
+
+
+def _copy(flow: Row, run: flows.Run) -> dict[str, Any] | None:
+    """The practice copy of a Your check, if what's on record is of this time at that step: see `ae.service.pictures`."""
+    kept = flow["practice"]
+    if run.at != "check" or not kept:
+        return None
+    if kept["of"][0] != next(one["changed"] for one in flow["steps"] if one["block"] == "check"):
+        return None
+    return {name: kept.get(name, "") for name in ("state", "url", "commit", "why", "how")}
 
 
 def _design(flow: Row, run: flows.Run) -> dict[str, Any] | None:

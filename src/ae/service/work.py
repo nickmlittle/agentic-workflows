@@ -29,7 +29,7 @@ from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
 from ae.service.fixing import Fixes
-from ae.service.pictures import Takes
+from ae.service.pictures import Practice, Takes
 from ae.service.reading import Readings
 from ae.service.store import Store, _now
 from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
@@ -134,6 +134,7 @@ class Works:
         self.trials = Trials(store, self.merging, self._have_been_tried, tries)
         self.readings = Readings(store, tool, clock, self.merging._git_of, self.wake)
         self.takes = Takes(store, self.wake)
+        self.practice = Practice(store, self.merging._git_of, self.wake, self.takes.sweep_once)
         self.fixes = Fixes(store, tool)
         if runs:
             self._thread.start()
@@ -315,6 +316,7 @@ class Works:
         # All at once, so that no agent goes on while another work is at something that can't be cut short.
         _at_once(self._stop_as_it_is_off, [one["id"] for one in self.store.tasks(project) if one["state"] not in (workflow.DONE, workflow.DROPPED)])
         self.trials.stop(project)  # last, as it waits until they have
+        self.wake()  # a practice copy of its app is stopped too
 
     def _stop_as_it_is_off(self, task: str) -> None:
         with self._instead(task) as lane:
@@ -399,6 +401,7 @@ class Works:
         self.trials.closing()
         self.readings.closing()
         self.takes.closing()
+        self.practice.closing()
         self.merging.stop.set()
         for lane in lanes:
             beside = lane.beside  # once, as it can be over any moment
@@ -417,6 +420,7 @@ class Works:
         self.trials.join()
         self.readings.join()
         self.takes.join()
+        self.practice.join()
         for lane in self._all_lanes():
             if lane.waits:
                 self.store.over(lane.waits[1], AE_STOPPED)
@@ -446,6 +450,7 @@ class Works:
                 self.takes.look()
                 if self.fixes.look():
                     woken = {ALL}
+                self.practice.look()  # after the flows have moved
                 for task in self._to_see_to() if ALL in woken else woken:
                     self._send(self._lane(task))
             except Exception:  # such as a full disk. It tries again when something happens
@@ -497,7 +502,8 @@ class Works:
                 lane.again = False
             try:
                 while self._one_thing(lane):
-                    pass
+                    self.practice.look()  # such as main brought in, so that it's another commit that would merge
+                self.practice.look()
             except Exception:  # such as a full disk. It tries again when something happens
                 if not self._closing:
                     traceback.print_exc()
@@ -510,6 +516,7 @@ class Works:
         self.fixes.look()
         while any([self._one_thing(self._lane(task)) for task in self._to_see_to()]):
             pass
+        self.practice.look()
 
     def _one_thing(self, lane: Lane) -> bool:
         """Whether there may be more."""
