@@ -259,6 +259,7 @@ function newProject() {
 
 const context = {
   kept, wasOn, tell, draw, start, merge, newProject,
+  row: agentLine,
   get now() { return now; },
   get down() { return Boolean(ui.down); },
   get hinted() { return ui.hint; },

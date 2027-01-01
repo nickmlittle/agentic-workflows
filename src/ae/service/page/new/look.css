@@ -1192,3 +1192,4 @@ body[data-view="chat"] .chat.counted { display: grid; grid-template: "head head"
 .held2 .count { font-variant-numeric: tabular-nums; }
 .heldrows li { overflow-wrap: anywhere; }
 @media (max-width: 899px) { .held2 li, .held2 button { min-height: 44px; } }
+.held2 li button { flex: none; white-space: nowrap; }

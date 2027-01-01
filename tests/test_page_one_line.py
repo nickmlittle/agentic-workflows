@@ -56,3 +56,13 @@ def test_the_talk_never_says_that_they_pressed_yes_for_what_ran_out_unstopped():
     from test_page_now import NEW
     from test_page_now import js as now_js
     assert now_js("r.items(e, new Map([['d1', d]]))", rules=NEW.parent / "rules.js", e=[entry], d=decision) == []
+
+
+@needs_node
+def test_work_that_asks_before_it_merges_never_says_that_it_merges_by_itself():
+    from test_page_now import NEW
+    from test_page_now import js as now_js
+    rules = NEW.parent / "work-rules.js"
+    work = {"task": {"agreed": {"asks_merge": True}}}
+    assert now_js("r.waitsFor(w, { plan: { role: 'ae' } })", rules=rules, w=work) == "Asks you before it merges"
+    assert now_js("r.under(w, { how: 'waiting', kind: 'merge', stage: null })", rules=rules, w=work) == ["asks you"]

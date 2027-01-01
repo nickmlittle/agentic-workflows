@@ -8,7 +8,7 @@ import * as says from './chat-rules.js';
 const told = new Map(); // held start -> when ae was last told that they're writing
 const AGAIN = 2000; // ms
 
-/** `ctx` is the page's: `kept`, `now`, `down` and `tell`. */
+/** `ctx` is the page's: `kept`, `now`, `down`, `tell`, and `row`, an agent at work as a row of Now. */
 export function card(id, ctx) {
   const held = ctx.kept.held_starts.get(id);
   if (!held) return [];
@@ -26,12 +26,11 @@ export function card(id, ctx) {
         h('span', { class: 'quietline count', 'data-held': id }, shown.count)));
   }
   const rows = shown.started.map((part) => {
-    const flight = part.task && ctx.now && says.flightOf(ctx.now, part.task);
-    const row = flight && says.agent(flight);
+    const flight = part.task && !part.problem && ctx.now && says.flightOf(ctx.now, part.task);
+    if (flight) return ctx.row(says.agent(flight)); // as it stands on Now, while it's at work
     return h('li', {}, part.task
       ? h('a', { class: 'underlined', href: `#work/${encodeURIComponent(part.task)}`, 'data-f': `held:${part.task}` }, part.title)
       : h('span', {}, part.title),
-    h('span', { class: row?.stuck ? 'quietline bad' : 'quietline' }, row ? ` · ${row.says}` : ''),
     part.problem && h('span', { class: 'quietline bad' }, ` · ${part.problem}`));
   });
   return [
