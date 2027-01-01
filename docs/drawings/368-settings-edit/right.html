@@ -11,11 +11,11 @@ window.work = {
   "title": "The rest of a project's settings on the new screens (368)",
   "version": "v2",
   "page": "../367-settings-rest/v2.html",
-  "finished": "74b681f9d3e1fd52e7107b2944282eef8b95f052",
+  "finished": "6106c5826419e5d0032453d38a76d4ffc4844a5e",
   "examples": [
     {
       "says": "Every project setting and AI tool permission that Today's page can edit can be edited on the new screens, on laptop and phone.",
-      "mark": "",
+      "mark": "same",
       "how": "a test",
       "note": ""
     },
@@ -23,25 +23,28 @@ window.work = {
       "says": "While the yes covers an app, its command, address, files and fetch command can't be changed there, and it says why.",
       "mark": "",
       "how": "a test",
-      "note": ""
+      "note": "Not checked since the fix. The reviewer marked it different: what was typed before a yes covered the app could still be saved, and the reason was missing while the app was tried or couldn't be seen. Both are fixed, with tests."
     },
     {
       "says": "Nothing counts before it's saved, and a save that fails or is partly done says so and keeps what was typed.",
       "mark": "",
       "how": "a test",
-      "note": ""
+      "note": "Not checked since the fix. The reviewer marked it different: Escape during a save threw away what was typed. Fixed, with a test."
     },
     {
       "says": "Making work leave this laptop, or a public tickets repo, asks before it saves.",
-      "mark": "",
+      "mark": "same",
       "how": "a test",
-      "note": ""
+      "note": "The reviewer saw each question before the save. Its pictures then had another kind of remote; they've been taken again with a GitHub one."
     }
   ],
   "others": [
-    "The pictures are of try_page's made-up projects, not the drawing's, so the projects, values and list of projects differ. The yes that covers an app was put into that made-up database by hand.",
-    "The leaving question is ae's own words: where the repo isn't on GitHub it says \"Let its work be pushed?\".",
+    "The pictures are of try_page's made-up projects, so the list of projects and some lines differ. The yes that covers an app was put into that made-up database by hand, and one project was given a GitHub address.",
+    "With work off, the result of the last check isn't shown. The drawing shows none there; the screen before this one did, and the reviewer would keep it.",
+    "Where no check was ever saved here, the line under Checked with reads \"Saved here: nothing.\", by the drawing's rule. This may be common with real projects.",
+    "Where the repo isn't on GitHub, the leaving question says \"Let its work be pushed?\", which is ae's own wording.",
     "A main branch that is gone keeps the new screen's warning and choice at the top. The drawing has no such state.",
+    "Added after the review: where a yes comes while you type one of the app's four, Save says it can't be saved, and the drawing has no words for that.",
     "Example 2 has the lead's corrected words: where the yes covers no app yet, the four can be changed and count at once, as state 10 shows."
   ],
   "pictures": [
@@ -121,6 +124,7 @@ window.work = {
   "noPictures": "",
   "unchecked": [
     "Nobody has tried it by hand: headless Chrome by script, in dark only.",
+    "The fixes after the review weren't reviewed again.",
     "The partly-saved and public-tickets-repo states have tests and no picture.",
     "Not tried with the real ae or a real project."
   ],
