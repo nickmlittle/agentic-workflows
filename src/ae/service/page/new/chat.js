@@ -11,6 +11,7 @@ import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
 import { tryIt } from './design.js';
 import * as flows from './flow.js';
+import * as oneline from './oneline.js';
 import * as flowSays from './flow-rules.js';
 import * as setup from './setup.js';
 import { bring, chevron, working } from './moves.js';
@@ -485,6 +486,7 @@ function item(it, one) {
       shown && h('ol', {}, one.steps.map((step) => h('li', {}, h('b', {}, rules.DID[step.what] || 'Used'), ' ', step.about, cameOf(step)))));
   }
   if (['ask', 'set', 'kept', 'work'].includes(one.k)) return question(it, one);
+  if (one.k === 'held') return [h('div', { class: 'reply' }, prose(one.text, {})), oneline.card(one.held, ctx)];
   if (['designs', 'shown', 'dropped', 'picked'].includes(one.k)) {
     const set = ctx.kept.design_sets.get(one.set);
     return h('p', { class: 'quietline' }, one.k === 'designs' ? 'There are designs to try.' : `Designs ${one.k === 'picked' ? 'picked up' : one.k}.`, ' ',

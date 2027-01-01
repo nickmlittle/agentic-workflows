@@ -58,6 +58,7 @@ LEFT_OUT = ("The first review found nothing to fix, and the lead says that this 
 BRANCH = "branch"
 DRAWN = "drawn"  # designs that this was to be built from before, each by its talk and its name. The store adds that
 REPAIRS = 2  # in a row, before the owner is asked
+ASKS_MERGE = "asks_merge"  # in what was agreed: started from one line, so the owner is asked before it merges
 LOOKS = 2  # at last changes that no reviewer saw, for work that merges by itself. Then the owner is asked too
 
 # How much a finding matters, and what came of it. `FIXED` is the builder's word for it: only a
@@ -1210,7 +1211,7 @@ def goes_by_itself(work: Work) -> bool:
 
 def will_merge_by_itself(work: Work) -> bool:
     """Whether it merges with nothing more from the owner, also if one more review comes first."""
-    return not (work.task.get("flow_asks") or _why_ask(work)) and (_reviewed(work)[1] or not why_not_look(work))
+    return not (work.task.get("flow_asks") or _asks(work) or _why_ask(work)) and (_reviewed(work)[1] or not why_not_look(work))
 
 
 def merge_has_begun(work: Work) -> bool:
@@ -1224,11 +1225,15 @@ def merged_by_itself(work: Work) -> bool:
     return bool(work.task["state"] == DONE and last and last["role"] == AE and last["said"].get("by_itself"))
 
 
+def _asks(work: Work) -> str:
+    return "You started it with one line, so merging waits for your yes." if work.task["agreed"].get(ASKS_MERGE) else ""
+
+
 def why_not_by_itself(work: Work) -> str:
     """Why the owner is asked before this merges, as it can't go by itself. That main isn't broken, and that no word of theirs is
     unheard, isn't on record here: `ae.service.work` looks at those. A bug flow's fix asks too unless it's set to "merge
     it" and all of it plainly may go: the store says so in the task's `flow_asks`."""
-    return work.task.get("flow_asks") or _why_ask(work) or ("" if _reviewed(work)[1] else "Nobody reviewed the last changes.")
+    return work.task.get("flow_asks") or _asks(work) or _why_ask(work) or ("" if _reviewed(work)[1] else "Nobody reviewed the last changes.")
 
 
 def _why_ask(work: Work) -> str:

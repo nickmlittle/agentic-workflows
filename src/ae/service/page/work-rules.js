@@ -103,7 +103,7 @@ function cameOfIt(work, stage) {
   return [did, !commandOf(work) ? 'ae checked nothing: there are no checks' : ran ? `ae ran the checks: ${gave(ran)}` : NOT_YET].filter(Boolean).join('. ');
 }
 export function waitsFor(work, stage) {
-  if (stage.plan.role === 'ae') return 'Merges by itself if all is fine';
+  if (stage.plan.role === 'ae') return work.task.agreed.asks_merge ? 'Asks you before it merges' : 'Merges by itself if all is fine';
   if (onlyIfNeeded(work, stage)) return secondIf(work);
   if (answers(stage)) return 'Only if there\'s something to fix';
   const before = work.stages[work.stages.indexOf(stage) - 1];
@@ -418,7 +418,7 @@ export function under(work, step, { at = Date.now(), until, clock = () => '', te
   if (work.review && stage === current(work) && ['limit', 'going'].includes(how)) return [work.review.step];
   if (fixed) return fixed;
   if (how === 'skipped') return [stage?.skipped_by ? 'skipped' : 'not needed'];
-  if (how === 'waiting') return [step.kind === 'merge' ? 'by itself' : stage && (answers(stage) || onlyIfNeeded(work, stage)) ? 'if needed' : ''];
+  if (how === 'waiting') return [step.kind === 'merge' ? (work.task.agreed.asks_merge ? 'asks you' : 'by itself') : stage && (answers(stage) || onlyIfNeeded(work, stage)) ? 'if needed' : ''];
   if (step.kind === 'tests') return how === 'going' ? [far(work, work.asked === undefined ? undefined : at).short] : how === 'failed' ? [`${counts(step.last)?.failed ? `${counts(step.last).failed} failed` : 'failed'}${step.fails > 1 ? `, ${step.fails} times` : ''}`, 'bad'] : [gave(step.last)];
   if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : landingOf(work).find((one) => one.how === 'going')?.short || (saidYes(work) ? 'going on' : 'getting ready')];
   const tries = triesOf(work, stage), again = tries.length > 1 ? `, try ${tries.length}` : '';

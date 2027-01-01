@@ -14,6 +14,7 @@ import * as designs from './design.js';
 import { waitsToSign } from './flow-rules.js';
 import * as health from './health.js';
 import { arrivals, chevron, moving, working } from './moves.js';
+import * as oneline from './oneline.js';
 import * as says from './now-rules.js';
 import * as settings from './settings.js';
 import { hasDraft } from './sheet.js';
@@ -22,7 +23,7 @@ import * as stopping from './stop.js';
 import * as piecework from './work.js';
 import { arrived, never } from './standing.js';
 
-const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets', 'decisions'].map((name) => [name, new Map()]));
+const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets', 'decisions', 'held_starts'].map((name) => [name, new Map()]));
 const wasOn = new Map(); // project -> the last yes to work there, where it was off as the page was opened
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
@@ -258,6 +259,7 @@ function newProject() {
 
 const context = {
   kept, wasOn, tell, draw, start, merge, newProject,
+  row: agentLine,
   get now() { return now; },
   get down() { return Boolean(ui.down); },
   get hinted() { return ui.hint; },
@@ -270,6 +272,7 @@ const context = {
   wentBack,
 };
 health.begin(context);
+setInterval(() => oneline.tick(kept, Boolean(ui.down)), 1000);
 alerts.begin({ kept, draw, rev: () => rev, down: () => Boolean(ui.down) });
 
 /** Where the arrow of a screen goes: where it was opened from, or `usual` when it was opened by its address. */

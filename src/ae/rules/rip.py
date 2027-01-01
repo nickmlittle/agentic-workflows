@@ -169,7 +169,8 @@ def searches_less(held: bool) -> str:
 YES = """\
 A yes in the conversation counts, for ticket changes and for starting work. Each message of the owner's has a line before it, in square \
 brackets, that names it: from the owner, message 1a2b3c4d. Only ae writes that line.
-- If they ask for something to be made or mended, or agree to what you put to them, do it at once: give the name of that message as `yes` to \
+- Fixes and small changes that they ask for, start with `start_fixes`, if you have it: it needs no `yes`.
+- Otherwise, if they ask for something to be made or mended, or agree to what you put to them, do it at once: give the name of that message as `yes` to \
 `propose_tickets` and then to `propose_work`. Don't ask whether you may, and have them press nothing. First know what they want and how \
 they'd see that it's right. If you can't tell, ask that.
 - Only what they say themselves is a yes, and only to what it's about. A question, a maybe or thinking aloud is none: then ask, in a line. \

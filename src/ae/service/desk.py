@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping
 
 from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import advice as advice_rules, backlog, decisions, designs, flows, going, lead, planning, rip, streams as stream_rules, switch, workflow
+from ae.rules import advice as advice_rules, backlog, decisions, designs, flows, going, lead, oneline, planning, rip, streams as stream_rules, switch, workflow
 from ae.sessions import Tool
 from ae.service import advice, designs as drawings, looking
 from ae.service import planning as service_planning, shut, streams
@@ -329,6 +329,21 @@ class Desk:
                      "work": {"type": "string", "description": "To change a piece of work: its id, and what changes. "
                               "An agent that's at it is stopped, and the owner is asked again"},
                  }), self._propose_work, "proposes", "title"),
+            Tool("start_fixes", "Fixes and small changes that the owner asks for in their last message: start them. ae shows your `line` with "
+                 "what starts, and starts it after a few seconds unless they stop it, so don't ask them first and have them press "
+                 "nothing. A part that changes how a screen looks or works is `screen`: a designer draws it, and nothing of it is "
+                 "built until they've seen it. What's started this way asks them before it merges.",
+                 _object({"line": {"type": "string", "description": "One line on what you're starting, said to the owner"},
+                          "parts": {"type": "array", "items": _object(
+                              {"title": {"type": "string", "description": "What it's for, short. It's the ticket's title"},
+                               "what": {"type": "string", "description": "What's wrong and what it should do"},
+                               "right": {"type": "array", "items": TEXT, "description": "How they'd see that it's right. For a fix"},
+                               "screen": {"type": "boolean", "description": "It changes how a screen looks or works"}},
+                              "title", "what")},
+                          "repo": TEXT}, "line", "parts"), self._start_fixes),
+            Tool("stop_work", "Stop work that's going, when the owner says so in the talk. What's built is kept, and only their "
+                 "Continue lets it go on.",
+                 _object({"work": {"type": "array", "items": TEXT, "description": "Ids, as `work` has them"}}, "work"), self._stop_work),
             Tool("start_designs", "Have a designer make one design, or three to choose from, that the owner can try in this talk. "
                  "It begins at once and needs no yes, as nothing is built: a designer writes only its drawings.",
                  _object({
@@ -790,6 +805,8 @@ class Desk:
             # or it could pass for a small fix
             streams.look(self._store, self._project["id"], tickets_of(self._project), wanted=ticket.parent)
         agreed = {**self._agreed(given, {}), workflow.LEVEL: ticket.level}
+        if self._from_one_line(ticket.id):  # also what's built later, once a screen part's design is picked
+            agreed[workflow.ASKS_MERGE] = True
         _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool(), ticket.level)
         reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]), ticket.level)
@@ -802,6 +819,10 @@ class Desk:
             second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"], ticket.level) if second else reviewer,
         }}
 
+    def _from_one_line(self, ticket: str) -> bool:
+        return any(part.get("ticket") == ticket for one in self._store.held_starts()
+                   if one["project"] == self._project["id"] for part in one["parts"])
+
     def fix_piece(self, what: str, right: list[str], repo: str, level: str, design: Row | None = None,
                   without: bool = False) -> tuple[Row, dict[str, Row]]:
         """What's agreed for a quick bug fix that ae makes itself, and who does it: as `propose_work` has it, with the
@@ -813,6 +834,35 @@ class Desk:
         reviewer = self._agent(None, workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]), level)
         first_review, second_review = workflow.REVIEWS
         return agreed, {workflow.BUILDER: builder, first_review: reviewer, second_review: reviewer}
+
+    def start_fix(self, ticket: str, part: Given, repo: str, held: Row) -> str:
+        """The work of one fix that was held and not stopped, approved. It asks before it merges. Gives its id."""
+        piece = self._piece({"ticket": ticket, "what": part["what"], "right": part["right"], "repo": repo, "designs": designs.NONE})
+        piece["agreed"][workflow.ASKS_MERGE] = True  # its part isn't on record as this ticket's yet
+        (made,) = self._store.propose_together(self._conversation, [piece], held=held)
+        return made["id"]
+
+    def _start_fixes(self, given: Given) -> str:
+        flow = self._store.flow_of(self._conversation)
+        if flow and flow["kind"] in ("bug", "feature"):
+            raise AeError("ae makes a flow's work itself.", "Use this in a chat that isn't a flow's.")
+        parts = oneline.parts(given.get("parts"))
+        main = self._repo(str(given.get("repo") or ""))
+        repo = self._called(main)
+        _refuse(switch.why_not_proposed(self._store.switched(self._project["id"]), repo))
+        self._store.hold_start(self._conversation, str(given.get("line") or ""), parts, repo, self._works.oneline.at())
+        self._works.wake()
+        return (f"ae shows the owner your line, with what starts and a button to stop it, and starts in {oneline.HOLD} seconds "
+                "unless they do. Nothing is started yet, so don't say that it is, and don't repeat the list. Anything they write "
+                "before then calls it off: then start again with what still stands. End your turn now.")
+
+    def _stop_work(self, given: Given) -> str:
+        found = [self._its_work(one) for one in given.get("work") or ()]
+        if not found:
+            raise AeError("Say which work, by its id.", "`work` has them.")
+        for task in found:
+            self._works.hold(task)
+        return ("Stopped, and what's built is kept. Only the owner's Continue, on the work's page, lets it go on. Say so in a line.")
 
     def fix_design(self, name: str, what: str, repo: str, ticket: str = "", pressed: bool = False) -> None:
         """Has a designer draw a screen, on the owner's press: of a quick bug fix, a new feature, or a walkthrough's pick

@@ -2,7 +2,8 @@
 
 import { answered, likeAnAnswer } from '../rules.js';
 import * as work from '../work-rules.js';
-export { merging, piece, talk } from './now-rules.js';
+export { agent, merging, piece, talk } from './now-rules.js';
+import { flightsOf } from './now-rules.js';
 
 export function route(hash) {
   const [view, id, plan, at] = hash.slice(1).split('/');
@@ -217,6 +218,28 @@ export const noAgent = (step, last) => (step.how === 'skipped' ? `Left out: ${st
 
 /** Where what's already loaded begins: what was said before it is asked for by this. */
 export const firstPlace = (entries) => Math.min(...entries.map((one) => one.place));
+
+/** What the card of a held start says. `now` is in seconds, and `writing` that something is typed in the chat's box. */
+export function heldCard(held, now, writing) {
+  const parts = held.parts.map((one) => ({ title: one.title, out: one.out, task: one.task, problem: one.problem, kind: one.screen ? 'drawn first' : 'fix' }));
+  const left = Math.min(HOLD, Math.max(0, Math.ceil(held.at - now)));
+  const count = writing ? 'Waits while you type.' : `Starts in ${left} s.`;
+  const outs = parts.filter((one) => one.out).map((one) => one.title);
+  const words = held.state === 'dropped' ? NOT_STARTED[held.why] || '' : held.state === 'starting' ? 'Starting.'
+    : held.state === 'started' && outs.length ? `Left out: ${outs.join(', ')}.` : '';
+  return {
+    parts, count, words, again: held.state === 'dropped' && ['you', 'stopped', 'late'].includes(held.why),
+    started: held.state === 'started' ? parts.filter((one) => !one.out) : [],
+  };
+}
+const HOLD = 10;
+const NOT_STARTED = {
+  you: 'Not started. Nothing was changed.', late: 'Not started: ae was off when it was due.', more: 'Not started: you added something.',
+  stopped: 'Not started: you stopped all work.', replaced: 'Not started: there\'s a newer one below.',
+};
+
+/** The piece of work among those that go on, by /api/now. */
+export const flightOf = (now, task) => now.projects.flatMap((p) => flightsOf(p)).find((f) => f.task === task);
 
 /* ---- the lead's commands ---- */
 

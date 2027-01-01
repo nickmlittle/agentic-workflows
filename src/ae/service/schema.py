@@ -697,6 +697,24 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
     ),
     # Features that were started from a stream's plan are that stream's.
     (_tie_features_to_their_streams,),
+    (
+        # Fixes that the owner asked for in one line, held for a moment before they start: `ae.rules.oneline`.
+        # `entry` is their message, and `at` when it starts, in seconds since 1970.
+        """CREATE TABLE held_start (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL REFERENCES project (id),
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            entry TEXT NOT NULL,
+            line TEXT NOT NULL,
+            repo TEXT NOT NULL,
+            parts TEXT NOT NULL,
+            at REAL NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('held', 'starting', 'started', 'dropped')),
+            why TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+    ),
 )
 
 

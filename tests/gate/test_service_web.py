@@ -66,6 +66,18 @@ class StandIn(service.Runner):
     def hold(self, task):
         self._note("hold", task)
 
+    def dont_start(self, held):
+        self._note("dont_start", held)
+
+    def start_now(self, held):
+        self._note("start_now", held)
+
+    def leave_out(self, held, part, out):
+        self._note("leave_out", held, part, out)
+
+    def typing(self, held):
+        self._note("typing", held)
+
     def anyway(self, decision):
         self._note("anyway", decision)
 
@@ -338,6 +350,10 @@ EVERY_REQUEST = [
     ("POST", "resume", {"stream": "s"}),
     ("POST", "start_ticket", {"project": "{project}", "ticket": "{ticket}", "once": "s1"}),
     ("POST", "cancel_start", {"entry": "{started}"}),
+    ("POST", "dont_start", {"held": "h"}),
+    ("POST", "start_now", {"held": "h"}),
+    ("POST", "leave_out", {"held": "h", "part": 0, "out": True}),
+    ("POST", "typing", {"held": "h"}),
     ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),
     ("POST", "start_chat", {"project": "{project}", "words": "Why twice?", "once": "c2"}),
     ("POST", "start_flow", {"project": "{project}", "kind": "bug", "words": "It loses time.", "mode": "prove", "once": "f1"}),
