@@ -74,6 +74,7 @@
   .lp-top { margin: 0 calc(var(--space-lg) * -1); padding: 0 var(--space-lg); }
   .lp-receipt { margin: 0 calc(var(--space-lg) * -1); padding: 8px var(--space-lg); }
   .lp-field { font-size: 16px; }
+  .lp-bar { column-gap: var(--space-sm); }
   .lp-top .underlined, .lp-receipt .underlined { min-height: 44px; min-width: 44px; }
   .lp-line { grid-template-columns: minmax(0, 1fr); min-height: 52px; }
   .lp-line:has(.lp-pick) { grid-template-columns: 24px minmax(0, 1fr); }
