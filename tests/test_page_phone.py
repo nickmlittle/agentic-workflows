@@ -33,11 +33,12 @@ const really = Date.now; Date.now = () => really() + later;
 const decision = (id, more = {}) => ({ decision: id, kind: 'question', project: 'p', conversation: 'talk', question: 'Only at spring tides?', about: {}, options: [{ id: 'spring', label: 'Only spring tides', detail: '' }, { id: 'all', label: 'Every day', detail: '' }], pick: ['spring'], pick_why: '', many: false, stream: null, task: null, ticket: '', title: 'The moon', plan: false, ...more });
 let waits = given.waits, pressed = [], decisions = [], said = given.said || [], unseen = given.unseen || [];
 const projects = [{ id: 'p', rev: 1, name: 'tide-tables', folders: [], settings: '' }];
-const conversations = [{ id: 'talk', rev: 1, project: 'p', seen: 1, title: 'The moon', made: '1' }];
-answers.state = () => ({ ...none(), rev, problem: '', projects, conversations, decisions, streams: [], plans: [], design_sets: [], held_starts: [] });
+const conversations = [{ id: 'talk', rev: 1, project: 'p', seen: 1, title: 'The moon', made: '1' }, ...given.conversations || []];
+answers.state = () => ({ ...none(), rev, problem: '', projects, conversations, decisions, attempts: given.attempts || [], streams: [], plans: [], design_sets: [], held_starts: [] });
 answers.now = () => ({ at: 'then', waits, planned: [], pressed, settled: [], projects: given.rows || [], done: [], decided: [], opens: {}, flows: [], seeing: [], builds: [], running: false, stopped: false });
 answers.unseen = () => ({ conversations: unseen });
-answers.conversation = () => ({ entries: said, decisions: [], earlier: 0, more: false });
+// With `earlier`, that's the page before `said`.
+answers.conversation = (path) => (given.earlier && path.includes('before=') ? { entries: given.earlier, decisions: [], more: false } : { entries: said, decisions: [], more: Boolean(given.earlier) });
 answers.answer = () => { const one = posted.at(-1)[1]; const was = waits.find((w) => w.decision === one.decision); waits = waits.filter((w) => w !== was); pressed = [{ ...was, press: 'p1', choices: one.choices, left: 6 }]; return { decision: { id: one.decision, state: 'open', pressed: 'p1' }, seconds: 6 }; };
 globalThis.fetch = async (path, init = {}) => {
   const name = path.match(/^\/api\/(\w+)/)?.[1];
@@ -278,6 +279,31 @@ def test_a_chat_shows_what_was_said_and_sends_what_you_write():
     assert "To the tide-tables lead" in said
     assert (sent["conversation"], sent["text"]) == ("talk", "Every day then") and sent["once"] and box == ""
     assert seen == {"conversation": "talk", "place": 3}
+
+
+def entry(place, text, kind="message", by="lead"):
+    return {"id": f"e{place}", "conversation": "talk", "place": place, "kind": kind, "by": by, "text": text, "data": {}, "state": "done"}
+
+
+def test_a_builders_chat_says_that_it_goes_to_the_developer_as_on_the_mac():
+    said, box = shows("out.push(text(), byF('say').getAttribute('placeholder'));", at="#chat/build",
+                      conversations=[{"id": "build", "rev": 1, "project": "p", "attempt": "a1", "title": "Paper envelope", "made": "2"}],
+                      attempts=[{"id": "a1", "role": "builder", "task": "t1", "state": "running"}])
+    assert "To the developer" in said and box == "To the developer" and "lead" not in said
+
+
+def test_a_busy_chat_still_shows_what_was_said():
+    """The newest of it can be all tool steps, which a phone doesn't show."""
+    [said] = shows("out.push(text());", at="#chat/talk", said=[entry(101, "src/moon.py", "activity")],
+                   earlier=[entry(1, "On every day, or only at spring tides?")])
+    assert "On every day, or only at spring tides?" in said and "src/moon.py" not in said
+
+
+def test_what_was_said_before_is_there_to_ask_for():
+    first, then = shows("out.push(text()); await hit('earlier'); out.push(text());", at="#chat/talk",
+                        said=[entry(5, "Newest words")], earlier=[entry(1, "Oldest words")])
+    assert "Earlier" in first and "Oldest words" not in first
+    assert "Oldest words" in then and "Newest words" in then and "Earlier" not in then
 
 
 def test_a_message_that_didnt_arrive_stays_in_the_box():

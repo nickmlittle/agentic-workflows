@@ -329,9 +329,14 @@ class Handler(web.Handler):
 
     def _serve(self, name: str, given: dict[str, Any], token: str) -> None:
         access = self.server.access
+
+        def still_paired() -> None:
+            if not access.phones.find(token):
+                raise web.Refused(401, NOT_PAIRED)
+
+        still_paired()  # the rest of the request may come long after its headers did
         answer = getattr(access if name == "design" else access.requests, name)(**given)
-        if not access.phones.find(token):  # removed while it waited for a change
-            raise web.Refused(401, NOT_PAIRED)
+        still_paired()  # removed while it waited for a change
         if name == "state":
             return self._send_kept(answer, token)
         self._send_json(200, answer)

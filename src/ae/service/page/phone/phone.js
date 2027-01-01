@@ -5,9 +5,9 @@
 import * as api from '../api.js';
 import { $, clock, draft, drafts, font, h, prose, redraw, say } from '../kit.js';
 import * as asking from '../new/ask.js';
-import { loose, namesApart, route as chatRoute } from '../new/chat-rules.js';
+import { firstPlace, loose, namesApart, roleOf, route as chatRoute } from '../new/chat-rules.js';
 import * as designs from '../new/design.js';
-import { waitsToSign } from '../new/flow-rules.js';
+import { box as whoReads, waitsToSign } from '../new/flow-rules.js';
 import * as says from '../new/now-rules.js';
 
 const PAIRED = 'ae-phone'; // 'paired' or 'removed', kept over a reload
@@ -18,7 +18,7 @@ const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions
 // `view` is 'loading' until ae has said whether it knows this phone, then 'app' or 'pair'.
 const ui = { view: 'loading', down: false, since: '', trouble: '', hint: '', answering: '', card: null, code: '', wrong: '', pairing: false, sending: '' };
 const talks = new Map(); // conversation -> its entries by id
-const seenUpTo = new Map(), sent = new Map(), mine = new Set();
+const seenUpTo = new Map(), sent = new Map(), mine = new Set(), older = new Set(); // `older` are chats with more before what's shown
 let now = null, rev = 0, round = 0, tools = [], fresh = new Set(), drawn = '', chat = null;
 
 api.asPhone(10000);
@@ -36,6 +36,7 @@ async function load() {
   const state = await api.get('state');
   for (const map of Object.values(kept)) map.clear();
   talks.clear();
+  older.clear();
   merge(state);
   rev = state.rev;
   now = await askNow() || now;
@@ -129,14 +130,26 @@ function route() {
   return ['now', 'chats', 'chat'].includes(at.view) ? at : { view: 'now' };
 }
 
+/** What's said in a chat. The tool steps among it aren't shown here. */
+const isSaid = (one) => one.kind === 'message' || one.kind === 'note';
+const saidIn = (entries) => [...entries.values()].filter(isSaid).length;
+
+/** A chat's newest entries, or those before what's there, until something that was said is among them. */
+async function fetchTalk(id, entries) {
+  const had = saidIn(entries);
+  do {
+    const part = await api.get('conversation', { id, ...(entries.size > 0 && { before: firstPlace([...entries.values()]) }) });
+    for (const one of part.entries) if (!entries.has(one.id)) entries.set(one.id, one);
+    if (part.more) older.add(id); else older.delete(id);
+  } while (older.has(id) && saidIn(entries) === had);
+}
+
 async function openTalk() {
   const at = route();
   if (at.view !== 'chat' || talks.has(at.id)) return;
   const entries = new Map();
   talks.set(at.id, entries);
-  try {
-    for (const one of (await api.get('conversation', { id: at.id })).entries) if (!entries.has(one.id)) entries.set(one.id, one);
-  } catch { talks.delete(at.id); return; } // the loop says why
+  try { await fetchTalk(at.id, entries); } catch { talks.delete(at.id); return; } // the loop says why
   draw();
 }
 
@@ -329,7 +342,7 @@ async function send(id) {
   if (sent.get(id)?.[0] !== words) sent.set(id, [words, crypto.randomUUID()]);
   ui.sending = id;
   draw();
-  const done = await tell(async () => {
+  await tell(async () => {
     const { entry } = await api.post('say', { conversation: id, text: words, once: sent.get(id)[1] });
     if (entry?.id) talks.get(id)?.set(entry.id, entry);
     draft(draftKey(id), '');
@@ -337,7 +350,6 @@ async function send(id) {
     if (chat?.id === id) chat.area.value = '';
   }, 'That didn\'t reach your Mac. Your words are still here.');
   ui.sending = '';
-  if (done) { talks.delete(id); openTalk(); }
   draw();
 }
 
@@ -348,25 +360,33 @@ function chatParts(id) {
   area.value = drafts[draftKey(id)] || '';
   const top = h('div', {}), talk = h('div', { class: 'talk' }), to = h('div', { class: 'to' });
   const root = h('div', { class: 'screen' }, top, talk, h('div', { class: 'below' }, h('div', { class: 'box' }, area, to)));
-  return chat = { id, root, top, talk, to, area, count: -1 };
+  return chat = { id, root, top, talk, to, area, last: '' };
 }
 
 function chatScreen(id) {
   const parts = chatParts(id), c = kept.conversations.get(id), project = projectName(c?.project);
   const entries = [...talks.get(id)?.values() || []].sort((a, b) => a.place - b.place);
-  const shown = entries.filter((one) => one.kind === 'message' || one.kind === 'note');
+  const shown = entries.filter(isSaid);
+  // Who reads it, as on the Mac: a builder's chat is to that agent, and a flow may have another than the lead read it.
+  const attempt = c?.attempt && kept.attempts.get(c.attempt);
+  const reader = attempt ? roleOf(attempt.role) : whoReads((now.flows || []).find((one) => one.conversation === id))?.to.toLowerCase();
+  const other = reader && reader !== 'lead' ? `the ${reader}` : '';
+  for (const name of ['placeholder', 'aria-label']) parts.area.setAttribute(name, `To ${other || 'the lead'}`);
   const working = [...kept.sessions.values()].filter((one) => one.conversation === id).at(-1)?.state === 'working';
   redraw(parts.top, banner(), h('header', { class: 'chathead' }, h('a', { class: 'back', href: '#chats', 'aria-label': 'Back to Chats', 'data-f': 'back' }, '‹'),
     h('h1', {}, h('span', { class: 'muted' }, `${project}, `), c?.title || 'New chat')));
   redraw(parts.talk, h('div', { class: 'column' },
+    older.has(id) && press('earlier', () => { tell(() => fetchTalk(id, talks.get(id)), 'That didn\'t reach your Mac. Try again.'); }, 'underlined earlier', 'Earlier'),
     shown.map((one) => (one.kind === 'note' ? h('p', { class: 'quietline' }, one.text)
       : one.by === 'owner' ? h('div', { class: `me${one.state === 'waiting' ? ' waiting' : ''}` }, h('p', {}, one.text), one.state === 'waiting' && h('span', { class: 'quietline' }, 'Waiting to be read.'))
         : h('div', { class: 'reply' }, prose(one.text)))),
     working && !ui.down && h('p', { class: 'muted' }, turning(), 'Working'),
     ui.hint && h('p', { class: 'trouble', role: 'alert' }, ui.hint)));
-  redraw(parts.to, h('span', {}, ui.down ? 'Your words are kept here' : `To the ${project} lead`),
+  redraw(parts.to, h('span', {}, ui.down ? 'Your words are kept here' : `To ${other || `the ${project} lead`}`),
     h('button', { type: 'button', class: 'send', 'aria-label': 'Send', 'data-f': 'send', disabled: ui.down || Boolean(ui.sending), onclick: () => send(id) }, '↑'));
-  if (parts.count !== shown.length) { parts.count = shown.length; queueMicrotask(() => { parts.talk.scrollTop = parts.talk.scrollHeight; }); }
+  // Down to what's newest when there's something new, and not when they asked for what came before.
+  const newest = shown.at(-1)?.id || '';
+  if (parts.last !== newest) { parts.last = newest; queueMicrotask(() => { parts.talk.scrollTop = parts.talk.scrollHeight; }); }
   const last = entries.at(-1)?.place || 0;
   if (last > (seenUpTo.get(id) ?? c?.seen ?? 0) && !ui.down && !document.hidden) {
     seenUpTo.set(id, last);

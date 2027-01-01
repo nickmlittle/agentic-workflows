@@ -52,6 +52,7 @@ body.phone .bar > a.on { background: var(--selected); color: var(--ink-strong); 
 .screen > .talk { padding: var(--space-lg); font-size: var(--fs-title); line-height: 22px; }
 .screen > .below { padding: 0 var(--space-lg) calc(var(--space-md) + env(safe-area-inset-bottom)); }
 .screen .box textarea { min-height: 44px; }
+.screen .earlier { align-self: center; min-width: 44px; min-height: 44px; text-align: center; }
 .screen .send { width: 44px; height: 44px; }
 
 /* The Mac can't be reached: what's shown is from before. */

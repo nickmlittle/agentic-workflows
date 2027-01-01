@@ -87,6 +87,23 @@ def waiting(served):
     return chat, served.store.ask(chat, "Beans?")["id"]
 
 
+def held_back(server, path, body, token):
+    """A request whose headers ae gets now, and whose body only when this is called. Gives the status then."""
+    sent = json.dumps(body).encode()
+    sock = socket.create_connection(("127.0.0.1", port_of(server)), timeout=30)
+    sock.sendall("".join(f"{line}\r\n" for line in (
+        f"POST {path} HTTP/1.1", f"Host: {HOST}", f"Origin: {ORIGIN}", "X-AE-Key: phone", f"Cookie: {PAIRED}={token}",
+        "Content-Type: application/json", f"Content-Length: {len(sent)}", "")).encode())
+    time.sleep(0.3)  # the headers are looked at, and it waits for the rest
+
+    def rest():
+        with sock, sock.makefile("rb") as answer:
+            sock.sendall(sent)
+            return int(answer.readline().split()[1])
+
+    return rest
+
+
 def test_example_1_you_pair_your_phone_with_the_code_and_it_shows_what_needs_you(served):
     chat, decision = waiting(served)
     set_up(served)
@@ -163,6 +180,21 @@ def test_example_3_you_remove_the_phone_on_the_mac_and_it_cant_see_or_do_anythin
     status = from_phone(served.server, "/api/say", {"conversation": chat, "text": "Do it.", "once": "x"}, token=token)[0]
     assert status == 401 and "Do it." not in json.dumps(served.store.conversation(chat))
     assert from_phone(served.server, "/api/answer", {"decision": decision, "choices": ["yes"]}, token=token)[0] == 401
+    assert served.store.decision(decision)["state"] == "open"
+
+
+def test_example_3_what_was_begun_before_the_phone_was_removed_does_nothing(served):
+    """A request can be sent in two halves, and the second one long after the phone is gone from the Mac's list."""
+    chat, decision = waiting(served)
+    set_up(served)
+    token = paired(served)
+    say = held_back(served.server, "/api/say", {"conversation": chat, "text": "Sent after it was removed.",
+                                                "once": "late"}, token)
+    yes = held_back(served.server, "/api/answer", {"decision": decision, "words": "Yes, plant them."}, token)
+    (one,) = mac(served, "phone")["phones"]
+    mac(served, "phone_remove", {"id": one["id"]})
+    assert (say(), yes()) == (401, 401)
+    assert "after it was removed" not in json.dumps(served.store.conversation(chat)["entries"])
     assert served.store.decision(decision)["state"] == "open"
 
 
