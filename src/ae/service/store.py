@@ -125,6 +125,8 @@ LONGEST_NAME = 100
 LONGEST_ONCE = 100
 STARTED = ("bug", "feature", "walk")  # the flows that can be started
 FLOW_NOTE = "flow"  # a line in a chat's talk about a move of its flow. The page shows it as it is
+# What a note says in "how" when it records a trouble: why no agent works in its chat. No other note is one.
+TROUBLES = ("missing", "signed out", "limit", "no folder", "elsewhere", "can't start")
 ASIDE = ("screen", "change")  # those of its moves after which what was signed off, or drawn, before counts no more
 # Moves after which a plan that's made again waits for the owner's press: what they signed or asked for may differ.
 TO_PRESS = ("back", "skip", "sign", "face", "change", "screen", "unsigned")
@@ -515,7 +517,7 @@ class Store:
     def _trouble_now(self, conversation: str) -> Row | None:
         found = [one for one in self._all(
             "entry", "conversation = ? AND kind = 'note' AND session IS NULL AND design_set IS NULL", conversation, order="place",
-        ) if one["data"].get("how") not in (*designs.NOTED, FLOW_NOTE)]
+        ) if one["data"].get("how") in TROUBLES]
         return found[-1] if found and not found[-1]["data"].get("over") else None
 
     # Sessions.

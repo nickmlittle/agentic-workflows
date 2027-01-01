@@ -15,8 +15,8 @@ export const waiting = (entries) => entries.filter((one) => one.state === 'waiti
 
 /** What's in the way of this conversation now, if anything is. */
 export function trouble(entries) {
-  const last = entries.findLast((one) => one.kind === 'note' && !one.session && !one.design_set && !NOTED[one.data.how] && one.data.how !== FLOW);
-  return last && TROUBLES.includes(last.data.how) && !last.data.over ? { how: last.data.how, text: last.text, until: last.data.until } : null;
+  const last = entries.findLast((one) => one.kind === 'note' && !one.session && !one.design_set && TROUBLES.includes(one.data.how));
+  return last && !last.data.over ? { how: last.data.how, text: last.text, until: last.data.until } : null;
 }
 
 /** What a note says of designs besides that they're there. */
