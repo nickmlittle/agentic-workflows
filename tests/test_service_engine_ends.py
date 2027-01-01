@@ -67,3 +67,4 @@ def test_no_stage_begins_over_and_over_without_the_owner(approved, repo, commit,
         approved.goes_on()  # no time has passed
         assert len(began) == tried
     assert began and len(began) <= most and len(approved.open_questions()) == (0 if waits else 1)
+    assert not waits or len(began) == most  # it's really tried again, and not left to wait for good
