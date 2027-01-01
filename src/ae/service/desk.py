@@ -14,7 +14,7 @@ from ae import settings, tickets, worktrees
 from ae.errors import AeError
 from ae.rules import advice as advice_rules, backlog, decisions, designs, flows, going, lead, oneline, planning, rip, streams as stream_rules, switch, workflow
 from ae.sessions import Tool
-from ae.service import advice, designs as drawings, looking
+from ae.service import advice, designs as drawings, live, looking
 from ae.service import planning as service_planning, shut, streams
 from ae.service.known import tickets_of, with_folders
 from ae.service.merging import branch_to_take, how_far_behind
@@ -232,9 +232,33 @@ class Desk:
                      "another": {"type": "boolean", "description": "Begin a second plan in this talk, for another outcome"},
                      "again": {"type": "boolean", "description": "Only if ae told you that it couldn't make all of a plan they agreed to: try once more"},
                  }), self._plan, "proposes", "outcome"),
+            self._for_builds(),
             *(self._for_work() if self._works else ()),
             *(self._for_notes() if self._notes and self._notes.path else ()),
         )
+
+    def _for_builds(self) -> Tool:
+        a_time = {"type": "number", "description": "Roughly how long it takes, in minutes"}
+        return Tool(
+            "review_build", "Your verdict on a build of Plan and backlog that the owner asked you about, by a message that names "
+            "the build's id. `ready`: a time for each ticket, with a short `name` and one sentence of `outcome` on what they get. "
+            "`plan`: it's more than one piece of work, and `why`. `question`: one thing that only they can say, without which "
+            "nothing can start. Once they press “Plan it”, `ready` takes the missing tickets in `add`. `small` or `changed`: "
+            "whether an edit of theirs changes the work or its time. `named`: the name and outcome of a build after a split. "
+            "It starts nothing.",
+            _object({
+                "build": TEXT,
+                "verdict": {"type": "string", "enum": ["ready", "plan", "question", "small", "changed", "named"]},
+                "tickets": {"type": "array", "items": _object({"ticket": TEXT, "minutes": a_time}, "ticket", "minutes")},
+                "add": {"type": "array", "items": _object({"title": TEXT, "text": TEXT, "minutes": a_time}, "title", "text", "minutes")},
+                "name": TEXT, "outcome": TEXT, "question": TEXT, "why": TEXT,
+                "design": _object({"name": TEXT, "version": {"type": "integer"}, "key": TEXT}, "name", "version"),
+            }, "build", "verdict"),
+            self._review_build, "writes", "build")
+
+    def _review_build(self, given: Given) -> str:
+        return live.of(self._store).reviewed(
+            self._project["id"], self._conversation, str(given.get("build") or ""), str(given.get("verdict") or ""), given)
 
     def _for_notes(self) -> tuple[Tool, ...]:
         return (
@@ -1124,8 +1148,9 @@ class Desk:
         if none is not None or not isinstance(chosen, Mapping):
             raise AeError("Give either `design`, with a name and a version, or `designs`.")
         version = chosen.get("version")
+        name = _line(chosen.get("name") or "")
         its = self._store.to_build(
-            self._conversation, _line(chosen.get("name") or ""), version if type(version) is int else 0, str(chosen.get("key") or ""), chosen.get("loose") or ())
+            self._store.designed_in(self._conversation, name), name, version if type(version) is int else 0, str(chosen.get("key") or ""), chosen.get("loose") or ())
         self._must_be_in(main, its["design"])
         problem = drawings.problem(self._store, its["design"]["set"], its["design"]["key"])
         if problem:

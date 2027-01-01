@@ -18,7 +18,7 @@ from ae import service, settings, tickets
 from ae.errors import AeError
 from ae.rules import flows, now
 from ae.rules.counting import Counting
-from ae.service import designs, looking, planning, walk, web
+from ae.service import designs, live, looking, planning, walk, web
 from ae.service.desk import tickets_of
 
 NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
@@ -403,6 +403,9 @@ EVERY_REQUEST = [
     ("POST", "live_rename", {"project": "{project}", "build": "{build}", "name": "Garden"}),
     ("POST", "live_cancel", {"project": "{project}", "build": "{build}", "to": "backlog"}),
     ("POST", "live_undo", {"project": "{project}", "press": "{press}"}),
+    ("POST", "live_review", {"project": "{project}", "build": "{build}"}),
+    ("POST", "live_answer", {"project": "{project}", "build": "{build}", "words": "By price."}),
+    ("POST", "live_start", {"project": "{project}", "build": "{build}", "once": "1"}),
     ("GET", "prototype?project={project}&place=x", None),
     ("POST", "shelve", {"project": "{project}", "id": "kept:{chat}:Beds", "archived": True}),
     ("GET", "health?project={project}", None),
@@ -463,9 +466,19 @@ def request_of(request, served, chat, monkeypatch):
     if request.param[1].startswith("live_"):  # each needs a ticket that's on the list
         added = api(served, "live_add", {"project": project, "title": "Kale"})[1]
         given["{jotted}"], given["{press}"] = added["backlog"][-1]["id"], added["undo"]["press"]
-        if request.param[1] in ("live_rename", "live_cancel"):
+        if request.param[1] in ("live_rename", "live_cancel", "live_review", "live_answer", "live_start"):
             moved = api(served, "live_move", {"project": project, "tickets": [given["{jotted}"]], "to": "new"})[1]
             given["{build}"] = moved["builds"][0]["id"]
+        if request.param[1] in ("live_answer", "live_start"):  # the lead has looked at it
+            looked = api(served, "live_review", {"project": project, "build": given["{build}"]})[1]
+            talk = looked["builds"][0]
+            chat = served.store.live(project)["review"][talk["id"]]["conversation"]
+            verdict = ({"verdict": "question", "question": "Which?"} if request.param[1] == "live_answer" else
+                       {"verdict": "ready", "tickets": [{"ticket": given["{jotted}"], "minutes": 5}]})
+            live.of(served.store).reviewed(project, chat, talk["id"], verdict["verdict"], verdict)
+            served.runner.told.clear()  # what was said to set this up
+        if request.param[1] == "live_start":
+            monkeypatch.setattr(served.store, "switched", lambda _: {"/garden": {}})
         if request.param[1] == "live_put_back":
             api(served, "live_drop", {"project": project, "ticket": given["{jotted}"]})
     text = json.dumps(request.param)

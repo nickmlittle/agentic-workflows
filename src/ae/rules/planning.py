@@ -209,7 +209,7 @@ def built_again(report: Mapping[str, Any], given: Mapping[str, Row], outcome: st
 def why_not_start_plain(about: Mapping[str, Any], under_way: bool) -> str:
     """Why a plan that was made in a plain chat starts nothing: two or more tickets are built as a new feature, with its
     design and its review. A stream that's under way goes on as it was."""
-    if about.get("flow") or under_way or len(about["tickets"]) < 2:
+    if about.get("flow") or about.get("build") or under_way or len(about["tickets"]) < 2:
         return ""
     return "A plan with two or more tickets isn't built from a plain chat any more. Start it as a new feature."
 

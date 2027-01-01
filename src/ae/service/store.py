@@ -443,6 +443,27 @@ class Store:
         return (f"They pressed Cancel on starting ticket {ticket}, so don't propose it. Do it only if they write that they "
                 "want it after all.")
 
+    def entry(self, id: str) -> Row:
+        with self._reading():
+            return self._one("entry", id)
+
+    def trouble_now(self, conversation: str) -> Row | None:
+        """Why no agent works here now, if that isn't known to be over: see `trouble`."""
+        with self._reading():
+            return self._trouble_now(conversation)
+
+    def _had_its_turn(self, session: str) -> None:
+        """Notes on each of the owner's messages that the turn that had it is over."""
+        for one in self._all("entry", "session = ? AND kind = 'message' AND by = 'owner' AND state = 'done' "
+                             "AND json_extract(data, '$.turn_over') IS NULL", session):
+            self._put("entry", one["id"], data={**(one["data"] or {}), "turn_over": True})
+
+    def ended_without(self, entry: str) -> bool:
+        """Whether the turn that had a message of the owner's is over."""
+        with self._reading():
+            one = self._one("entry", entry)
+            return bool((one["data"] or {}).get("turn_over")) and self._one("session", one["session"])["state"] != "working"
+
     def see(self, conversation: str, place: int) -> None:
         """The owner had this on the screen. It never goes back, and answers nothing."""
         with self._change():
@@ -588,6 +609,7 @@ class Store:
                                    else "It was settled without your answer.", id, _now())
             elif kind == "turn_ended":
                 how = event.get("how") or "failed"
+                self._had_its_turn(session)
                 self._stopped(session, "done" if how == "finished" else "cut off", _now(), helpers=False)
                 self._put("session", session, state="ready")
                 if how in ("limit", "signed out"):  # it lasts, and is over when a session says so
@@ -1412,6 +1434,17 @@ class Store:
     # Building one. What's agreed then has that one version with all its words, and `workflow.why_not_this_design` says how long
     # a yes to that counts.
 
+    def designed_in(self, conversation: str, name: str) -> str:
+        """The chat whose designs of this name a lead here builds from: its own, or for the chat that a build of Plan and
+        backlog started in, the one where that build's design was drawn."""
+        with self._reading():
+            if not self._versions(conversation, name):
+                for one in self._all("decision", "conversation = ? AND kind = ?", conversation, decisions.PLAN):
+                    design = (one["about"] or {}).get("design")
+                    if design and design["name"] == name:
+                        return design["conversation"]
+            return conversation
+
     def to_build(self, conversation: str, name: str, version: int, key: str = "", loose: Sequence[Mapping[str, Any]] = ()) -> Row:
         """What's agreed about the design when this one is built, from the records alone. `loose` is what the lead says is still
         open in it, each with its pick, and with what the owner `said` of it if they did."""
@@ -2224,6 +2257,24 @@ class Store:
     def _left_out(self, flow: Row) -> set[str]:
         """The tickets that the owner has taken out of this feature's build."""
         return {note["ticket"] for note in self._flow_notes(flow) if note["move"] == "left_out"}
+
+    def start_build(
+        self, conversation: str, build: str, outcome: str, hours: float, items: Sequence[Mapping[str, Any]],
+        design: Row | None,
+    ) -> Row:
+        """"Start building" on Plan and backlog: a stream's plan of these tickets, and the owner's yes to it. Whoever
+        calls has the stream made of it, as of any yes to a plan."""
+        with self._change():
+            talk = self._one("conversation", conversation)
+            content = planning.change(planning.new(), {"outcome": outcome, "hours": hours, "tickets": list(items)},
+                                      conversation, _now())[0]
+            its = self._add("plan", project=talk["project"], conversation=conversation, content=content, stream=None,
+                            made=_now())
+            asked = self.ask(conversation, f"Start building: {content['outcome']}", kind=decisions.PLAN,
+                             about={**planning.asked_about(content, None), "plan": its["id"], "build": build,
+                                    **({"design": design} if design else {})},
+                             options=[{"id": decisions.YES, "label": "Start building"}])
+            return self.answer(asked["id"], [decisions.YES])
 
     # A ticket that the owner takes out of a build that's running: see `ae.service.reviewed.leave_out`.
 

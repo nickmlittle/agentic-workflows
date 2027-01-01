@@ -44,10 +44,11 @@ def ticket(id, title, type="feature", text=""):
     return {"id": id, "title": title, "type": type, "text": text, "level": "everyday"}
 
 
-BUILD = {"id": "b1", "name": "New look", "outcome": "Every page has it.",
+BUILD = {"id": "b1", "name": "New look", "outcome": "Every page has it.", "look": "draft", "why": "", "tries": 0,
+         "minutes": 0, "design": None, "checking": False,
          "tickets": [ticket("1", "New header", "improvement"), ticket("2", "Wishlist"), ticket("3", "Gift cards")]}
 VIEW = {"project": "p", "problem": "", "builds": [BUILD], "backlog": [ticket("4", "Emails arrive twice", "bug")],
-        "dropped": [{"id": "9", "title": "Old idea"}], "undo": None}
+        "dropped": [{"id": "9", "title": "Old idea"}], "undo": None, "running": []}
 
 
 def page(scenario, view=VIEW, phone=False, refused="", at="#plan/p", after=None):
@@ -69,7 +70,7 @@ def test_the_projects_menu_leads_to_it_and_it_lists_builds_above_the_backlog():
         out.push(heads(), main().textContent);
     """)
     assert href == "#plan/p" and heads == ["New look", "Backlog"]
-    for words in "Not started · 3 tickets", "Every page has it.", "1 ticket, most wanted first", "Dropped, 1", "new feature":
+    for words in "Not reviewed · 3 tickets", "Every page has it.", "1 ticket, most wanted first", "Dropped, 1", "new feature":
         assert words in text
     assert "Start building" not in text  # nothing can start before the lead has looked
 
@@ -79,7 +80,7 @@ def test_you_split_your_ui_first_example_into_two_builds_on_the_page(phone):
     """1. "You split your UI-first example into two builds on the page, without the lead"."""
     head, *rest = BUILD["tickets"]
     split = {**VIEW, "builds": [{**BUILD, "tickets": [head]},
-                                {"id": "b2", "name": "New look: follow-up", "outcome": "", "tickets": rest}]}
+                                {**BUILD, "id": "b2", "name": "New look: follow-up", "outcome": "", "tickets": rest}]}
     posts, said, heads, builds = page("""
         await tap('select');
         const pick = async (id) => { const box = byF(`sel:${id}`); box.checked = true; box.onchange(); await settle(); };
@@ -162,3 +163,47 @@ def test_an_untouched_field_isnt_sent_back_over_a_newer_one_and_a_failed_undo_ca
         out.push(Boolean(byF('undo')));
     """)
     assert again
+
+
+def a_build(**more):
+    return {**VIEW, "builds": [{**BUILD, **more}]}
+
+
+@pytest.mark.parametrize("look,words,button", [
+    ({"look": "draft"}, "Not reviewed · 3 tickets", "review:b1"),
+    ({"look": "looking"}, "Being reviewed", None),
+    ({"look": "ready", "minutes": 90}, "Not started · 3 tickets · about 1 h 30", "start:b1"),
+    ({"look": "plan", "why": "It needs a plan first."}, "It needs a plan first.", "plan:b1"),
+    ({"look": "question", "why": "What should change?"}, "1 question", "answer:b1"),
+    ({"look": "failed", "why": "Claude is out of reach."}, "Claude is out of reach. Your ticket is kept.", "retry:b1"),
+])
+def test_each_build_says_where_it_stands_and_offers_one_next_step(look, words, button):
+    found = page("""
+        out.push(main().textContent, ['review:b1', 'start:b1', 'plan:b1', 'answer:b1', 'retry:b1'].filter((f) => byF(f)));
+    """, view=a_build(**look))
+    assert words in found[0] and found[1] == ([button] if button else [])
+
+
+def test_asking_for_review_and_start_building_are_presses():
+    posts = page("""await tap('review:b1'); out.push(posted);""")[0]
+    assert posts == [["live_review", {"project": "p", "build": "b1"}]]
+    posts = page("""await tap('start:b1'); out.push(posted);""", view=a_build(look="ready", minutes=30))[0]
+    assert posts[0][0] == "live_start" and posts[0][1]["build"] == "b1" and posts[0][1]["once"]
+
+
+def test_a_question_is_answered_on_the_build_and_counts_as_waiting():
+    text, posts = page("""
+        out.push(main().textContent);
+        await tap('answer:b1'); type('reply:b1', 'By price.'); await submit('lp-jot lp-reply');
+        out.push(posted);
+    """, view=a_build(look="question", why="What should change?"))
+    assert "1 waits for you" in text and "What should change?" in text
+    assert posts == [["live_answer", {"project": "p", "build": "b1", "words": "By price."}]]
+
+
+def test_a_started_build_shows_what_has_become_of_each_ticket_and_nothing_to_change_it():
+    rows = [{"id": "1", "title": "New header", "state": "merged"}, {"id": "2", "title": "Wishlist", "state": "building"}]
+    running = [{"id": "b9", "name": "New look", "outcome": "Every page has it.", "tickets": rows, "why": ""}]
+    text, buttons = page("""out.push(main().textContent, ['t:1', 'm:1', 'start:b9'].filter((f) => byF(f)));""",
+                         view={**VIEW, "builds": [], "running": running})
+    assert "1 of 2 merged" in text and "Building" in text and buttons == []

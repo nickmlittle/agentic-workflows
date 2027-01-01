@@ -3,17 +3,19 @@
 // the whole list anew. Text from tickets only ever goes in as text.
 
 import * as api from '../api.js';
-import { h, say } from '../kit.js';
+import { clock, h, say } from '../kit.js';
 import * as says from './live-rules.js';
 import { talk } from './backlog.js';
+import { tryIt } from './design.js';
 
 const STALE = 30000; // ms after which the list is read again while it's on the screen
+const SOON = 3000; // and while the lead is at a build
 const lists = new Map(); // project -> when it was asked for, and the answer
 // What's open, picked or being typed on the screen. It isn't kept.
-const fresh = () => ({ open: '', menu: '', edit: null, picked: new Set(), selecting: false, picking: null, panel: null, receipt: null, dropped: false });
+const fresh = () => ({ open: '', menu: '', edit: null, picked: new Set(), selecting: false, picking: null, panel: null, receipt: null, dropped: false, answering: null, words: '', jumped: -1 });
 let ui = fresh();
 const jots = new Map(); // project -> what's half typed, and its label
-let on = '', busy = false, ctx = null;
+let on = '', busy = false, ctx = null, again = 0;
 
 export const address = (project) => `#plan/${encodeURIComponent(project)}`;
 
@@ -39,7 +41,7 @@ export function stale(project) {
 }
 
 /** Leaving the screen closes what was open on it. */
-export function leave() { ui = fresh(); on = ''; }
+export function leave() { ui = fresh(); on = ''; clearTimeout(again); again = 0; }
 
 /** A change, which goes in at once. Whether it did. */
 async function send(name, body) {
@@ -133,7 +135,7 @@ function row(t, key) {
         onclick: () => { if (ui.selecting) { picked(!ui.picked.has(t.id)); return; } ui.open = open ? '' : t.id; ui.edit = null; ui.menu = ''; draw(); },
         onkeydown: (e) => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); step(t.id, e.key === 'ArrowUp' ? -1 : 1); } } },
         circle(), t.title, t.type && h('span', { class: 'lp-tag' }, says.LABELS[t.type])),
-      h('span', { class: 'lp-quick' }, quick)),
+      h('span', { class: 'lp-quick' }, t.minutes ? h('span', { class: 'lp-hint lp-time' }, says.duration(t.minutes)) : quick)),
     open && details(t, key, build));
   return el;
 }
@@ -217,7 +219,7 @@ function renaming(b) {
 /** Several at once, ticked in the backlog. */
 function picker(b) {
   const backlog = answer().backlog;
-  if (!backlog.length) return null;
+  if (!backlog.length || b.look === 'looking' || b.look === 'planning') return null;
   if (ui.picking?.build !== b.id) return h('p', { class: 'lp-addmore' }, link('+ Add from the backlog', `pick:${b.id}`, () => { ui.picking = { build: b.id, ids: new Set() }; draw(); }));
   const ids = ui.picking.ids;
   return h('div', { class: 'lp-picker' },
@@ -233,17 +235,68 @@ function picker(b) {
     }, 'go'), btn('Not now', 'pickno', () => { ui.picking = null; draw(); }, 'quiet')));
 }
 
+/** The one next step of a build that hasn't started. */
+function nextStep(b, index) {
+  const first = !index && !answer().running?.length;
+  const ask = () => send('live_review', { build: b.id });
+  if (b.look === 'ready') return btn('Start building', `start:${b.id}`, () => send('live_start', { build: b.id, once: `${b.id}-${Date.now()}` }), first ? 'yes' : '');
+  if (b.look === 'draft') return btn('Ask for review', `review:${b.id}`, ask, 'go');
+  if (b.look === 'plan') return btn('Plan it', `plan:${b.id}`, ask, 'yes');
+  if (b.look === 'failed') return btn('Try now', `retry:${b.id}`, ask);
+  if (b.look === 'question') return btn('Answer', `answer:${b.id}`, () => { ui.answering = b.id; ui.words = ''; draw(); byFocus(`reply:${b.id}`)?.focus(); }, 'yes');
+  return null;
+}
+
+const byFocus = (f) => document.getElementById('main')?.querySelector(`[data-f="${f}"]`);
+
+function answerBox(b) {
+  if (b.look !== 'question' || ui.answering !== b.id) return null;
+  const box = h('input', { type: 'text', class: 'lp-field', 'aria-label': 'Your answer', placeholder: 'Your answer', 'data-f': `reply:${b.id}`, autocomplete: 'off', oninput: () => { ui.words = box.value; } });
+  box.value = ui.words;
+  return h('form', { class: 'lp-jot lp-reply', onsubmit: async (e) => {
+    e.preventDefault();
+    const words = ui.words.trim();
+    if (!words) { box.focus(); return; }
+    if (await send('live_answer', { build: b.id, words })) { ui.answering = null; ui.words = ''; draw(); }
+  } }, box, h('button', { type: 'submit', class: 'btn', 'data-f': `send:${b.id}` }, 'Send'));
+}
+
 function buildView(b, index) {
   const rename = ui.edit?.build === b.id;
   return h('section', { class: 'lp-build', 'aria-label': b.name, 'data-build': b.id },
-    h('div', { class: 'lp-head' }, !rename && h('h2', {}, b.name), h('span', { class: 'lp-count' }, says.status(b, index)),
-      h('span', { class: 'lp-acts' }, menu(`b:${b.id}`, `More for ${b.name}`, [
+    h('div', { class: 'lp-head' }, !rename && h('h2', {}, b.name),
+      h('span', { class: 'lp-count' }, (b.look === 'question' || b.look === 'plan') && h('span', { class: 'needsdot', 'aria-hidden': 'true' }), ' ', says.status(b, index, clock)),
+      h('span', { class: 'lp-acts' }, b.look === 'ready' && b.design && link('Design', `design:${b.id}`, () => { const set = ctx.kept.design_sets.get(b.design.set); if (set) tryIt(set, b.design.key); }), nextStep(b, index), menu(`b:${b.id}`, `More for ${b.name}`, [
         ['Rename', () => { ui.edit = { build: b.id, name: b.name, outcome: b.outcome }; }, `ren:${b.id}`],
         ['Cancel build', () => { ui.panel = { build: b.id, to: 'backlog' }; }, `fin:${b.id}`],
       ]))),
-    rename ? renaming(b) : b.outcome && h('p', { class: 'lp-outcome' }, b.outcome),
+    rename ? renaming(b) : (b.why || b.outcome) && h('p', { class: 'lp-outcome' }, says.reason(b)),
+    answerBox(b),
     ui.panel?.build === b.id && cancelPanel(b),
     rows(b.tickets, b.id, 'No tickets.'), picker(b));
+}
+
+/* ---- one that was started ---- */
+
+/** What has become of each ticket. Nothing here changes it. */
+function runningView(b) {
+  return h('section', { class: 'lp-build', 'aria-label': b.name, 'data-build': b.id },
+    h('div', { class: 'lp-head' }, h('h2', {}, b.name), h('span', { class: 'lp-count' }, says.merged(b)),
+      h('span', { class: 'lp-acts' }, b.why && btn('Try again', `restart:${b.id}`, () => send('live_start', { build: b.id, once: `${b.id}-${Date.now()}` })))),
+    (b.why || b.outcome) && h('p', { class: 'lp-outcome' }, b.why || b.outcome),
+    h('ul', { class: 'lp-rows', 'aria-label': 'Tickets' }, b.tickets.map((t) => h('li', { class: 'lp-row' },
+      h('div', { class: 'lp-line' }, h('span', { class: 'lp-grip', 'aria-hidden': 'true' }), h('span', { class: 'lp-name' }, circle(), t.title), h('span', { class: 'lp-hint' }, says.STATES[t.state]))))));
+}
+
+/** To each build that waits for the owner, one press after another. */
+function waits() {
+  const given = answer(), found = says.waiting(given.builds, given.running || []);
+  if (!found.length) return null;
+  return h('button', { type: 'button', class: 'btn quiet', 'data-f': 'waits', onclick: () => {
+    ui.jumped = (ui.jumped + 1) % found.length;
+    draw();
+    document.getElementById('main')?.querySelector(`[data-build="${found[ui.jumped].id}"]`)?.scrollIntoView?.({ block: 'start' });
+  } }, h('span', { class: 'needsdot', 'aria-hidden': 'true' }), ` ${found.length} ${found.length === 1 ? 'waits' : 'wait'} for you`);
 }
 
 /* ---- the screen ---- */
@@ -284,10 +337,12 @@ function selbar() {
 
 function plan() {
   const given = answer();
-  if (!given.builds.length && !given.backlog.length && !given.dropped.length) {
+  const running = given.running || [];
+  if (!given.builds.length && !running.length && !given.backlog.length && !given.dropped.length) {
     return h('div', { class: 'lp-blank' }, h('h2', {}, 'Nothing in the backlog'), h('p', { class: 'muted' }, 'Jot an idea, or tell the lead what you want.'));
   }
   return [
+    running.map(runningView),
     given.builds.map(buildView),
     h('section', { class: 'lp-build', 'aria-label': 'Backlog', 'data-build': 'backlog' },
       h('div', { class: 'lp-head' }, h('h2', {}, 'Backlog'), h('span', { class: 'lp-count' }, `${says.plural(given.backlog.length)}, most wanted first`)),
@@ -306,9 +361,14 @@ export function screen(context, project) {
   if (!ctx.down && ctx.ready && (!had || Date.now() - had.asked >= STALE)) read(project);
   const name = ctx.kept.projects.get(project)?.name || '';
   const given = answer(), receipt = ui.receipt;
+  // While the lead is at one, what it says shows soon.
+  if (!again && given?.builds?.some((b) => b.look === 'looking' || b.look === 'planning' || b.checking)) {
+    again = setTimeout(() => { again = 0; stale(project); draw(); }, SOON);
+  }
   const top = h('div', { class: 'lp-top' },
     h('div', { class: 'lp-bar' }, h('h1', {}, name), h('span', { class: 'lp-hint' }, 'Plan and backlog'), h('span', { class: 'lp-gap' }),
       given?.builds && (given.builds.length > 0 || given.backlog.length > 0) && link(ui.selecting ? 'Done' : 'Select', 'select', () => { ui.selecting = !ui.selecting; ui.picked.clear(); ui.menu = ''; draw(); }),
+      given?.builds && waits(),
       btn(matchMedia('(max-width: 899px)').matches ? 'Lead' : 'Talk to the lead', 'talklead', () => talk(project, context), '', { 'aria-label': 'Talk to the lead' })),
     ctx.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'),
     receipt && h('div', { class: `lp-receipt${receipt.bad ? ' bad' : ''}`, role: 'status' }, h(receipt.bad ? 'b' : 'span', {}, receipt.words),
@@ -322,7 +382,7 @@ export function screen(context, project) {
 /** Esc shuts what's open, the last first. */
 export function escape() {
   if (ui.menu) ui.menu = '';
-  else if (ui.edit || ui.panel || ui.picking) ui.edit = ui.panel = ui.picking = null;
+  else if (ui.edit || ui.panel || ui.picking || ui.answering) ui.edit = ui.panel = ui.picking = ui.answering = null;
   else if (ui.open || ui.picked.size) { ui.open = ''; ui.picked.clear(); } else return;
   draw();
 }
