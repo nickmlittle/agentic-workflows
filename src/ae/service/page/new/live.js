@@ -303,14 +303,51 @@ function buildView(b, index) {
   return h('section', { class: 'lp-build', 'aria-label': b.name, 'data-build': b.id },
     h('div', { class: 'lp-head' }, !rename && h('h2', {}, b.name),
       h('span', { class: 'lp-count' }, (b.look === 'question' || b.look === 'plan') && h('span', { class: 'needsdot', 'aria-hidden': 'true' }), ' ', says.status(b, index, clock)),
-      h('span', { class: 'lp-acts' }, b.look === 'ready' && b.design && link('Design', `design:${b.id}`, () => { const set = ctx.kept.design_sets.get(b.design.set); if (set) tryIt(set, b.design.key); }), nextStep(b, index), menu(`b:${b.id}`, `More for ${b.name}`, [
+      h('span', { class: 'lp-acts' }, b.look === 'ready' && !b.redesign && b.design && link('Design', `design:${b.id}`, () => { const set = ctx.kept.design_sets.get(b.design.set); if (set) tryIt(set, b.design.key); }), !b.redesign && nextStep(b, index), menu(`b:${b.id}`, `More for ${b.name}`, [
         ['Rename', () => { ui.edit = { build: b.id, name: b.name, outcome: b.outcome }; }, `ren:${b.id}`],
+        changeDesign(b),
         ['Cancel build', () => { ui.panel = { build: b.id, to: 'backlog' }; }, `fin:${b.id}`],
       ]))),
     rename ? renaming(b) : (b.why || b.outcome) && h('p', { class: 'lp-outcome' }, says.reason(b)),
+    waitsForDesign(b),
     answerBox(b),
-    ui.panel?.build === b.id && cancelPanel(b),
+    designPanel(b),
+    ui.panel?.build === b.id && !ui.panel.design && cancelPanel(b),
     rows(b.tickets, b.id, 'No tickets.'), picker(b));
+}
+
+/* ---- the design, and the outcome ---- */
+
+const WAITS = 'The design is being changed. This build waits for your sign-off.';
+const openChat = (chat, key) => link('Open its chat', key, () => { location.hash = talkOf(chat); });
+const waitsForDesign = (b) => b.redesign && h('p', { class: 'lp-hint' }, WAITS, ' ', openChat(b.design_chat, `signat:${b.id}`));
+const changeDesign = (b) => b.redraw && !b.redesign && ['Change the design', () => { ui.panel = { build: b.id, design: true }; }, `des:${b.id}`];
+
+function designPanel(b) {
+  if (ui.panel?.build !== b.id || !ui.panel.design) return null;
+  const same = targets().filter((each) => each.design_chat === b.design_chat);
+  return h('div', { class: 'lp-panel' }, h('h3', {}, 'Change the design?'), h('p', {}, says.redesign(same)),
+    h('div', { class: 'lp-acts' }, btn('Change the design', `redo:${b.id}`, async () => { if (await send('live_redesign', { build: b.id })) { ui.panel = null; draw(); } }),
+      btn('Keep the design', `keepdes:${b.id}`, () => { ui.panel = null; draw(); }, 'quiet')));
+}
+
+/** After something was taken out that the outcome names. */
+function outcomeQuestion(b) {
+  if (!b.gone?.length) return null;
+  const words = says.without(b);
+  // Where the one that was taken out is next built, if that's soon.
+  const next = b.gone.length === 1 && answer().builds.some((each, index) => (index === 0 || each.name === b.follow) && each.tickets.some((t) => t.id === b.gone[0].id));
+  const change = async (outcome) => { if (await send('live_outcome', { build: b.id, outcome })) { ui.edit = null; draw(); } };
+  const edit = ui.edit?.gone === b.id ? ui.edit : null;
+  return h('div', { class: 'lp-panel' }, h('h3', {}, h('span', { class: 'needsdot', 'aria-hidden': 'true' }), ` ${words.asks}`),
+    h('p', {}, words.agreed),
+    b.without && h('p', {}, h('b', {}, 'Recommended: change the outcome '), `to “${b.without.replace(/\.$/, '')}”${next ? `, and build ${b.gone[0].title} next.` : '.'}`),
+    edit && h('form', { onsubmit: (e) => { e.preventDefault(); change(edit.outcome); } }, field(edit, 'outcome', { 'aria-label': 'What it delivers' }),
+      h('div', { class: 'lp-acts' }, h('button', { type: 'submit', class: 'btn go', 'data-f': `newok:${b.id}` }, 'Save'), btn('Not now', `newno:${b.id}`, () => { ui.edit = null; draw(); }, 'quiet'))),
+    !edit && h('div', { class: 'lp-acts' },
+      btn('Change the outcome', `newout:${b.id}`, () => { if (b.without) change(b.without); else { ui.edit = { gone: b.id, outcome: b.outcome }; draw(); } }, 'yes'),
+      btn('Put it back', `putback:${b.id}`, () => send('live_put_into', { build: b.id })),
+      btn('Talk about it', `talko:${b.id}`, () => talk(on, ctx), 'quiet')));
 }
 
 /* ---- one that was started ---- */
@@ -408,18 +445,22 @@ function runningView(b) {
       h('span', { class: 'lp-acts' },
         b.why && btn('Try again', `restart:${b.id}`, () => send('live_start', { build: b.id, once: `${b.id}-${Date.now()}` })),
         reviewNew(b) || (['question', 'plan', 'failed'].includes(asked.look) && nextStep(asked, 0)),
-        !b.review?.new && b.stream && btn(b.paused ? 'Continue' : 'Pause', `pause:${b.id}`, () => pause({ stream: b.stream }, b.paused)),
+        !b.review?.new && !b.redesign && b.stream && btn(b.paused ? 'Continue' : 'Pause', `pause:${b.id}`, () => pause({ stream: b.stream }, b.paused)),
         menu(`b:${b.id}`, `More for ${b.name}`, [
           b.review?.new && b.stream && [b.paused ? 'Continue' : 'Pause', () => pause({ stream: b.stream }, b.paused), `pause:${b.id}`],
           ctx.now?.opens[b.stream]?.chat && ['Open its chat', () => { location.hash = talkOf(ctx.now.opens[b.stream].chat); }, `chat:${b.id}`],
           b.design && ['Open the design', () => { const set = ctx.kept.design_sets.get(b.design.set); if (set) tryIt(set, b.design.key); }, `open:${b.id}`],
+          changeDesign(b),
           [merged ? 'Finish here' : 'Cancel build', () => { ui.panel = { build: b.id, to: 'backlog' }; }, `fin:${b.id}`],
         ]))),
     (b.why || b.outcome) && h('p', { class: 'lp-outcome' }, b.why || b.outcome),
     asked.why && h('p', { class: 'lp-outcome' }, says.reason(asked)),
+    waitsForDesign(b),
     answerBox(asked),
-    ui.panel?.build === b.id && finishPanel(b),
-    timeQuestion(b),
+    designPanel(b),
+    ui.panel?.build === b.id && !ui.panel.design && finishPanel(b),
+    outcomeQuestion(b),
+    !b.gone?.length && timeQuestion(b),
     h('ul', { class: 'lp-rows', 'aria-label': 'Tickets' }, b.tickets.map((t) => runningRow(t, b))),
     picker(b));
 }

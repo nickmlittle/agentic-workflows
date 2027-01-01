@@ -56,6 +56,7 @@ class Live(Features, Reviews, Running):
         self._read: dict[str, tuple[float, list[tickets.Ticket]]] = {}
         self._own: dict[str, dict[str, tuple[float, tickets.Ticket | None]]] = {}  # None: it's closed now
         self._undo: dict[str, list[tuple[str, str, rules.Plan, Back | None]]] = {}  # press, words, before
+        self._to_tell: dict[str, list[str]] = {}  # project -> chats to pass on to their lead
 
     # Reading.
 
@@ -93,7 +94,8 @@ class Live(Features, Reviews, Running):
 
         last = self._undo.get(project)
         builds = [{"id": one["id"], "name": one["name"], "outcome": one["outcome"], "tickets": rows(one["tickets"], True),
-                   **self._look(plan, one["id"], [by_id[each] for each in one["tickets"] if each in by_id])}
+                   **self._look(plan, one["id"], [by_id[each] for each in one["tickets"] if each in by_id]),
+                   **self._design_of(project, plan["design"].get(one["id"]))}
                   for one in plan["builds"]]
         return {"project": project, "problem": problem, "builds": [one for one in builds if one["tickets"]],
                 "backlog": rows(plan["backlog"]), "running": self._running(project, plan, found),
@@ -292,7 +294,7 @@ class Live(Features, Reviews, Running):
             words_back = self._words_back(project, old, new) if first != old.title else None
             if looked := plan["looked"].get(number):  # each half has had half of the look
                 half = max(1, looked["minutes"] // 2)
-                plan["looked"][number] = {"minutes": half}
+                plan["looked"][number] = {**looked, "minutes": half}
                 plan["looked"][made.id] = {"minutes": max(1, looked["minutes"] - half)}
 
             def back(tracker: tickets.Store) -> None:

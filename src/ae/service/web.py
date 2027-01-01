@@ -187,6 +187,9 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "live_stop": ({"project": TEXT, "build": TEXT, "ticket": TEXT}, {}),
     "live_finish": ({"project": TEXT, "build": TEXT, "to": TEXT}, {}),
     "live_keep": ({"project": TEXT, "build": TEXT}, {}),
+    "live_outcome": ({"project": TEXT, "build": TEXT, "outcome": TEXT}, {}),
+    "live_put_into": ({"project": TEXT, "build": TEXT}, {}),
+    "live_redesign": ({"project": TEXT, "build": TEXT}, {}),
     "live_tried": ({"project": TEXT, "ticket": TEXT, "right": SWITCH}, {}),
     "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
     "save_project": ({"project": TEXT, "changed": NAMED, "agreed": TEXTS}, {"mark": TEXT}),
@@ -311,6 +314,7 @@ class Requests:
             try:
                 streams.look(self.store, project["id"], tickets_of(project), self._stopping.is_set)
                 self._live.close_finished(project["id"])
+                self._tell_new(project["id"])
             except Exception:
                 if not self.store.closed:
                     traceback.print_exc()
@@ -370,7 +374,13 @@ class Requests:
     # Plan and backlog: see `ae.service.live`.
 
     def live(self, project: str) -> dict:
-        return self._live.view(project)
+        view = self._live.view(project)
+        self._tell_new(project)
+        return view
+
+    def _tell_new(self, project: str) -> None:
+        for chat in self._live.to_tell(project):
+            self._tell(self.runner.said, chat)
 
     def _told_lead(self, view: dict) -> dict:
         """What was just written for a lead on Plan and backlog is passed on to it, and what was agreed to is made."""
@@ -429,6 +439,15 @@ class Requests:
 
     def live_keep(self, project: str, build: str) -> dict:
         return self._told_lead(self._live.keep(project, build))
+
+    def live_outcome(self, project: str, build: str, outcome: str) -> dict:
+        return self._told_lead(self._live.outcome(project, build, outcome))
+
+    def live_put_into(self, project: str, build: str) -> dict:
+        return self._told_lead(self._live.put_into(project, build, self.runner.drop))
+
+    def live_redesign(self, project: str, build: str) -> dict:
+        return self._told_lead(self._live.redesign(project, build))
 
     def live_tried(self, project: str, ticket: str, right: bool) -> dict:
         return self._live.tried(project, ticket, right)

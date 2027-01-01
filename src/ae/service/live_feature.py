@@ -6,8 +6,7 @@ that the tracker couldn't take is tried again then.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
-import json
+import secrets
 from typing import Any
 
 from ae import tickets
@@ -24,7 +23,7 @@ class Features:
 
     def _take_features(self, project: str) -> None:
         for feature in self.store.features_built(project):
-            sig = hashlib.sha256(json.dumps([feature["text"], feature["design"]], sort_keys=True).encode()).hexdigest()
+            sig = feature["sig"]
             plan = self._plan(project, self._tickets(project))
             had = plan["from_flows"].get(feature["flow"])
             if had and had["sig"] == sig:
@@ -78,6 +77,59 @@ class Features:
             plan["design"].pop(its["id"], None)
             if feature["design"]:
                 plan["design"][its["id"]] = feature["design"]
+        if feature["design"]:
+            self._anew_in_running(project, plan, feature["design"])
+
+    def _anew_in_running(self, project: str, plan: rules.Plan, design: Row) -> None:
+        """A running build on this design gets the new one for what hasn't begun, and its lead hears of it."""
+        for run in plan["running"]:
+            if (run.get("design") or {}).get("conversation") != design["conversation"] or run["design"] == design:
+                continue
+            run["design"] = design
+            chat = self._tell_build(run, f"I signed off a new design: version {design['version']} of “{design['name']}”, "
+                                    f"{design['key']}. What hasn't begun is built from that one, so give it as `design` for "
+                                    "what you propose from now, and with `change_work` for what waits.")
+            self._to_tell.setdefault(project, []).append(chat)
+
+    def to_tell(self, project: str) -> list[str]:
+        """The chats that were written to while only reading, and empties that."""
+        with self._lock:
+            return self._to_tell.pop(project, [])
+
+    # "Change the design".
+
+    def _design_of(self, project: str, design: Row | None) -> Row:
+        """What the page says of a build's design: whether it can be changed, which takes a feature that signed it off,
+        whether that's going on, and the chat that it's done in."""
+        flow = self.store.flow_of(design.get("conversation", "")) if design else None
+        if not flow:
+            return {"redraw": False, "redesign": False, "design_chat": ""}
+        return {"redraw": True, "redesign": self.store.redesigning(flow["conversation"]), "design_chat": flow["conversation"]}
+
+    def redesign(self, project: str, build: str) -> Row:
+        """"Change the design": the feature goes back to its Design step, and what's built from it waits."""
+        with self._lock:
+            plan = self._saved(project)
+            running = rules.running(plan, build)
+            design = running.get("design") if running else plan["design"].get(build)
+            flow = self.store.flow_of(design.get("conversation", "")) if design else None
+            if not flow:
+                raise AeError("This build has no signed-off design to change.", "Look at the list as it is now.")
+            if self.store.redesigning(flow["conversation"]):
+                raise AeError("The design is being changed already.")
+            before = self._keepable(plan)
+            chat = flow["conversation"]
+            self.store.flow_back(flow["id"], "design", secrets.token_hex(12))
+            self._say(chat, "I want to change the design that's being built on Plan and backlog. Ask me what should "
+                            "change, then have the next version made.")
+
+            def back(_: tickets.Store) -> None:
+                self.store.flow_back(flow["id"], "design", secrets.token_hex(12), True)
+                self._say(chat, "I took that back: the design stays as it was. Change nothing of it.")
+
+            view = self._done(project, plan, before, "Say what to change in the feature's chat. Builds wait for your "
+                              "sign-off.", back)
+            return {**view, "tell": chat}
 
     def _whole_of(self, plan: rules.Plan, build: str) -> str:
         """The ticket that stands for the whole of a feature in this build, if one still does."""
@@ -107,7 +159,9 @@ class Features:
             if had["whole"] == number:
                 had["whole"] = ""
 
-    def _still_agreeing(self, plan: rules.Plan, build: str) -> None:
+    def _still_agreeing(self, project: str, plan: rules.Plan, build: str) -> None:
+        if self._design_of(project, plan["design"].get(build))["redesign"]:
+            raise AeError("The design is being changed.", "Sign it off in the feature's chat first.")
         its = next((one for one in plan["builds"] if one["id"] == build), None)
         for flow, had in plan["from_flows"].items():
             if its and set(had["tickets"]) & set(its["tickets"]) and self.store.flow_row(flow)["at"]:

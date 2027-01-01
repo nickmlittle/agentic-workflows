@@ -265,3 +265,66 @@ def test_you_split_a_running_build_at_a_waiting_ticket():
     found = page("""await tap('t:2'); await tap('m:2'); await tap('here'); out.push(posted.at(-1));""",
                  view=a_running(*rows))[0]
     assert found[0] == "live_move" and found[1]["tickets"] == ["2", "3"] and found[1]["to"] == "new"
+
+
+# "Is the outcome still right?" and "Change the design", as v4 of docs/drawings/393-live-plan shows them.
+
+def running(**more):
+    return {"id": "r1", "name": "New look", "outcome": "Every page, through checkout, has it.", "why": "", "stream": "s1",
+            "paused": False, "follow": "New look: follow-up", "ask": None, "design": None, "left": 30, "gone": [], "without": "",
+            "redraw": False, "redesign": False, "design_chat": "", "review": {"look": "", "why": "", "tries": 0, "new": 0},
+            "tickets": [{**ticket("5", "Basket"), "state": "waiting", "minutes": 30, "tried": ""},
+                        {**ticket("6", "Header"), "state": "building", "minutes": 30, "tried": "", "task": "t", "paused": False}], **more}
+
+
+GONE = {"gone": [{"id": "7", "title": "Checkout"}], "without": "Every page up to the basket has it."}
+FOLLOW = {**BUILD, "id": "b2", "name": "New look: follow-up", "tickets": [ticket("7", "Checkout")]}
+
+
+def test_the_outcome_question_says_what_was_agreed_and_offers_the_leads_outcome():
+    view = {**VIEW, "builds": [FOLLOW], "running": [running(**GONE)]}
+    text, posted = page("""
+        out.push(main().textContent);
+        await tap('newout:r1'); await tap('putback:r1');
+        out.push(posted);
+    """, view=view)
+    for words in ("Without “Checkout”, is the outcome still right?", "You agreed to: “Every page, through checkout, has it.”",
+                  "Recommended: change the outcome to “Every page up to the basket has it”, and build Checkout next.",
+                  "1 waits for you"):
+        assert words in text
+    assert posted == [["live_outcome", {"project": "p", "build": "r1", "outcome": "Every page up to the basket has it."}],
+                      ["live_put_into", {"project": "p", "build": "r1"}]]
+
+
+def test_with_no_outcome_from_the_lead_they_write_it_themselves():
+    view = {**VIEW, "builds": [], "running": [running(gone=GONE["gone"])]}
+    text, posted = page("""
+        out.push(main().textContent);
+        await tap('newout:r1'); type('edit:outcome', 'Up to the basket.'); main().querySelector('[data-f="newok:r1"]');
+        await (async () => { main().querySelectorAll('form').find((one) => one.textContent.includes('Save')).onsubmit({ preventDefault() {} }); await settle(); })();
+        out.push(posted);
+    """, view=view)
+    assert "Recommended" not in text
+    assert posted == [["live_outcome", {"project": "p", "build": "r1", "outcome": "Up to the basket."}]]
+
+
+def test_change_the_design_says_what_waits_before_it_asks():
+    design = {"redraw": True, "design_chat": "c1", "design": {"set": "d", "key": "A"}}
+    view = {**VIEW, "builds": [{**FOLLOW, **design, "redesign": False}], "running": [running(**design)]}
+    text, posted = page("""
+        await tap('b:r1'); await tap('des:r1');
+        out.push(main().textContent);
+        await tap('redo:r1');
+        out.push(posted);
+    """, view=view)
+    assert ("Change the design?2 tickets not started, in 2 builds, wait until you sign off the new one. 1 ticket being built "
+            "finishes on the old one. Merged work stays.") in text
+    assert posted == [["live_redesign", {"project": "p", "build": "r1"}]]
+
+
+def test_while_the_design_is_changed_a_build_waits_and_offers_no_start():
+    changing = {"redraw": True, "redesign": True, "design_chat": "c1", "design": {"set": "d", "key": "A"}}
+    view = {**VIEW, "builds": [{**BUILD, **changing, "look": "ready", "minutes": 30}], "running": [running(**changing)]}
+    (text,) = page("out.push(main().textContent);", view=view)
+    assert text.count("The design is being changed. This build waits for your sign-off.") == 2
+    assert "Start building" not in text and "Pause" not in text and "1 waits for you" not in text and "2 wait for you" not in text

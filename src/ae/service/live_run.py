@@ -13,6 +13,7 @@ from typing import Any, Callable, Mapping
 from ae import tickets
 from ae.errors import AeError
 from ae.rules import backlog, live as rules, streams, workflow
+from ae.service.live_review import LONGEST_LINE
 from ae.service.reviewed import out_of_epic
 
 Row = dict[str, Any]
@@ -83,7 +84,10 @@ class Running:
                 "stream": stream["id"] if stream else "", "paused": bool(stream) and stream["state"] == streams.PAUSED,
                 "follow": next((each["name"] for each in plan["builds"] if each["from"] == its["id"]), f"{its['name']}: follow-up"),
                 "review": {"look": look["look"], "why": look["why"], "tries": look["tries"], "new": len(new)},
-                "ask": self._asks(plan, its), "design": its.get("design"), "left": self._left(plan, rows)})
+                "ask": self._asks(plan, its), "design": its.get("design"), "left": self._left(plan, rows),
+                **self._design_of(project, its.get("design")),
+                "gone": (gone := self._gone(plan, its, merged)),
+                "without": its["core"][gone[0]["id"]]["without"] if len(gone) == 1 else ""})
         return shown
 
     @staticmethod
@@ -98,6 +102,57 @@ class Running:
         """About how many minutes are left, counting half of what's being built."""
         return sum(one["minutes"] // 2 if one["state"] == "building" else one["minutes"]
                    for one in rows if one["state"] in ("building", "waiting"))
+
+    @staticmethod
+    def _gone(plan: rules.Plan, build: Row, merged: set[str]) -> list[Row]:
+        """The tickets that were taken out though the outcome isn't met without them, which the owner is asked about."""
+        there = {one["id"] for one in build["tickets"]} | set(plan["joining"].get(build["id"], ()))
+        return [{"id": number, "title": each["title"]} for number, each in build.get("core", {}).items()
+                if number not in there and number not in merged]
+
+    # The outcome.
+
+    def outcome(self, project: str, build: str, words: str) -> Row:
+        """"Change the outcome": what a running build delivers without what was taken out of it."""
+        with self._lock:
+            plan, its = self._a_running(project, build)
+            gone = [one["id"] for one in self._gone(plan, its, self._merged(project, its))]
+            if not gone:
+                raise AeError("Nothing waits for that any more.", "Look at the list as it is now.")
+            words = " ".join(words.split())[:LONGEST_LINE]
+            if not words:
+                raise AeError("Say what it delivers.")
+            before = self._keepable(plan)
+            had = {"outcome": its["outcome"], "core": dict(its["core"]), "agreed": its.get("agreed", self._total(plan, its))}
+            its.update(outcome=words, core={key: each for key, each in its["core"].items() if key not in gone},
+                       agreed=self._total(plan, its))
+            self.store.rename_build(its["decision"], words)
+            chat = self._tell_build(its, f"What this build on Plan and backlog delivers is now: {words}")
+
+            def back(_: tickets.Store) -> Callable[[], Row]:
+                def then() -> Row:
+                    now = self._saved(project)
+                    if again := rules.running(now, build):
+                        again.update(had)
+                        self.store.set_live(project, self._keepable(now))
+                        self.store.rename_build(again["decision"], had["outcome"])
+                        self._tell_build(again, f"I took that back. What this build delivers is again: {had['outcome']}")
+                    return {}
+
+                return then
+
+            return {**self._done(project, plan, before, f"Changed what {its['name']} delivers.", back), "tell": chat}
+
+    def put_into(self, project: str, build: str, drop: Callable[[str], None] | None = None) -> Row:
+        """"Put it back": what was taken out, into the build again, from wherever it is now."""
+        with self._lock:
+            plan, its = self._a_running(project, build)
+            gone = [one["id"] for one in self._gone(plan, its, self._merged(project, its))]
+            if not gone:
+                raise AeError("Nothing waits for that any more.", "Look at the list as it is now.")
+            for number in [one["id"] for one in plan["dropped"] if one["id"] in gone]:
+                self.put_back(project, number)
+            return self.move(project, gone, build, drop=drop)
 
     def _asks(self, plan: rules.Plan, build: Row) -> Row | None:
         held = [one for one in plan["joining"].get(build["id"], ()) if one in plan["held"]]
@@ -373,6 +428,7 @@ class Running:
         for its in list(plan["running"]):
             merged = self._merged(project, its)
             if (self._made(its).get("state") != backlog.MADE or plan["joining"].get(its["id"]) or "finishing" in its
+                    or self._gone(plan, its, merged) and its["tickets"]  # the question waits on it
                     or any(one["id"] not in merged for one in its["tickets"])):
                 continue
             count = len(its["tickets"])
@@ -386,9 +442,13 @@ class Running:
         return closed
 
     def close_finished(self, project: str) -> None:
-        """For when nobody has the screen open. The tickets are read only if a build is all merged."""
+        """For when nobody has the screen open. The tickets are read only if a build is all merged, or has a design, as
+        a new sign-off may have to reach it."""
         with self._lock:
             kept = self.store.live(project) or rules.NEW
+            if any(one.get("design") for one in kept.get("running", ())):
+                self._take_features(project)
+                kept = self.store.live(project) or rules.NEW
             if any(all(one["id"] in self._merged(project, its) for one in its["tickets"]) for its in kept.get("running", ())):
                 self._close_merged(project, self._tickets(project))
 

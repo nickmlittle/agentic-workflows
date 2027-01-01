@@ -245,14 +245,15 @@ class Desk:
             "review_build", "Your verdict on a build of Plan and backlog that the owner asked you about, by a message that names "
             "the build's id. `ready`: a time for each ticket, with a short `name` and one sentence of `outcome` on what they get. "
             "`plan`: it's more than one piece of work, and `why`. `question`: one thing that only they can say, without which "
-            "nothing can start. Once they press “Plan it”, `ready` takes the missing tickets in `add`. `small` or `changed`: "
+            "nothing can start. In `ready`, give `without` on a ticket that the outcome isn't met without: one sentence on what "
+            "they get if it's left out. Once they press “Plan it”, `ready` takes the missing tickets in `add`. `small` or `changed`: "
             "whether an edit of theirs changes the work or its time. `named`: the name and outcome of a build after a split. "
             "It starts nothing.",
             _object({
                 "build": TEXT,
                 "verdict": {"type": "string", "enum": ["ready", "plan", "question", "small", "changed", "named"]},
-                "tickets": {"type": "array", "items": _object({"ticket": TEXT, "minutes": a_time}, "ticket", "minutes")},
-                "add": {"type": "array", "items": _object({"title": TEXT, "text": TEXT, "minutes": a_time}, "title", "text", "minutes")},
+                "tickets": {"type": "array", "items": _object({"ticket": TEXT, "minutes": a_time, "without": TEXT}, "ticket", "minutes")},
+                "add": {"type": "array", "items": _object({"title": TEXT, "text": TEXT, "minutes": a_time, "without": TEXT}, "title", "text", "minutes")},
                 "name": TEXT, "outcome": TEXT, "question": TEXT, "why": TEXT,
                 "design": _object({"name": TEXT, "version": {"type": "integer"}, "key": TEXT}, "name", "version"),
             }, "build", "verdict"),
