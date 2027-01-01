@@ -74,7 +74,7 @@ TOLD = {
         "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
-    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "plan", "tried", "given", "rev"),
+    "flow": ("id", "conversation", "kind", "mode", "at", "face", "face_why", "made", "paused", "ticket", "draft", "agreed", "still_open", "example", "example_signed", "plan", "tried", "given", "practice", "rev"),
     "flow_step": ("id", "flow", "block", "state", "changed", "press", "write_up", "rev"),
     "reading": ("id", "flow", "block", "since", "heard", "tool", "state", "how", "why", "report", "made", "ended", "rev"),
     "shoot": ("id", "flow", "since", "state", "why", "shots", "made", "rev"),
@@ -111,7 +111,7 @@ UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped')
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
     "sessions", "said", "shots", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
-    "draft", "files", "still_open", "example", "example_signed", "tried", "given", "notes", "sign",
+    "draft", "files", "still_open", "example", "example_signed", "tried", "given", "notes", "sign", "practice",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -2865,6 +2865,61 @@ class Store:
             if last and last["id"] == shoot and last["state"] in ("done", "failed"):
                 step = self._all("flow_step", "flow = ? AND block = ?", flow, "walk")[0]
                 self._want_shoot(step, last["shots"])
+            return self._with_steps(self._one("flow", flow))
+
+    # The practice copy of a flow's Your check: see `ae.service.pictures`. What's on record of it is what the step shows.
+
+    def wanted_copies(self) -> list[Row]:
+        """The flows at Your check that have something to try: a feature once its tickets are merged, and a bug fix once
+        every review and check has passed for the commit that would merge. Each has what its copy is `of`, which says when
+        it's to be another, and whether that one has `failed`."""
+        with self._reading():
+            if self.all_stopped():
+                return []
+            found = []
+            for flow in self._all("flow", "at = ?", "check"):
+                project = self.project_of(flow["conversation"])
+                if flow["paused"] or not self._switched(project["id"]):
+                    continue
+                if flow["kind"] == "bug":
+                    task = self._fix_of(flow["id"])
+                    work = task and task["state"] != workflow.DONE and self._work(task["id"])
+                    if not work or not fixing.facts(work).get("tests_passed"):
+                        continue
+                    its = {"repo": task["agreed"].get("repo", ""), "merged": None, "commit": work.sha, "branch": task["branch"]}
+                elif flow["kind"] == "feature" and (merged := self._to_try(flow)[1]):
+                    its = {"repo": merged[0], "merged": merged, "commit": "", "branch": ""}
+                else:
+                    continue
+                step = self._all("flow_step", "flow = ? AND block = ?", flow["id"], "check")[0]
+                of = [step["changed"], its["commit"]]
+                kept = flow["practice"] or {}
+                found.append({**its, "flow": flow["id"], "project": project, "of": of,
+                              "failed": kept.get("of") == of and kept.get("state") == "failed"})
+            return found
+
+    def record_copy(self, flow: str, of: Sequence[str], state: str = "", **shown: str) -> None:
+        """What the flow's Your check shows of its copy: `starting`, `up` with its address, or `failed` with why and how to
+        run it. With no `state` that copy is gone, and nothing is said of it unless another has taken its place."""
+        with self._change():
+            found = self._one("flow", flow)
+            if state:
+                self._put_if_new("flow", found, practice={"of": list(of), "state": state, **shown})
+            elif (found["practice"] or {}).get("of") == list(of):
+                self._put("flow", flow, practice=None)
+
+    def lose_copies(self) -> None:
+        """Those that were up, or starting, as ae ended are gone. One that failed stays so."""
+        with self._change():
+            for flow in self._all("flow", "practice IS NOT NULL"):
+                if flow["practice"]["state"] != "failed":
+                    self._put("flow", flow["id"], practice=None)
+
+    def flow_copy_again(self, flow: str) -> Row:
+        """The owner's Try again, where there's no copy. From an old page, or pressed twice, it does nothing."""
+        with self._change():
+            if (self._one("flow", flow)["practice"] or {}).get("state") == "failed":
+                self._put("flow", flow, practice=None)
             return self._with_steps(self._one("flow", flow))
 
     # A walkthrough's pins and picks: see `ae.service.walk`. A pin is a spot on a picture, which a designer and then a

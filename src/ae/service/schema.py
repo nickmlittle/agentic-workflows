@@ -667,6 +667,10 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         )""",
         """CREATE INDEX pick_flow ON pick (flow)""",
     ),
+    # The practice copy of a flow's Your check, as it is now: see `ae.service.pictures`.
+    (
+        "ALTER TABLE flow ADD COLUMN practice TEXT",
+    ),
 )
 
 

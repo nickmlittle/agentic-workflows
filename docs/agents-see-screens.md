@@ -162,6 +162,23 @@ What holds it:
 
 **On Windows and Linux** `ae` takes none, with Docker or without, as its Docker way is for a Mac only, and it says so.
 
+## A practice copy at Your check
+
+On a Mac with no Docker installed, `ae` starts a practice copy of the app for you to try, and the Your check step says where to open it:
+
+- **For a bug fix**, of the exact commit that would merge, once every review and check that the work needs has passed. A newer commit stops it until that one has passed too.
+- **For a new feature**, of what its tickets were merged into, with all of them.
+
+It needs the same settings as a walkthrough's pictures, but no browser of `ae`'s. It's started as for those: the same sandbox, the same practice copy of your data and the same check on what it listens on, looked at again every 2 seconds. The code is that commit's; your data, and what git doesn't track of the page's files, come from the project's main folder, as do `node_modules` and `.venv`. So a change that adds a package may not start.
+
+It stays up while the step is open. Leaving the step, pausing, stopping or switching work off, and closing `ae` stop it and all it started. Where it can't start, or ends by itself, the step says why and how to run it yourself, with "Try again". **With Docker installed, and on Windows and Linux, there's none**, and you run it yourself.
+
+**What's less tight, besides what's above:**
+
+- **Your own browser isn't held.** A script in the branch's page could send the practice data, which is your real data, anywhere. The step says so where it offers the copy.
+- **It has no key.** Any program on your Mac can open it while it's up. Your browser also sends it the cookies that other apps on `127.0.0.1` have set.
+- **If `ae` is killed**, the app goes on running until `ae` starts again.
+
 ## What was built
 
 - **No setting per laptop.** Agents can look and steer wherever a project's app is set up. The yes that sets it up is the lead's one question about the project.

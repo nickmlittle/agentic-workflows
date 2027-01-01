@@ -131,6 +131,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "flow_pause": ({"flow": TEXT}, {}),
     "flow_read_again": ({"flow": TEXT, "reading": TEXT}, {}),
     "flow_retake": ({"flow": TEXT, "shoot": TEXT}, {}),
+    "flow_copy_again": ({"flow": TEXT}, {}),
     "flow_pin": ({"flow": TEXT, "shoot": TEXT, "screen": NUMBER, "x": NUMBER, "y": NUMBER, "once": TEXT}, {}),
     "flow_pin_say": ({"flow": TEXT, "pin": TEXT, "text": TEXT, "once": TEXT}, {}),
     "flow_pin_again": ({"flow": TEXT, "pin": TEXT, "once": TEXT}, {}),
@@ -682,6 +683,9 @@ class Requests:
 
     def flow_read_again(self, flow: str, reading: str) -> dict:
         return self._moved(self.store.flow_read_again(flow, reading))
+
+    def flow_copy_again(self, flow: str) -> dict:
+        return self._moved(self.store.flow_copy_again(flow))
 
     def flow_retake(self, flow: str, shoot: str) -> dict:
         return self._moved(self.store.flow_retake(flow, shoot))
