@@ -129,6 +129,52 @@ def _say(ticket: Row, says: Mapping[str, Any]) -> None:
         ticket["level"] = "risky"
 
 
+def adjusted(
+    content: Mapping[str, Any], level: str, which: list[Any], drop: list[Any], order: list[Any],
+) -> tuple[Row, list[str]]:
+    """A build plan that's recorded, changed on the owner's word before "Start building": the `level` of the tickets in
+    `which`, or of all if that's empty, those to `drop`, and all that's left in another `order`. A ticket is named by its
+    number in the plan as it's listed, its title, or `#` and its number in the tracker. Also what to tell them of those
+    that followed one that's taken out. An order that can't work is refused."""
+    content, said = _copied(content), []
+    tickets = content["tickets"]
+    chosen, gone, wanted = ([_named(tickets, one) for one in part] for part in (which, drop, order))
+    for id in dict.fromkeys(gone):
+        title = _found(content, "tickets", id)["title"]
+        said += [f"“{one['title']}” was to follow “{title}”, and no longer does. Check that it stands without it."
+                 for one in content["tickets"] if id in one.get("after", ()) and one["id"] not in gone]
+        _drop(content, id)
+    tickets = content["tickets"]
+    if not tickets:
+        raise AeError("That would leave no ticket to build.")
+    if level:
+        for one in tickets:
+            if not chosen or one["id"] in chosen:
+                one.update(level=level, level_said=True)  # it stays so, also if the plan is made again
+    if wanted:
+        if sorted(wanted) != sorted(one["id"] for one in tickets):
+            raise AeError("Give every ticket that stays once in `order`.")
+        tickets.sort(key=lambda one: wanted.index(one["id"]))
+        for at, one in enumerate(tickets):
+            for first in one.get("after", ()):
+                if wanted.index(first) > at:
+                    raise AeError(f"“{one['title']}” follows “{_found(content, 'tickets', first)['title']}”, so it can't "
+                                  "come before it.", "Nothing was changed. Tell them that.")
+    return content, said
+
+
+def _named(tickets: list[Row], given: Any) -> str:
+    wanted = " ".join(str(given).split()).casefold()
+    if wanted.isdigit():
+        found = tickets[int(wanted) - 1]["id"] if 0 < int(wanted) <= len(tickets) else ""
+    else:
+        found = next((one["id"] for one in tickets if wanted == one["title"].casefold()
+                      or wanted.startswith("#") and wanted[1:] == one.get("ticket")), "")
+    if not found:
+        raise AeError(f"There's no ticket “{given}” in the plan.")
+    return found
+
+
 def built_again(report: Mapping[str, Any], given: Mapping[str, Row], outcome: str, chat: str, now: str) -> Row:
     """The same for a plan that's made again, from its tickets as `revised` gives them. One that the writer left out stays
     as the tracker has it, also where that's more than a plan's ticket may say."""

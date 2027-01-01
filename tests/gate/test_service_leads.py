@@ -130,7 +130,7 @@ def test_a_lead_is_started_with_its_role_its_records_and_its_limits(bench, chat)
     assert not start.limits.edits and "git push *" in start.limits.never
     assert start.permissions == "ask"
     assert {tool.name for tool in start.tools} == {
-        "look_up", "tickets", "ask_owner", "write_down", "plan", "propose_tickets"}
+        "look_up", "tickets", "ask_owner", "write_down", "plan", "adjust_plan", "propose_tickets"}
 
 
 def test_it_asks_even_if_the_owner_lets_other_agents_go_ahead(bench, chat):

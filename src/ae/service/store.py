@@ -2133,6 +2133,30 @@ class Store:
                           order="rowid")
         return next((one for one in reversed(yeses) if one["about"].get("flow") == flow["id"] and one["choices"] == [decisions.YES]), None)
 
+    def adjust_plan(
+        self, conversation: str, words: str, level: str, which: list[Any], drop: list[Any], order: list[Any],
+    ) -> tuple[list[str], list[str]]:
+        """Change this chat's recorded build plan on the owner's `words`, without writing it again. The tracker's numbers
+        of the tickets taken out, and what to tell them. The press on "Start building" goes by the plan as it is then."""
+        with self._change():
+            self._owners(conversation, {"quote": words})
+            found = self.flow_of(conversation)
+            if not found or found["kind"] != "feature" or found["at"] != "review" or not found["plan"]:
+                raise AeError("This changes a new feature's build plan, once it's written and until “Start building”.",
+                              "While it's being written, there's nothing to change yet. Do it once it's there.")
+            step = next(one for one in found["steps"] if one["block"] == "review")
+            if any(one["state"] == workflow.GOING for one in self.readings(found["id"], step)):
+                raise AeError("Someone is at the plan just now.", "Do it once they're done.")
+            kept = found["plan"]
+            content, said = planning.adjusted(kept["content"], level, which, drop, order)
+            left = {one["id"] for one in content["tickets"]}
+            gone = [one["ticket"] for one in kept["content"]["tickets"] if one["id"] not in left and one.get("ticket")]
+            given = found["given"]
+            if given is not None:  # or a ticket that's taken out would count as a change to the tickets
+                given = {number: one for number, one in given.items() if number not in gone}
+            self._put("flow", found["id"], plan={**kept, "content": content}, given=given)
+            return gone, said
+
     # A feature whose plan was reviewed goes back to Build plan when its tickets change: see `ae.service.reviewed`.
 
     def reviewed_of(self, flow: str) -> Row | None:
@@ -2184,7 +2208,10 @@ class Store:
             over = self._over(project)
             made = yes["outcome"]["made"]
             before = planning.as_reviewed(yes["about"]["tickets"], made["tickets"])
+            levels = {made["tickets"][one["id"]] for one in yes["about"]["tickets"]
+                      if one.get("level_said") and one["id"] in made["tickets"]}
             given = {number: {**{name: value for name, value in before.get(number, {}).items() if name in ("spike", *planning.MARKS)},
+                              **({"level_said": True} if number in levels else {}),
                               **{name: value for name, value in one.items() if name != "parent"}}
                      for number, one in now.items() if one["parent"] == made["epic"] and number not in over}
             self._put("flow", flow, given=given)
@@ -3453,7 +3480,11 @@ class Store:
             return planning.built(report, outcome, flow["conversation"], _now())
         project = self._one("conversation", flow["conversation"])["project"]
         tickets = planning.revised(report["tickets"], given, self._over(project))
-        return planning.built_again({**report, "tickets": tickets}, given, outcome, flow["conversation"], _now())
+        content = planning.built_again({**report, "tickets": tickets}, given, outcome, flow["conversation"], _now())
+        for one in content["tickets"]:  # a level that the owner set stays
+            if (had := given.get(one.get("ticket"), {})).get("level_said"):
+                one.update(level=had["level"], level_said=True)
+        return content
 
     def _read_found(self, flow: Row, step: Row, report: Row) -> None:
         if (flow["kind"], step["block"]) in workflow.PLANS:

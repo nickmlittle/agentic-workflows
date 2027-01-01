@@ -172,6 +172,18 @@ class Desk:
                      }, "kind", "why")},
                      "yes": YES,
                  }, "name", "changes"), self._propose, "proposes", "name"),
+            Tool("adjust_plan", "Change a new feature's build plan as the owner says, once it's written and until “Start building”: "
+                 "how careful to be with tickets, their order, and what's left out of the build. Nothing is written "
+                 "or reviewed again, and “Start building” goes by it. With only `quote`, nothing changes and it answers with the "
+                 "plan. A ticket is named by its number in that list, its title, or # and its number in the tracker.",
+                 _object({
+                     "quote": {"type": "string", "description": "The owner's own words for the change, exactly"},
+                     "level": {"type": "string", "enum": list(tickets.LEVELS), "description":
+                               "risky if a mistake could expose secrets, lose work or data, or merge or delete the wrong thing"},
+                     "tickets": {"type": "array", "items": TEXT, "description": "Those that `level` is for. Leave it out for all"},
+                     "order": {"type": "array", "items": TEXT, "description": "Every ticket that stays, in the order they want"},
+                     "drop": {"type": "array", "items": TEXT, "description": "Those to leave out of the build"},
+                 }, "quote"), self._adjust_plan, "proposes", "quote"),
             Tool("plan", "The plan of a stream, while you talk it through: the outcome, a rough time, what's agreed, its tickets and what's still open. "
                  "Give only what's new or changes, and ae keeps the rest. It answers with the whole plan. Once there's an outcome, a time and a ticket, "
                  "the owner sees it with “Agree and start”. With nothing given, it shows the plan.\n"
@@ -514,6 +526,34 @@ class Desk:
             except AeError as error:
                 told += f"\nThe epic's text couldn't be brought up to date: {error}"
         return told
+
+    def _adjust_plan(self, given: Given) -> str:
+        level, which, drop, order = (given.get(name) or empty for name, empty in
+                                     (("level", ""), ("tickets", []), ("drop", []), ("order", [])))
+        gone, said = self._store.adjust_plan(self._conversation, str(given.get("quote") or ""), level, which, drop, order)
+        if gone:
+            self._take_out(gone)
+        flow = self._store.flow_of(self._conversation)
+        told = [planning.listed(flow["plan"]["content"]), *said]
+        if level or drop or order:
+            told.append("It's in the plan. The owner's press on “Start building” goes by this.")
+            if self._works:
+                self._works.wake()
+        return "\n".join(told)
+
+    def _take_out(self, gone: list[str]) -> None:
+        """Tickets that are there already and are left out of the build: out of the epic, and no other waits for them.
+        Work that was made for one is dropped."""
+        tracker, epic = tickets_of(self._project), ""
+        for number in gone:
+            epic = tracker.show(number).parent
+            tracker.edit(number, tickets.Changes(no_parent=True))
+            for task in self._store.tasks(self._project["id"]):
+                if task["ticket"] == number and task["state"] in (workflow.PROPOSED, workflow.GOING) and self._works:
+                    self._works.drop(task["id"], "You left it out of the build.")
+            for one in tracker.open_tickets():
+                if one.parent == epic and number in one.blocked_by:
+                    tracker.edit(one.id, tickets.Changes(not_blocked_by=(number,)))
 
     def _note(self, decided: list[Row], plan: Row | None) -> str:
         """What the lead decided by itself goes on record."""

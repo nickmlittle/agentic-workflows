@@ -20,6 +20,7 @@ from ae.service import app_of, copies, looking, reviewed, workers
 from ae.service.desk import _usual_tool, usual_choice
 from ae.service.known import tickets_of, with_folders
 from ae.service.leads import LIMIT_AGAIN
+from ae.service.notes import Notes
 from ae.service.store import Store
 
 MOST = 30 * 60  # seconds, for one reading
@@ -190,6 +191,11 @@ class _Reading:
         gives, copy_of, hides = given["gives"], main, ()
         if gives == "revise":
             given["signed"] += f"\n\n{reviewed.told(self._store, self.flow)}"
+        if gives in ("plan", "review", "fix", "revise"):
+            notes = Notes(self._store.project_of(given["conversation"])).read()
+            if notes:
+                given["signed"] += ("\n\nThe project's notes. Where they say how careful to be with its tickets, each ticket's "
+                                    f"`level` goes by that. Don't copy them into a ticket:\n<<<\n{notes}\n>>>")
         if gives == "screens":
             here, its = app_of.app(self._store, self._store.project_of(given["conversation"]))
             copy_of, hides = None, _live_data(main, its, here.page_data)
