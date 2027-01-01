@@ -96,6 +96,7 @@ def test_a_lead_is_told_to_answer_in_about_five_lines_and_shows_it(builds):
     assert len(answers) == 3
     for answer in answers:
         assert answer.startswith("**") and len([line for line in answer.splitlines() if line]) <= 5
+    assert "why" not in examples.casefold()  # a short example of a why would be copied
 
 
 @pytest.mark.parametrize("builds", [False, True])
