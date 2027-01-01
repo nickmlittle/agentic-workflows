@@ -131,11 +131,13 @@ def _say(ticket: Row, says: Mapping[str, Any]) -> None:
 
 def adjusted(
     content: Mapping[str, Any], level: str, which: list[Any], drop: list[Any], order: list[Any],
+    linked: Mapping[str, Any] = {},
 ) -> tuple[Row, list[str]]:
     """A build plan that's recorded, changed on the owner's word before "Start building": the `level` of the tickets in
     `which`, or of all if that's empty, those to `drop`, and all that's left in another `order`. A ticket is named by its
     number in the plan as it's listed, its title, or `#` and its number in the tracker. Also what to tell them of those
-    that followed one that's taken out. An order that can't work is refused."""
+    that followed one that's taken out. An order that can't work is refused: `linked` has what each numbered ticket waits
+    for in the tracker, where the start won't unlink it."""
     content, said = _copied(content), []
     tickets = content["tickets"]
     chosen, gone, wanted = ([_named(tickets, one) for one in part] for part in (which, drop, order))
@@ -160,6 +162,11 @@ def adjusted(
                 if wanted.index(first) > at:
                     raise AeError(f"“{one['title']}” follows “{_found(content, 'tickets', first)['title']}”, so it can't "
                                   "come before it.", "Nothing was changed. Tell them that.")
+            for number in linked.get(one.get("ticket", ""), ()):
+                for other in tickets[at + 1:]:
+                    if other.get("ticket") == number:
+                        raise AeError(f"“{one['title']}” waits for “{other['title']}” in the tracker, so it can't come "
+                                      "before it.", "Nothing was changed. Tell them that.")
     return content, said
 
 

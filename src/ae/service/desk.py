@@ -530,9 +530,13 @@ class Desk:
     def _adjust_plan(self, given: Given) -> str:
         level, which, drop, order = (given.get(name) or empty for name, empty in
                                      (("level", ""), ("tickets", []), ("drop", []), ("order", [])))
-        gone, said = self._store.adjust_plan(self._conversation, str(given.get("quote") or ""), level, which, drop, order)
-        if gone:
-            self._take_out(gone)
+        words = str(given.get("quote") or "")
+        linked = self._linked() if order else {}
+        change = (self._conversation, words, level, which, drop, order, linked)
+        gone, said, epic = self._store.adjust_plan(*change, save=False)
+        if gone and epic:  # first, so that it can be tried again if the tracker fails
+            self._take_out(gone, epic)
+        self._store.adjust_plan(*change)
         flow = self._store.flow_of(self._conversation)
         told = [planning.listed(flow["plan"]["content"]), *said]
         if level or drop or order:
@@ -541,13 +545,22 @@ class Desk:
                 self._works.wake()
         return "\n".join(told)
 
-    def _take_out(self, gone: list[str]) -> None:
-        """Tickets that are there already and are left out of the build: out of the epic, and no other waits for them.
+    def _linked(self) -> dict[str, tuple[str, ...]]:
+        """What each ticket of this chat's build plan that's there already waits for."""
+        flow = self._store.flow_of(self._conversation)
+        tracker = tickets_of(self._project)
+        return {one["ticket"]: tracker.show(one["ticket"]).blocked_by
+                for one in ((flow or {}).get("plan") or {}).get("content", {}).get("tickets", ()) if one.get("ticket")}
+
+    def _take_out(self, gone: list[str], epic: str) -> None:
+        """Tickets of the feature's epic that are left out of the build: out of it, and none of its others waits for them.
         Work that was made for one is dropped."""
-        tracker, epic = tickets_of(self._project), ""
+        tracker = tickets_of(self._project)
         for number in gone:
-            epic = tracker.show(number).parent
-            tracker.edit(number, tickets.Changes(no_parent=True))
+            if tracker.show(number).parent not in (epic, ""):
+                continue  # it's somebody else's
+            if tracker.show(number).parent == epic:
+                tracker.edit(number, tickets.Changes(no_parent=True))
             for task in self._store.tasks(self._project["id"]):
                 if task["ticket"] == number and task["state"] in (workflow.PROPOSED, workflow.GOING) and self._works:
                     self._works.drop(task["id"], "You left it out of the build.")

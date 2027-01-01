@@ -2135,27 +2135,34 @@ class Store:
 
     def adjust_plan(
         self, conversation: str, words: str, level: str, which: list[Any], drop: list[Any], order: list[Any],
-    ) -> tuple[list[str], list[str]]:
+        linked: Mapping[str, Any] = {}, save: bool = True,
+    ) -> tuple[list[str], list[str], str]:
         """Change this chat's recorded build plan on the owner's `words`, without writing it again. The tracker's numbers
-        of the tickets taken out, and what to tell them. The press on "Start building" goes by the plan as it is then."""
+        of the tickets taken out, what to tell them, and the epic that the feature has in the tracker, if one. The press on
+        "Start building" goes by the plan as it is then. Without `save`, nothing changes."""
         with self._change():
             self._owners(conversation, {"quote": words})
             found = self.flow_of(conversation)
-            if not found or found["kind"] != "feature" or found["at"] != "review" or not found["plan"]:
+            skipped = bool(found) and found["at"] == "build" and not found["started"]  # the review, so it's to be pressed
+            if not found or found["kind"] != "feature" or not (found["at"] == "review" or skipped) or not found["plan"]:
                 raise AeError("This changes a new feature's build plan, once it's written and until “Start building”.",
                               "While it's being written, there's nothing to change yet. Do it once it's there.")
             step = next(one for one in found["steps"] if one["block"] == "review")
-            if any(one["state"] == workflow.GOING for one in self.readings(found["id"], step)):
-                raise AeError("Someone is at the plan just now.", "Do it once they're done.")
+            if not skipped and not _reviewed(found, step):  # a round of fixes would write over it
+                raise AeError("The plan's review isn't done, so this would be lost.", "Do it once the review is done.")
             kept = found["plan"]
-            content, said = planning.adjusted(kept["content"], level, which, drop, order)
+            linked = linked if found["given"] is None else {}  # a plan made again unlinks what it turns round
+            content, said = planning.adjusted(kept["content"], level, which, drop, order, linked)
             left = {one["id"] for one in content["tickets"]}
             gone = [one["ticket"] for one in kept["content"]["tickets"] if one["id"] not in left and one.get("ticket")]
             given = found["given"]
             if given is not None:  # or a ticket that's taken out would count as a change to the tickets
                 given = {number: one for number, one in given.items() if number not in gone}
-            self._put("flow", found["id"], plan={**kept, "content": content}, given=given)
-            return gone, said
+            if save:
+                self._put("flow", found["id"], plan={**kept, "content": content}, given=given)
+            stream = self._live_stream(self._one("conversation", conversation))
+            made = (found["started"] or {}).get("outcome", {}).get("made", {})
+            return gone, said, made.get("epic") or (self._one("stream", stream)["epic"] if stream else "")
 
     # A feature whose plan was reviewed goes back to Build plan when its tickets change: see `ae.service.reviewed`.
 

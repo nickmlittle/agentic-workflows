@@ -4213,6 +4213,57 @@ def test_a_level_that_the_owner_set_stays_when_the_plan_is_made_again(world, git
     assert [one["level"] for one in content["tickets"] if one["title"] == "Sell one"] == ["everyday"]
 
 
+def test_an_existing_risky_ticket_that_the_owner_lowers_is_everyday_and_nothing_is_sent_back(world, git):
+    chat, flow = recorded(world)
+    tracker = tracker_of(world, chat)
+    number = tracker.new(tickets.Draft("Sell one", "At checkout.", "feature", level="risky", why="Money.")).id
+    takes(world, flow, number)
+    adjusts(world, chat, level="everyday")
+    starts_building(world, flow)
+    assert tracker.show(number).level == "everyday" and at_of(world.store, chat) == "build"
+
+
+def takes(world, flow, number):
+    """The plan's second ticket is that one, which is there already."""
+    plan = world.store.flow_row(flow)["plan"]
+    plan["content"]["tickets"][1]["ticket"] = number
+    world.store._put("flow", flow, plan=plan)
+
+
+def test_leaving_out_a_ticket_that_was_there_leaves_what_the_tracker_says_of_others(world, git):
+    chat, flow = recorded(world)
+    tracker = tracker_of(world, chat)
+    number = tracker.new(tickets.Draft("Sell one", "At checkout.", "feature")).id
+    other = tracker.new(tickets.Draft("Elsewhere", "Not of this.", "feature", blocked_by=(number,))).id
+    takes(world, flow, number)
+    adjusts(world, chat, "Leave out selling.", drop=["Sell one"])
+    assert tracker.show(other).blocked_by == (number,)
+
+
+def test_an_order_against_a_link_in_the_tracker_is_said(world, git):
+    chat, flow = recorded(world, {**PLAN, "tickets": [PLAN["tickets"][0], {**PLAN["tickets"][1], "after": []}]})
+    tracker = tracker_of(world, chat)
+    first = tracker.new(tickets.Draft("Keep gift cards", "A table for them.", "feature")).id
+    second = tracker.new(tickets.Draft("Sell one", "At checkout.", "feature", blocked_by=(first,))).id
+    plan = world.store.flow_row(flow)["plan"]
+    for one, number in zip(plan["content"]["tickets"], (first, second)):
+        one["ticket"] = number
+    world.store._put("flow", flow, plan=plan)
+    with pytest.raises(AeError, match="waits for"):
+        adjusts(world, chat, "Sell first.", order=["2", "1"])
+
+
+def test_nothing_of_a_plan_changes_before_its_review_is_done(world, git):
+    chat, flow = to_be_planned(world, PLAN, None)
+    with pytest.raises(AeError, match="review"):
+        adjusts(world, chat, level="everyday")
+
+
+def test_a_plan_whose_review_the_owner_skipped_can_still_be_changed(world, git):
+    chat, flow = ready_to_start(world, skip_review=True)
+    adjusts(world, chat, level="everyday")
+
+
 def test_who_writes_and_reads_a_build_plan_is_told_the_projects_notes(world, git, monkeypatch):
     monkeypatch.setattr(reading.Notes, "read", lambda self: "Everything is everyday while this is alpha.")
     to_be_planned(world, PLAN, CLEAR)

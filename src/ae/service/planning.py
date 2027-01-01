@@ -84,8 +84,10 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
                     _as_planned(tracker, number, item)
                 _into(tracker, epic, number)
                 _put_in_order(tracker, number, touches, blockers)
-                if about.get("flow") and item.get("level") == tickets.RISKY and tracker.show(number).level != tickets.RISKY:
-                    tracker.edit(number, tickets.Changes(level=tickets.RISKY, why="The build plan marked it risky."))
+                level = item.get("level") or tickets.EVERYDAY  # only ever raised, unless the owner set it
+                if about.get("flow") and (level == tickets.RISKY or item.get("level_said")) and tracker.show(number).level != level:
+                    tracker.edit(number, tickets.Changes(
+                        level=level, why="The build plan marked it risky." if level == tickets.RISKY else ""))
         _write(tracker, epic, about, store.plan_wrote(plan["id"]))
         if not _under_way(store, tracker, one, plan["id"], epic, made.values(), stopping):
             return store.decision(decision)
