@@ -9,8 +9,6 @@ export function route(hash) {
   const [view, id, plan, at] = hash.slice(1).split('/');
   try {
     if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }), ...(at && { at: decodeURIComponent(at) }) };
-    // `#backlog/<project>`, and `#backlog/<project>/<ticket>` with one open.
-    if (view === 'backlog' && id) return { view, project: decodeURIComponent(id), id: plan ? decodeURIComponent(plan) : '' };
     // `#plan/<project>`: Plan and backlog.
     if (view === 'plan' && id) return { view, project: decodeURIComponent(id) };
     if (view === 'health' && id) return { view, project: decodeURIComponent(id) };
@@ -27,6 +25,8 @@ export function route(hash) {
 export function newAddress(hash, chat) {
   const [first = '', second = ''] = hash.slice(1).split('/');
   if (first === 'inbox') return second.startsWith('work-') ? `#work/${second.slice(5)}` : second ? `#now/${second}` : '#now';
+  // The Backlog page, which Plan and backlog took the place of.
+  if (first === 'backlog' && second) return `#plan/${second}`;
   if (first && chat(first)) return second ? `#work/${second}` : `#chat/${first}`;
   return hash;
 }
@@ -253,3 +253,8 @@ export const COMMANDS = [
   ['/fresh', 'Start a new lead. Everything said stays on this page', ''],
 ];
 export const noCommand = (typed) => `There's no ${typed.split(/\s/)[0]}. There's ${COMMANDS.map(([name]) => name).join(', ')}.`;
+
+/** The chat in which the project's lead is asked: its oldest that's no stream's and no worker's. */
+export function leadChat(project, conversations) {
+  return conversations.filter((c) => c.project === project && !c.attempt && !c.stream && !c.away).sort((a, b) => (a.made < b.made ? -1 : 1))[0] || null;
+}

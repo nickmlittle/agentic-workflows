@@ -1179,7 +1179,7 @@ def every_flow(monkeypatch):
 def a_flows_chat(store, kind="bug", at="investigate", project=""):
     """A chat with a flow that has come to `at`: its chat, and the flow."""
     project = project or store.make_project("Garden")["project"]["id"]
-    chat = store.start_flow(project, kind, "The gate squeaks.", "prove", f"{kind} {at}")["id"]
+    chat = store.start_flow(project, kind, "The gate squeaks.", "prove", f"{kind} {at}", onto_build=False)["id"]
     flow = store.flow_of(chat)["id"]
     come_to(store, flow, at)
     return chat, flow
@@ -2326,7 +2326,7 @@ EXAMPLE = {"goes_in": "3 paid orders.", "comes_out": "A file at 02:00.", "failur
 def a_feature(store, face="back", words="The warehouse gets the orders.", project=""):
     """A New feature whose interview the owner has ended: its chat, and its flow."""
     project = project or store.make_project("Shop")["project"]["id"]
-    chat = store.start_flow(project, "feature", words, "prove", f"shaped {face}")["id"]
+    chat = store.start_flow(project, "feature", words, "prove", f"shaped {face}", onto_build=False)["id"]
     flow = store.flow_of(chat)["id"]
     uses(store, chat, "step", at="Interview", write_up="The orders go out.", agreed=["Overnight"], still_open=[],
          face=face, face_why="Nobody sees it.")

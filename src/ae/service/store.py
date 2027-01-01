@@ -1908,10 +1908,11 @@ class Store:
 
     # Flows. `ae.rules.flows` has their steps, and says which moves there are.
 
-    def start_flow(self, project: str, kind: str, words: str, mode: str, once: str) -> Row:
+    def start_flow(self, project: str, kind: str, words: str, mode: str, once: str, onto_build: bool = True) -> Row:
         """A chat with its first message and its flow, saved together or not at all: see `start_chat`. `once` is the owner's
-        press, which is kept with the first step."""
-        run = flows.new(kind, mode=mode)
+        press, which is kept with the first step. With `onto_build`, a feature ends at "Can it be built" and is then a
+        build on Plan and backlog. Without it, it has all its steps, as one that was started before."""
+        run = flows.new(kind, mode=mode, whole=not onto_build)
         if kind not in STARTED:
             raise AeError("That flow can't be started yet.", "Say it in your own words instead.")
         with self._change():
@@ -1943,7 +1944,10 @@ class Store:
             found = self._with_steps(self._one("flow", flow))
             if press and any(step["press"] == press for step in found["steps"]):
                 return found
-            after = move(flows.run_of(found))
+            before = flows.run_of(found)
+            after = move(before)
+            if flows.onto_build(before) and not before.at and after.at and self._built_already(found):
+                raise AeError("Its build has started on Plan and backlog, so its design is fixed.")
             for step in found["steps"]:
                 state = after.states[step["block"]]
                 if state != step["state"]:
@@ -1951,6 +1955,9 @@ class Store:
                         raise AeError("Only you can skip a step.")
                     self._put("flow_step", step["id"], state=state, changed=_now(), press=press)
             self._put_if_new("flow", found, at=after.at, face=after.face, face_why=after.face_why)
+            if flows.onto_build(after) and before.at and not after.at:
+                self._add_entry(found["conversation"], "note", "ae",
+                                "It's on Plan and backlog now, as a build. Ask for a review there when you want it.")
             return self._with_steps(self._one("flow", flow))
 
     def flow_step_by_lead(self, conversation: str, at: str, write_up: str, done: bool,
@@ -2579,6 +2586,45 @@ class Store:
     def _led_back(self, flow: Row) -> set[str]:
         """The spikes that have sent this flow back once."""
         return {one for note in self._flow_notes(flow) if note["move"] == "again" for one in note["spikes"]}
+
+    # A new feature that's built on Plan and backlog: see `ae.service.live_feature`.
+
+    def _built_already(self, flow: Row) -> bool:
+        """Whether the build that this feature became was started there."""
+        project = self._one("conversation", flow["conversation"])["project"]
+        plan = self.live(project) or {}
+        had = plan.get("from_flows", {}).get(flow["id"])
+        if not had:
+            return False
+        started = [each["id"] for one in [*plan.get("running", []), *plan.get("finished", [])] for each in one["tickets"]]
+        return bool(set(had["tickets"]) & set(started))
+
+    def features_built(self, project: str) -> list[Row]:
+        """The project's features that are past all their steps and build on Plan and backlog, each with the `title` and
+        `text` of a ticket for the whole of it, its `outcome`, and the `design` that was signed off, or None."""
+        with self._reading():
+            found = []
+            for one in self._all("flow", "kind = 'feature' AND at = ''"):
+                talk = self._one("conversation", one["conversation"])
+                flow = self._with_steps(one)
+                if talk["project"] != project or not flows.onto_build(flows.run_of(flow)):
+                    continue
+                outcome = next((step["write_up"] for step in flow["steps"] if step["block"] == "interview"), "").strip()
+                looked = next((step["write_up"] for step in flow["steps"] if step["block"] == "buildable"), "").strip()
+                agreed = "\n".join(f"- {each}" for each in one["agreed"] or [])
+                parts = [outcome, agreed and f"Agreed:\n{agreed}", looked and f"A developer who looked at it said:\n{looked}"]
+                design = None
+                if one["face"] == "back":
+                    parts.append("The signed-off example:\n" + "\n".join(
+                        f"{words[0].upper()}{words[1:]}: {(one['example'] or {}).get(part, '')}"
+                        for part, words in flows.EXAMPLE_PARTS.items()))
+                elif signed := flow["signed"]:
+                    design = {"name": signed["name"], "version": signed["version"], "key": signed["key"],
+                              "set": signed["design"], "conversation": one["conversation"]}
+                title = " ".join((talk["title"] or outcome or "New feature").split())[:80]
+                found.append({"flow": one["id"], "title": title, "outcome": (outcome or title)[:planning.LONGEST_OUTCOME],
+                              "text": "\n\n".join(filter(None, parts)), "design": design})
+            return found
 
     def build_of(self, flow: str) -> Row | None:
         """All that ae makes a feature's work from: its `tickets` as made, and those of them that are still `waiting` for
@@ -5200,7 +5246,7 @@ class Store:
                     "SELECT task, CAST(round(sum(max(0, julianday(coalesce(ended, 'now')) - julianday(began))) * 86400) "
                     "AS INTEGER) FROM attempt GROUP BY task").fetchall()),
                 "no_pictures": looking.never(),
-                "decided": self._all("decided"), "stopped": self.all_stopped(),
+                "decided": self._all("decided"), "stopped": self.all_stopped(), "builds": self._build_streams(),
                 "pressed": self.pressed_answers(), "settled": self._settled(),
                 # The answers that an open question would change.
                 "replaced": {one["id"]: one for asked in state["decisions"] if asked["replaces"]
@@ -5223,6 +5269,12 @@ class Store:
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (
                               one["held"] or one["paused"] or one["flow"] or one["id"] in approved))},
             }
+
+    def _build_streams(self) -> list[str]:
+        """The streams that run a build of Plan and backlog: those of the plans that "Start building" made there."""
+        return [one["stream"] for one in self._db.execute(
+            "SELECT DISTINCT plan.stream FROM plan JOIN decision ON json_extract(decision.about, '$.plan') = plan.id "
+            "WHERE json_extract(decision.about, '$.build') IS NOT NULL AND plan.stream IS NOT NULL")]
 
     def _latest_steps(self) -> dict[str, Row]:
         """For each piece of work with an agent at it: the last thing that agent did or said."""

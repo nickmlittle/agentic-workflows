@@ -5,8 +5,10 @@
 import * as api from '../api.js';
 import { clock, h, say } from '../kit.js';
 import * as says from './live-rules.js';
-import { talk } from './backlog.js';
+import { talk } from './lead-chat.js';
+import { talk as talkOf } from './now-rules.js';
 import { tryIt } from './design.js';
+import { chevron } from './moves.js';
 
 const STALE = 30000; // ms after which the list is read again while it's on the screen
 const SOON = 3000; // and while the lead is at a build
@@ -16,6 +18,7 @@ const fresh = () => ({ open: '', menu: '', edit: null, picked: new Set(), select
 let ui = fresh();
 const jots = new Map(); // project -> what's half typed, and its label
 let on = '', busy = false, ctx = null, again = 0;
+let choosing = false; // a phone's choice of project is up
 
 export const address = (project) => `#plan/${encodeURIComponent(project)}`;
 
@@ -41,7 +44,25 @@ export function stale(project) {
 }
 
 /** Leaving the screen closes what was open on it. */
-export function leave() { ui = fresh(); on = ''; clearTimeout(again); again = 0; }
+export function leave() { choosing = false; ui = fresh(); on = ''; clearTimeout(again); again = 0; }
+
+/* ---- picking a project on a phone ---- */
+
+export const picking = () => choosing;
+
+function shutPicker() {
+  choosing = false;
+  draw();
+  byFocus('pick')?.focus();
+}
+
+export function projects(context, project, dot) {
+  if (!choosing) return [];
+  return [h('button', { type: 'button', class: 'scrim', 'data-f': 'scrim', onclick: shutPicker }, h('span', { class: 'unseen' }, 'Close')),
+    h('div', { class: 'sheet projects', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Which project' },
+      [...context.kept.projects.values()].map((p) => h('a', { class: `row${p.id === project ? ' on' : ''}`, href: address(p.id), 'data-f': `pick:${p.id}`, 'aria-current': p.id === project ? 'true' : null, onclick: () => { choosing = false; draw(); } },
+        h('span', { class: 'name' }, p.name), dot(p.id))))];
+}
 
 /** A change, which goes in at once. Whether it did. */
 async function send(name, body) {
@@ -390,6 +411,7 @@ function runningView(b) {
         !b.review?.new && b.stream && btn(b.paused ? 'Continue' : 'Pause', `pause:${b.id}`, () => pause({ stream: b.stream }, b.paused)),
         menu(`b:${b.id}`, `More for ${b.name}`, [
           b.review?.new && b.stream && [b.paused ? 'Continue' : 'Pause', () => pause({ stream: b.stream }, b.paused), `pause:${b.id}`],
+          ctx.now?.opens[b.stream]?.chat && ['Open its chat', () => { location.hash = talkOf(ctx.now.opens[b.stream].chat); }, `chat:${b.id}`],
           b.design && ['Open the design', () => { const set = ctx.kept.design_sets.get(b.design.set); if (set) tryIt(set, b.design.key); }, `open:${b.id}`],
           [merged ? 'Finish here' : 'Cancel build', () => { ui.panel = { build: b.id, to: 'backlog' }; }, `fin:${b.id}`],
         ]))),
@@ -492,7 +514,9 @@ export function screen(context, project) {
     again = setTimeout(() => { again = 0; stale(project); draw(); }, SOON);
   }
   const top = h('div', { class: 'lp-top' },
-    h('div', { class: 'lp-bar' }, h('h1', {}, name), h('span', { class: 'lp-hint' }, 'Plan and backlog'), h('span', { class: 'lp-gap' }),
+    h('div', { class: 'lp-bar' }, h('h1', {}, matchMedia('(max-width: 899px)').matches
+      ? h('button', { type: 'button', class: 'pickproject', 'data-f': 'pick', 'aria-haspopup': 'dialog', 'aria-expanded': String(choosing), onclick: () => { choosing = true; draw(); } }, h('span', { class: 'unseen' }, 'Project: '), name, chevron(false))
+      : name), h('span', { class: 'lp-hint' }, 'Plan and backlog'), h('span', { class: 'lp-gap' }),
       given?.builds && (given.builds.length > 0 || given.backlog.length > 0) && link(ui.selecting ? 'Done' : 'Select', 'select', () => { ui.selecting = !ui.selecting; ui.picked.clear(); ui.menu = ''; draw(); }),
       given?.builds && waits(),
       btn(matchMedia('(max-width: 899px)').matches ? 'Lead' : 'Talk to the lead', 'talklead', () => talk(project, context), '', { 'aria-label': 'Talk to the lead' })),
@@ -508,6 +532,7 @@ export function screen(context, project) {
 
 /** Esc shuts what's open, the last first. */
 export function escape() {
+  if (choosing) { shutPicker(); return; }
   if (ui.menu) ui.menu = '';
   else if (ui.edit || ui.panel || ui.picking || ui.answering) ui.edit = ui.panel = ui.picking = ui.answering = null;
   else if (ui.open || ui.picked.size) { ui.open = ''; ui.picked.clear(); } else return;

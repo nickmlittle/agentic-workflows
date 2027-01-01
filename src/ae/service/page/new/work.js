@@ -6,7 +6,7 @@ import { clock, draft, drafts, h, homeless, prose, redraw, when } from '../kit.j
 import * as work from '../work-rules.js';
 import { after, fileList, fold, shut } from './built.js';
 import * as asking from './ask.js';
-import { talk as leadChat } from './backlog.js';
+import { talk as leadChat } from './lead-chat.js';
 import * as chat from './chat.js';
 import { merging, refusesYes } from './chat-rules.js';
 import { talk } from './now-rules.js';

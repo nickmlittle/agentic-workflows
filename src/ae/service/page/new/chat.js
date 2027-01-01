@@ -2,7 +2,7 @@
 // so that what's being typed stays. Whatever an agent wrote goes in as text, never as HTML.
 
 import * as api from '../api.js';
-import * as backlog from './backlog.js';
+import { about } from './lead-chat.js';
 import * as built from './built.js';
 import { clock, draft, drafts, h, homeless, patch, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
@@ -358,9 +358,8 @@ function header(it) {
   // A chat in which a new stream is being planned goes by the plan's outcome, as in the list.
   const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || says.namesApart(it.conversations, [...ctx.kept.streams.values()]).get(conv.id) || conv.title || 'New chat';
   const one = it.task && works.get(it.task.id);
-  const from = backlog.back(id); // a chat that was opened from a ticket goes back to it
-  const came = from || ctx.backFrom('chat', '#chats');
-  const back = h('a', { class: 'back', href: came, 'data-f': 'back', 'aria-label': from ? 'Back to the backlog' : came === '#chats' ? 'Chats' : 'Back', onclick: ctx.wentBack }, '‹');
+  const came = ctx.backFrom('chat', '#chats');
+  const back = h('a', { class: 'back', href: came, 'data-f': 'back', 'aria-label': came === '#chats' ? 'Chats' : 'Back', onclick: ctx.wentBack }, '‹');
   const up = it.home && { href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' };
   // The open chat says it in its talk.
   const label = (one, n) => [one.id !== id && atWork(one.id) && [working(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'];
@@ -413,7 +412,6 @@ function header(it) {
   }
   return [
     back,
-    from && h('a', { class: 'underlined frombacklog', href: from, 'data-f': 'frombacklog' }, '‹ Backlog'),
     h('h1', {}, up && [h('a', { class: 'crumb', ...up }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
     kind && h('span', { class: 'kind' }, kind),
     which,
@@ -622,7 +620,7 @@ async function send() {
   }
   if (!it || !typed || sending || !canSend(it)) return;
   if (says.refusesYes(typed, [...it.waits, ...it.planAsks, ...it.pinned])) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
-  const ref = backlog.about(at);
+  const ref = about(at);
   const text = ref ? `About ticket ${ref.ticket}, “${ref.title}”: ${typed}` : typed;
   // The same key for the same words, so that a second try isn't a second message.
   if (once.get(at)?.[0] !== text) once.set(at, [text, crypto.randomUUID()]);
@@ -633,7 +631,7 @@ async function send() {
   sending = false;
   if (!sent) return;
   once.delete(at);
-  if (ref && backlog.about(at)?.ticket === ref.ticket) draft(`about:${at}`, '');
+  if (ref && about(at)?.ticket === ref.ticket) draft(`about:${at}`, '');
   if (drafts[keyOf(at)]?.trim() === typed) draft(keyOf(at), '');
   if (at === id && parts.box.value.trim() === typed) { parts.box.value = ''; grow(); parts.talk.scrollTop = parts.talk.scrollHeight; }
   draw();
@@ -648,7 +646,7 @@ function foot() {
   const to = role ? `To the ${role}` : reader?.to || 'Lead';
   const hint = reader?.hint || (role ? `Say something to the ${role}` : 'Say something');
   parts.box.placeholder = canSend(it) ? hint : ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
-  const ref = backlog.about(id);
+  const ref = about(id);
   redraw(parts.about, ref && h('p', { class: 'aboutline' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
     h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));
   const kept = ctx.down ? 'What you type is kept. It can be sent once ae is back.' : idle(it) && parts.box.value.trim() && !says.finished(it.attempt) ? `Kept here. It can be sent once the ${role || 'builder'} is at work.` : '';

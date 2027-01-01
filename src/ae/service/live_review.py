@@ -53,6 +53,7 @@ class Reviews:
     def _open(self, project: str, build: str) -> tuple[rules.Plan, Row, list[tickets.Ticket]]:
         """The saved plan, and a build of it with the tickets that the lead is to look at: all of one that hasn't started,
         and of a running one those that were put in it since."""
+        self._take_features(project)  # what's signed off may have changed since the page was read
         found = self._tickets(project)
         plan = self._plan(project, found)
         if running := rules.running(plan, build):
@@ -97,7 +98,9 @@ class Reviews:
             before = plan["review"].get(build, {})
             if look == rules.PLAN:
                 state = rules.PLANNING
-                words = (f"Plan {quoted(its)}. Its tickets, in order:\n{listed(found)}\nLook at the code, then give "
+                whole = self._whole_of(plan, build)
+                only = (f"\n#{whole} is the whole feature as it was agreed: the tickets you add take its place." if whole else "")
+                words = (f"Plan {quoted(its)}. Its tickets, in order:\n{listed(found)}{only}\nLook at the code, then give "
                          "`review_build` with `ready`: a time in minutes for each ticket, and in `add` the tickets that are "
                          "still missing.")
             elif look in (rules.DRAFT, rules.FAILED):
@@ -245,7 +248,8 @@ class Reviews:
         if unknown := [number for number in times if number not in its["tickets"]]:
             raise AeError(f"Ticket {', '.join(unknown)} isn't in that build.")
         times = {number: rules.a_time(minutes) for number, minutes in times.items()}
-        if missing := [one.id for one in found if one.id not in times and one.id not in plan["looked"]]:
+        whole = self._whole_of(plan, its["id"]) if given.get("add") else ""
+        if missing := [one.id for one in found if one.id not in times and one.id not in plan["looked"] and one.id != whole]:
             raise AeError(f"Give a time in minutes for ticket {', '.join(missing)} too.")
         add = [(line(one.get("title"), "a title"), str(one.get("text") or "").strip(), rules.a_time(one.get("minutes")))
                for one in given.get("add") or ()]
@@ -261,6 +265,7 @@ class Reviews:
             plan["design"][its["id"]] = {"name": chosen["name"], "version": version, "key": chosen["key"], "set": chosen["set"],
                                          "conversation": review.get("conversation") or self._lead_chat(project)}
         tracker = self._tracker(project)
+        added: list[str] = []
         for title, text, minutes in add:
             made = next((one for one in self._tickets(project) if (one.title, one.text) == (title, text)
                          and one.id not in its["tickets"]), None)  # made by a try that failed further on
@@ -272,6 +277,11 @@ class Reviews:
             if rules.running(plan, its["id"]) and made.id not in plan["joining"].get(its["id"], ()):
                 plan["joining"].setdefault(its["id"], []).append(made.id)
             times[made.id] = minutes
+            added.append(made.id)
+        self._planned(plan, its, added)
+        if whole:
+            times.pop(whole, None)
+            self._give_way(project, plan, whole)
         for number, minutes in times.items():
             plan["looked"][number] = {"minutes": minutes}
         plan["review"].pop(its["id"], None)
@@ -286,6 +296,7 @@ class Reviews:
             if had:
                 return self._start_again(project, had, once)
             plan, its, found = self._open(project, build)
+            self._still_agreeing(plan, build)
             shown = self._look(plan, build, found)
             if shown["look"] != rules.READY:
                 raise AeError("Nothing starts before the lead has reviewed all of it.", "Ask for a review first.")

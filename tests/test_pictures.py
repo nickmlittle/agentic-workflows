@@ -810,7 +810,7 @@ def checks(tmp_path, shop, monkeypatch):
 
 
 def a_flow(checks, kind="bug"):
-    made = checks.store.start_flow(checks.project, kind, "The till is wrong.", "prove", f"once {kind}")["id"]
+    made = checks.store.start_flow(checks.project, kind, "The till is wrong.", "prove", f"once {kind}", onto_build=False)["id"]
     checks.chat, checks.flow = made, checks.store.flow_of(made)["id"]
     switched_on(checks.store, made, SHOP)
 

@@ -5,7 +5,6 @@ import * as api from '../api.js';
 import * as alerts from './alerts.js';
 import { $, draft, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
-import * as backlog from './backlog.js';
 import * as chat from './chat.js';
 import { loose, namesApart, newAddress, route } from './chat-rules.js';
 import { alreadyThere } from './covered.js';
@@ -149,11 +148,6 @@ function firstChat(project, stream) {
   return firsts.get(stream);
 }
 
-function newStream(project) {
-  start(project, undefined, { title: 'New stream', words: 'I\'d like to plan a new stream: ' });
-  toDots(project); // the menu is gone, and the keyboard stays where it was opened
-}
-
 /* ---- a new project ---- */
 
 async function openAdd() {
@@ -235,10 +229,8 @@ function shutMenu() {
 function projectItems(p, sheet = false) {
   const words = (name, mark, tail) => [sheet && icon(mark), h('span', { class: sheet ? null : 'name' }, name), tail && h(sheet ? 'small' : 'span', { class: sheet ? null : 'tail' }, tail)];
   return [
-    press(`newstream:${p.id}`, () => newStream(p.id), 'row', words('New stream', 'plus')),
     link(says.settingsOf(p.id), `settings:${p.id}`, 'row', words('Settings', 'gear')),
     link(health.address(p.id), `health:${p.id}`, 'row', words('Health', 'pulse', health.slow(p.id) && 'slow tests')),
-    link(backlog.address(p.id), `backlog:${p.id}`, 'row', words('Backlog', 'backlog')),
     link(live.address(p.id), `plan:${p.id}`, 'row', words('Plan and backlog', 'backlog')),
   ];
 }
@@ -362,6 +354,9 @@ function queued(list, next) {
 
 const notSaved = () => h('span', { class: 'mine' }, h('i', { 'aria-hidden': 'true' }), 'not saved');
 
+/** Whether a stream is what runs a build of Plan and backlog. */
+const isBuild = (stream) => Boolean(now?.builds?.includes(stream));
+
 /** On a project's name where something there needs the owner. */
 const needsDot = (project) => Boolean(now) && [...says.answerable(now), ...says.stuckAgents(now)].some((w) => w.project === project) && h('span', { class: 'needsdot', role: 'img', 'aria-label': 'needs you' });
 
@@ -385,7 +380,8 @@ function side() {
     return row(chat, f, s.title, tail, needs, current, () => firstChat(s.project, s.id), plan);
   };
   const { quick, planning, away } = loose([...kept.conversations.values()], [...kept.streams.values()], [...kept.plans.values()], now?.waits || []);
-  const listedStreams = [...kept.streams.values()].filter((s) => now && s.id in now.opens);
+  // A build is on Plan and backlog, so it isn't listed as a stream while it runs.
+  const listedStreams = [...kept.streams.values()].filter((s) => now && s.id in now.opens && (s.state === 'done' || !isBuild(s.id)));
   const finished = listedStreams.filter((s) => s.state === 'done');
   return [
     h('h1', { class: 'first' }, 'Chats'),
@@ -406,11 +402,9 @@ function side() {
       ];
       const onHealth = view === 'health' && at.project === p.id;
       if (onHealth || health.slow(p.id)) inside.push(h('li', {}, h('a', { class: `row${onHealth ? ' on' : ''}`, href: health.address(p.id), 'data-f': `sidehealth:${p.id}`, 'aria-current': onHealth ? 'page' : null }, h('span', { class: 'name' }, 'Health'), !onHealth && h('span', { class: 'tail' }, 'slow tests'))));
-      const here = view === 'backlog' && at.project === p.id;
-      if (here) inside.unshift(h('li', {}, h('a', { class: 'row on', href: backlog.address(p.id), 'data-f': 'sidebacklog', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Backlog'))));
       if (view === 'plan' && at.project === p.id) inside.unshift(h('li', {}, h('a', { class: 'row on', href: live.address(p.id), 'data-f': 'sideplan', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Plan and backlog'))));
-      // Listed also with nothing in it, as its menu is how a stream is begun there.
-      return h('section', {}, headed(p.id, h('h3', {}, link(backlog.address(p.id), `name:${p.id}`, 'pname', p.name, !quiet && needsDot(p.id))), `${p.name} menu`, projectItems(p)), inside.length > 0 && h('ul', {}, inside));
+      // Listed also with nothing in it, as its name and menu are the way to it.
+      return h('section', {}, headed(p.id, h('h3', {}, link(live.address(p.id), `name:${p.id}`, 'pname', p.name, !quiet && needsDot(p.id))), `${p.name} menu`, projectItems(p)), inside.length > 0 && h('ul', {}, inside));
     }),
     h('div', { class: 'foot' },
       ui.adding && addForm(),
@@ -562,6 +556,7 @@ function count(key, label, done, total) {
 /** A name, which opens the stream's chat. */
 function named(project, row, cls, ...inside) {
   const id = row.stream.id, { chat, plan } = now.opens[id] || {};
+  if (isBuild(id)) return h('a', { class: cls, href: live.address(project), 'data-f': `open:${id}` }, ...inside);
   if (chat) return h('a', { class: cls, href: says.talk(chat, plan), 'data-f': `open:${id}` }, ...inside);
   return press(`open:${id}`, () => firstChat(project, id), cls, ...inside);
 }
@@ -668,13 +663,12 @@ function drawPanel() {
   if (read) scrolled.set(read.dataset.id, read.scrollTop);
   const had = ui.shown, at = route(location.hash);
   ui.shown = at.view === 'now' ? at.id : '';
-  const ticket = backlog.panel(context, at);
-  const open = Boolean(ui.shown) || ticket.length > 0;
+  const open = Boolean(ui.shown);
   document.body.classList.toggle('opened', open);
   // A phone's panel is the whole screen, so the keyboard mustn't get to what's under it.
-  const covered = (open && matchMedia('(max-width: 899px)').matches) || (backlog.picking() && at.view === 'backlog');
+  const covered = (open && matchMedia('(max-width: 899px)').matches) || (live.picking() && at.view === 'plan');
   for (const id of ['main', 'side']) $(id).inert = covered;
-  redraw(box, ui.shown ? panel() : ticket);
+  redraw(box, ui.shown ? panel() : []);
   const now_ = box.querySelector('.read');
   if (now_) now_.scrollTop = scrolled.get(now_.dataset.id) || 0;
   return had;
@@ -696,7 +690,6 @@ function main() {
   if (ui.down === 'locked') return h('p', { class: 'trouble' }, 'This page has no key. Open ae again with `ae`, or from a page of it that works.');
   if (!now) return h('p', { class: 'trouble' }, ui.refused || (ui.down ? 'ae isn\'t running.' : ''));
   if (route(location.hash).view === 'new') return []; // `starter.js` has its own part of the page
-  if (route(location.hash).view === 'backlog') return backlog.screen(context, route(location.hash));
   if (route(location.hash).view === 'plan') return live.screen(context, route(location.hash).project);
   if (route(location.hash).view === 'health') return health.screen(route(location.hash).project, () => { wentBack(); location.hash = backFrom('health', '#chats'); });
   if (route(location.hash).view === 'decided') {
@@ -729,7 +722,7 @@ function tabs() {
       tab('now', 'Now', view === 'now' && !ui.more, () => go('now')),
       tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
       // With no project there's no backlog, and New says that one comes first.
-      link(its ? backlog.address(its) : '#new', 'tab:backlog', view === 'backlog' && !ui.more ? 'on' : '', icon('backlog'), h('span', {}, 'Backlog')),
+      link(its ? live.address(its) : '#new', 'tab:backlog', view === 'plan' && !ui.more ? 'on' : '', icon('backlog'), h('span', {}, 'Backlog')),
       tab('more', 'More', ui.more, () => { ui.more = !ui.more; ui.menu = ''; asking.stir(); draw(); }, settings.unsaved())),
     press('fab', () => go('new'), 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
   ];
@@ -747,14 +740,13 @@ const sheet = () => ui.more && [
     link('#settings', 'moresettings', '', 'Settings', settings.unsaved() && notSaved())),
 ];
 
-const more = () => { const at = route(location.hash); return backlog.picking() && at.view === 'backlog' ? backlog.picker(context, at, needsDot) : projectSheet() || sheet(); };
+const more = () => { const at = route(location.hash); return live.picking() && at.view === 'plan' ? live.projects(context, at.project, needsDot) : projectSheet() || sheet(); };
 
 function draw() {
   asking.fresh();
   const at = route(location.hash);
   document.body.dataset.view = at.view === 'work' ? 'chat' : at.view;
   ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : at.project, ui.project);
-  const after = backlog.keeping(at);
   health.need(Boolean(ui.down));
   redraw($('side'), side());
   const had = drawPanel(); // before the list, which shows which line is open
@@ -767,7 +759,6 @@ function draw() {
   redraw($('tabs'), tabs());
   alerts.saw();
   redraw($('more'), more());
-  after();
   asking.drawn();
   document.title = now && says.waiting(now) ? `(${says.waiting(now)}) ae` : 'ae';
 }
@@ -775,10 +766,9 @@ function draw() {
 /* ---- leaving, coming back, and the start ---- */
 
 // The backlog is read again now and then while it's looked at.
-setInterval(() => { if (['backlog', 'plan'].includes(route(location.hash).view) && !document.hidden && !ui.down) draw(); }, 30000);
+setInterval(() => { if (route(location.hash).view === 'plan' && !document.hidden && !ui.down) draw(); }, 30000);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && route(location.hash).view === 'plan' && !ui.menu && !ui.more) live.escape(); });
 addEventListener('click', (e) => { if (route(location.hash).view === 'plan') live.pressed(e); });
-addEventListener('keydown', (e) => { if (route(location.hash).view === 'backlog' && !ui.menu && !ui.more) backlog.keys(e, context, route(location.hash)); });
 
 const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
 
@@ -801,7 +791,6 @@ addEventListener('hashchange', async (e) => {
   if (from === 'now' && to === 'now') { draw(); return; } // a line was opened or shut: the list stays where it is
   if (from === 'decided' && to !== 'decided') decided.leave();
   if (from === 'new' && to !== 'new') starter.leave();
-  if (from !== 'backlog' && to === 'backlog') backlog.stale(route(location.hash).project);
   if (from !== 'plan' && to === 'plan') live.stale(route(location.hash).project);
   if (to !== 'plan') { live.leave(); document.body.classList.remove('selecting'); }
   // New is written in at once, so it's drawn before anything is waited for. With a keyboard the box has it straight
@@ -821,7 +810,7 @@ addEventListener('hashchange', async (e) => {
     box?.focus();
     box?.setSelectionRange(box.value.length, box.value.length);
   }
-  if (to !== 'chat' && to !== 'backlog' && to !== 'work') scrollTo(0, 0);
+  if (to !== 'chat' && to !== 'work') scrollTo(0, 0);
 });
 
 // A link away from these screens: say what's been seen first, as the next page would cut the request off.

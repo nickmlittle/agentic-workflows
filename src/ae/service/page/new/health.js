@@ -6,7 +6,7 @@ import { about, ask, facts, hundredths, limitOf, PARTS, roughly, SAYS, sizeOf, W
 import { h, say } from '../kit.js';
 import { many } from '../rules.js';
 import { long } from '../work-rules.js';
-import { leadChat } from './backlog-rules.js';
+import { leadChat } from './chat-rules.js';
 import { chevron } from './moves.js';
 import * as setup from './setup.js';
 
