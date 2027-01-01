@@ -28,6 +28,7 @@ globalThis.scrollTo = () => {};
 document.createElementNS = (space, tag) => document.createElement(tag);
 document.querySelectorAll = () => [];
 let under = null, later = 0, asleep = given.asleep || false, refused = given.refused || false, unreached = [];
+const strays = []; // what was asked outside the only place where the phone's cookie goes (ticket 402)
 document.elementFromPoint = () => under;
 const really = Date.now; Date.now = () => really() + later;
 const decision = (id, more = {}) => ({ decision: id, kind: 'question', project: 'p', conversation: 'talk', question: 'Only at spring tides?', about: {}, options: [{ id: 'spring', label: 'Only spring tides', detail: '' }, { id: 'all', label: 'Every day', detail: '' }], pick: ['spring'], pick_why: '', many: false, stream: null, task: null, ticket: '', title: 'The moon', plan: false, ...more });
@@ -41,7 +42,8 @@ answers.unseen = () => ({ conversations: unseen });
 answers.conversation = (path) => (given.earlier && path.includes('before=') ? { entries: given.earlier, decisions: [], more: false } : { entries: said, decisions: [], more: Boolean(given.earlier) });
 answers.answer = () => { const one = posted.at(-1)[1]; const was = waits.find((w) => w.decision === one.decision); waits = waits.filter((w) => w !== was); pressed = [{ ...was, press: 'p1', choices: one.choices, left: 6 }]; return { decision: { id: one.decision, state: 'open', pressed: 'p1' }, seconds: 6 }; };
 globalThis.fetch = async (path, init = {}) => {
-  const name = path.match(/^\/api\/(\w+)/)?.[1];
+  const name = path.match(/^\/api\/ae-phone\/(\w+)/)?.[1];
+  if (!name && path.startsWith('/api/')) strays.push(path);
   if (init.body) posted.push([name, JSON.parse(init.body)]);
   if (asleep || unreached.includes(name)) throw new Error('no route');
   if (name === 'pair') {
@@ -76,11 +78,13 @@ def shows(scenario, at="", waits=(), paired=True, stored=None, **given):
     values = {"stored": stored, "at": at, "given": {"waits": list(waits), **given}}
     code = BROWSER + "".join(f"const {name} = {json.dumps(value)};\n" for name, value in values.items()) + SETUP + (
         f"const out = [];\nawait import({(PHONE / 'phone.js').as_uri()!r}); await settle();\n"
-        f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);")
+        f"{scenario}\nprocess.stdout.write(JSON.stringify([out, strays])); process.exit(0);")
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
                           encoding="utf-8", timeout=NODE_MAY_TAKE)
     assert done.returncode == 0 and done.stdout, done.stderr
-    return json.loads(done.stdout)
+    out, strays = json.loads(done.stdout)
+    assert strays == []
+    return out
 
 
 def test_example_4_with_the_mac_asleep_the_phone_says_it_cant_reach_it_and_what_you_typed_is_kept():

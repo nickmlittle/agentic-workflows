@@ -8,6 +8,10 @@ the owner removes it on the Mac. A phone can ask for what's in `GETS` and `POSTS
 Serve hands each request on under this computer's name on the tailnet, which is the only name taken here. A request
 needs that name, a header that no other site can send without the browser asking first, and, to change anything, to
 come from ae's own page. One that Tailscale marks as from the internet is refused.
+
+Cookies ignore ports, so another program that the Mac serves under the same name gets the phone's cookie with what it is
+asked under the cookie's path. Hence `API`, which is ae's alone. That's against accidents only: a page that asks under
+that path on purpose still gets it sent.
 """
 
 from __future__ import annotations
@@ -35,12 +39,21 @@ CODE_LASTS = 5 * 60  # seconds
 TRIES = 10  # wrong ones, and the code is gone
 LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # none that looks like another
 COOKIE = "__Secure-ae-phone"
+API = "/api/ae-phone/"  # where the phone asks, and the only place its cookie goes
 KEPT_FOR = 400 * 24 * 60 * 60  # seconds, which is the longest a browser keeps one, and it's renewed at each visit
 HERE_WITHIN = 60  # seconds since a phone was last heard from, for it to be here now
 GETS = ("state", "now", "changes", "conversation", "work", "files", "picture", "tools", "building", "design", "unseen")
 POSTS = ("answer", "take_answer_back", "say", "seen", "retry", "anyway")
 PAGES = {"/": "/phone/index.html", "/sw.js": "/phone/sw.js"}  # the latter has to be at the top to look after all
 NOT_PAIRED = "This phone isn't paired with ae."
+UPDATED = "ae was updated. Close this page and open it again."
+ONLY = "Secure; HttpOnly; SameSite=Strict"  # the page can't read it, and no other site's request carries it
+# Until ticket 402 the cookie went with all of /api/, which other programs use too. This takes that one off a phone.
+FORGET_BEFORE = f"{COOKIE}=; Max-Age=0; Path=/api/; {ONLY}"
+
+
+def _cookie(token: str) -> str:
+    return f"{COOKIE}={token}; Max-Age={KEPT_FOR}; Path={API}; {ONLY}"
 
 
 class Code:
@@ -277,6 +290,16 @@ class Access:
 
 class Handler(web.Handler):
     server: PhoneServer
+    cookies: list[str]  # what goes back with this answer
+
+    def handle_one_request(self) -> None:
+        self.cookies = []  # a connection serves several requests
+        super().handle_one_request()
+
+    def end_headers(self) -> None:
+        for cookie in self.cookies:
+            self.send_header("Set-Cookie", cookie)
+        super().end_headers()
 
     def _get(self) -> None:
         self._must_be_from_the_tailnet()
@@ -288,25 +311,32 @@ class Handler(web.Handler):
         if not path.startswith("/api/"):
             kind, body = self._file(PAGES.get(path, path))
             return self._send(200, kind, body)
-        token = self._must_be_paired(("phone", (None, [self.server.address])))
+        ours = ("phone", (None, [self.server.address]))
+        if not path.startswith(API):
+            self._from_before(ours)
+        token = self._must_be_paired(ours)
         name, takes = self._request(path, {name: web.GETS[name] for name in GETS})
         self._serve(name, web._fitting(web._query(query, {**takes[0], **takes[1]}), *takes), token)
 
     def _post(self) -> None:
         self._must_be_from_the_tailnet()
-        if self.path == "/api/pair":
-            self._must_be_the_phones_page(("phone", ([self.server.address],)))
+        ours = ("phone", ([self.server.address],))
+        if not self.path.startswith(API):
+            self._from_before(ours)
+        if self.path == f"{API}pair":
+            self._must_be_the_phones_page(ours)
             given = web._fitting(self._body(), {}, {"code": web.TEXT})
             token = self.server.access.let_in(given.get("code", ""), self.headers.get("User-Agent") or "")
             return self._send_kept({}, token)
-        token = self._must_be_paired(("phone", ([self.server.address],)))
+        token = self._must_be_paired(ours)
         name, takes = self._request(self.path, {name: web.POSTS[name] for name in POSTS})
         self._serve(name, web._fitting(self._body(), *takes), token)
 
     def _request(self, path: str, requests: dict) -> tuple[str, tuple]:
-        if path[len("/api/"):] not in requests:
+        name = path[len(API):]
+        if name not in requests:
             raise web.Refused(404, "That can only be done on your Mac.")
-        return super()._request(path, requests)
+        return name, requests[name]
 
     def _must_be_from_the_tailnet(self) -> None:
         if "Tailscale-Funnel-Request" in self.headers:
@@ -317,22 +347,39 @@ class Handler(web.Handler):
         if self.headers.get_all("X-AE-Key") != [key] or self.headers.get_all("Origin") not in origins:
             raise web.Refused(403, "Only ae's own page may ask that.")
 
-    def _must_be_paired(self, ours: tuple) -> str:
-        self._must_be_the_phones_page(ours)
+    def _paired_token(self) -> str:
+        """The token of a paired phone, from the cookies. Empty if none of them has one."""
         given = [part.strip().partition("=") for header in self.headers.get_all("Cookie") or []
                  for part in header.split(";")]
         # Also another program on this name can set a cookie, so any one of them that's good will do.
-        for token in [value for name, _, value in given if name == COOKIE][:5]:
-            if self.server.access.phones.find(token):
-                return token
-        raise web.Refused(401, NOT_PAIRED)
+        tokens = [value for name, _, value in given if name == COOKIE][:5]
+        return next((token for token in tokens if self.server.access.phones.find(token)), "")
+
+    def _not_paired(self) -> web.Refused:
+        self.cookies = [FORGET_BEFORE]  # also a phone that was removed loses the old one
+        return web.Refused(401, NOT_PAIRED)
+
+    def _must_be_paired(self, ours: tuple) -> str:
+        self._must_be_the_phones_page(ours)
+        token = self._paired_token()
+        if not token:
+            raise self._not_paired()
+        return token
+
+    def _from_before(self, ours: tuple) -> None:
+        """Asked outside `API`, as by a page that was open when ae was updated. Nothing is done for it. The old cookie
+        still comes here, so this is also where a paired phone gets the new one before the old one goes."""
+        self._must_be_the_phones_page(ours)
+        token = self._paired_token()
+        self.cookies = [*([_cookie(token)] if token else []), FORGET_BEFORE]
+        raise web.Refused(404, UPDATED)
 
     def _serve(self, name: str, given: dict[str, Any], token: str) -> None:
         access = self.server.access
 
         def still_paired() -> None:
             if not access.phones.find(token):
-                raise web.Refused(401, NOT_PAIRED)
+                raise self._not_paired()
 
         still_paired()  # the rest of the request may come long after its headers did
         answer = getattr(access if name == "design" else access.requests, name)(**given)
@@ -342,10 +389,9 @@ class Handler(web.Handler):
         self._send_json(200, answer)
 
     def _send_kept(self, answer: dict, token: str) -> None:
-        """With the cookie, which the page itself can't read, and no other site's request carries."""
-        cookie = f"{COOKIE}={token}; Max-Age={KEPT_FOR}; Path=/api/; Secure; HttpOnly; SameSite=Strict"
-        self._send(200, "application/json", json.dumps(answer, ensure_ascii=False).encode(),
-                   {**self.server.headers, "Set-Cookie": cookie})
+        """With the cookie, made to last from now on."""
+        self.cookies = [_cookie(token), FORGET_BEFORE]
+        self._send_json(200, answer)
 
 
 class PhoneServer(web.Listener):

@@ -8,7 +8,10 @@ import json
 import socket
 import threading
 import time
+from email.message import Message
+from http.cookiejar import CookieJar
 from urllib.parse import urlsplit
+from urllib.request import Request
 
 import pytest
 from standin_tailscale import HOST, NAME, serving
@@ -20,6 +23,7 @@ from ae.service import phone, web
 
 ORIGIN = f"https://{HOST}"
 PAIRED = "__Secure-ae-phone"
+API = "/api/ae-phone/"  # where the phone asks, and the only place its cookie goes
 
 
 @pytest.fixture
@@ -72,7 +76,7 @@ def new_code(served):
 
 def paired(served, **headers):
     """The phone's token, as its cookie has it."""
-    status, said, answer = from_phone(served.server, "/api/pair", {"code": new_code(served)}, **headers)
+    status, said, answer = from_phone(served.server, API + "pair", {"code": new_code(served)}, **headers)
     assert status == 200, said
     return answer.headers["Set-Cookie"].split(";")[0].split("=", 1)[1]
 
@@ -111,17 +115,17 @@ def test_example_1_you_pair_your_phone_with_the_code_and_it_shows_what_needs_you
     assert len(shown["code"]) == 9 and shown["code"][4] == "-"
     assert shown["url"] == f"{ORIGIN}/#code={shown['code']}" and len(shown["qr"]) > 20
 
-    status, said, answer = from_phone(served.server, "/api/pair", {"code": shown["code"]},
+    status, said, answer = from_phone(served.server, API + "pair", {"code": shown["code"]},
                                       User_Agent="Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)")
     assert status == 200, said
     cookie = answer.headers["Set-Cookie"]
-    for part in ("; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/api/", "; Max-Age="):
+    for part in ("; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/api/ae-phone/", "; Max-Age="):
         assert part in cookie, cookie
     token = cookie.split(";")[0].split("=", 1)[1]
 
-    status, now, _ = from_phone(served.server, "/api/now", token=token)
+    status, now, _ = from_phone(served.server, API + "now", token=token)
     assert status == 200 and [one["decision"] for one in now["waits"]] == [decision]
-    status, said, _ = from_phone(served.server, f"/api/conversation?id={chat}", token=token)
+    status, said, _ = from_phone(served.server, f"{API}conversation?id={chat}", token=token)
     assert status == 200 and "entries" in said
     assert [one["name"] for one in mac(served, "phone")["phones"]] == ["iPhone"]
 
@@ -139,11 +143,11 @@ def test_example_2_you_approve_a_merge_from_the_phone_and_the_mac_shows_it_appro
     try:
         server.start()
         server.access.setup()
-        status, said, answer = from_phone(server, "/api/pair", {"code": server.access.pair()["code"]["code"]})
+        status, said, answer = from_phone(server, API + "pair", {"code": server.access.pair()["code"]["code"]})
         assert status == 200, said
         token = answer.headers["Set-Cookie"].split(";")[0].split("=", 1)[1]
         asked = world.question("merge")
-        status, said, _ = from_phone(server, "/api/answer", {"decision": asked["id"], "choices": ["yes"], "undoable": True},
+        status, said, _ = from_phone(server, API + "answer", {"decision": asked["id"], "choices": ["yes"], "undoable": True},
                                      token=token)
         assert status == 200 and said["seconds"]
         end = time.monotonic() + 30
@@ -162,9 +166,9 @@ def test_example_3_you_remove_the_phone_on_the_mac_and_it_cant_see_or_do_anythin
     chat, decision = waiting(served)
     set_up(served)
     token = paired(served)
-    rev = from_phone(served.server, "/api/state", token=token)[1]["rev"]
+    rev = from_phone(served.server, API + "state", token=token)[1]["rev"]
     heard = []
-    wait = threading.Thread(target=lambda: heard.append(from_phone(served.server, f"/api/changes?after={rev}", token=token)))
+    wait = threading.Thread(target=lambda: heard.append(from_phone(served.server, f"{API}changes?after={rev}", token=token)))
     wait.start()  # it's waiting for a change when the phone is removed
     time.sleep(0.2)
     (one,) = mac(served, "phone")["phones"]
@@ -174,12 +178,12 @@ def test_example_3_you_remove_the_phone_on_the_mac_and_it_cant_see_or_do_anythin
     assert heard[0][0] == 401 and "private" not in json.dumps(heard[0][1])
 
     for name in phone.GETS:
-        assert from_phone(served.server, f"/api/{name}?id={chat}", token=token)[0] == 401, name
+        assert from_phone(served.server, f"{API}{name}?id={chat}", token=token)[0] == 401, name
     for name in phone.POSTS:
-        assert from_phone(served.server, f"/api/{name}", {}, token=token)[0] == 401, name
-    status = from_phone(served.server, "/api/say", {"conversation": chat, "text": "Do it.", "once": "x"}, token=token)[0]
+        assert from_phone(served.server, f"{API}{name}", {}, token=token)[0] == 401, name
+    status = from_phone(served.server, API + "say", {"conversation": chat, "text": "Do it.", "once": "x"}, token=token)[0]
     assert status == 401 and "Do it." not in json.dumps(served.store.conversation(chat))
-    assert from_phone(served.server, "/api/answer", {"decision": decision, "choices": ["yes"]}, token=token)[0] == 401
+    assert from_phone(served.server, API + "answer", {"decision": decision, "choices": ["yes"]}, token=token)[0] == 401
     assert served.store.decision(decision)["state"] == "open"
 
 
@@ -188,9 +192,9 @@ def test_example_3_what_was_begun_before_the_phone_was_removed_does_nothing(serv
     chat, decision = waiting(served)
     set_up(served)
     token = paired(served)
-    say = held_back(served.server, "/api/say", {"conversation": chat, "text": "Sent after it was removed.",
+    say = held_back(served.server, API + "say", {"conversation": chat, "text": "Sent after it was removed.",
                                                 "once": "late"}, token)
-    yes = held_back(served.server, "/api/answer", {"decision": decision, "words": "Yes, plant them."}, token)
+    yes = held_back(served.server, API + "answer", {"decision": decision, "words": "Yes, plant them."}, token)
     (one,) = mac(served, "phone")["phones"]
     mac(served, "phone_remove", {"id": one["id"]})
     assert (say(), yes()) == (401, 401)
@@ -204,9 +208,9 @@ def test_example_5_a_phone_on_your_tailscale_network_that_isnt_paired_is_refused
     paired(served)  # another phone is, which lets nobody else in
     for token in (None, "", "A" * 43):
         for name in phone.GETS:
-            status, said, _ = from_phone(served.server, f"/api/{name}?id={chat}", token=token)
+            status, said, _ = from_phone(served.server, f"{API}{name}?id={chat}", token=token)
             assert status == 401 and set(said) == {"error"}, name
-        status = from_phone(served.server, "/api/answer", {"decision": decision, "choices": ["yes"]}, token=token)[0]
+        status = from_phone(served.server, API + "answer", {"decision": decision, "choices": ["yes"]}, token=token)[0]
         assert status == 401
     assert served.store.decision(decision)["state"] == "open"
     # The page's own files hold nothing private.
@@ -221,10 +225,10 @@ def test_only_what_was_signed_off_can_be_asked_for_from_a_phone(served):
     assert set(phone.GETS) <= set(web.GETS) and set(phone.POSTS) <= set(web.POSTS)
     assert set(phone.POSTS) == {"answer", "take_answer_back", "say", "seen", "retry", "anyway"}
     for name in (*(set(web.GETS) - set(phone.GETS)), "open", "key"):
-        assert from_phone(served.server, f"/api/{name}", token=token)[0] == 404, name
+        assert from_phone(served.server, f"{API}{name}", token=token)[0] == 404, name
     for name in (*(set(web.POSTS) - set(phone.POSTS)), "open", "key"):
-        assert from_phone(served.server, f"/api/{name}", {}, token=token)[0] == 404, name
-    assert from_phone(served.server, "/api/settings", token=token, method="PUT")[0] == 501
+        assert from_phone(served.server, f"{API}{name}", {}, token=token)[0] == 404, name
+    assert from_phone(served.server, API + "settings", token=token, method="PUT")[0] == 501
     for path in ("/..%2f..%2fphones.json", "/phones.json", "/phone/../new/index.html"):
         assert from_phone(served.server, path, token=token)[0] == 404, path
 
@@ -235,7 +239,7 @@ def test_the_phones_way_in_and_the_macs_are_apart(served):
     token = paired(served)
     mac_key = served.url.split("#key=")[1]
     # The Mac's key is nothing on the phone's port, and the phone's cookie nothing on the Mac's.
-    assert from_phone(served.server, "/api/state", X_AE_Key=mac_key)[0] == 403
+    assert from_phone(served.server, API + "state", X_AE_Key=mac_key)[0] == 403
     assert api(served, "state", X_AE_Key="phone", Cookie=f"{PAIRED}={token}")[0] == 403
     # The Mac's port takes no request under the tailnet's name, so Serve can't be put in front of it.
     assert api(served, "state", Host=HOST)[0] == 403
@@ -252,11 +256,11 @@ def test_a_request_that_isnt_the_phones_own_page_is_refused(served):
         {"X_AE_Key": None}, {"X_AE_Key": ""},
         {"Tailscale_Funnel_Request": "?1"},  # someone on the internet, which ae never asks Tailscale for
     ):
-        assert from_phone(served.server, "/api/say", say, token=token, **headers)[0] == 403, headers
+        assert from_phone(served.server, API + "say", say, token=token, **headers)[0] == 403, headers
     assert "From elsewhere." not in json.dumps(served.store.conversation(chat))
     for headers in ({"Host": "127.0.0.1:8437"}, {"Origin": "https://evil.example"}, {"X_AE_Key": None},
                     {"Tailscale_Funnel_Request": "?1"}):
-        assert from_phone(served.server, "/api/state", token=token, **headers)[0] == 403, headers
+        assert from_phone(served.server, API + "state", token=token, **headers)[0] == 403, headers
     assert from_phone(served.server, "/", Tailscale_Funnel_Request="?1")[0] == 403
 
 
@@ -264,12 +268,12 @@ def test_pairing_needs_the_phones_own_page_too(served):
     set_up(served)
     code = new_code(served)
     for headers in ({"Origin": "https://evil.example"}, {"X_AE_Key": None}, {"Host": "evil.example:8437"}):
-        assert from_phone(served.server, "/api/pair", {"code": code}, **headers)[0] == 403, headers
-    assert from_phone(served.server, "/api/pair", {"code": code})[0] == 200  # none of them used it up
+        assert from_phone(served.server, API + "pair", {"code": code}, **headers)[0] == 403, headers
+    assert from_phone(served.server, API + "pair", {"code": code})[0] == 200  # none of them used it up
 
 
 def tries(served, code):
-    return from_phone(served.server, "/api/pair", {"code": code})[0]
+    return from_phone(served.server, API + "pair", {"code": code})[0]
 
 
 def test_a_code_works_once_and_as_people_type_it(served):
@@ -323,7 +327,7 @@ def test_a_phone_stays_paired_when_ae_starts_again(home, page, stood_in):
         set_up(served)
         token = paired(served)
     with service.start(page, StandIn, port=0) as served:
-        status = from_phone(served.server, "/api/state", token=token)[0]
+        status = from_phone(served.server, API + "state", token=token)[0]
         assert status == 200
 
 
@@ -395,3 +399,137 @@ def test_a_design_opens_on_the_phone_until_its_removed(served):
     (one,) = mac(served, "phone")["phones"]
     mac(served, "phone_remove", {"id": one["id"]})
     assert served.server.access.addresses.design(address) is None
+
+
+# Ticket 402: other apps under the same name get the phone's cookie for the paths they use, as cookies ignore ports. So
+# it goes with ae's own requests only, and a phone paired before loses the one it had for all of /api/.
+
+OTHERS = [f"https://{NAME}{path}" for path in ("/", "/api/", "/api/things", "/api/state", "/api/ae", "/api/ae-phone-2/x")]
+OTHERS += [f"https://{NAME}:9000/api/things"]
+
+
+class Browser:
+    """The phone's cookies, kept and sent by the rules of a browser."""
+
+    def __init__(self, server):
+        self.server, self.jar = server, CookieJar()
+
+    def keeps(self, set_cookies, url):
+        class Answer:
+            def info(self):
+                headers = Message()
+                for one in set_cookies:
+                    headers["Set-Cookie"] = one
+                return headers
+
+        self.jar.extract_cookies(Answer(), Request(url))
+
+    def paired_before(self, token):
+        """The cookie as ae set it until now."""
+        self.keeps([f"{PAIRED}={token}; Max-Age=34560000; Path=/api/; Secure; HttpOnly; SameSite=Strict"],
+                   f"{ORIGIN}/api/state")
+
+    def sends(self, url):
+        request = Request(url)
+        self.jar.add_cookie_header(request)
+        return request.get_header("Cookie")
+
+    def asks(self, path, body=None, **headers):
+        url = f"{ORIGIN}{path}"
+        status, said, answer = from_phone(self.server, path, body, Cookie=self.sends(url), **headers)
+        self.keeps(answer.headers.get_all("Set-Cookie") or [], url)
+        return status, said
+
+    def kept(self):
+        return sorted((one.path, one.value) for one in self.jar)
+
+
+def only_ae_gets_it(browser):
+    assert not [url for url in OTHERS if browser.sends(url)]
+
+
+def removed(served):
+    (one,) = mac(served, "phone")["phones"]
+    mac(served, "phone_remove", {"id": one["id"]})
+
+
+def test_the_phones_cookie_goes_with_aes_own_requests_and_no_others(served):
+    set_up(served)
+    browser = Browser(served.server)
+    assert browser.asks(API + "pair", {"code": new_code(served)})[0] == 200
+    ((path, token),) = browser.kept()
+    assert path == API and browser.sends(f"{ORIGIN}{API}changes?after=1") == f"{PAIRED}={token}"
+    only_ae_gets_it(browser)
+    assert browser.asks(API + "state")[0] == 200 and browser.kept() == [(API, token)]
+    only_ae_gets_it(browser)
+
+
+def test_a_phone_paired_before_stays_signed_in_and_loses_the_old_cookie_when_it_opens_ae(served):
+    set_up(served)
+    token = paired(served)
+    browser = Browser(served.server)
+    browser.paired_before(token)
+    assert browser.sends(f"https://{NAME}/api/things")  # as it was
+    assert browser.asks(API + "state")[0] == 200  # the first thing the page asks
+    assert browser.kept() == [(API, token)]
+    only_ae_gets_it(browser)
+    assert browser.asks(API + "now")[0] == 200
+
+
+@pytest.mark.parametrize("why", ["removed", "unknown"])
+def test_a_phone_that_isnt_signed_in_any_more_loses_the_old_cookie_when_it_opens_ae(served, why):
+    set_up(served)
+    token = paired(served) if why == "removed" else "A" * 43
+    if why == "removed":
+        removed(served)
+    browser = Browser(served.server)
+    browser.paired_before(token)
+    assert browser.asks(API + "state")[0] == 401
+    assert browser.kept() == []
+
+
+def test_pairing_anew_drops_the_old_cookie_too(served):
+    set_up(served)
+    browser = Browser(served.server)
+    browser.paired_before("A" * 43)
+    assert browser.asks(API + "pair", {"code": new_code(served)})[0] == 200
+    assert [path for path, _ in browser.kept()] == [API]
+    assert browser.asks(API + "state")[0] == 200
+
+
+def test_a_page_left_open_over_the_update_does_nothing_and_is_told_to_open_ae_again(served):
+    """It still asks under /api/, where the old cookie comes. That's where a paired phone gets the new one."""
+    chat, decision = waiting(served)
+    set_up(served)
+    token = paired(served)
+    for path, body in (("/api/changes?after=0", None), ("/api/say", {"conversation": chat, "text": "From before.", "once": "1"}),
+                       ("/api/answer", {"decision": decision, "choices": ["yes"]}), ("/api/pair", {"code": "AAAA-AAAA"})):
+        browser = Browser(served.server)
+        browser.paired_before(token)
+        status, said = browser.asks(path, body)
+        assert status == 404 and "Close this page" in said["error"] and set(said) == {"error"}, path
+        assert browser.kept() == [(API, token)], path
+    assert "From before." not in json.dumps(served.store.conversation(chat))
+    assert served.store.decision(decision)["state"] == "open"
+
+
+def test_a_page_left_open_on_a_removed_phone_only_loses_the_old_cookie(served):
+    set_up(served)
+    token = paired(served)
+    removed(served)
+    browser = Browser(served.server)
+    browser.paired_before(token)
+    assert browser.asks("/api" + "/state")[0] == 404
+    assert browser.kept() == []
+
+
+def test_only_aes_own_page_can_make_a_phone_drop_or_move_its_cookie(served):
+    """A link from elsewhere carries no cookie, and the answer to it mustn't sign the phone out."""
+    set_up(served)
+    token = paired(served)
+    for headers in ({"X_AE_Key": None}, {"Tailscale_Funnel_Request": "?1"}, {"Host": "evil.example:8437"}):
+        for path in (API + "state", "/api" + "/state"):
+            browser = Browser(served.server)
+            browser.paired_before(token)
+            assert browser.asks(path, **headers)[0] == 403, (path, headers)
+            assert browser.kept() == [("/api/", token)], (path, headers)

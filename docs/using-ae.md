@@ -345,7 +345,9 @@ The app on your Mac can be reached from your phone over [Tailscale](https://tail
 2. In the app on the Mac, open **Settings**, then **Phone**. Press **Set it up**. It runs `tailscale serve --bg --https=8437 http://127.0.0.1:8437`, once. `ae` never uses Funnel, which would open it to the internet.
 3. Press **Pair a phone** and scan the code with the phone's camera. It works once, for 5 minutes. A Home Screen shortcut may ask to be paired once more.
 
-A paired phone stays signed in until you press **Remove** on the Mac. Its sign-in is a cookie, which your browser also sends to any other `https` page that the Mac serves under the same name, so don't serve something there that you don't trust. `ae` goes on listening on the Mac only: Tailscale hands the phone on to it. To take the address away again, run `tailscale serve --https=8437 off`.
+A paired phone stays signed in until you press **Remove** on the Mac. Its sign-in is a cookie, and cookies ignore ports, so other `https` pages that the Mac serves under the same name are within its reach. It goes only with requests under `/api/ae-phone/`, which is `ae`'s own, so another program there doesn't get it by accident. That's no guard against one that means to: its page can have the phone ask it for something under that path, and the cookie goes with it. So don't serve something there that you don't trust. `ae` goes on listening on the Mac only: Tailscale hands the phone on to it. To take the address away again, run `tailscale serve --https=8437 off`.
+
+If you paired a phone with an earlier `ae`, its cookie still goes with everything under `/api/`. After updating, with the app running, close `ae` on the phone and open it again, once in each place you use it: a browser and a Home Screen shortcut each keep their own cookie. That takes the old one off, also on a phone that you've removed, and a paired phone stays signed in. Do it before you serve another program under the Mac's name.
 
 ## Keeping a project's work on this laptop
 
