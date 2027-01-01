@@ -236,6 +236,8 @@ class Live(Reviews, Running):
                 back = self._words_back(project, old, new)
             said = f"“{title}” is now labelled {LABELS[label]}." if label else f"Changed “{title}”."
             plan["titles"][number] = title
+            for one in (each for its in plan["running"] for each in its["tickets"] if each["id"] == number):
+                one.update(title=title, text=text)
             chat = self._check_edit(project, plan, number, old, new)
             view = self._done(project, plan, before, said, back)
             return {**view, "tell": chat} if chat else view
@@ -391,5 +393,8 @@ class Live(Reviews, Running):
             before["next"] = max(before["next"], now["next"])
             before.update({name: now[name] for name in rules.KEPT})
             self.store.set_live(project, before)
-            joins = then() if then else {}
+            decisions = (then() if then else {}).get("decisions", [])
+            # Anything that's back in a running build joins it, or is held for their yes.
+            decisions += self._settle_all(project).get("decisions", [])
+            joins = {"decisions": decisions} if decisions else {}
             return {**self.view(project), **joins, "said": f"Taken back: {words}"}

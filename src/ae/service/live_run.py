@@ -32,6 +32,14 @@ class Running:
     def _made(self, build: Row) -> Row:
         return self.store.decision(build["decision"])["outcome"].get("made", {})
 
+    def _failed(self, build: Row) -> Row | None:
+        """The first of the build's yeses that ae couldn't make."""
+        for id in [build["decision"], *build.get("adds", ())]:
+            one = self.store.decision(id)
+            if one["outcome"].get("made", {}).get("state") == backlog.FAILED:
+                return one
+        return None
+
     def _stream(self, project: str, build: Row) -> Row | None:
         epic = self._made(build).get("epic")
         return self.store.stream_of(project, epic) if epic else None
@@ -50,15 +58,19 @@ class Running:
         by_id = {one.id: one for one in found}
         shown = []
         for its in plan["running"]:
-            how, stream = self._made(its), self._stream(project, its)
+            failed, stream = self._failed(its), self._stream(project, its)
             merged = self._merged(project, its)
             rows = []
             for one in its["tickets"]:
                 number = one["id"]
                 going = next((task for task in self._work_on(project, number) if task["state"] == workflow.GOING), None)
                 state = "merged" if number in merged else "building" if going else "waiting"
+                more = {}
+                if going and state == "building":
+                    stage = self.store.work(going["id"]).stage
+                    more = {"held": going["held"], "review": bool(stage) and stage["plan"].get("role") == workflow.REVIEWER}
                 rows.append(self._row(plan, by_id.get(number), one, state,
-                                      task=going["id"] if going else "", paused=bool(going and going["paused"])))
+                                      task=going["id"] if going else "", paused=bool(going and going["paused"]), **more))
             joining = [by_id[one] for one in plan["joining"].get(its["id"], ()) if one in by_id]
             for one in joining:
                 state = "held" if one.id in plan["held"] else "new"
@@ -67,7 +79,7 @@ class Running:
             look = self._look(plan, its["id"], new) if new else {"look": "", "why": "", "tries": 0}
             shown.append({
                 "id": its["id"], "name": its["name"], "outcome": its["outcome"], "tickets": rows,
-                "why": how.get("why", "") if how.get("state") == backlog.FAILED else "",
+                "why": failed["outcome"]["made"].get("why", "") if failed else "",
                 "stream": stream["id"] if stream else "", "paused": bool(stream) and stream["state"] == streams.PAUSED,
                 "follow": next((each["name"] for each in plan["builds"] if each["from"] == its["id"]), f"{its['name']}: follow-up"),
                 "review": {"look": look["look"], "why": look["why"], "tries": look["tries"], "new": len(new)},
@@ -77,7 +89,7 @@ class Running:
     @staticmethod
     def _row(plan: rules.Plan, ticket: tickets.Ticket | None, its: Mapping[str, Any], state: str, **more: Any) -> Row:
         number = its["id"]
-        return {"id": number, "title": ticket.title if ticket else its["title"], "text": ticket.text if ticket else "",
+        return {"id": number, "title": ticket.title if ticket else its["title"], "text": ticket.text if ticket else its.get("text", ""),
                 "type": ticket.type if ticket and number not in plan["plain"] else "", "state": state,
                 "minutes": plan["looked"].get(number, {}).get("minutes", 0), "tried": plan["tried"].get(number, ""), **more}
 
@@ -91,8 +103,8 @@ class Running:
         held = [one for one in plan["joining"].get(build["id"], ()) if one in plan["held"]]
         if not held:
             return None
-        longer = sum(plan["looked"][one]["minutes"] for one in held if one in plan["looked"])
-        return {"longer": longer, "total": self._total(plan, build) + longer, "count": len(held)}
+        total = self._total(plan, build) + sum(plan["looked"].get(one, {}).get("minutes", 0) for one in held)
+        return {"longer": total - build.get("agreed", self._total(plan, build)), "total": total, "count": len(held)}
 
     @staticmethod
     def _total(plan: rules.Plan, build: Row) -> int:
@@ -128,7 +140,8 @@ class Running:
         items = [{"ticket": one, "title": found[one].title[:300], "level": found[one].level or tickets.EVERYDAY,
                   "files": [each.strip() for each in found[one].touches.split(",") if each.strip()]} for one in numbers]
         decision = self.store.join_build(build["decision"], items, hours)
-        build["tickets"] += [{"id": one, "title": found[one].title} for one in numbers]
+        build.setdefault("adds", []).append(decision["id"])
+        build["tickets"] += [{"id": one, "title": found[one].title, "text": found[one].text} for one in numbers]
         plan["joining"][build["id"]] = [one for one in plan["joining"].get(build["id"], ()) if one not in numbers]
         plan["held"] = [one for one in plan["held"] if one not in numbers]
         plan["stopped"] = [one for one in plan["stopped"] if one not in numbers]
@@ -169,7 +182,11 @@ class Running:
     def _why_not_stop(self, project: str, number: str) -> None:
         for task in self._work_on(project, number):
             if task["state"] in (workflow.PROPOSED, workflow.GOING):
-                if why := workflow.why_not_drop(self.store.work(task["id"])):
+                work = self.store.work(task["id"])
+                if work.going:  # an agent at it is stopped with the drop. A merge isn't cut off.
+                    if work.going["role"] == workflow.AE:
+                        raise AeError(f"Ticket {number} is merging right now. Nothing changed.", "In a minute it shows as merged.")
+                elif why := workflow.why_not_drop(work):
                     raise AeError(why)
 
     def _leave(self, project: str, build: str, number: str, drop: Callable[[str], None] | None = None) -> None:
@@ -249,6 +266,7 @@ class Running:
             if not follow:
                 follow = rules._new_build(plan, build, "")
                 follow["outcome"] = f"You get: {title}."[:300]
+            self._same_design(plan, its, follow["id"])
             if number in plan["backlog"]:
                 plan["backlog"].remove(number)
             follow["tickets"].insert(0, number)
@@ -271,12 +289,18 @@ class Running:
             going = [one["id"] for one in its["tickets"] if one["id"] not in merged]
             for number in going:
                 self._why_not_stop(project, number)
-            started = [one for one in going if any(task["state"] == workflow.GOING for task in self._work_on(project, one))]
+            # Kept before anything leaves, so that a try after a failure puts all of it in the same place.
+            had = its.get("finishing", {"rest": [], "started": []})
             waiting = list(plan["joining"].get(build, ()))
+            its["finishing"] = {
+                "rest": list(dict.fromkeys([*had["rest"], *going, *waiting])),
+                "started": list(dict.fromkeys([*had["started"], *(
+                    one for one in going if any(task["state"] == workflow.GOING for task in self._work_on(project, one)))]))}
+            self.store.set_live(project, self._keepable(plan))
             for number in going:
                 self._leave(project, build, number, drop)
             plan, its = self._a_running(project, build)
-            rest = [*going, *waiting]
+            rest, started = its["finishing"]["rest"], its["finishing"]["started"]
             plan["joining"].pop(build, None)
             plan["held"] = [one for one in plan["held"] if one not in rest]
             plan["review"].pop(build, None)
@@ -287,6 +311,7 @@ class Running:
                 if not follow:
                     follow = rules._new_build(plan, build, "")
                     follow["outcome"] = its["outcome"]
+                self._same_design(plan, its, follow["id"])
                 follow["tickets"] += rest
             else:
                 plan["backlog"][:0] = rest
@@ -299,6 +324,11 @@ class Running:
             words = "Finished" if done else "Cancelled"
             return {**self.view(project), "tell": chat, "said": f"{words} {name}. {rules.plural(len(rest))} went {went}."}
 
+    @staticmethod
+    def _same_design(plan: rules.Plan, build: Row, follow: str) -> None:
+        if build.get("design"):
+            plan["design"].setdefault(follow, build["design"])
+
     def _no_undo(self, project: str) -> None:
         """What was done before this can't be taken back without undoing it too."""
         self._undo.pop(project, None)
@@ -307,7 +337,8 @@ class Running:
         """A running build is over, with its stream: done if anything of it merged, and else dropped."""
         made, stream = self._made(build), self._stream(project, build)
         merged = self._merged(project, build)
-        tickets_ = [{"id": one["id"], "title": one["title"]} for one in build["tickets"] if one["id"] in merged]
+        tickets_ = [{"id": one["id"], "title": one["title"], "text": one.get("text", "")}
+                    for one in build["tickets"] if one["id"] in merged]
         if epic := made.get("epic"):
             tracker = self._tracker(project)
             if tracker.show(epic).status not in tickets.CLOSED:
@@ -319,6 +350,7 @@ class Running:
         if stream and stream["state"] not in streams.OVER:
             self.store.change_stream(stream["id"], state=state)
         plan["running"] = [one for one in plan["running"] if one["id"] != build["id"]]
+        self._no_undo(project)  # an Undo can't open it again
         if tickets_:
             plan["finished"].insert(0, {"id": build["id"], "name": build["name"], "outcome": build["outcome"],
                                         "tickets": tickets_, "note": note})
@@ -338,7 +370,7 @@ class Running:
         closed = False
         for its in list(plan["running"]):
             merged = self._merged(project, its)
-            if (self._made(its).get("state") != backlog.MADE or plan["joining"].get(its["id"])
+            if (self._made(its).get("state") != backlog.MADE or plan["joining"].get(its["id"]) or "finishing" in its
                     or any(one["id"] not in merged for one in its["tickets"])):
                 continue
             count = len(its["tickets"])
@@ -350,6 +382,13 @@ class Running:
         if closed:
             self.store.set_live(project, self._keepable(plan))
         return closed
+
+    def close_finished(self, project: str) -> None:
+        """For when nobody has the screen open. The tickets are read only if a build is all merged."""
+        with self._lock:
+            kept = self.store.live(project) or rules.NEW
+            if any(all(one["id"] in self._merged(project, its) for one in its["tickets"]) for its in kept.get("running", ())):
+                self._close_merged(project, self._tickets(project))
 
     # Trying.
 

@@ -1,11 +1,12 @@
 """A build on Plan and backlog that's running: it's changed, and it finishes."""
 
+from types import SimpleNamespace
+
 import pytest
 
-from ae import tickets
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import planning
+from ae.service import live_run, planning
 
 from test_service_live_review import a_build, ask, made, number, ready, review_tool, said, switched  # noqa: F401
 
@@ -241,3 +242,130 @@ def test_not_right_in_a_running_build_joins_it_as_new(made):
     r.merge("One")
     r.take(r.live.tried(r.project, r.ids["One"], False))
     assert r.states()["Fix: One"] == "new"
+
+
+def at_work(monkeypatch, store, role):
+    """An agent, or ae at a merge, is going at whatever work there is."""
+    monkeypatch.setattr(store, "work", lambda id: SimpleNamespace(
+        task={"state": workflow.GOING}, going={"role": role}, last={"role": role}, stage=None))
+
+
+def test_stop_and_finish_work_while_a_builder_is_at_it(made, monkeypatch):
+    r = Running(made)
+    one, two = r.work("One")["id"], r.work("Two")["id"]
+    at_work(monkeypatch, r.store, workflow.BUILDER)
+    stopped = []
+    r.take(r.live.stop(r.project, r.build, r.ids["One"], stopped.append))
+    r.take(r.live.finish(r.project, r.build, "backlog", stopped.append))
+    assert stopped == [one, two]
+
+
+def test_whats_merging_right_now_isnt_stopped(made, monkeypatch):
+    r = Running(made)
+    r.work("One")
+    at_work(monkeypatch, r.store, workflow.AE)
+    with pytest.raises(AeError, match="merging"):
+        r.live.stop(r.project, r.build, r.ids["One"], lambda _: None)
+
+
+def test_a_finish_that_the_tracker_failed_halfway_ends_the_same_when_tried_again(made, monkeypatch):
+    r = Running(made)
+    r.jot("Else")
+    real, calls = live_run.out_of_epic, []
+
+    def failing(tracker, epic, number):
+        calls.append(number)
+        if len(calls) == 2:
+            raise AeError("GitHub can't be reached.")
+        real(tracker, epic, number)
+
+    monkeypatch.setattr(live_run, "out_of_epic", failing)
+    with pytest.raises(AeError):
+        r.live.finish(r.project, r.build, "backlog")
+    view = r.take(r.live.finish(r.project, r.build, "backlog"))
+    assert [one["title"] for one in view["backlog"]] == ["One", "Two", "Else"] and view["running"] == []
+
+
+def test_an_addition_that_couldnt_be_made_says_so_and_can_be_tried_again(made, monkeypatch):
+    r = Running(made)
+    three = r.jot("Three")
+    r.take(r.live.move(r.project, [three], r.build))
+    view, chat = r.take_review()
+    sent = []
+    r.live.reviewed(r.project, chat, r.build, "ready", {"tickets": [{"ticket": three, "minutes": 10}]}, sent.append)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(r.tracker), "link", lambda *_, **__: (_ for _ in ()).throw(AeError("GitHub can't be reached.")))
+        planning.start(r.store, r.tracker, sent[0]["id"])
+    assert "GitHub can't be reached." in r.run()["why"]
+    view = r.take(r.live.start(r.project, r.build, "again"))
+    assert r.run()["why"] == "" and three in r.covered()
+
+
+def test_undo_isnt_offered_once_a_stop_has_finished_the_build(made):
+    r = Running(made)
+    r.merge("One")
+    view = r.take(r.live.stop(r.project, r.build, r.ids["Two"]))
+    assert view["running"] == [] and view["undo"] is None
+    assert [one["title"] for one in view["builds"][0]["tickets"]] == ["Two"]
+
+
+def held(made):
+    r = Running(made, minutes=100)
+    three = r.jot("Three")
+    r.take(r.live.move(r.project, [three], r.build))
+    view, chat = r.take_review()
+    r.live.reviewed(r.project, chat, r.build, "ready", {"tickets": [{"ticket": three, "minutes": 90}]}, lambda _: None)
+    return r, three
+
+
+def test_undo_of_putting_them_in_the_next_build_asks_again(made):
+    r, three = held(made)
+    view = r.take(r.live.move(r.project, [three], "new", after=r.build))
+    r.take(r.live.undo(r.project, view["undo"]["press"]))
+    assert r.states()["Three"] == "held" and r.run()["ask"]
+
+
+def test_a_held_ticket_thats_edited_is_reviewed_again(made):
+    r, three = held(made)
+    r.take(r.live.edit(r.project, three, text="Much more of it."))
+    assert r.states()["Three"] == "new" and r.run()["ask"] is None and r.run()["review"]["new"] == 1
+
+
+def test_the_time_question_says_how_much_longer_than_agreed(made):
+    r = Running(made, minutes=100)
+    for title, minutes in (("Small", 40), ("Big", 50)):
+        number_ = r.jot(title)
+        r.take(r.live.move(r.project, [number_], r.build))
+        view, chat = r.take_review()
+        sent = []
+        r.live.reviewed(r.project, chat, r.build, "ready", {"tickets": [{"ticket": number_, "minutes": minutes}]}, sent.append)
+        r.take({"decisions": sent})
+    assert r.run()["ask"] == {"longer": 90, "total": 290, "count": 1}
+
+
+def test_a_follow_up_keeps_the_design(made):
+    r = Running(made)
+    saved = r.store.live(r.project)
+    saved["running"][0]["design"] = {"name": "Cards", "version": 1, "key": "a", "set": "s"}
+    r.store.set_live(r.project, saved)
+    r.take(r.live.finish(r.project, r.build, "follow"))
+    saved = r.store.live(r.project)
+    assert saved["design"][saved["builds"][0]["id"]]["name"] == "Cards"
+
+
+def test_what_merged_still_says_what_it_did(made):
+    r = Running(made)
+    r.take(r.live.edit(r.project, r.ids["One"], text="The header, on every page."))
+    r.merge("One", "Two")
+    for each in r.ids.values():
+        r.tracker.set_status(each, "done")
+    r.live.stale(r.project)
+    view = r.view()
+    assert view["finished"][0]["tickets"][0]["text"] == "The header, on every page."
+
+
+def test_a_build_closes_without_anyone_opening_the_screen(made):
+    r = Running(made)
+    r.merge("One", "Two")
+    r.live.close_finished(r.project)
+    assert r.store.live(r.project)["running"] == []

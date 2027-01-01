@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping
 
 from ae import tickets
 from ae.errors import AeError
-from ae.rules import backlog, live as rules, planning
+from ae.rules import live as rules, planning
 
 Row = dict[str, Any]
 
@@ -164,6 +164,7 @@ class Reviews:
                                              "tickets": [*dict.fromkeys([*checked, number])]}
                 return chat
         del plan["looked"][number]
+        plan["held"] = [one for one in plan["held"] if one != number]  # its time isn't known any more
         return ""
 
     def _name_both(self, plan: rules.Plan, project: str, first: str, second: str) -> str:
@@ -302,13 +303,12 @@ class Reviews:
             plan["review"].pop(build, None)
             plan["running"].append({"id": build, "name": its["name"], "outcome": its["outcome"], "decision": decision["id"],
                                     "agreed": shown["minutes"], "design": design,
-                                    "tickets": [{"id": one.id, "title": one.title} for one in found]})
+                                    "tickets": [{"id": one.id, "title": one.title, "text": one.text} for one in found]})
             self.store.set_live(project, self._keepable(plan))
             return {**self.view(project), "decision": decision, "said": f"Started {its['name']}."}
 
     def _start_again(self, project: str, had: Row, once: str) -> Row:
         """Pressed twice, or "Try again" where ae couldn't make it."""
-        decision = self.store.decision(had["decision"])
-        if decision["outcome"].get("made", {}).get("state") == backlog.FAILED:
-            decision = self.store.make_again(decision["id"])
+        failed = self._failed(had)
+        decision = self.store.make_again(failed["id"]) if failed else self.store.decision(had["decision"])
         return {**self.view(project), "decision": decision}

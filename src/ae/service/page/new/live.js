@@ -320,7 +320,7 @@ const tryActs = (t) => !t.tried && h('div', { class: 'lp-acts' },
 
 function runningDetails(t, b) {
   if (ui.edit?.ticket === t.id) return editor(t);
-  const words = h('p', {}, t.text || 'No words yet.');
+  const words = [h('p', {}, t.text || 'No words yet.'), t.held && h('p', { class: 'lp-hint' }, t.held)];
   if (t.state === 'merged') return h('div', { class: 'lp-more' }, words, h('p', { class: 'lp-hint' }, 'Merged, so it can\'t be taken out. If it\'s wrong, say “Not right” and it becomes a fix.'), tryActs(t));
   const edit = editing(t);
   if (t.state === 'building') {
@@ -336,10 +336,13 @@ function runningDetails(t, b) {
     ['A follow-up build', () => move([t.id], 'new', { after: b.id }), 'tonext'],
     ['Backlog', () => move([t.id], 'backlog', { top: true }), 'toback'],
   ];
+  const here = b.tickets.findIndex((each) => each.id === t.id);
+  const below = b.tickets.slice(here).filter((each) => ['waiting', 'new', 'held'].includes(each.state)).map((each) => each.id);
   return h('div', { class: 'lp-more' }, words,
     h('div', { class: 'lp-acts' }, btn('Edit', `editw:${t.id}`, edit('edit', t.title, t.text)), menu(`v:${t.id}`, `Move ${t.title}`, places, 'Move'),
       menu(`m:${t.id}`, `More for ${t.title}`, [
         ['Split in two', edit('split', `${t.title}: first part`, `${t.title}: the rest`), 'split'],
+        here > 0 && below.length > 1 && [`Split the build here (${below.length} go on)`, () => move(below, 'new', { after: b.id }), 'here'],
         ...Object.entries(says.LABELS).filter(([type]) => type !== t.type).map(([type, name]) => [`Label: ${name}`, () => send('live_edit', { ticket: t.id, label: type }), `lb:${type}`]),
         ['Drop', () => send('live_drop', { ticket: t.id }), 'drop'],
       ])));
@@ -353,7 +356,7 @@ function timeQuestion(b) {
     h('p', {}, `${says.plural(held.length)} more than you agreed to: ${held.map((t) => t.title).join(', ')}. The rest carries on meanwhile.`),
     h('div', { class: 'lp-acts' },
       btn(`Keep, about ${says.duration(b.ask.total)}`, `keep:${b.id}`, () => send('live_keep', { build: b.id }), 'yes'),
-      btn(next ? 'Put them in the next build' : 'Put them in a follow-up', `putnext:${b.id}`, () => move(held.map((t) => t.id), next ? next.id : 'new', next ? {} : { after: b.id })),
+      btn(next ? 'Put them in the next build' : 'Put them in a follow-up', `putnext:${b.id}`, () => move(held.map((t) => t.id), next ? next.id : 'new', next ? { top: true } : { after: b.id })),
       btn('Talk about it', `talkq:${b.id}`, () => talk(on, ctx), 'quiet')));
 }
 
@@ -367,7 +370,7 @@ function finishPanel(b) {
   };
   return h('div', { class: 'lp-panel' }, h('h3', {}, merged ? `Finish ${b.name} here?` : `Cancel ${b.name}?`),
     h('p', {}, [merged ? `${says.plural(merged)} merged, and stay merged.` : 'Nothing has merged.', going ? `${says.plural(going)} being built ${going === 1 ? 'is' : 'are'} stopped, with the work kept.` : '', rest ? `${says.plural(rest)} not started.` : ''].filter(Boolean).join(' ')),
-    h('div', {}, h('p', { class: 'lp-hint' }, `What's left, ${says.plural(going + rest)}, goes`), choice('backlog', 'to the top of the backlog'), choice('follow', 'into a follow-up build')),
+    h('div', {}, h('p', { class: 'lp-hint' }, `What's left, ${says.plural(going + rest)}, goes`), choice('backlog', 'to the top of the backlog'), choice('follow', b.design ? 'into a follow-up build, on the same design' : 'into a follow-up build')),
     h('p', { class: 'lp-hint' }, 'This can\'t be undone.'),
     h('div', { class: 'lp-acts' }, btn(merged ? 'Finish here' : 'Cancel the build', 'dofinish', async () => { if (await send('live_finish', { build: b.id, to: p.to })) { ui.panel = null; draw(); } }, 'go'),
       btn('Keep it as it is', 'keepit', () => { ui.panel = null; draw(); }, 'quiet')));
@@ -405,7 +408,7 @@ function finishedView(done) {
     h('button', { type: 'button', class: 'muted', 'data-f': `done:${f.id}`, 'aria-expanded': String(ui.shown === f.id), onclick: () => { ui.shown = ui.shown === f.id ? '' : f.id; draw(); } }, `${f.name}, finished. ${f.note}`),
     ui.shown === f.id && h('ul', { class: 'lp-rows' }, f.tickets.map((t) => h('li', { class: 'lp-row' },
       h('div', { class: 'lp-line' }, h('span', { class: 'lp-grip', 'aria-hidden': 'true' }), h('span', { class: 'lp-name' }, mark('merged'), t.title), h('span', { class: 'lp-hint lp-state' }, says.state({ ...t, state: 'merged' }, f))),
-      h('div', { class: 'lp-more' }, tryActs(t))))))));
+      h('div', { class: 'lp-more' }, h('p', {}, t.text || 'No words yet.'), tryActs(t))))))));
 }
 
 /** To each build that waits for the owner, one press after another. */

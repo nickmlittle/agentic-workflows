@@ -39,6 +39,7 @@ const STATES = { building: 'Building', waiting: 'Waiting', held: 'Waits for your
 export function state(t, build) {
   if (t.state === 'merged') return t.tried === 'ok' ? 'Merged, looks right' : t.tried === 'no' ? 'Merged, a fix is lined up' : 'Merged';
   if (t.state === 'building' && t.paused) return 'Paused by you';
+  if (t.state === 'building' && (t.held || t.review)) return t.held ? 'Stuck' : 'In review';
   if (t.state !== 'new') return STATES[t.state];
   return build.review?.look === 'looking' || build.review?.look === 'planning' ? 'Being reviewed' : 'Not reviewed yet';
 }

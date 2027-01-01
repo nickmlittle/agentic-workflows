@@ -302,6 +302,7 @@ class Requests:
         def look(project: dict) -> None:
             try:
                 streams.look(self.store, project["id"], tickets_of(project), self._stopping.is_set)
+                self._live.close_finished(project["id"])
             except Exception:
                 if not self.store.closed:
                     traceback.print_exc()

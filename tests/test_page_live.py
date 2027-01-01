@@ -218,6 +218,13 @@ def test_a_running_build_says_what_has_become_of_each_ticket():
     assert found == ["pause:b9", "try:1", "b:b9"]
 
 
+def test_one_in_review_or_stuck_says_so_and_why():
+    rows = ({"id": "1", "title": "One", "state": "building", "review": True, "held": ""},
+            {"id": "2", "title": "Two", "state": "building", "review": False, "held": "The checks fail."})
+    text = page("""await tap('t:2'); out.push(main().textContent);""", view=a_running(*rows))[0]
+    assert "In review" in text and "Stuck" in text and "The checks fail." in text
+
+
 def test_you_stop_a_ticket_thats_being_built_with_one_press_that_names_where_it_goes():
     """2. "You stop a ticket that's being built: it goes to that build's follow-up, and the rest carries on"."""
     words, posts = page("""await tap('t:2'); out.push(byF('stop:2').textContent); await tap('stop:2'); out.push(posted);""",
@@ -251,3 +258,10 @@ def test_a_merged_ticket_is_tried_and_a_finished_build_is_listed():
                                   "tickets": [{"id": "7", "title": "Header", "tried": ""}]}]}
     text = page("""await tap('done:b1'); out.push(main().textContent);""", view=done)[0]
     assert "Old, finished. All 1 merged." in text and "Looks right" in text
+
+
+def test_you_split_a_running_build_at_a_waiting_ticket():
+    rows = [{"id": str(n), "title": f"T{n}", "state": state} for n, state in enumerate(("merged", "waiting", "waiting"), 1)]
+    found = page("""await tap('t:2'); await tap('m:2'); await tap('here'); out.push(posted.at(-1));""",
+                 view=a_running(*rows))[0]
+    assert found[0] == "live_move" and found[1]["tickets"] == ["2", "3"] and found[1]["to"] == "new"
