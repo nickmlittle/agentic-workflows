@@ -443,6 +443,25 @@ class Store:
         return (f"They pressed Cancel on starting ticket {ticket}, so don't propose it. Do it only if they write that they "
                 "want it after all.")
 
+    def entry(self, id: str) -> Row:
+        with self._reading():
+            return self._one("entry", id)
+
+    def trouble_now(self, conversation: str) -> Row | None:
+        """Why no agent works here now, if that isn't known to be over: see `trouble`."""
+        with self._reading():
+            return self._trouble_now(conversation)
+
+    def ended_without(self, entry: str) -> bool:
+        """Whether the lead has answered a message of the owner's, and its turn is over."""
+        with self._reading():
+            one = self._one("entry", entry)
+            if one["state"] != "done":
+                return False
+            said = self._all("entry", "conversation = ? AND place > ? AND kind = 'message' AND by = 'lead'",
+                             one["conversation"], one["place"])
+            return bool(said) and self._one("session", one["session"])["state"] != "working"
+
     def see(self, conversation: str, place: int) -> None:
         """The owner had this on the screen. It never goes back, and answers nothing."""
         with self._change():
@@ -2224,6 +2243,24 @@ class Store:
     def _left_out(self, flow: Row) -> set[str]:
         """The tickets that the owner has taken out of this feature's build."""
         return {note["ticket"] for note in self._flow_notes(flow) if note["move"] == "left_out"}
+
+    def start_build(
+        self, conversation: str, build: str, outcome: str, hours: float, items: Sequence[Mapping[str, Any]],
+        design: Row | None,
+    ) -> Row:
+        """"Start building" on Plan and backlog: a stream's plan of these tickets, and the owner's yes to it. Whoever
+        calls has the stream made of it, as of any yes to a plan."""
+        with self._change():
+            talk = self._one("conversation", conversation)
+            content = planning.change(planning.new(), {"outcome": outcome, "hours": hours, "tickets": list(items)},
+                                      conversation, _now())[0]
+            its = self._add("plan", project=talk["project"], conversation=conversation, content=content, stream=None,
+                            made=_now())
+            asked = self.ask(conversation, f"Start building: {content['outcome']}", kind=decisions.PLAN,
+                             about={**planning.asked_about(content, None), "plan": its["id"], "build": build,
+                                    **({"design": design} if design else {})},
+                             options=[{"id": decisions.YES, "label": "Start building"}])
+            return self.answer(asked["id"], [decisions.YES])
 
     # A ticket that the owner takes out of a build that's running: see `ae.service.reviewed.leave_out`.
 

@@ -19,6 +19,7 @@
 .lp-panel h3 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
 .lp-panel label { display: flex; gap: var(--space-sm); align-items: center; min-height: 28px; }
 .lp-acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); align-items: center; }
+.lp-reply { max-width: 640px; margin-top: var(--space-sm); }
 
 .lp-rows { border-top: 1px solid var(--line); min-height: 8px; margin-top: var(--space-sm); }
 .lp-row { border-bottom: 1px solid var(--line); }
@@ -79,6 +80,7 @@
   .lp-line { grid-template-columns: minmax(0, 1fr); min-height: 52px; }
   .lp-line:has(.lp-pick) { grid-template-columns: 24px minmax(0, 1fr); }
   .lp-grip, .lp-quick { display: none; }
+  .lp-quick:has(.lp-time) { display: flex; justify-content: flex-start; padding: 0 0 6px 18px; }
   .lp-pick { min-height: 44px; display: flex; align-items: center; }
   .lp-name { min-height: 44px; }
   .lp-more { padding-left: 4px; }

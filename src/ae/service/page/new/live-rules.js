@@ -5,5 +5,21 @@ export const LABELS = { bug: 'bug', improvement: 'improvement', feature: 'new fe
 
 export const plural = (n) => `${n} ticket${n === 1 ? '' : 's'}`;
 
-/** The line under a build's name. None of them has started yet. */
-export const status = (build, index) => `${index ? 'Next' : 'Not started'} · ${plural(build.tickets.length)}`;
+export const duration = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60}` : ''}`);
+
+const STATUS = { draft: 'Not reviewed', looking: 'Being reviewed', planning: 'Being planned', plan: 'Needs planning', question: '1 question' };
+
+/** The line under the name of a build that hasn't started. `at` writes the time of day of a timestamp. */
+export function status(build, index, at = String) {
+  const failed = build.look === 'failed' && `Couldn't look${build.tries ? `, tries again ${at(build.tries * 1000)}` : ''}`;
+  return [failed || STATUS[build.look] || (index ? 'Next' : 'Not started'), plural(build.tickets.length),
+    build.look === 'ready' && `about ${duration(build.minutes)}`].filter(Boolean).join(' · ');
+}
+
+/** The builds that wait for the owner. A ready one counts only if it's the next to start. */
+export const waiting = (builds, running) => builds.filter((b, index) =>
+  b.look === 'question' || b.look === 'plan' || (b.look === 'failed' && !b.tries) || (b.look === 'ready' && !index && !running.length));
+
+export const merged = (build) => `${build.tickets.filter((t) => t.state === 'merged').length} of ${build.tickets.length} merged`;
+
+export const STATES = { merged: 'Merged', building: 'Building', waiting: 'Waiting' };

@@ -1,6 +1,6 @@
 """The live plan of a project, as the page shows and changes it. The tickets are the tracker's, and ae keeps where each
 stands: see `ae.rules.live`. Only what hasn't started is on it. Every change goes in at once, and the latest can be
-taken back for as long as ae runs.
+taken back for as long as ae runs. The lead's review of a build and "Start building" are in `ae.service.live_review`.
 """
 
 from __future__ import annotations
@@ -9,11 +9,13 @@ import dataclasses
 import secrets
 import threading
 import time
+import weakref
 from typing import Any, Callable
 
 from ae import tickets
 from ae.errors import AeError
 from ae.rules import live as rules
+from ae.service.live_review import Reviews
 from ae.service.known import tickets_of
 from ae.service.store import Store
 
@@ -30,7 +32,19 @@ NO_LABEL = "feature"
 STARTED = ("in progress", "in review")
 
 
-class Live:
+_of: weakref.WeakKeyDictionary[Store, "Live"] = weakref.WeakKeyDictionary()
+_making = threading.Lock()
+
+
+def of(store: Store) -> "Live":
+    """The one for a store, which the page and the lead's tool share, so that neither undoes what the other wrote."""
+    with _making:
+        if store not in _of:
+            _of[store] = Live(store)
+        return _of[store]
+
+
+class Live(Reviews):
     def __init__(self, store: Store) -> None:
         self.store = store
         self._lock = threading.RLock()
@@ -54,7 +68,7 @@ class Live:
             except AeError as error:
                 if project not in self._read:
                     return {"project": project, "problem": f"{error} {error.next_step}".strip(), "builds": None,
-                            "backlog": None, "dropped": [], "undo": None}
+                            "backlog": None, "dropped": [], "undo": None, "running": []}
                 found, problem = self._with_own(project, self._read[project][1]), f"{error} {error.next_step}".strip()
             return self._told(project, found, problem)
 
@@ -62,16 +76,19 @@ class Live:
         plan = self._plan(project, found)
         by_id = {one.id: one for one in self._unstarted(project, found)}
 
-        def rows(numbers: list[str]) -> list[Row]:
+        def rows(numbers: list[str], timed: bool = False) -> list[Row]:
             return [{"id": one, "title": by_id[one].title, "text": by_id[one].text,
                      "type": "" if one in plan["plain"] or by_id[one].type not in LABELS else by_id[one].type,
-                     "level": by_id[one].level} for one in numbers if one in by_id]
+                     "level": by_id[one].level,
+                     **({"minutes": plan["looked"].get(one, {}).get("minutes", 0)} if timed else {})}
+                    for one in numbers if one in by_id]
 
         last = self._undo.get(project)
-        builds = [{"id": one["id"], "name": one["name"], "outcome": one["outcome"], "tickets": rows(one["tickets"])}
+        builds = [{"id": one["id"], "name": one["name"], "outcome": one["outcome"], "tickets": rows(one["tickets"], True),
+                   **self._look(plan, one["id"], [by_id[each] for each in one["tickets"] if each in by_id])}
                   for one in plan["builds"]]
         return {"project": project, "problem": problem, "builds": [one for one in builds if one["tickets"]],
-                "backlog": rows(plan["backlog"]),
+                "backlog": rows(plan["backlog"]), "running": self._running(project, plan),
                 "dropped": [{"id": one["id"], "title": one["title"]} for one in plan["dropped"] if one["id"] not in by_id],
                 "undo": {"press": last[-1][0], "words": last[-1][1]} if last else None}
 
@@ -102,12 +119,14 @@ class Live:
         by_id = {one.id: one for one in found}
         epics = {one.id for one in by_id.values() if one.type == "epic"}
         worked = {one["ticket"] for one in self.store.worked_on() if one["project"] == project}
+        # A build that was started is shown with the running ones, also before its tickets are under its epic.
+        worked |= {each["id"] for one in (self.store.live(project) or rules.NEW).get("running", []) for each in one["tickets"]}
         # What's in an epic is a feature or a stream that's under way, and finishes there.
         return [one for one in by_id.values() if one.id not in epics and one.parent not in epics
                 and one.status not in STARTED and one.id not in worked]
 
     def _plan(self, project: str, found: list[tickets.Ticket]) -> rules.Plan:
-        kept = self.store.live(project) or rules.NEW
+        kept = {**rules.NEW, **(self.store.live(project) or {})}
         return rules.seen(kept, [{"id": one.id, "title": one.title, "priority": one.priority} for one in found])
 
     def _tracker(self, project: str) -> tickets.Store:
@@ -149,7 +168,15 @@ class Live:
             return self._done(project, plan, before, f"Added “{made.title}” to the backlog.", back)
 
     def move(self, project: str, numbers: list[str], to: str, before: str = "", top: bool = False, after: str = "") -> Row:
-        return self._only_the_plan(project, lambda plan: rules.move(plan, numbers, to, before, top, after))
+        with self._lock:
+            had = {one["id"] for one in (self.store.live(project) or rules.NEW)["builds"]}
+            view = self._only_the_plan(project, lambda plan: rules.move(plan, numbers, to, before, top, after))
+            if to == rules.A_NEW_BUILD and after:
+                plan = self._plan(project, self._tickets(project))
+                new = next((one["id"] for one in plan["builds"] if one["id"] not in had), "")
+                if chat := self._name_both(plan, project, after, new):
+                    view["tell"] = chat
+            return view
 
     def rename(self, project: str, build: str, name: str, outcome: str = "") -> Row:
         return self._only_the_plan(project, lambda plan: rules.rename(plan, build, name, outcome))
@@ -188,7 +215,9 @@ class Live:
                 back = self._words_back(project, old, new)
             said = f"“{title}” is now labelled {LABELS[label]}." if label else f"Changed “{title}”."
             plan["titles"][number] = title
-            return self._done(project, plan, before, said, back)
+            chat = self._check_edit(project, plan, number, old, new)
+            view = self._done(project, plan, before, said, back)
+            return {**view, "tell": chat} if chat else view
 
     def _words_back(self, project: str, old: tickets.Ticket, new: tickets.Ticket) -> Back:
         def back(tracker: tickets.Store) -> None:
@@ -231,6 +260,10 @@ class Live:
             if number in plan["plain"]:
                 plan["plain"].append(made.id)
             words_back = self._words_back(project, old, new) if first != old.title else None
+            if looked := plan["looked"].get(number):  # each half has had half of the look
+                half = max(1, looked["minutes"] // 2)
+                plan["looked"][number] = {"minutes": half}
+                plan["looked"][made.id] = {"minutes": max(1, looked["minutes"] - half)}
 
             def back(tracker: tickets.Store) -> None:
                 if words_back:
@@ -309,6 +342,8 @@ class Live:
             if back:
                 back(self._tracker(project))
             undos.pop()
-            before["next"] = max(before["next"], (self.store.live(project) or rules.NEW)["next"])
+            now = {**rules.NEW, **(self.store.live(project) or {})}
+            before["next"] = max(before["next"], now["next"])
+            before.update({name: now[name] for name in rules.KEPT})
             self.store.set_live(project, before)
             return {**self.view(project), "said": f"Taken back: {words}"}

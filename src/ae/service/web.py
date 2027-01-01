@@ -177,6 +177,9 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "live_put_back": ({"project": TEXT, "ticket": TEXT}, {}),
     "live_rename": ({"project": TEXT, "build": TEXT, "name": TEXT}, {"outcome": TEXT}),
     "live_cancel": ({"project": TEXT, "build": TEXT, "to": TEXT}, {}),
+    "live_review": ({"project": TEXT, "build": TEXT}, {}),
+    "live_answer": ({"project": TEXT, "build": TEXT, "words": TEXT}, {}),
+    "live_start": ({"project": TEXT, "build": TEXT, "once": TEXT}, {}),
     "live_undo": ({"project": TEXT, "press": TEXT}, {}),
     "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
     "save_project": ({"project": TEXT, "changed": NAMED, "agreed": TEXTS}, {"mark": TEXT}),
@@ -252,7 +255,7 @@ class Requests:
         self._prototypes = prototypes.Prototypes(store)
         self._screens = screens_tried.Screens(store)
         self._preferences = preferences.Preferences(store, lambda: runner.tools())
-        self._live = live.Live(store)
+        self._live = live.of(store)
         self._clears, self._making, self._looking_over = None, threading.Lock(), threading.Lock()
         self._backlogs: dict[str, dict] = {}  # project -> the last list of its tickets that was read
         self._looked: dict[str, float] = {}  # project -> when its epics were last looked at
@@ -356,15 +359,34 @@ class Requests:
     def live(self, project: str) -> dict:
         return self._live.view(project)
 
+    def _told_lead(self, view: dict) -> dict:
+        """What was just written for a lead on Plan and backlog is passed on to it."""
+        if chat := view.pop("tell", ""):
+            self._tell(self.runner.said, chat)
+        return view
+
+    def live_review(self, project: str, build: str) -> dict:
+        view = self._live.review(project, build)
+        self._tell(self.runner.again, view["tell"])  # also after it couldn't be reached
+        return self._told_lead(view)
+
+    def live_answer(self, project: str, build: str, words: str) -> dict:
+        return self._told_lead(self._live.answer(project, build, words))
+
+    def live_start(self, project: str, build: str, once: str) -> dict:
+        view = self._live.start(project, build, once)
+        self._answered(view.pop("decision"))  # which makes the stream
+        return view
+
     def live_add(self, project: str, title: str, label: str = "") -> dict:
         return self._live.add(project, title, label)
 
     def live_move(self, project: str, tickets: list[str], to: str, before: str = "", top: bool = False, after: str = "") -> dict:
-        return self._live.move(project, tickets, to, before, top, after)
+        return self._told_lead(self._live.move(project, tickets, to, before, top, after))
 
     def live_edit(self, project: str, ticket: str, title: str | None = None, text: str | None = None,
                   label: str | None = None) -> dict:
-        return self._live.edit(project, ticket, title, text, label)
+        return self._told_lead(self._live.edit(project, ticket, title, text, label))
 
     def live_split(self, project: str, ticket: str, first: str, second: str) -> dict:
         return self._live.split(project, ticket, first, second)

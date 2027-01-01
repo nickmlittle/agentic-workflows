@@ -6,6 +6,7 @@ The tickets are the tracker's. A plan keeps only where each stands: `backlog`, a
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Sequence
 
@@ -15,7 +16,12 @@ Plan = dict[str, Any]
 
 BACKLOG, A_NEW_BUILD, FOLLOW_UP = "backlog", "new", "follow"
 # `plain` are those that were given no label, and `dropped` those that were dropped from here, with what they were.
-NEW: Plan = {"backlog": [], "builds": [], "plain": [], "dropped": [], "next": 1}
+# `looked` has the tickets that the lead has looked at, each with its rough time in `minutes`; `review` what a build
+# waits for from the lead, and `design` the one that its screens are built from; `running` the builds that were started.
+NEW: Plan = {"backlog": [], "builds": [], "plain": [], "dropped": [], "next": 1,
+             "looked": {}, "review": {}, "design": {}, "running": []}
+# What the lead changes, and "Start building": Undo leaves these as they are.
+KEPT = ("looked", "review", "design", "running")
 PRIORITIES = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -152,3 +158,37 @@ def rename(plan: Plan, build: str, name: str, outcome: str) -> tuple[Plan, str]:
         raise AeError("A build needs a name.")
     _build(plan, build).update(name=name, outcome=outcome)
     return plan, f"Renamed to {name}."
+
+
+# The lead's review. A build is ready once the lead has looked at every ticket in it.
+
+DRAFT, LOOKING, PLANNING, READY, QUESTION, PLAN = "draft", "looking", "planning", "ready", "question", "plan"
+FAILED, CHECKING, CHANGED = "failed", "checking", "changed"
+MOST_MINUTES = 1_000 * 60
+
+
+def signature(tickets: Sequence[dict[str, Any]]) -> str:
+    """What a review was about: which tickets, and what they said."""
+    return hashlib.sha256(json.dumps(sorted([one["id"], one["title"], one["text"]] for one in tickets)).encode()).hexdigest()
+
+
+def look(plan: Plan, build: str, tickets: Sequence[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+    """Where a build that hasn't started stands, and the review that says so, if one does. A review counts while the
+    build is as it was reviewed. One of a small edit leaves it ready while the lead judges it."""
+    review = plan["review"].get(build, {})
+    ready = bool(tickets) and all(one["id"] in plan["looked"] for one in tickets)
+    if review.get("state") == CHECKING:
+        return (READY if ready else DRAFT), review
+    if review and review["sig"] == signature(tickets):
+        return (DRAFT if review["state"] == CHANGED else review["state"]), review
+    return (READY if ready else DRAFT), {}
+
+
+def minutes(plan: Plan, tickets: Sequence[dict[str, Any]]) -> int:
+    return sum(plan["looked"].get(one["id"], {}).get("minutes", 0) for one in tickets)
+
+
+def a_time(given: Any) -> int:
+    if isinstance(given, bool) or not isinstance(given, (int, float)) or not 0 < given <= MOST_MINUTES:
+        raise AeError("A rough time is a number of minutes.")
+    return max(1, round(given))
