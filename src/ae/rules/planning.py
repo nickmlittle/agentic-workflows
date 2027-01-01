@@ -129,6 +129,68 @@ def _say(ticket: Row, says: Mapping[str, Any]) -> None:
         ticket["level"] = "risky"
 
 
+def adjusted(
+    content: Mapping[str, Any], level: str, which: list[Any], drop: list[Any], order: list[Any],
+    linked: Mapping[str, Any] = {}, wording: list[Mapping[str, Any]] = [],
+) -> tuple[Row, list[str], list[tuple[str, str]]]:
+    """A build plan that's recorded, changed on the owner's word before "Start building": the `level` of the tickets in
+    `which`, or of all if that's empty, those to `drop`, and all that's left in another `order`. A ticket is named by its
+    number in the plan as it's listed, its title, or `#` and its number in the tracker.
+
+    A new order replaces what follows only as two tickets share a file. Against any other follow it's refused. `linked`
+    has what each numbered ticket waits for in the tracker, where the start won't unlink it. Also what to tell them, and
+    the links to take out of the tracker, each as the ticket and what it waited for."""
+    content, said, cut = _copied(content), [], []
+    tickets = content["tickets"]
+    chosen, gone, wanted = ([_named(tickets, one) for one in part] for part in (which, drop, order))
+    for id, text in [(_named(tickets, one.get("ticket")), _text(one.get("text"))) for one in wording]:
+        _found(content, "tickets", id).update(text=text, text_said=True)
+    for id in dict.fromkeys(gone):
+        title = _found(content, "tickets", id)["title"]
+        said += [f"“{one['title']}” was to follow “{title}”, and no longer does. Check that it stands without it."
+                 for one in content["tickets"] if id in one.get("after", ()) and one["id"] not in gone]
+        _drop(content, id)
+    tickets = content["tickets"]
+    if not tickets:
+        raise AeError("That would leave no ticket to build.")
+    if level:
+        for one in tickets:
+            if not chosen or one["id"] in chosen:
+                one.update(level=level, level_said=True)  # it stays so, also if the plan is made again
+    if wanted:
+        if sorted(wanted) != sorted(one["id"] for one in tickets):
+            raise AeError("Give every ticket that stays once in `order`.")
+        had = {one["id"]: follows(tickets, one) for one in tickets}
+        tickets.sort(key=lambda one: wanted.index(one["id"]))
+        for at, one in enumerate(tickets):
+            later = {other["id"]: other for other in tickets[at + 1:]}
+            waits = {other["id"] for other in later.values() if other.get("ticket") in linked.get(one.get("ticket", ""), ())}
+            for id in dict.fromkeys([*(id for id in [*had[one["id"]], *one.get("after", ())] if id in later), *waits]):
+                other = later[id]
+                if not any(both_touch(mine, theirs) for mine in one.get("files", ()) for theirs in other.get("files", ())):
+                    raise AeError(f"“{one['title']}” waits for “{other['title']}”, and they share no file, so it can't "
+                                  "come before it.", "Nothing was changed. Tell them that.")
+                said.append(f"“{other['title']}” went before “{one['title']}” as they share a file. Now it's the other "
+                            "way round. Check that it still works so.")
+                if id in one.get("after", ()):
+                    one["after"] = [each for each in one["after"] if each != id]
+                if id in waits:
+                    cut.append((one["ticket"], other["ticket"]))
+    return content, said, cut
+
+
+def _named(tickets: list[Row], given: Any) -> str:
+    wanted = " ".join(str(given).split()).casefold()
+    if wanted.isdigit():
+        found = tickets[int(wanted) - 1]["id"] if 0 < int(wanted) <= len(tickets) else ""
+    else:
+        found = next((one["id"] for one in tickets if wanted == one["title"].casefold()
+                      or wanted.startswith("#") and wanted[1:] == one.get("ticket")), "")
+    if not found:
+        raise AeError(f"There's no ticket “{given}” in the plan.")
+    return found
+
+
 def built_again(report: Mapping[str, Any], given: Mapping[str, Row], outcome: str, chat: str, now: str) -> Row:
     """The same for a plan that's made again, from its tickets as `revised` gives them. One that the writer left out stays
     as the tracker has it, also where that's more than a plan's ticket may say."""

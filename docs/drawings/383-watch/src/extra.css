@@ -1,0 +1,105 @@
+
+/* ---- What this drawing adds. Everything else is the app's own look. ---- */
+.side .row { text-align: left; }
+.side .foot .row { padding-left: var(--space-sm); }
+.side .row .mk { position: absolute; left: 8px; }
+.side .row.bad .name, .side .row.bad .tail { color: var(--bad); }
+.turn { width: 12px; height: 12px; color: var(--quiet); animation: spin 1.6s linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .turn { animation: none; } }
+.mk { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
+.mk svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mk.bad { color: var(--bad); }
+.nowhead h1 { padding-top: var(--space-lg); line-height: 30px; font-size: var(--fs-headline); font-weight: var(--fw-find); color: var(--ink-strong); }
+.group > h2 { color: var(--quiet); }
+
+/* A row for an agent: mark, what it's for, what it's doing now, how long. */
+.agents { display: grid; gap: var(--space-hair); }
+.ag { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: var(--space-sm); align-items: start; width: 100%; padding: 7px var(--space-sm); border-radius: var(--r); text-align: left; }
+.ag:hover { background: var(--hover); }
+.ag .mk { margin-top: 4px; }
+.ag .nn { color: var(--ink-strong); overflow-wrap: anywhere; }
+.ag .nw { grid-column: 2 / -1; color: var(--quiet); font-size: var(--fs-small); line-height: 18px; overflow-wrap: anywhere; }
+.ag .nw b { font-weight: var(--fw-find); }
+.ag .nw.bad { color: var(--bad); }
+.ag .nw.you { color: var(--needs); }
+.ag .tm { color: var(--quiet); font-size: var(--fs-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.quietline { color: var(--quiet); font-size: var(--fs-small); }
+.linebtn { min-height: 32px; color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.own-msg { align-self: flex-end; max-width: 85%; padding: var(--space-sm) var(--space-md); border-radius: var(--r-card); background: var(--mine); color: var(--ink-strong); overflow-wrap: anywhere; white-space: pre-wrap; }
+.said { color: var(--ink); }
+.said b { color: var(--ink-strong); font-weight: var(--fw-find); }
+
+/* The held start: what's about to begin, and the way to stop it. */
+.held2 { display: grid; gap: var(--space-xs); padding-left: var(--space-md); border-left: 2px solid var(--line-strong); }
+.held2 ul { display: grid; gap: var(--space-hair); }
+.held2 li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-height: 32px; }
+.held2 li span { min-width: 0; overflow-wrap: anywhere; }
+.held2 li small { color: var(--quiet); font-size: var(--fs-small); }
+.held2 li.out span { color: var(--quiet); text-decoration: line-through; }
+.held2 .acts { align-items: center; }
+.count { font-variant-numeric: tabular-nums; }
+
+.below { flex: none; padding: var(--space-sm) var(--space-xl) var(--space-md); }
+.below .column { gap: var(--space-sm); }
+.chat .talk .column { gap: var(--space-md); }
+.boxline { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.boxline .to { padding-left: var(--space-xs); color: var(--quiet); font-size: var(--fs-small); }
+.send { width: 32px; height: 32px; border-radius: var(--r); background: var(--selected); color: var(--ink-strong); text-align: center; }
+.chathead { display: flex; align-items: center; }
+.chathead h1 { color: var(--ink-strong); font-weight: var(--fw-find); }
+.chathead .back { display: none; }
+.foot2 { display: grid; gap: var(--space-sm); }
+.foot2:empty { display: none; }
+.stands { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); padding-top: var(--space-sm); border-top: 1px solid var(--line); }
+.stands p { flex: 1 1 260px; min-width: 0; }
+.stands b, .asked2 h2 { color: var(--ink-strong); font-weight: var(--fw-find); }
+.stands b.bad { color: var(--bad); }
+.asked2 { display: grid; gap: var(--space-xs); padding: 10px 14px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); }
+.asked2 h2 { font-size: var(--fs-title); }
+
+/* The six-part bar of the app, here with each part a button that shows its own steps. */
+.steps button { display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 44px; text-align: left; }
+.steps li .label { font-size: var(--fs-small); line-height: 17px; }
+.steps li.viewed b { text-decoration: underline; text-underline-offset: 3px; }
+.steps li.bad .seg { background: linear-gradient(to right, var(--bad) 50%, var(--raised) 50%) !important; }
+
+.log { display: grid; }
+.line2 { border-bottom: 1px solid var(--line); }
+.line2 > button, .line2 > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-md); width: 100%; min-height: 36px; align-items: center; padding: 6px 0; text-align: left; }
+.line2 time { color: var(--quiet); font-size: var(--fs-mini); font-variant-numeric: tabular-nums; }
+.line2 b { color: var(--ink-strong); font-weight: var(--fw-press); }
+.line2.bad b { color: var(--bad); }
+.line2 pre { margin: 0 0 var(--space-sm); padding: var(--space-sm) var(--space-md); border-radius: var(--r); background: var(--mine); font-family: var(--mono); font-size: var(--fs-mini); line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.now-line { display: flex; align-items: center; gap: var(--space-sm); min-height: 36px; color: var(--quiet); }
+
+@media (min-width: 900px) { body[data-view="chat"] .chat .column { max-width: 780px; } }
+@media (max-width: 899px) {
+  body[data-view="chat"] .chat { margin: 0; }
+  .below { padding: var(--space-sm) var(--space-md) calc(var(--space-sm) + env(safe-area-inset-bottom)); }
+  .chathead { padding: 0 var(--space-md); min-height: 52px; flex-wrap: nowrap; }
+  .chathead .back { display: flex; align-items: center; width: 32px; min-height: 44px; font-size: 22px; }
+  .chat .talk { padding: var(--space-md); }
+  .steps { padding: 0 var(--space-md) var(--space-sm); }
+  .steps li .label { font-size: 11px; line-height: 14px; }
+  .steps .words { display: none; }
+  .steps li.current .words { display: block; }
+  .btn, .linebtn, .held2 li { min-height: 44px; }
+  .send { width: 44px; height: 44px; }
+  .box textarea { font-size: 16px; }
+  #main { padding-bottom: 104px; }
+  body[data-view="chats"] .side { display: flex; }
+  .side .row { min-height: 44px; }
+}
+.toast { position: fixed; left: 50%; bottom: 90px; translate: -50% 0; z-index: 20; padding: var(--space-sm) var(--space-md); border-radius: var(--r); background: var(--overlay); box-shadow: var(--shadow-2); font-size: var(--fs-small); width: max-content; max-width: 90vw; }
+[hidden] { display: none !important; }
+/* On a phone every part of the bar keeps its name, as each one is something to tap. */
+@media (max-width: 899px) {
+  .steps li .label, .steps li.current .label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; flex-direction: column; gap: 0; white-space: normal; }
+  .steps li .words { display: block; font-size: 11px; line-height: 14px; min-height: 14px; }
+  .steps li:not(.current) .words { display: none; }
+  .chathead h1 { flex: 1 1 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; margin-left: var(--space-lg); font-size: var(--fs-title); line-height: 19px; }
+  .chathead .gap { display: none; }
+  .linebtn { white-space: nowrap; }
+}

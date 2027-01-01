@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>383: start work with one line, and watch every agent</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+header { padding: 5px 12px; border-bottom: 1px solid #a9b8c4; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.end { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+button, select { min-height: 28px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #cfd9e2; color: inherit; font: inherit; cursor: pointer; }
+button[aria-pressed=true] { background: #fff; font-weight: 600; }
+#about { margin: 0; padding: 6px 2px 4px; }
+#room { position: relative; min-height: 0; overflow: hidden; }
+iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+@media (max-width: 899px) { .big { display: none; } .end { margin: 0; } select { max-width: 200px; } button, select { min-height: 44px; } }
+</style>
+<header>
+  <div class="line"><div id="which" class="line" role="group" aria-label="Versions"></div><label for="case">Look at</label><select id="case"></select>
+    <label for="speed">Clock</label><select id="speed"><option value="1">Real</option><option value="20">20 times</option><option value="60">60 times</option><option value="0">Held still</option></select><div class="end"><select id="size" class="big" aria-label="Size of the screen"></select><button type="button" id="mode"></button><button type="button" id="again">Start again</button></div></div>
+  <p id="about"></p>
+</header>
+<div id="room"><iframe title="The prototype"></iframe></div>
+<script>
+'use strict';
+// Newest first. Once handed over, a version is never changed.
+const VERSIONS = [
+  { file: 'v1.html', name: '1', what: 'Chosen, 1 January 2027. One line starts it, a row for each agent, and tap into any one of them. One change when it\'s built, not drawn here: a stuck agent also counts under "waits for you".' },
+];
+const CASES = [
+  ['start', 'Nothing under way', 'type a sentence to the lead, such as "fix the double email and the button spelling", and do nothing.'],
+  ['held', '1. One line, before it starts', '"Leave out" one of them, or start typing: the countdown waits.'],
+  ['mixed', '2. Part fix, part screen change', 'the lead splits it, and says which gets drawn first.'],
+  ['working', '3. Agents at work', 'tap a row. Type to it. Tap "Review" or "Merge" in the bar.'],
+  ['stuck', '4. Stuck, two ways', 'one fails the same test over and over, one has gone silent. Tap each.'],
+  ['ask', '5. A merge waits for your yes', 'open it, look at the steps behind it, then answer.'],
+  ['design', '6. A design is ready to try', 'open it from Now.'],
+  ['failed', '7. One failed', 'open it: try again, or stop it.'],
+  ['stopped', '8. Stopped after it began', 'carry it on, or throw it away.'],
+  ['partly', '9. Partly done', 'one merged, one waiting, one stuck.'],
+  ['done', '10. All done', ''],
+];
+
+const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-383-index';
+let at = { which: 0, look: 'start', size: 0, speed: '20', mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
+try { at = { ...at, ...JSON.parse(localStorage.getItem(INDEX) || '{}') }; } catch { /* it begins with the first */ }
+const save = () => { try { localStorage.setItem(INDEX, JSON.stringify(at)); } catch { /* it forgets */ } };
+const tell = (words) => frame.contentWindow?.postMessage(words, '*');
+function fit() {
+  const room = $('room').getBoundingClientRect(), [, wide, high] = matchMedia('(max-width: 899px)').matches ? [] : SIZES[at.size], scale = wide ? Math.min(1, room.width / wide, room.height / high) : 1;
+  Object.assign(frame.style, wide ? { width: `${wide}px`, height: `${high}px`, transform: `translate(${(room.width - wide * scale) / 2}px, ${(room.height - high * scale) / 2}px) scale(${scale})` } : { width: '', height: '', transform: '' });
+}
+let wanted = null; // the case to begin once the frame has loaded. Without one, it goes on where it was left
+function show(load) {
+  save();
+  const v = VERSIONS[at.which] || VERSIONS[0], c = CASES.find(([id]) => id === at.look) || CASES[0];
+  [...$('which').children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === at.which)));
+  $('case').value = c[0]; $('size').value = at.size; $('speed').value = at.speed; $('mode').textContent = at.mode === 'light' ? 'Dark' : 'Light';
+  $('about').textContent = `${v.what}${c[2] ? ` Try: ${c[2]}` : ''}`;
+  if (load) frame.src = v.file;
+  fit();
+}
+VERSIONS.forEach((v, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = v.name; b.onclick = () => { at.which = i; wanted = at.look; show(true); }; $('which').append(b); });
+CASES.forEach(([id, name]) => $('case').append(new Option(name, id)));
+SIZES.forEach(([name], i) => $('size').append(new Option(name, i)));
+$('case').onchange = (e) => { at.look = e.target.value; show(); tell({ look: at.look }); };
+$('size').onchange = (e) => { at.size = Number(e.target.value); show(); };
+$('speed').onchange = (e) => { at.speed = e.target.value; show(); tell({ speed: Number(at.speed) }); };
+$('mode').onclick = () => { at.mode = at.mode === 'light' ? 'dark' : 'light'; show(); tell({ mode: at.mode }); };
+$('again').onclick = () => { at.look = 'start'; show(); tell({ look: 'start' }); };
+frame.onload = () => { fit(); tell({ mode: at.mode }); tell({ speed: Number(at.speed) }); if (wanted) tell({ look: wanted }); wanted = null; };
+addEventListener('resize', fit);
+show(true);
+</script>
+</html>
