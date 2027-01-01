@@ -382,7 +382,7 @@ function side() {
       const inside = [
         ...streams.map((s) => {
           const its = rows.get(s.id);
-          return streamRow(s, `s:${s.id}`, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id));
+          return streamRow(s, `s:${s.id}`, its ? `${its.done}/${its.total}` : s.state === 'planned' ? 'planning' : '', waits.has(s.id));
         }),
         // One with no plan's outcome to go by is named as any chat is.
         ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name === (one.chat.title || 'New chat') ? chatName(one.chat) : one.name, 'planning')),
@@ -539,7 +539,7 @@ function inside(s, next, lone) {
     beingBuiltLink(lone),
     s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', {}, next)],
     done.length > 0 && [h('h3', {}, 'Done'), h('ul', {}, done.map((one) => h('li', {}, doneLink(one, `was:${one.ticket}`))))],
-    !ui.down && h('p', {},
+    !ui.down && s.state !== 'planned' && h('p', {},
       press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'btn', paused ? 'Continue' : 'Pause'),
       says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'btn', 'Stop now')));
 }

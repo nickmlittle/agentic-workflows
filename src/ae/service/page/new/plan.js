@@ -18,7 +18,8 @@ function counted(stream) {
  *  and which answers go with it. Only the plan that's on the screen has its buttons. `streams` has the stream's other
  *  open questions and which answers go with those, and `here` is the chat beside. */
 export function pane({ plan, stream, waits, shown, mine, streams = null, here = '' }, ctx) {
-  const building = stream && stream.state !== 'planned';
+  // There's a stream here only if it has a row: one still in planning has it once its work is under way.
+  const building = Boolean(stream), unagreed = stream?.state === 'planned';
   const others = waits.filter((w) => w !== shown);
   const paused = stream?.state === 'paused';
   return [
@@ -31,8 +32,9 @@ export function pane({ plan, stream, waits, shown, mine, streams = null, here = 
     h('div', { class: 'planned' },
       // What's asked about is what's shown, also while what was agreed before is being built.
       shown ? [agreed({ about: shown.about, conversation: shown.conversation }, ctx), building && ctx.building(stream)]
+        : unagreed ? [ctx.building(stream), plan && agreed(plan, ctx)]
         : building ? [ctx.building(stream), plan && h('details', {}, h('summary', {}, 'What was agreed', chevron(false)), agreed(plan, ctx))]
-          : plan ? agreed(plan, ctx) : h('p', { class: 'muted' }, 'Nothing is agreed yet.'),
+        : plan ? agreed(plan, ctx) : h('p', { class: 'muted' }, 'Nothing is agreed yet.'),
       others.map((w) => h('p', { class: 'muted' }, `Another plan waits: ${w.about.outcome || w.question} `, h('button', { type: 'button', class: 'underlined', 'data-f': `pick:${w.decision}`, onclick: () => ctx.pick(w.decision) }, 'Show')))),
     // Also with nothing left to ask: an answer that was just pressed keeps its Undo here. An empty one takes no room.
     // The questions come first, and starting the plan after them.

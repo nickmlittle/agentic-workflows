@@ -211,6 +211,23 @@ def test_every_planned_stream_is_listed_and_says_which_chat_it_opens(bench):
     assert found["opens"][pond["id"]] == {"chat": None, "plan": None}  # no chat yet: pressing it starts one
 
 
+@pytest.mark.git
+def test_work_under_way_in_a_stream_still_in_planning_has_a_row_like_any_other(bench):
+    its, (gate, _) = stream(bench, "The garden", "The gate", "The path", state="planned")
+    task = bench.propose("The gate", ticket=gate)
+    found = on_now(bench)
+    assert found["projects"] == [] and [one["id"] for one in found["planned"][0]["streams"]] == [its["id"]]  # nothing under way yet
+
+    bench.works.answered(bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"]))
+    bench.begins()
+    found = on_now(bench)
+    assert found["planned"] == []
+    one = row(bench)
+    assert (one["id"], one["state"], one["total"], one["done"]) == (its["id"], "planned", 2, 0)
+    assert [flight["task"] for flight in one["flight"]] == [task]
+    assert bench.store.stream(its["id"])["state"] == "planned"  # its plan still isn't agreed
+
+
 def test_a_stream_that_was_made_of_an_epic_alone_is_kept_and_not_shown(bench):
     its, _ = stream(bench, "Someday", "A shed", state="planned")  # no plan was made after all
     found = on_now(bench)
