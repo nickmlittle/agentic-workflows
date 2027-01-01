@@ -13,6 +13,7 @@ import pytest
 from ae.errors import AeError
 from ae.rules import flows
 from ae.service import schema
+from ae.service.leads import Leads
 from ae.service.store import Store
 
 
@@ -1389,3 +1390,24 @@ def test_one_from_before_a_new_feature_could_be_interviewed_keeps_its_flows(path
     assert (flow["at"], flow["agreed"], flow["still_open"]) == ("fix", None, None)
     store.close()
     assert len(copies_of(path)) == 1
+
+
+@pytest.mark.parametrize("cut_off", [None, 99.0])
+def test_ae_starts_when_a_chats_latest_note_has_no_data(store, cut_off):
+    """And a limit that was noted before that line still stands."""
+    project = store.make_project("shop")["project"]["id"]
+    chat = store.start_flow(project, "feature", "Orders overnight.", "prove", "new")["id"]
+    flow = store.flow_of(chat)["id"]
+    store.flow_step_by_lead(chat, "Interview", "The orders go out.", False,
+                            interview={"agreed": ["Overnight"], "still_open": [], "face": "back", "face_why": "So it is."})
+    store.flow_agree(flow, "agree")
+    example = {"goes_in": "3 paid orders.", "comes_out": "A file at 02:00.", "failure": "It tries again each hour."}
+    store.flow_step_by_lead(chat, "Example", "", False, example=example)
+    store.flow_sign_example(flow, example, "sign")
+    if cut_off:
+        store.trouble(chat, "limit", "Enough for now.", cut_off, cut=True)
+    store.move_flow(flow, lambda run: flows.advance(run, {"looked": True}))  # the last move, with no line after it
+    assert entries(store, chat)[-1]["data"] == {}
+    Leads(store, lambda name: None, runs=False).close()
+    assert store.cut_off_until(chat) == cut_off
+    assert (store.trouble_now(chat) or {}).get("text") == ("Enough for now." if cut_off else None)

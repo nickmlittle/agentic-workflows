@@ -68,6 +68,7 @@ def test_it_says_when_the_lead_is_at_work():
 @pytest.mark.parametrize("notes, how", [
     ([], None), ([{"how": "limit", "until": 9}], "limit"), ([{"how": "limit", "over": True}], None),
     ([{"how": "missing"}, {"how": "signed out"}], "signed out"),
+    ([{"how": "limit"}, {}], "limit"), ([{"how": "limit"}, {"how": "one line"}], "limit"),
 ])
 def test_what_is_in_the_way(notes, how):
     entries = [entry(number, "note", "ae", session=None, **one) for number, one in enumerate(notes, 1)]
