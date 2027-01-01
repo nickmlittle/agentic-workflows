@@ -77,16 +77,21 @@ def leave_out(
         for task in found["works"]:
             works.drop(task, "You left it out of the build.")
         store.left_out_of_build(flow, ticket)  # first, so that no look takes the change of the ticket for one to plan again
-        tracker, epic = tickets_of(found["project"]), found["epic"]
-        there = tracker.show(ticket)
-        if there.parent == epic:
-            tracker.edit(ticket, tickets.Changes(no_parent=True))
-        if there.status in ("in progress", "in review"):
-            tracker.set_status(ticket, "ready")
-        for one in tracker.open_tickets():
-            if one.parent == epic and ticket in one.blocked_by:
-                tracker.edit(one.id, tickets.Changes(not_blocked_by=(ticket,)))
+        out_of_epic(tickets_of(found["project"]), found["epic"], ticket)
     works.unblocked()
+
+
+def out_of_epic(tracker: tickets.Store, epic: str, ticket: str) -> None:
+    """The tracker's part of leaving a ticket out of a build: out of its epic, ready again, and none of the others waits
+    for it."""
+    there = tracker.show(ticket)
+    if there.parent == epic:
+        tracker.edit(ticket, tickets.Changes(no_parent=True))
+    if there.status in ("in progress", "in review"):
+        tracker.set_status(ticket, "ready")
+    for one in tracker.open_tickets():
+        if one.parent == epic and ticket in one.blocked_by:
+            tracker.edit(one.id, tickets.Changes(not_blocked_by=(ticket,)))
 
 
 def _now(tracker: tickets.Store, epic: str = "", numbers: Iterable[str] | None = None) -> dict[str, Row]:

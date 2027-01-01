@@ -17,11 +17,16 @@ Plan = dict[str, Any]
 BACKLOG, A_NEW_BUILD, FOLLOW_UP = "backlog", "new", "follow"
 # `plain` are those that were given no label, and `dropped` those that were dropped from here, with what they were.
 # `looked` has the tickets that the lead has looked at, each with its rough time in `minutes`; `review` what a build
-# waits for from the lead, and `design` the one that its screens are built from; `running` the builds that were started.
+# waits for from the lead, and `design` the one that its screens are built from; `running` the builds that were started,
+# each with the tickets that are `in` its stream and the minutes that were `agreed`. `joining` has what was put in a
+# running one since, which isn't in its stream yet, and `held` those of them that take the owner's yes, as they make it
+# much longer. `stopped` were stopped part-way, `finished` are the builds that are over, and `tried` what the owner said
+# of a merged ticket.
 NEW: Plan = {"backlog": [], "builds": [], "plain": [], "dropped": [], "next": 1,
-             "looked": {}, "review": {}, "design": {}, "running": []}
+             "looked": {}, "review": {}, "design": {}, "running": [],
+             "joining": {}, "held": [], "stopped": [], "finished": [], "tried": {}}
 # What the lead changes, and "Start building": Undo leaves these as they are.
-KEPT = ("looked", "review", "design", "running")
+KEPT = ("looked", "review", "design", "running", "held", "finished", "tried")
 PRIORITIES = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -41,10 +46,12 @@ def seen(plan: Plan, tickets: Sequence[dict[str, Any]]) -> Plan:
         placed.update(found)
         return found
 
+    placed.update(one["id"] for build in plan["running"] for one in build["tickets"])
     for build in plan["builds"]:
         build["tickets"] = there(build["tickets"])
     plan["builds"] = [one for one in plan["builds"] if one["tickets"]]
     plan["backlog"] = there(plan["backlog"])
+    plan["joining"] = {key: found for key, numbers in plan["joining"].items() if running(plan, key) and (found := there(numbers))}
     new = sorted((one for one in tickets if one["id"] not in placed),
                  key=lambda one: (PRIORITIES.get(one["priority"], 1), len(one["id"]), one["id"]))
     plan["backlog"] += [one["id"] for one in new]
@@ -59,7 +66,19 @@ def _build(plan: Plan, id: str) -> dict[str, Any]:
     return found
 
 
+def running(plan: Plan, id: str) -> dict[str, Any] | None:
+    return next((one for one in plan["running"] if one["id"] == id), None)
+
+
+def named(plan: Plan, id: str) -> str:
+    """The name of a build, running or not."""
+    return (running(plan, id) or _build(plan, id))["name"]
+
+
 def _list(plan: Plan, key: str) -> list[str]:
+    """A list that a ticket can be put on. Of a running build it's what hasn't joined it yet."""
+    if running(plan, key):
+        return plan["joining"].setdefault(key, [])
     return plan["backlog"] if key == BACKLOG else _build(plan, key)["tickets"]
 
 
@@ -67,6 +86,7 @@ def _where(plan: Plan, ticket: str) -> str:
     if ticket in plan["backlog"]:
         return BACKLOG
     found = next((one["id"] for one in plan["builds"] if ticket in one["tickets"]), "")
+    found = found or next((key for key, numbers in plan["joining"].items() if ticket in numbers), "")
     if not found:
         raise AeError("That ticket isn't on the list any more.", "Look at the list as it is now.")
     return found
@@ -84,9 +104,10 @@ def _new_build(plan: Plan, after: str, name: str) -> dict[str, Any]:
     build = {"id": f"b{plan['next']}", "from": after, "name": name, "outcome": "", "tickets": []}
     plan["next"] += 1
     if after:
-        found = _build(plan, after)
+        its = running(plan, after)
+        found = its or _build(plan, after)
         build["name"] = f"{found['name']}: follow-up"
-        plan["builds"].insert(plan["builds"].index(found) + 1, build)
+        plan["builds"].insert(0 if its else plan["builds"].index(found) + 1, build)
     else:
         plan["builds"].append(build)
     return build
@@ -95,10 +116,12 @@ def _new_build(plan: Plan, after: str, name: str) -> dict[str, Any]:
 def take_out(plan: Plan, ticket: str) -> None:
     """Off whichever list it's on, in place."""
     _list(plan, _where(plan, ticket)).remove(ticket)
+    plan["held"] = [one for one in plan["held"] if one != ticket]
 
 
 def _without_empty(plan: Plan) -> None:
     plan["builds"] = [one for one in plan["builds"] if one["tickets"]]
+    plan["joining"] = {key: numbers for key, numbers in plan["joining"].items() if numbers}
 
 
 def move(plan: Plan, tickets: Sequence[str], to: str, before: str = "", top: bool = False, after: str = "") -> tuple[Plan, str]:
@@ -132,7 +155,7 @@ def move(plan: Plan, tickets: Sequence[str], to: str, before: str = "", top: boo
         step = step or ("up" if len(tickets) == 1 and at < old else "down")
         said = f"Moved {one} {step}."
     else:
-        said = f"Moved {one} to {'the backlog' if to == BACKLOG else _build(plan, to)['name']}."
+        said = f"Moved {one} to {'the backlog' if to == BACKLOG else named(plan, to)}."
     return plan, said
 
 
@@ -182,6 +205,11 @@ def look(plan: Plan, build: str, tickets: Sequence[dict[str, Any]]) -> tuple[str
     if review and review["sig"] == signature(tickets):
         return (DRAFT if review["state"] == CHANGED else review["state"]), review
     return (READY if ready else DRAFT), {}
+
+
+def much_longer(agreed: int, total: int) -> bool:
+    """Whether a running build got so much longer that the owner is asked: over a quarter, and at least an hour."""
+    return total > agreed * 1.25 and total >= agreed + 60
 
 
 def minutes(plan: Plan, tickets: Sequence[dict[str, Any]]) -> int:

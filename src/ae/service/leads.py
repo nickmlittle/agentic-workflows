@@ -656,7 +656,8 @@ class Lead:
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
                 self._store.briefing(row["id"]) or self._briefing(), *_in_words(notes),
                 *lead.shut(shown.every(secrets_in)), *lead.opened(may_read), rip.told(self._holds)]),
-            tools=(*Desk(self._store, project, self._conversation, self._leads.works, notes, self._make_now, self.look).tools(),
+            tools=(*Desk(self._store, project, self._conversation, self._leads.works, notes, self._make_now, self.look,
+                         self._leads.answered).tools(),
                    *self._screen_tools(project)),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder, lead.NEVER)), may_read=self._may_read(project),

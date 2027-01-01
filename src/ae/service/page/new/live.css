@@ -36,6 +36,7 @@
 .lp-tag { margin-left: var(--space-sm); color: var(--quiet); font-size: var(--fs-mini); white-space: nowrap; }
 .lp-quick { display: flex; justify-content: flex-end; white-space: nowrap; }
 .lp-quick .btn { min-height: 26px; padding: 0 10px; font-size: var(--fs-small); }
+.lp-state { gap: var(--space-md); align-items: center; }
 .lp-more { padding: 4px 0 12px 44px; display: grid; gap: var(--space-sm); }
 .lp-more p { max-width: 65ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lp-more label { display: grid; gap: 2px; }
@@ -81,6 +82,9 @@
   .lp-line:has(.lp-pick) { grid-template-columns: 24px minmax(0, 1fr); }
   .lp-grip, .lp-quick { display: none; }
   .lp-quick:has(.lp-time) { display: flex; justify-content: flex-start; padding: 0 0 6px 18px; }
+  .lp-quick.lp-state { display: flex; justify-content: space-between; padding: 0 0 6px 18px; }
+  .lp-quick.lp-state .btn { min-height: 44px; }
+  span.lp-hint.lp-state { padding: 0 0 6px 18px; }
   .lp-pick { min-height: 44px; display: flex; align-items: center; }
   .lp-name { min-height: 44px; }
   .lp-more { padding-left: 4px; }
