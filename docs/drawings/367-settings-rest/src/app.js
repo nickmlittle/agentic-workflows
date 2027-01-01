@@ -1,5 +1,5 @@
 'use strict';
-const KEEP = 'ae-367-v1';
+const KEEP = 'ae-367-v2';
 const $ = (id) => document.getElementById(id), narrow = matchMedia('(max-width: 899px)');
 function h(tag, props = {}, ...inside) {
   const el = document.createElement(tag);
@@ -49,12 +49,12 @@ const CASES = [
 ];
 /* end of cases */
 
-const NAMES = { check_command: 'Command that checks it', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', stays: 'Its work',
-  page_command: 'Command that starts its page', page_address: 'Where its page answers', page_files: 'Files its page needs', page_setup: 'Command that fetches what its page needs',
+const NAMES = { check_command: 'Checked with', main: 'Main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', stays: 'Its work',
+  page_command: 'Starts the app', page_address: 'Answers at', page_files: 'The browser gets', page_setup: 'Fetches what it needs',
   page_data: 'Which files are your data', page_listen: 'How its command takes the address and port', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes', permissions: 'Claude Code: permissions' };
 const HINTS = {
   main: ['Finished work goes there.'],
-  check_command: ['Such as its tests. Saving it runs nothing. ae uses it when the lead asks to switch work on and names no check of its own.'],
+  check_command: ['Such as its tests. Saving it runs nothing. ae uses it only when work is switched on and the lead names no check.'],
   tickets_repo: ['As owner/name. Saving tries it, and asks you before agents use it.'],
   page_command: ['It starts the page, so agents can see and click it. It runs in a shut container that has Python, Node and git, with a copy of the files that you name below. Saving it runs nothing.', 'python3 demo.py'],
   page_address: ['On the laptop itself, with its port.', 'http://127.0.0.1:8000/'],
@@ -89,7 +89,7 @@ const fresh = () => ({
 let S = fresh();
 try { const kept = JSON.parse(localStorage.getItem(KEEP) || 'null'); if (kept) S = { ...S, ...kept, state: ['saving', 'loading'].includes(kept.state) ? '' : kept.state }; } catch { /* a private window: it forgets */ }
 const keep = () => { try { localStorage.setItem(KEEP, JSON.stringify(S)); } catch { /* it forgets */ } };
-const ui = { focus: '', menu: false, note: '' };
+const ui = { focus: '', menu: false, note: '', back: '', list: false };
 
 const down = () => S.state === 'down';
 const yesOf = (p) => S.yes[p];
@@ -109,8 +109,10 @@ function change(p, f, v) {
 }
 
 /* ---- saving ---- */
+const HELD = 'There\'s work that goes by its tickets: Gift notes on an order. Change this once that\'s done or dropped.';
+const WRONG = 'fieldset[aria-invalid="true"] input:checked, input[aria-invalid="true"], select[aria-invalid="true"]';
 const inWords = (p, f, v) => (f === 'stays' ? (v === 'yes' ? 'stays on this laptop' : 'goes to GitHub') : f === 'tickets' ? (v === 'github' ? 'GitHub Issues' : 'files on this laptop') : f === 'permissions' ? (v === 'auto' ? 'auto' : 'ask me') : ['install_dependencies', 'copy_env_files', 'lead_may_merge_small_fixes'].includes(f) ? v : v || 'none');
-const line = (p, f, was, now) => ({ p, f, what: `${p === 'laptop' ? '' : `${p}: `}${NAMES[f]}`, was: inWords(p, f, was), now: inWords(p, f, now), shuts: f === 'stays' && now === 'yes', later: p !== 'laptop' && onIn(p) && FIXED.includes(f) && !(f === 'stays' && now === 'yes') ? p : '' });
+const line = (p, f, was, now) => ({ p, f, what: `${p === 'laptop' ? '' : `${p}: `}${NAMES[f]}`, was: inWords(p, f, was), now: inWords(p, f, now), shuts: f === 'stays' && now === 'yes', stops: f === 'stays' && now === 'yes' && onIn(p)?.lands === 'github', later: p !== 'laptop' && onIn(p) && FIXED.includes(f) && !(f === 'stays' && now === 'yes') ? p : '' });
 const pending = () => Object.entries(S.edits).flatMap(([p, all]) => Object.entries(all).map(([f, v]) => line(p, f, S.values[p][f], v)));
 function problem(f, v) {
   if (f === 'page_address' && v && !/^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}(\/.*)?$/.test(v)) return 'Give an address on this laptop with its port, such as http://127.0.0.1:8000/';
@@ -126,9 +128,10 @@ function save(agreed = []) {
   setTimeout(() => {
     if (S.state !== 'saving') return;
     S.state = '';
-    const done = [];
+    const done = agreed.length && S.saved ? [...S.saved] : [];
     for (const [p, all] of Object.entries(S.edits)) {
       const bad = Object.fromEntries(Object.entries(all).map(([f, v]) => [f, problem(f, v.trim?.() ?? v)]).filter(([, why]) => why));
+      if (p === 'harbor-shop' && all.tickets) bad.tickets = HELD;
       if (Object.keys(bad).length) { S.wrong[p] = bad; continue; }
       const asks = p === 'laptop' ? [] : [all.stays === 'no' && LEAVE, (all.tickets_repo || all.tickets === 'github') && askTickets(all.tickets_repo ?? S.values[p].tickets_repo)].filter(Boolean);
       const ask = asks.find((one) => !agreed.includes(one.head));
@@ -138,48 +141,61 @@ function save(agreed = []) {
       if (p !== 'laptop') S.answered[p] = true;
     }
     S.saved = done.length ? done : null;
-    if (S.asis && !S.asking && !S.wrong[S.asis]) { S.answered[S.asis] = true; S.asis = ''; S.saved = done; }
+    if (S.asis && !S.asking && !S.wrong[S.asis]) { S.answered[S.asis] = true; if (!done.some((one) => one.p === S.asis)) done.push(asItIs(S.asis)); S.asis = ''; S.saved = done; }
     const first = Object.keys(S.wrong)[0];
-    if (first) { S.project = first === 'laptop' ? S.project : first; S.tab = first === 'laptop' ? 'tools' : 'projects'; const f = Object.keys(S.wrong[first])[0]; reveal(first, f); ui.focus = '[aria-invalid="true"]'; }
-    else { S.editing = ''; ui.focus = S.asking ? '.ask2 h3' : '.sethead h1'; }
+    if (first) { S.project = first === 'laptop' ? S.project : first; S.tab = first === 'laptop' ? 'tools' : 'projects'; const f = Object.keys(S.wrong[first])[0]; reveal(first, f); ui.focus = WRONG; }
+    else { S.editing = ''; ui.focus = S.asking ? '.ask2 h3' : ui.back ? `[data-f="${ui.back}"], [data-f="change${ui.back}"]` : '.sethead h1'; ui.back = ''; }
     tell(S.saved ? `Saved. ${S.saved.map((one) => one.what).join('. ')}.` : first ? 'Not saved.' : '');
     draw();
   }, 500);
 }
 function whenItCounts(list) {
-  const now = list.filter((one) => AT_ONCE.includes(one.f)), check = list.filter((one) => one.later && one.f === 'check_command'), later = [...new Set(list.filter((one) => one.later && one.f !== 'check_command').map((one) => one.later))];
-  const rest = list.some((one) => !one.later && !one.shuts && !AT_ONCE.includes(one.f) && !PICTURES.includes(one.f));
-  return [list.some((one) => one.shuts) && 'Staying on this laptop counts at once: ae pushes nothing.',
+  const now = list.filter((one) => AT_ONCE.includes(one.f)), later = [...new Set(list.filter((one) => one.later && one.f !== 'check_command').map((one) => one.later))];
+  const said = [list.some((one) => one.shuts) && 'Staying on this laptop counts at once: ae pushes nothing.',
+    list.some((one) => one.stops) && 'Work already agreed to go to GitHub isn\'t pushed or merged.',
     now.length > 0 && `This counts at once, also for what's open: ${now.map((one) => one.what).join('; ')}.`,
-    later.length > 0 && `Work is on in ${later.join(' and ')}, and goes by your yes from then. What you changed about how it's done there counts once you switch work off and on again.`,
-    check.length > 0 && `The check command is used only when work is switched on again and the lead names no check. What's checked now doesn't change.`,
-    list.some((one) => PICTURES.includes(one.f)) && 'Walkthrough settings are used the next time ae takes pictures.',
-    rest && 'The rest counts for what starts from now on.'].filter(Boolean).join(' ');
+    later.length > 0 && `Work is on in ${later.join(' and ')}: how it's done there counts once you switch work off and on again.`,
+    list.some((one) => one.f === 'check_command') && 'The check command is used only when work is next switched on, if the lead names none.',
+    list.some((one) => PICTURES.includes(one.f)) && 'Walkthrough settings are used the next time ae takes pictures.'].filter(Boolean);
+  if (list.some((one) => one.f && one.f !== 'check_command' && !one.later && !one.shuts && !AT_ONCE.includes(one.f) && !PICTURES.includes(one.f))) said.push(`${said.length ? 'The rest' : 'It'} counts for what starts from now on.`);
+  return said.join(' ');
 }
-const lines = (list) => h('ul', { class: 'changes' }, list.map((one) => h('li', {}, one.what, ': ', h('span', { class: 'muted' }, one.was), ' → ', h('b', {}, one.now))));
+const lines = (list) => h('ul', { class: 'changes' }, list.map((one) => h('li', {}, one.what, one.now && [': ', h('span', { class: 'muted' }, one.was), ' → ', h('b', {}, one.now)])));
+/* A phone's bar keeps a long list folded, so that the form stays in sight. */
+const listed = (list) => (narrow.matches && list.length > 1 ? h('details', { open: ui.list, ontoggle: (e) => { ui.list = e.target.open; } }, h('summary', {}, `${list.length} changes`), lines(list)) : lines(list));
+const asItIs = (p) => ({ what: `${p}: the answers as they are` });
+function goBack() { S.asking = null; ui.focus = '[data-f="Save"]'; draw(); }
 function saveBar() {
-  if (S.asking) return h('div', { class: 'savebar ask2', role: 'group', 'aria-label': S.asking.head }, h('div', { class: 'in' }, h('h3', { tabindex: '-1' }, `${S.asking.p}: ${S.asking.head}`), h('p', {}, S.asking.rest),
-    h('div', { class: 'acts' }, button('Yes, and save', () => save([...S.asking.agreed, S.asking.head]), 'btn yes', { disabled: down() }), button('No, go back', () => { S.asking = null; ui.focus = '[data-f="Save"]'; draw(); }))));
+  const wide = S.tab === 'projects' ? ' wide' : '';
+  if (S.asking) return h('div', { class: 'savebar ask2', role: 'group', 'aria-label': S.asking.head }, h('div', { class: `in${wide}` }, h('h3', { tabindex: '-1' }, `${S.asking.p}: ${S.asking.head}`), h('p', {}, S.asking.rest),
+    S.saved && h('div', { class: 'said' }, h('p', { class: 'muted' }, 'Already saved:'), listed(S.saved)),
+    pending().length > 0 && h('div', { class: 'said' }, h('p', { class: 'muted' }, 'Yes saves:'), listed(pending())),
+    h('div', { class: 'acts' }, button('Yes, and save', () => save([...S.asking.agreed, S.asking.head]), 'btn yes', { disabled: down() }), button('No, go back', goBack))));
   const list = pending(), faults = Object.values(S.wrong).reduce((sum, one) => sum + Object.keys(one).length, 0), how = S.state;
+  const held = Object.keys(S.wrong).filter((p) => S.wrong[p].tickets);
   if (!list.length && !S.asis && !S.saved && !['elsewhere', 'down'].includes(how)) return null;
-  return h('div', { class: 'savebar' }, h('div', { class: 'in' }, h('div', { class: 'said' },
-    how === 'down' && h('p', { class: 'bad' }, 'ae isn\'t running. What you changed stays here, and can be saved once it\'s back.'),
-    how === 'failed' && h('p', { class: 'bad', role: 'alert' }, 'Not saved. harbor-shop: ae couldn\'t write its settings file. Look at the disk, then save again.'),
-    how === 'elsewhere' && h('p', { class: 'bad', role: 'alert' }, `${S.project}: These settings were changed elsewhere since this page read them, so nothing was saved. `, button('Read them again', () => { delete S.edits[S.project]; S.state = ''; S.editing = ''; draw(); }, 'underlined')),
-    faults > 0 && h('p', { class: 'bad' }, 'Not saved. Put right what\'s marked, and save again.'),
-    S.saved && [h('p', { role: 'status' }, h('b', {}, 'Saved.'), ` ${whenItCounts(S.saved)}`), lines(S.saved)],
-    S.asis && !list.length && h('p', { class: 'muted' }, `Not saved yet: ${S.asis}: the answers as they are.`),
-    list.length > 0 && [h('p', { class: 'muted' }, 'Not saved yet:'), lines(list)]),
+  const close = () => button('Close', () => { S.saved = null; ui.focus = '.sethead h1'; draw(); }, 'linky close');
+  return h('div', { class: 'savebar' }, h('div', { class: `in${wide}` }, h('div', { class: 'said' },
+    S.saved && h('div', { class: 'part' }, h('p', {}, h('b', {}, 'Saved. '), whenItCounts(S.saved), close()), listed(S.saved)),
+    (list.length > 0 || S.asis || ['elsewhere', 'down'].includes(how)) && h('div', { class: 'part' },
+      how === 'down' && h('p', { class: 'bad', role: 'alert' }, 'ae isn\'t running. What you changed stays here, and can be saved once it\'s back.'),
+      how === 'failed' && h('p', { class: 'bad', role: 'alert' }, 'Not saved. harbor-shop: ae couldn\'t write its settings file. Look at the disk, then save again.'),
+      how === 'elsewhere' && h('p', { class: 'bad', role: 'alert' }, `${S.project}: These settings were changed elsewhere since this page read them, so nothing was saved. `, button('Read them again', () => { S.state = ''; tell('Read again. What you changed is still here.'); draw(); }, 'underlined')),
+      faults > 0 && h('p', { class: 'bad' }, held.length ? `Not saved. ${held.join(' and ')}: its tickets can't move yet. Why is under “Its tickets”.` : 'Not saved. Put right what\'s marked, and save again.'),
+      list.length > 0 && [h('p', { class: 'muted' }, 'Not saved yet:'), listed(list)],
+      !list.length && S.asis && h('p', { class: 'muted' }, `Not saved yet: ${asItIs(S.asis).what}.`))),
   (list.length > 0 || S.asis) && h('div', { class: 'acts' }, button('Put it back', () => { S.asis = ''; S.edits = {}; S.wrong = {}; S.saved = null; S.asking = null; S.editing = ''; if (!down()) S.state = ''; ui.focus = '.sethead h1'; draw(); }, 'btn quiet', { disabled: how === 'saving' }),
     button(how === 'saving' ? 'Saving...' : 'Save', () => save(), 'btn go', { disabled: how === 'saving' || down() || how === 'elsewhere', 'data-f': 'Save' }))));
 }
 
 /* ---- controls ---- */
+const hinted = (p, f, ...words) => h('p', { class: 'hint', id: `hint-${p}-${f}` }, words);
+const describes = (p, f) => [`hint-${p}-${f}`, S.wrong[p]?.[f] && `why-${p}-${f}`].filter(Boolean).join(' ');
 const why = (p, f) => S.wrong[p]?.[f] && h('p', { class: 'wrongly', role: 'alert', id: `why-${p}-${f}` }, S.wrong[p][f]);
 const faulty = (p, f) => ({ 'aria-invalid': S.wrong[p]?.[f] ? 'true' : null, 'aria-describedby': S.wrong[p]?.[f] ? `why-${p}-${f}` : null });
 /* The box for a value. What's typed in is kept at each letter, without drawing the form again. */
 function box(p, f, more = {}) {
-  const el = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'data-f': `${p}-${f}`, placeholder: HINTS[f]?.[1], ...faulty(p, f), ...more });
+  const el = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'data-f': `${p}-${f}`, placeholder: HINTS[f]?.[1], ...faulty(p, f), 'aria-describedby': describes(p, f), ...more });
   el.value = value(p, f);
   el.oninput = () => {
     const v = el.value;
@@ -188,21 +204,21 @@ function box(p, f, more = {}) {
     S.saved = null; S.asking = null; if (!down()) S.state = '';
     $('setbar').replaceChildren(...[saveBar()].filter(Boolean)); keep();
   };
-  el.onkeydown = (e) => { if (e.key === 'Enter' && !down()) save(); };
+  el.onkeydown = (e) => { if (e.key === 'Enter' && !down()) { ui.back = `${p}-${f}`; save(); } };
   return el;
 }
-const text = (p, f) => h('div', { class: 'set' }, h('label', {}, h('span', { class: 'name' }, NAMES[f], edited(p, f) && mine()), box(p, f)), why(p, f), hint(HINTS[f][0]));
+const text = (p, f) => h('div', { class: 'set' }, h('label', {}, h('span', { class: 'name' }, NAMES[f], edited(p, f) && mine()), box(p, f)), why(p, f), hinted(p, f, HINTS[f][0]));
 function choose(name, options, now, pick, legend, ...about) {
-  return h('fieldset', { class: 'set' }, h('legend', { class: 'name' }, legend),
+  return h('fieldset', { class: 'set', 'aria-describedby': about.some(Boolean) ? `hint-${name}` : null }, h('legend', { class: 'name' }, legend),
     h('div', { class: 'few' }, options.map(([v, words]) => h('label', {}, h('input', { type: 'radio', name, value: v, checked: v === now, 'data-f': `${name}${v}`, onchange: () => pick(v) }), h('span', {}, words)))),
-    about.filter(Boolean).map((one) => hint(one)));
+    about.filter(Boolean).length > 0 && h('div', { class: 'hint', id: `hint-${name}` }, about.filter(Boolean).map((one) => h('p', {}, one))));
 }
 function tick(p, f, label, about, off) {
   const on = value(p, f) === 'yes' && !off;
-  return h('div', { class: 'set' }, h('label', { class: `tick${off ? ' off' : ''}` }, h('input', { type: 'checkbox', checked: on, disabled: off, 'data-f': `${p}-${f}`, onchange: () => change(p, f, on ? 'no' : 'yes') }), h('span', {}, label, edited(p, f) && mine(), about && h('small', {}, about))));
+  return h('div', { class: 'set' }, h('label', { class: `tick${off ? ' off' : ''}` }, h('input', { type: 'checkbox', checked: on, disabled: off, 'data-f': `${p}-${f}`, 'aria-describedby': about ? `hint-${p}-${f}` : null, onchange: () => change(p, f, on ? 'no' : 'yes') }), h('span', {}, label, edited(p, f) && mine(), about && h('small', { id: `hint-${p}-${f}` }, about))));
 }
 function selectMain(p) {
-  const el = h('select', { 'data-f': `${p}-main`, onchange: () => change(p, 'main', el.value) }, ['main', 'next', 'release'].map((one) => h('option', { value: one }, one)));
+  const el = h('select', { 'data-f': `${p}-main`, 'aria-label': NAMES.main, 'aria-describedby': describes(p, 'main'), onchange: () => change(p, 'main', el.value) }, ['main', 'next', 'release'].map((one) => h('option', { value: one }, one)));
   el.value = value(p, 'main');
   return el;
 }
@@ -210,17 +226,18 @@ function selectMain(p) {
 /* ---- how it's set up: what's on the screen already is changed where it is ---- */
 /* `running` is what ae goes by now. A saved value that differs from it is shown under it, so that it isn't lost. */
 function row(p, f, term, running, more) {
+  if (S.state === 'nofolder') return fixed(term, running ?? S.values[p][f], more);
   const key = `${p}-${f}`, open = S.editing === key || Boolean(S.wrong[p]?.[f]) || edited(p, f);
   const saved = S.values[p][f], differs = running != null && saved !== running && (saved || f === 'check_command') && FIXED.includes(f);
   const next = differs && (f === 'check_command'
-    ? h('small', { class: 'next' }, 'Saved here: ', saved ? code(saved) : 'nothing', '. Used only when work is switched on again and the lead names no check. To change what\'s checked now, have the lead look again.')
-    : h('small', { class: 'next' }, 'Saved for next time: ', code(saved), '. It counts once you switch work off and on again.'));
+    ? h('small', { class: 'next' }, 'Saved here: ', saved ? code(saved) : 'nothing', '. Used when work is next switched on, if the lead names no check. To change it now, have the lead look again.')
+    : h('small', { class: 'next' }, 'Saved for next time: ', code(saved), '. It counts once you switch work off and on again, unless the lead names another.'));
   const shown = running ?? saved;
   if (open) {
     return [h('dt', {}, term), h('dd', {}, h('div', { class: 'edit' },
       running != null && shown !== value(p, f) && h('small', {}, 'Now: ', shown ? code(shown) : 'nothing'),
       f === 'main' ? selectMain(p) : box(p, f, { 'aria-label': NAMES[f] }),
-      why(p, f), hint(HINTS[f][0]), edited(p, f) && mine(),
+      why(p, f), hinted(p, f, HINTS[f][0]), edited(p, f) && mine(),
       button('Cancel', () => { delete S.edits[p]?.[f]; if (S.edits[p] && !Object.keys(S.edits[p]).length) delete S.edits[p]; if (S.wrong[p]) delete S.wrong[p][f]; S.editing = ''; S.saved = null; ui.focus = `[data-f="change${key}"]`; draw(); }, 'linky', { 'data-f': `cancel${key}` })))];
   }
   return [h('dt', {}, term), h('dd', {}, h('div', { class: 'val' }, shown ? code(shown) : h('span', {}, 'Nothing'),
@@ -230,19 +247,19 @@ const fixed = (term, words, more) => [h('dt', {}, term), h('dd', {}, words ? cod
 function howSetUp(p) {
   const yes = yesOf(p);
   const again = () => h('div', {}, button('Have the lead look again', stub('Looking again'), 'btn', { disabled: down() }));
-  if (!yes) return group('How it\'s set up', h('p', {}, 'Not set up yet. The lead does it when you next plan here: it finds how the project is run and checked, and asks you once.'),
+  if (!yes) return section('setup', 'How it\'s set up', h('p', {}, 'Not set up yet. The lead does it when you next plan here: it finds how the project is run and checked, and asks you once.'),
     h('div', {}, button('Set it up now', stub('Setting it up'), 'btn', { disabled: down() })));
   const on = yes.on, stays = value(p, 'stays') === 'yes';
-  return group('How it\'s set up',
-    !on && hint('Work is off, so no yes counts. These are what\'s saved here.'),
+  return section('setup', 'How it\'s set up',
+    hint(on ? 'Work is on: ae goes by what you said yes to.' : 'Work is off, so no yes counts. Lines with Change are what\'s saved here, and the others are from your last yes.'),
     h('dl', { class: 'found' },
       stays ? row(p, 'main', 'Main branch', on ? yes.into : null) : fixed('Main branch', yes.into),
       yes.setup && fixed('Gets a copy ready', yes.setup),
       row(p, 'check_command', 'Checked with', on ? yes.checks : null, on && h('small', {}, 'Passed')),
       yes.app ? (on
-        ? [fixed('Starts the app', yes.page_command), fixed('Answers at', yes.page_address), fixed('The browser gets', yes.page_files), fixed('Fetches what it needs', yes.page_setup, h('small', {}, 'These four are from your yes, and ae goes by that. To change them, tell the lead. What\'s saved here counts only while work is off.'))]
+        ? [fixed('Starts the app', yes.page_command), fixed('Answers at', yes.page_address), fixed('The browser gets', yes.page_files), fixed('Fetches what it needs', yes.page_setup, h('small', {}, 'These four are what you said yes to. To change them, tell the lead.'))]
         : [row(p, 'page_command', 'Starts the app', null), row(p, 'page_address', 'Answers at', null), row(p, 'page_files', 'The browser gets', null), row(p, 'page_setup', 'Fetches what it needs', null)])
-        : [h('dt', {}, 'The app'), h('dd', {}, 'No screen yet. ae asks when the first one appears.')]),
+        : [h('dt', {}, 'The app'), h('dd', {}, S.values[p].page_command ? 'Run as set under More settings.' : 'No screen yet. ae asks when the first one appears.')]),
     again());
 }
 
@@ -253,8 +270,8 @@ function moreSettings(p) {
   const yes = yesOf(p), stays = value(p, 'stays') === 'yes';
   const open = S.open[p] || moreFields(p).some((f) => edited(p, f) || S.wrong[p]?.[f]);
   const unsaved = moreFields(p).some((f) => edited(p, f));
-  const mainRow = () => h('div', { class: 'set' }, h('label', {}, h('span', { class: 'name' }, NAMES.main, edited(p, 'main') && mine()), selectMain(p)), hint(HINTS.main[0]));
-  return group('', h('button', { type: 'button', class: 'morehead', 'data-f': 'more', 'aria-expanded': String(open), onclick: () => { S.open[p] = !open; ui.focus = '[data-f="more"]'; draw(); } }, 'More settings', unsaved && mine(), chev(open)),
+  const mainRow = () => h('div', { class: 'set' }, h('label', {}, h('span', { class: 'name' }, NAMES.main, edited(p, 'main') && mine()), selectMain(p)), hinted(p, 'main', HINTS.main[0]));
+  return section('more', '', h('h2', {}, h('button', { type: 'button', class: 'morehead', 'data-f': 'more', 'aria-expanded': String(open), onclick: () => { S.open[p] = !open; ui.focus = '[data-f="more"]'; draw(); } }, 'More settings', unsaved && mine(), chev(open))),
     !open && hint(!yes ? 'Its check command, how its app is run, and what\'s only for a terminal.' : !yes.app ? 'How its app is run, and what\'s only for a terminal.' : 'Pictures for a walkthrough, and what\'s only for a terminal.'),
     open && h('div', { class: 'fold2' },
       !yes && [stays && mainRow(), text(p, 'check_command')],
@@ -267,35 +284,41 @@ function moreSettings(p) {
 }
 
 /* ---- the screens ---- */
+const section = (id, title, ...inside) => { const el = group(title, ...inside); el.id = `at-${id}`; return el; };
+const jump = (id, words) => button(words, () => $(`at-${id}`)?.scrollIntoView({ block: 'start' }), 'linky', { 'data-f': `jump${id}` });
 const stub = (what) => () => { ui.note = `${what} isn't part of this drawing.`; tell(ui.note); draw(); setTimeout(() => { ui.note = ''; draw(); }, 2000); };
-const standing = (p) => (!S.answered[p] ? 'no answers yet' : `${onIn(p) ? 'work on' : 'work off'}, ${S.values[p].stays === 'yes' ? 'stays on this laptop' : 'goes to GitHub'}`);
+const standing = (p) => (S.state === 'nofolder' && p === S.project ? 'no folder' : !S.answered[p] ? 'no answers yet' : `${onIn(p) ? 'work on' : 'work off'}, ${(onIn(p) ? onIn(p).lands === 'laptop' : S.values[p].stays === 'yes') ? 'stays on this laptop' : 'goes to GitHub'}`);
 const go = (tab, p) => { S.offAsk = false; S.tab = tab; if (p) S.project = p; S.editing = ''; S.saved = null; ui.focus = '.sethead h1'; draw(); $('setscroll')?.scrollTo(0, 0); };
 function form(p) {
-  const title = narrow.matches ? h('div', { class: 'picks', role: 'group', 'aria-label': 'Project' }, PROJECTS.map((one) => h('button', { type: 'button', 'data-f': `pick${one}`, 'aria-pressed': String(one === p), onclick: () => go('projects', one) }, one, S.edits[one] && mine()))) : h('h2', { class: 'pn' }, p);
+  const title = narrow.matches ? h('div', { class: 'picks', role: 'group', 'aria-label': 'Project' }, PROJECTS.map((one) => h('button', { type: 'button', 'data-f': `pick${one}`, 'aria-pressed': String(one === p), onclick: () => go('projects', one) },
+    h('span', {}, one, S.edits[one] && h('span', { class: 'mine' }, h('i', { 'aria-hidden': 'true' }), unseen('not saved'))), h('small', {}, !S.answered[one] ? 'new' : onIn(one) ? 'work on' : 'work off')))) : h('h2', { class: 'pn' }, p);
   if (S.state === 'loading') return h('div', {}, title, h('p', { class: 'muted' }, 'Looking at it.'));
-  if (S.state === 'nofolder') return h('div', {}, title, h('p', { class: 'muted' }, 'It has no folder, or that isn\'t a repo in your projects folder. So there\'s nothing to set here: its tickets are files on this laptop, and the lead asks you about the rest.'));
-  const stays = value(p, 'stays') === 'yes', github = value(p, 'tickets') === 'github', on = onIn(p);
+  const on = onIn(p);
+  const health = () => group('', h('h2', { class: 'unseen' }, 'Health'), h('p', {}, button('Health: tests, time and old folders ›', stub('Health'), 'underlined')));
+  const work = () => section('work', 'Work', on ? [h('p', {}, h('b', {}, 'Work is on. '), 'Agents build here what you approve.'), S.offAsk ? h('div', { class: 'sure2', role: 'group', 'aria-label': 'Switch work off?' }, h('p', {}, h('b', {}, `Switch work off in ${p}? `), 'Nothing more is built or merged. Folders, branches and what was agreed all stay, and it goes on once it\'s on again.'),
+      h('div', { class: 'acts' }, button('Never mind', neverMind), button('Switch it off', () => { S.yes[p].on = false; S.offAsk = false; S.editing = ''; tell('Work is off.'); draw(); }, 'btn', { disabled: down() })))
+      : button('Switch work off', () => { S.offAsk = true; ui.focus = '[data-f="Never mind"]'; draw(); }, 'btn', { disabled: down() })]
+      : [h('p', {}, h('b', {}, 'Work is off. '), 'You can talk to the lead, and nothing is built here.'), button('Have the lead ask me', stub('Asking'), 'btn', { disabled: down() })]);
+  const folders = () => group('Folders the lead may read', hint('None. When the lead asks to read a folder outside the project, and you allow it for good, it\'s listed here.'));
+  if (S.state === 'nofolder') return h('div', {}, title, h('p', { class: 'muted' }, 'It has no folder, or that isn\'t a repo in your projects folder. So there\'s nothing to set here: its tickets are files on this laptop, and the lead asks you about the rest.'), health(), on && work(), folders(), howSetUp(p));
+  const stays = value(p, 'stays') === 'yes', github = value(p, 'tickets') === 'github';
+  const tickets = choose(`${p}tickets`, [['files', 'files on this laptop'], ['github', 'GitHub Issues']], value(p, 'tickets'), (v) => change(p, 'tickets', v), ['Its tickets', edited(p, 'tickets') && mine()], 'Tickets it has now stay where they are. It counts at once.');
+  if (S.wrong[p]?.tickets) { tickets.setAttribute('aria-invalid', 'true'); tickets.setAttribute('aria-describedby', `why-${p}-tickets`); }
   return h('div', {}, title,
     !S.answered[p] && h('div', { class: 'banner' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'), button('Use them as they are', () => { S.asis = p; ui.focus = '[data-f="Save"]'; draw(); }, 'btn', { disabled: down() })),
-    on && h('div', { class: 'banner' }, h('p', {}, h('b', {}, 'Work is on here, and goes by your yes from then: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}. What you change here about its main branch or its check doesn't change that. Saving “stays on this laptop” counts at once: ae then pushes nothing.`)),
-    group('', choose(`${p}stays`, [['yes', 'stays on this laptop'], ['no', 'goes to GitHub']], value(p, 'stays'), (v) => change(p, 'stays', v), ['Its work', edited(p, 'stays') && mine()]),
-      choose(`${p}tickets`, [['files', 'files on this laptop'], ['github', 'GitHub Issues']], value(p, 'tickets'), (v) => change(p, 'tickets', v), ['Its tickets', edited(p, 'tickets') && mine()], 'Tickets it has now stay where they are. It counts at once.'),
-      why(p, 'tickets'),
-      github && text(p, 'tickets_repo')),
-    group('', h('p', {}, button('Health: tests, time and old folders ›', stub('Health'), 'underlined'))),
-    group('Work', on ? [h('p', {}, h('b', {}, 'Work is on. '), 'Agents build here what you approve.'), S.offAsk ? h('div', { class: 'sure2', role: 'group', 'aria-label': 'Switch work off?' }, h('p', {}, h('b', {}, `Switch work off in ${p}? `), 'Nothing more is built or merged. Folders, branches and what was agreed all stay, and it goes on once it\'s on again.'),
-      h('div', { class: 'acts' }, button('Never mind', () => { S.offAsk = false; ui.focus = '[data-f="Switch work off"]'; draw(); }), button('Switch it off', () => { S.yes[p].on = false; S.offAsk = false; S.editing = ''; tell('Work is off.'); draw(); }, 'btn', { disabled: down() })))
-      : button('Switch work off', () => { S.offAsk = true; ui.focus = '[data-f="Never mind"]'; draw(); }, 'btn', { disabled: down() })]
-      : [h('p', {}, h('b', {}, 'Work is off. '), 'You can talk to the lead, and nothing is built here.'), button('Have the lead ask me', stub('Asking'), 'btn', { disabled: down() })]),
-    group('Folders the lead may read', hint('None. When the lead asks to read a folder outside the project, and you allow it for good, it\'s listed here.')),
-    howSetUp(p),
-    moreSettings(p));
+    on && h('div', { class: 'banner' }, h('p', {}, h('b', {}, 'Work is on here, and goes by what you said yes to: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}. Changing its work, main branch or check here doesn't change that. Only “stays on this laptop” counts at once: ae then pushes nothing.`, on.lands === 'github' && ' Work agreed to go to GitHub is then not merged.')),
+    h('nav', { class: 'jump', 'aria-label': 'On this page' }, 'Go to', jump('work', 'Work'), jump('setup', 'How it\'s set up'), jump('more', 'More settings')),
+    group('', h('h2', { class: 'unseen' }, 'Its work and tickets'),
+      choose(`${p}stays`, [['yes', 'stays on this laptop'], ['no', 'goes to GitHub']], value(p, 'stays'), (v) => change(p, 'stays', v), ['Its work', edited(p, 'stays') && mine()]),
+      tickets, why(p, 'tickets'), github && text(p, 'tickets_repo')),
+    health(), work(), folders(), howSetUp(p), moreSettings(p));
 }
+function neverMind() { S.offAsk = false; ui.focus = '[data-f="Switch work off"]'; draw(); }
 function projects() {
   const p = S.project;
   if (narrow.matches) return form(p);
   return h('div', { class: 'twoup' }, h('nav', { class: 'plist', 'aria-label': 'Projects' }, h('ul', {}, PROJECTS.map((one) => h('li', {}, h('button', { type: 'button', class: `row${one === p ? ' on' : ''}`, 'data-f': `set${one}`, onclick: () => go('projects', one) },
-    h('span', { class: 'name' }, one, h('small', {}, standing(one))), S.edits[one] && h('span', { class: 'tail' }, mine())))))), form(p));
+    h('span', { class: 'name' }, one, h('small', {}, standing(one)), S.edits[one] && mine())))))), form(p));
 }
 function tools() {
   const open = S.open.laptop || edited('laptop', 'permissions');
@@ -352,7 +375,7 @@ function begin(id) {
   if (id === 'wrong') { S.project = 'recipe-box'; S.open['recipe-box'] = true; S.edits = { 'recipe-box': { page_address: 'localhost 8000', page_files: '../web', page_listen: '--port 80' } }; S.wrong = { 'recipe-box': { page_address: problem('page_address', 'localhost 8000'), page_files: problem('page_files', '../web'), page_listen: problem('page_listen', '--port 80') } }; }
   if (id === 'ask') { S.project = 'tide-tables'; S.edits = { 'tide-tables': { tickets_repo: 'someone/tides' } }; S.asking = { p: 'tide-tables', ...askTickets('someone/tides'), agreed: [] }; }
   if (id === 'leave') { S.values['harbor-shop'].stays = 'yes'; S.edits = { 'harbor-shop': { stays: 'no' } }; S.asking = { p: 'harbor-shop', ...LEAVE, agreed: [] }; }
-  if (id === 'held') { S.edits = { 'harbor-shop': { tickets: 'github', tickets_repo: 'someone/harbor-shop' } }; S.wrong = { 'harbor-shop': { tickets: 'There\'s work that goes by its tickets: Gift notes on an order. Change this once that\'s done or dropped.' } }; }
+  if (id === 'held') { S.edits = { 'harbor-shop': { tickets: 'github', tickets_repo: 'someone/harbor-shop' } }; S.wrong = { 'harbor-shop': { tickets: HELD } }; }
   if (id === 'noscreen') { S.project = 'tide-tables'; S.open['tide-tables'] = true; }
   if (id === 'never') { S.project = 'recipe-box'; S.open['recipe-box'] = true; }
   if (id === 'wasoff') S.yes['harbor-shop'].on = false;
@@ -361,11 +384,18 @@ function begin(id) {
   draw();
   if (['normal', 'change', 'unsaved', 'saved', 'saving', 'failed', 'down', 'elsewhere', 'wasoff'].includes(id)) found();
   if (['more', 'noscreen', 'never'].includes(id)) show('.morehead');
-  if (id === 'wrong') show('[aria-invalid="true"]');
+  if (['wrong', 'held', 'partly'].includes(id)) show('[aria-invalid="true"]');
 }
 addEventListener('message', (e) => {
   if (e.data?.look) begin(e.data.look === 'again' ? 'normal' : e.data.look);
   if (e.data?.mode) document.documentElement.dataset.mode = e.data.mode;
+});
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (S.asking) return goBack();
+  if (S.offAsk) return neverMind();
+  const open = e.target.closest?.('.found .edit') || (S.editing && document.querySelector('.found .edit'));
+  open?.querySelector('[data-f^="cancel"]')?.click();
 });
 narrow.addEventListener('change', () => draw());
 draw();

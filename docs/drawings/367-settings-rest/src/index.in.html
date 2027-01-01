@@ -27,11 +27,12 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; heigh
 'use strict';
 // Newest first. Once handed over, a version is never changed.
 const VERSIONS = [
+  { file: 'v2.html', name: '2 (chosen)', what: 'Signed off. The Impeccable critique\'s changes: one name for each setting, shorter notes, links down the page, and the save bar\'s lists.' },
   { file: 'v1.html', name: '1', what: 'A value already on the screen is changed where it is. The rest is in More settings.' },
 ];
 /*CASES*/
 const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740], ['Phone, 390', 390, 780]];
-const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-367-index-1';
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), INDEX = 'ae-367-index-2';
 let at = { which: 0, look: 'normal', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
 try { at = { ...at, ...JSON.parse(localStorage.getItem(INDEX) || '{}') }; } catch { /* it begins with the first */ }
 const save = () => { try { localStorage.setItem(INDEX, JSON.stringify(at)); } catch { /* it forgets */ } };
