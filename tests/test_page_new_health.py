@@ -86,7 +86,7 @@ def test_a_projects_menu_opens_its_health_on_laptop_and_phone_with_its_name(phon
         out.push(location.hash, main().querySelector('h1').textContent, sheet().querySelector('.sheet') === null, side().querySelector('.menu') === null);
     """, at="#chats" if phone else "#now", phone=phone)
     assert got[:2] == ([False, True] if phone else [True, False])
-    assert all(one in got[2] for one in ("New stream", "Settings", "Health", "Backlog"))
+    assert all(one in got[2] for one in ("Settings", "Health", "Plan and backlog"))
     assert got[3] == "#health/p" and "harbor-shop" in got[4] and "Health" in got[4]
     assert got[5:] == [True, True]
 

@@ -97,7 +97,9 @@ class Reviews:
             before = plan["review"].get(build, {})
             if look == rules.PLAN:
                 state = rules.PLANNING
-                words = (f"Plan {quoted(its)}. Its tickets, in order:\n{listed(found)}\nLook at the code, then give "
+                whole = self._whole_of(plan, build)
+                only = (f"\n#{whole} is the whole feature as it was agreed: the tickets you add take its place." if whole else "")
+                words = (f"Plan {quoted(its)}. Its tickets, in order:\n{listed(found)}{only}\nLook at the code, then give "
                          "`review_build` with `ready`: a time in minutes for each ticket, and in `add` the tickets that are "
                          "still missing.")
             elif look in (rules.DRAFT, rules.FAILED):
@@ -245,7 +247,8 @@ class Reviews:
         if unknown := [number for number in times if number not in its["tickets"]]:
             raise AeError(f"Ticket {', '.join(unknown)} isn't in that build.")
         times = {number: rules.a_time(minutes) for number, minutes in times.items()}
-        if missing := [one.id for one in found if one.id not in times and one.id not in plan["looked"]]:
+        whole = self._whole_of(plan, its["id"]) if given.get("add") else ""
+        if missing := [one.id for one in found if one.id not in times and one.id not in plan["looked"] and one.id != whole]:
             raise AeError(f"Give a time in minutes for ticket {', '.join(missing)} too.")
         add = [(line(one.get("title"), "a title"), str(one.get("text") or "").strip(), rules.a_time(one.get("minutes")))
                for one in given.get("add") or ()]
@@ -272,6 +275,9 @@ class Reviews:
             if rules.running(plan, its["id"]) and made.id not in plan["joining"].get(its["id"], ()):
                 plan["joining"].setdefault(its["id"], []).append(made.id)
             times[made.id] = minutes
+        if whole:
+            times.pop(whole, None)
+            self._give_way(project, plan, whole)
         for number, minutes in times.items():
             plan["looked"][number] = {"minutes": minutes}
         plan["review"].pop(its["id"], None)
@@ -286,6 +292,7 @@ class Reviews:
             if had:
                 return self._start_again(project, had, once)
             plan, its, found = self._open(project, build)
+            self._still_agreeing(plan, build)
             shown = self._look(plan, build, found)
             if shown["look"] != rules.READY:
                 raise AeError("Nothing starts before the lead has reviewed all of it.", "Ask for a review first.")

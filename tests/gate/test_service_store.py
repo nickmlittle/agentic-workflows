@@ -837,7 +837,7 @@ def test_your_check_cant_be_skipped_while_nothing_says_the_work_isnt_sensitive(s
 
 def test_a_step_thats_signed_off_cant_be_skipped(store):
     project = store.make_project("Garden")["project"]["id"]
-    chat = store.start_flow(project, "feature", "Gift cards.", "prove", "press")["id"]
+    chat = store.start_flow(project, "feature", "Gift cards.", "prove", "press", onto_build=False)["id"]
     flow = store.flow_of(chat)["id"]
     store.flow_step_by_lead(chat, "Interview", "", False, {"face": "front", "face_why": "A page."})
     store.flow_skip(flow, "interview", "skip")

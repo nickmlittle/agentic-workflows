@@ -210,7 +210,7 @@ def propose(served, chat):
 
 def at_its_example(served, project):
     """A back end only feature whose example waits for the owner's press. Its flow."""
-    talk = served.store.start_flow(project, "feature", "Orders overnight.", "prove", "exampled")["id"]
+    talk = served.store.start_flow(project, "feature", "Orders overnight.", "prove", "exampled", onto_build=False)["id"]
     flow = served.store.flow_of(talk)["id"]
     served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "back", "face_why": "Nobody sees it."},
                                    {"goes_in": "An order.", "comes_out": "A file.", "failure": "It waits."})
@@ -486,7 +486,7 @@ def request_of(request, served, chat, monkeypatch):
     if request.param[1] == "flow_wrong":
         served.store.flow_tried(given["{checked}"], given["{tried}"], "0", "not")
     if request.param[1] in ("flow_face", "flow_agree"):
-        talk = served.store.start_flow(project, "feature", "Gift cards.", "prove", "shaped")["id"]
+        talk = served.store.start_flow(project, "feature", "Gift cards.", "prove", "shaped", onto_build=False)["id"]
         served.store.flow_step_by_lead(talk, "Interview", "", False, {"face": "front", "face_why": "A page."})
         given["{feature}"] = served.store.flow_of(talk)["id"]
     if request.param[1] == "flow_sign":

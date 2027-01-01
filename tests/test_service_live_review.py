@@ -6,7 +6,7 @@ from ae import tickets
 from ae.errors import AeError
 from ae.rules import backlog, decisions
 from ae.service import live as service
-from ae.service import planning
+from ae.service import now, planning
 from ae.service.desk import Desk
 from ae.service.known import tickets_of
 from ae.service.store import Store
@@ -252,6 +252,8 @@ def test_start_building_makes_the_build_a_stream_under_way_on_the_owners_yes(mad
     assert made_["state"] == backlog.MADE, made_.get("why")
     assert {tracker.show(one).parent, tracker.show(two).parent} == {made_["epic"]}
     assert store.stream_of(project, made_["epic"])["state"] == "under way"
+    # Now says which streams are builds, as the page lists those on Plan and backlog and not as streams.
+    assert now.answer(store)["builds"] == [store.stream_of(project, made_["epic"])["id"]]
     assert set(store.free_tickets(decision["about"]["plan"])) == {one, two}
     assert live.start(project, build, "press")["running"][0]["id"] == build  # pressed twice
 

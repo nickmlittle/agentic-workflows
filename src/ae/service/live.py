@@ -15,6 +15,7 @@ from typing import Any, Callable
 from ae import tickets
 from ae.errors import AeError
 from ae.rules import live as rules
+from ae.service.live_feature import Features
 from ae.service.live_review import Reviews
 from ae.service.live_run import Running
 from ae.service.known import tickets_of
@@ -48,7 +49,7 @@ def of(store: Store) -> "Live":
         return _of[store]
 
 
-class Live(Reviews, Running):
+class Live(Features, Reviews, Running):
     def __init__(self, store: Store) -> None:
         self.store = store
         self._lock = threading.RLock()
@@ -68,6 +69,7 @@ class Live(Reviews, Running):
         with self._lock:
             problem = ""
             try:
+                self._take_features(project)
                 found = self._tickets(project)
             except AeError as error:
                 if project not in self._read:

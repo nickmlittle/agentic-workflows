@@ -179,7 +179,7 @@ def test_a_new_feature_is_started_from_shape_with_its_project_and_words():
         const what = form.querySelector('textarea'); what.value = 'Gift cards'; what.oninput(); await send();
         out.push(tries('start_flow'), location.hash);
     """)
-    assert steps == "Steps: Interview, Design (or a worked example, if it's back end only), Can it be built, Build plan, Plan review, Build, Your check."
+    assert steps == "Steps: Interview, Design (or a worked example, if it's back end only), Can it be built, then a build on Plan and backlog."
     assert missing == "Say what people should be able to do."
     assert sent == [{"project": "q", "kind": "feature", "words": "Gift cards", "mode": "prove", "once": sent[0]["once"]}]
     assert at == "#chat/made"

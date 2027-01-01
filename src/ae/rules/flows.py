@@ -84,6 +84,9 @@ FLOWS: dict[str, tuple[Block, ...]] = {
     ),
 }
 
+# The steps of a new feature since it's built as a build on Plan and backlog. One that was under way before has all of them.
+BEFORE_BUILD = ("interview", "design", "buildable")
+
 # What Design is called for work with a back end only.
 _EXAMPLE = ("Example", "What goes in, what comes out, and one failure. Moves on when you sign it off.")
 
@@ -121,15 +124,22 @@ def blocks(run: Run) -> tuple[Block, ...]:
         if run.face == "back" and block.name == "design"
         else block
         for block in FLOWS[run.kind]
+        if block.name in run.states
     )
 
 
-def new(kind: str, *, mode: str = "prove") -> Run:
+def onto_build(run: Run) -> bool:
+    """Whether it's a feature that ends before building, which Plan and backlog then does."""
+    return run.kind == "feature" and "plan" not in run.states
+
+
+def new(kind: str, *, mode: str = "prove", whole: bool = True) -> Run:
+    """`whole` is False for a feature that ends at "Can it be built"."""
     if kind not in FLOWS:
         raise AeError(f"There's no flow called {kind}.", f"Use one of: {', '.join(FLOWS)}.")
     if mode not in MODES:
         raise AeError(f"There's no mode called {mode}.", f"Use one of: {', '.join(MODES)}.")
-    first, *rest = (block.name for block in FLOWS[kind])
+    first, *rest = (block.name for block in FLOWS[kind] if whole or kind != "feature" or block.name in BEFORE_BUILD)
     return Run(kind, first, mode, "", "", {first: "now", **dict.fromkeys(rest, "todo")})
 
 
@@ -183,7 +193,7 @@ def advance(run: Run, facts: Mapping[str, bool]) -> Run:
 
 def back(run: Run, block: str) -> Run:
     """Go back to a step. The steps after it are to be done again."""
-    names = [one.name for one in FLOWS[run.kind]]
+    names = [one.name for one in blocks(run)]
     reached = names.index(run.at) if run.at else len(names) - 1
     if block not in names[: reached + 1]:
         raise AeError(f"The flow hasn't been through a step called {block}.", "Pick an earlier step.")
@@ -312,7 +322,7 @@ def _current(run: Run) -> Block:
 
 
 def _leave(run: Run, state: str) -> Run:
-    names = [block.name for block in FLOWS[run.kind]]
+    names = [block.name for block in blocks(run)]
     after = names[names.index(run.at) + 1 :]
     at = after[0] if after else ""
     states = {**run.states, run.at: state}

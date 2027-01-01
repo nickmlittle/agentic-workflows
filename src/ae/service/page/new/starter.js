@@ -16,7 +16,7 @@ const FOR = 'new:for', MODE = 'new:mode';
 // Each flow that can be started: its one question, and what's said if it isn't answered.
 const FLOWS = {
   feature: { ask: 'What should people be able to do?', hint: 'One line is enough. The lead asks the rest.', none: 'Say what people should be able to do.', words: 'new:idea',
-    steps: 'Interview, Design (or a worked example, if it\'s back end only), Can it be built, Build plan, Plan review, Build, Your check' },
+    steps: 'Interview, Design (or a worked example, if it\'s back end only), Can it be built, then a build on Plan and backlog' },
   bug: { ask: 'What goes wrong?', hint: 'What you did, and what you saw', none: 'Say what goes wrong.', words: 'new:what',
     steps: 'Investigate, Fix, Review, Your check' },
   walk: { ask: 'Which part? (optional)', hint: 'Checkout, from the basket to the receipt', words: 'new:part', otherwise: 'The whole app',

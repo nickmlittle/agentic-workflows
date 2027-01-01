@@ -88,6 +88,7 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "done": _done(tasks, since, records["built"]),
         "decided": _decided(records),
         "stopped": records["stopped"],  # all work, by the owner
+        "builds": records.get("builds", []),  # streams that are builds of Plan and backlog
         "flows": _flows(records),
     }
 
