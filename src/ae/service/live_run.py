@@ -346,6 +346,8 @@ class Running:
                     tracker.set_status(epic, "done")
                 else:
                     tracker.drop(epic, CLOSED_BY_AE)
+        for each in tickets_:  # closed, though the list of open ones may be older than that
+            self._wrote(project, each["id"], None)
         state = streams.DONE if tickets_ else streams.DROPPED
         if stream and stream["state"] not in streams.OVER:
             self.store.change_stream(stream["id"], state=state)

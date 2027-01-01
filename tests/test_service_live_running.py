@@ -369,3 +369,11 @@ def test_a_build_closes_without_anyone_opening_the_screen(made):
     r.merge("One", "Two")
     r.live.close_finished(r.project)
     assert r.store.live(r.project)["running"] == []
+
+
+def test_what_merged_isnt_in_the_backlog_while_the_list_of_tickets_is_older_than_the_merge(made):
+    r = Running(made)
+    r.view()
+    r.merge("One", "Two")
+    view = r.view()
+    assert view["running"] == [] and view["backlog"] == []
