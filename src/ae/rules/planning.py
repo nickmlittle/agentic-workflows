@@ -101,7 +101,32 @@ def built(report: Mapping[str, Any], outcome: str, chat: str, now: str) -> Row:
     tickets = [{**one, "after": [f"t{number}" for number in one.get("after", ())]} for one in report["tickets"]]
     content, _ = change(new(), {**({"outcome": outcome} if outcome else {}), "hours": report["hours"], "tickets": tickets},
                         chat, now)
+    for ticket, one in zip(content["tickets"], report["tickets"]):
+        if ticket.get("ticket"):  # there already, so it says what the tracker does: its `says`
+            says = one.get("says") or one
+            _say(ticket, {**says, "files": one["files"]})
     return content
+
+
+def unsaid(content: Mapping[str, Any]) -> list[str]:
+    """The tickets that are there already and that the plan says nothing of, by their numbers. A plan was once recorded
+    like that."""
+    return [one["ticket"] for one in content["tickets"] if one.get("ticket") and "text" not in one]
+
+
+def said(content: Mapping[str, Any], found: Mapping[str, Row]) -> Row:
+    """The plan with what each of those says, as the tracker has them."""
+    whole = _copied(content)
+    for ticket in whole["tickets"]:
+        if "text" not in ticket and (says := found.get(ticket.get("ticket", ""))):
+            _say(ticket, {**says, "files": ticket.get("files") or says["files"]})
+    return whole
+
+
+def _say(ticket: Row, says: Mapping[str, Any]) -> None:
+    ticket.update(title=says["title"], text=says["text"], files=list(says["files"]))
+    if says.get("level") == "risky":  # never less careful than either has it
+        ticket["level"] = "risky"
 
 
 def built_again(report: Mapping[str, Any], given: Mapping[str, Row], outcome: str, chat: str, now: str) -> Row:
@@ -168,7 +193,7 @@ def changes_approved(content: Mapping[str, Any], outcome_changed: str, approved:
 def as_reviewed(tickets: list[Row], made: Mapping[str, str]) -> dict[str, Row]:
     """A plan's tickets by their numbers, as who reviewed it read them. `made` has the number of each."""
     number = {one["id"]: made[one["id"]] for one in tickets if one["id"] in made}
-    return {number[one["id"]]: as_ticket(one["title"], one["text"], one.get("files", ()), one.get("level"),
+    return {number[one["id"]]: as_ticket(one["title"], one.get("text", ""), one.get("files", ()), one.get("level"),
                                          [number[each] for each in follows(tickets, one) if each in number],
                                          spike=bool(one.get("spike")), **{name: True for name in MARKS if one.get(name)})
             for one in tickets if one["id"] in number}
@@ -273,8 +298,8 @@ def resumed(before: Mapping[str, Any], done: list[Row], again: Mapping[str, Any]
 def build_tickets(content: Mapping[str, Any]) -> list[Row]:
     """A build plan's tickets as they're listed, with what each follows as numbers."""
     number = {one["id"]: at for at, one in enumerate(content["tickets"], 1)}
-    return [{"number": number[one["id"]], "ticket": one.get("ticket", ""), "title": one["title"], "text": one["text"], "files": one["files"],
-             "after": sorted(number[each] for each in follows(content["tickets"], one)), "level": one.get("level", "everyday"),
+    return [{"number": number[one["id"]], "ticket": one.get("ticket", ""), "title": one["title"], "text": one.get("text", ""),
+             "files": one.get("files", []), "after": sorted(number[each] for each in follows(content["tickets"], one)), "level": one.get("level", "everyday"),
              "spike": bool(one.get("spike")), "marks": [words for name, words in MARKS.items() if one.get(name)]}
             for one in content["tickets"]]
 

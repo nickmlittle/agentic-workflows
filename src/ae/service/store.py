@@ -2764,6 +2764,17 @@ class Store:
                 "words": [self._one("entry", one)["text"] for one in its["heard"]], "before": before[-1] if before else None,
             }
 
+    def plan_unsaid(self, flow: str) -> list[str]:
+        """The tickets of a feature's build plan that it doesn't say anything of: see `planning.unsaid`."""
+        with self._reading():
+            kept = self._one("flow", flow)["plan"]
+            return planning.unsaid(kept["content"]) if kept else []
+
+    def plan_said(self, flow: str, found: Mapping[str, Row]) -> None:
+        with self._change():
+            kept = self._one("flow", flow)["plan"]
+            self._put("flow", flow, plan={**kept, "content": planning.said(kept["content"], found)})
+
     def _to_plan(self, flow: Row, reading: Row) -> tuple[str, list[str]]:
         """What the reader of a build plan's step is asked for, and what it's told besides what was signed."""
         if reading["block"] == "plan":

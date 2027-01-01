@@ -3993,3 +3993,73 @@ def test_every_front_end_pick_gets_its_design_on_the_one_press_that_asks_for_the
         world.works.wake()
         world.goes_on()
     assert len(world.store.state()["design_sets"]) == 4
+
+
+# A build plan that takes in a ticket that's in the backlog already.
+
+SAID = "The till asks for a code twice."
+BACKLOGGED = {**PLAN, "tickets": [
+    {"ticket": "1", "title": "Ask once", "text": "The developer's own words.", "files": ["shop/till.py"], "after": [],
+     "level": "risky", "spike": False},
+    PLAN["tickets"][0]]}
+
+
+def with_one_in_the_backlog(world, monkeypatch):
+    """The project that's made next has one ticket in its backlog already."""
+    make = world.store.make_project
+
+    def makes(*given):
+        made = make(*given)
+        tickets_of(world.store.project(made["project"]["id"])).new(tickets.Draft("The till asks twice", SAID))
+        return made
+
+    monkeypatch.setattr(world.store, "make_project", makes)
+
+
+def reviewed_ticket(world, chat):
+    (reviewer, *_) = planners(world, "review")[::-1]
+    assert f"The till asks twice, ticket 1 (files: shop/till.py; risky)\n{SAID}" in reviewer.got[0]
+    assert flow_shown(world.store, chat)["plan"]["tickets"][0]["text"] == SAID
+
+
+def test_a_plan_with_a_ticket_from_the_backlog_is_reviewed_and_made_like_any_other(world, git, monkeypatch):
+    with_one_in_the_backlog(world, monkeypatch)
+    chat, flow = to_be_planned(world, BACKLOGGED, CLEAR)
+    reviewed_ticket(world, chat)
+    switched_on(world.store, chat, simulated_work.AGREED)
+    builds_each(world)
+    presses_start(world, flow)
+    world.goes_on()
+    assert at_of(world.store, chat) == "build"
+    first, second = made_for(world, chat)  # and no second one for the one that was there
+    assert (first.title, first.text.strip(), first.level, first.touches) == ("The till asks twice", SAID, "risky", "shop/till.py")
+    assert world.store.work(world.store.tasks()[0]["id"]).attempts
+
+
+def recorded_before(world, monkeypatch):
+    """A plan whose review failed, kept as ae once recorded it: the ticket's number, and neither text nor files."""
+    with_one_in_the_backlog(world, monkeypatch)
+    chat, flow = to_be_planned(world, BACKLOGGED, None)
+    with world.store._change():
+        kept = world.store._one("flow", flow)["plan"]
+        first, *rest = kept["content"]["tickets"]
+        first = {name: value for name, value in first.items() if name not in ("text", "files")}
+        first["title"] = "The till asks twice"
+        world.store._put("flow", flow, plan={**kept, "content": {**kept["content"], "tickets": [first, *rest]}})
+    return chat, flow
+
+
+def test_the_now_page_still_answers_with_a_plan_recorded_without_what_its_ticket_says(world, git, monkeypatch):
+    chat, _ = recorded_before(world, monkeypatch)
+    (shown,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    assert [(one["title"], one["text"], one["files"]) for one in shown["plan"]["tickets"]][0] == ("The till asks twice", "", [])
+
+
+def test_a_plan_recorded_without_what_its_ticket_says_is_reviewed_on_try_again(world, git, monkeypatch):
+    chat, flow = recorded_before(world, monkeypatch)
+    tickets_of(world.store.project_of(chat)).edit("1", tickets.Changes(touches="shop/till.py"))
+    revises(world, CLEAR)
+    world.store.flow_read_again(flow, flow_shown(world.store, chat)["steps"][4]["reading"]["id"])
+    world.works.wake()
+    world.goes_on()
+    reviewed_ticket(world, chat)
