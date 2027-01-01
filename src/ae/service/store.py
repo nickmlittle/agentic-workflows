@@ -2312,11 +2312,14 @@ class Store:
             return self.answer(asked["id"], [decisions.YES])
 
     def rename_build(self, decision: str, outcome: str) -> None:
-        """What the stream of a build on Plan and backlog delivers."""
+        """What the stream of a build on Plan and backlog delivers, by the owner's press. Their yes goes with the new
+        words, or it would cover nothing more of the build."""
         with self._change():
             plan = self._one("plan", self._one("decision", decision)["about"]["plan"])
             self._put("plan", plan["id"], content=planning.change(plan["content"], {"outcome": outcome},
                                                                   plan["conversation"], _now())[0])
+            for one in self._plan_yeses(plan):
+                self._put("decision", one["id"], about={**one["about"], "outcome": outcome})
 
     def leave_build(self, decision: str, ticket: str) -> None:
         """A ticket leaves the stream of a build on Plan and backlog, and the yes to its plan covers it no more."""
@@ -2618,9 +2621,11 @@ class Store:
         return bool(set(had["tickets"]) & set(started))
 
     def _built_with_its_screens(self, flow: Row) -> bool:
-        """Whether a running build is built from a design of this feature's chat."""
+        """Whether a build that isn't over, started or not, is built from a design of this feature's chat."""
         plan = self.live(self._one("conversation", flow["conversation"])["project"]) or {}
-        return any((one.get("design") or {}).get("conversation") == flow["conversation"] for one in plan.get("running", ()))
+        designs_ = [*(one.get("design") for one in plan.get("running", ())),
+                    *(plan.get("design", {}).get(one["id"]) for one in plan.get("builds", ()))]
+        return any((one or {}).get("conversation") == flow["conversation"] for one in designs_)
 
     def redesigning(self, conversation: str) -> bool:
         """Whether the design that was drawn in this feature's chat is being changed: it's back at a step, or what was

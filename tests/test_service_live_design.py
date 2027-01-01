@@ -131,3 +131,21 @@ def test_a_build_with_no_signed_design_has_nothing_to_change(made):
     assert its["redraw"] is False
     with pytest.raises(AeError):
         live.redesign(project, its["id"])
+
+
+def test_the_design_can_be_changed_when_part_has_merged_and_the_rest_is_a_follow_up(made):
+    store, project, _, live = made
+    chat, _, build, _ = built(store, project, live)
+    (its,) = live.view(project)["running"]
+    ticket = its["tickets"][0]["id"]
+    # Part of the feature merged and its build closed, and what's left is a follow-up on the same design.
+    plan = store.live(project)
+    run = plan["running"].pop()
+    plan["finished"].append({"id": run["id"], "name": run["name"], "outcome": run["outcome"], "note": "",
+                             "tickets": [{"id": ticket, "title": "t", "text": ""}]})
+    plan["builds"].append({"id": "b9", "from": build, "name": "Follow-up", "outcome": "The rest.", "tickets": [live.add(project, "Rest")["backlog"][-1]["id"]]})
+    plan["backlog"] = [one for one in plan["backlog"] if one != plan["builds"][-1]["tickets"][0]]
+    plan["design"]["b9"] = run["design"]
+    store.set_live(project, plan)
+    live.redesign(project, "b9")
+    assert store.flow_of(chat)["at"] == "design"

@@ -467,3 +467,12 @@ def test_undo_of_taking_it_out_asks_no_more(made):
     view = r.take(r.live.move(r.project, [r.ids["Checkout"]], "backlog"))
     r.take(r.live.undo(r.project, view["undo"]["press"]))
     assert r.run()["gone"] == [] and set(r.states()) == {"Basket", "Checkout"}
+
+
+def test_after_change_the_outcome_their_yes_still_covers_the_rest_also_after_undo(made):
+    r = Named(made)
+    r.take(r.live.move(r.project, [r.ids["Checkout"]], "backlog"))
+    view = r.take(r.live.outcome(r.project, r.build, WITHOUT))
+    assert r.ids["Basket"] in r.covered()
+    r.take(r.live.undo(r.project, view["undo"]["press"]))
+    assert r.ids["Basket"] in r.covered()
