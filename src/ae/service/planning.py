@@ -253,11 +253,17 @@ def _into(tracker: tickets.Store, epic: str, number: str) -> None:
 
 def _write(tracker: tickets.Store, epic: str, about: Row, wrote: set[str]) -> None:
     now = tracker.show(epic)
-    text = planning.epic_text(now.text, about, wrote)
+    text = planning.epic_text(now.text, _joining(now.text, about), wrote)
     if text != now.text.strip():
         tracker.edit(epic, tickets.Changes(text=text))
     if now.status != "in progress":
         tracker.set_status(epic, "in progress")
+
+
+def _joining(text: str, about: Row) -> Row:
+    """A feature that was started in a stream is built beneath it, and the stream's outcome stays as it is."""
+    kept = about.get("joined") and streams.outcome(text)
+    return {**about, "outcome": kept} if kept else about
 
 
 def write_agreed(store: Store, tracker: tickets.Store, plan: str) -> None:
@@ -269,7 +275,7 @@ def write_agreed(store: Store, tracker: tickets.Store, plan: str) -> None:
     epic = its["content"]["epic"]
     now = tracker.show(epic)
     about = {"outcome": yes["about"]["outcome"], "agreed": its["content"]["agreed"]}  # another outcome takes another yes
-    text = planning.epic_text(now.text, about, store.plan_wrote(plan))
+    text = planning.epic_text(now.text, _joining(now.text, {**about, "joined": yes["about"].get("joined")}), store.plan_wrote(plan))
     if text != now.text.strip():
         tracker.edit(epic, tickets.Changes(text=text))
 
