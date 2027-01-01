@@ -2213,22 +2213,44 @@ class Store:
 
     # A ticket that the owner takes out of a build that's running: see `ae.service.reviewed.leave_out`.
 
-    def to_leave_out(self, flow: str, ticket: str, words: str | None = None) -> Row:
+    def builds_of(self, project: str) -> list[Row]:
+        """The features of a project that a ticket can be left out of, or has been: the `listed` tickets of each one's
+        build, and those `out` of it."""
+        with self._reading():
+            found = []
+            for one in self._all("flow", "kind = 'feature'"):
+                if self._one("conversation", one["conversation"])["project"] != project:
+                    continue
+                flow = self._with_steps(one)
+                yes = flow["started"]
+                out = [note for note in self._flow_notes(flow) if note["move"] == "left_out"]
+                if not yes or flow["at"] != "build" and not out:
+                    continue
+                made = yes["outcome"].get("made", {}).get("tickets", {})
+                found.append({
+                    "flow": flow["id"], "at": flow["at"],
+                    "listed": [{"id": each["id"], "title": each["title"], "ticket": made[each["id"]]}
+                               for each in yes["about"]["tickets"] if each["id"] in made],
+                    "out": [{"id": f"out {note['ticket']}", "title": note["title"], "ticket": note["ticket"]} for note in out]})
+            return found
+
+    def to_leave_out(self, flow: str, ticket: str, words: str | None = None, said_in: str | None = None) -> Row:
         """What taking this ticket out of the build takes: its `works` that are open. It raises if it can't be. `words` are
-        the owner's, where it isn't their press. One that's `out` already can be asked again, so that what a tracker
+        the owner's, where it isn't their press, and `said_in` the chat they wrote them in, if not the feature's. One that's `out` already can be asked again, so that what a tracker
         failed at is done."""
         with self._reading():
             found = self._with_steps(self._one("flow", flow))
             yes = found["started"]
             made = (yes or {}).get("outcome", {}).get("made", {})
-            if (found["kind"], found["at"]) != ("feature", "build") or made.get("state") != backlog.MADE or not yes["same"]:
+            again = bool(yes) and ticket in self._left_out(found)  # the flow may have left Build since
+            if not again and ((found["kind"], found["at"]) != ("feature", "build") or made.get("state") != backlog.MADE or not yes["same"]):
                 raise AeError("A ticket is left out of a feature's build while it's running.", "Look again at where the flow is.")
             if words is not None:
-                self._owners(found["conversation"], {"quote": words})
+                self._owners(said_in or found["conversation"], {"quote": words})
             project = self._one("conversation", found["conversation"])["project"]
             about = {"project": self._one("project", project), "epic": made["epic"]}
-            if ticket in self._left_out(found):
-                return {**about, "out": True, "works": []}
+            if again:
+                return {**about, "works": []}
             planned = [made["tickets"].get(one["id"]) for one in yes["about"]["tickets"]]
             if ticket not in planned:
                 raise AeError(f"Ticket {ticket} isn't in this build.")
@@ -2239,7 +2261,7 @@ class Store:
             works = [one["id"] for one in self._all("task", "project = ? AND ticket = ? AND state IN (?, ?)", project, ticket,
                                                     workflow.PROPOSED, workflow.GOING)
                      if not workflow.is_design(one) and one["flow"] in (None, flow)]
-            return {**about, "out": False, "works": works}
+            return {**about, "works": works}
 
     def left_out_of_build(self, flow: str, ticket: str) -> None:
         """Keep that this ticket is out of the build, and take it out of the stream's plan, whose yes covers it no more."""
@@ -2249,6 +2271,7 @@ class Store:
                 return
             project = self._one("conversation", found["conversation"])["project"]
             made = found["started"]["outcome"]["made"]["tickets"]
+            title = next(one["title"] for one in found["started"]["about"]["tickets"] if made.get(one["id"]) == ticket)
             plan = self._one("plan", found["started"]["about"]["plan"])
             content = plan["content"]
             gone = {one["id"] for one in content["tickets"] if ticket in (one.get("ticket"), made.get(one["id"]))}
@@ -2259,7 +2282,8 @@ class Store:
             for one in self._all("stream_ticket", "project = ? AND ticket = ?", project, ticket):
                 self._put("stream_ticket", one["id"], stream=None, status="ready")
             self._add_entry(found["conversation"], "note", "owner", f"You left ticket {ticket} out of the build",
-                            data={"how": FLOW_NOTE, "move": "left_out", "block": "build", "press": "", "ticket": ticket})
+                            data={"how": FLOW_NOTE, "move": "left_out", "block": "build", "press": "",
+                                  "ticket": ticket, "title": title})
 
     def adjust_plan(
         self, conversation: str, words: str, level: str, which: list[Any], drop: list[Any], order: list[Any],

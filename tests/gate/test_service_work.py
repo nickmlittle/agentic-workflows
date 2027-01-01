@@ -4172,6 +4172,45 @@ def test_the_lead_leaves_a_ticket_out_of_a_running_build_with_adjust_plan(world,
     assert tracker_of(world, chat).show(second["ticket"]).parent == ""
 
 
+def from_a_plain_chat(world, chat, words, **given):
+    """As the app's lead is asked: in a chat of the project that's no flow's."""
+    other = world.store.new_chat(world.store.project_of(chat)["id"])["id"]
+    says(world, other, words)
+    desk = Desk(world.store, world.store.project_of(other), other, works=world.works, make=lambda decision: None)
+    (tool,) = [one for one in desk.tools() if one.name == "adjust_plan"]
+    return tool.does({"quote": words, **given})
+
+
+@pytest.mark.parametrize("named", ["Sell one", "#", ""], ids=["by title", "by #number", "by its number"])
+def test_the_lead_of_a_plain_chat_leaves_a_ticket_out_of_a_features_build(world, git, named):
+    chat, _ = building(world, PLAN)
+    second = of_the_flow(world)[1]
+    name = named if named == "Sell one" else named + second["ticket"]
+    told = from_a_plain_chat(world, chat, OUT, drop=[name])
+    assert "backlog" in told and world.store.work(second["id"]).task["state"] == rules.DROPPED
+    assert tracker_of(world, chat).show(second["ticket"]).parent == ""
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["others still open", "the flow has left Build"])
+def test_the_lead_finishes_leaving_a_ticket_out_after_the_tracker_failed(world, git, monkeypatch, last):
+    chat, _ = building(world, PLAN)
+    first, second = of_the_flow(world)
+    if last:
+        merges(world)
+    gone = second if last else first
+    tracker = type(tracker_of(world, chat))
+    with monkeypatch.context() as patch:
+        def fails(*_):
+            raise AeError("The tracker is down.")
+        patch.setattr(tracker, "edit", fails)
+        with pytest.raises(AeError, match="down"):
+            from_a_plain_chat(world, chat, OUT, drop=[gone["title"]])
+    world.works.wake()
+    world.goes_on()
+    from_a_plain_chat(world, chat, "Try leaving that out again.", drop=[gone["title"]])
+    assert tracker_of(world, chat).show(gone["ticket"]).parent == ""
+
+
 # The owner's word in the chat changes a build plan that's recorded.
 
 CARE = "Make all the tickets everyday while this is alpha."

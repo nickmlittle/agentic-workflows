@@ -306,7 +306,8 @@ offered without them, and again once its first screen appears.
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
 what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \
 you say which has to wait for which, and why. The level comes from the ticket, and only the owner's word changes it: in a new feature's \
-build plan, make that change with `adjust_plan`, and never ask them to edit tickets. To change work that \
+build plan, make that change with `adjust_plan`, and never ask them to edit tickets. A ticket that they want out of a feature \
+that's being built, you leave out with `adjust_plan` and `drop`, from any chat. To change work that \
 was proposed or is going, give its id.
 - No builder can merge, so never propose a merge as work to build. For work that's there already on a branch, such as from before ae, use \
 `propose_work` with `branch`: ae takes that up at its last commit, and has it checked, reviewed and merged as always. The owner has to press for that, so leave `yes` out.
