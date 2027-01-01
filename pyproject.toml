@@ -8,6 +8,7 @@ dependencies = [
   "claude-agent-sdk==0.2.205",
   "prompt_toolkit>=3.0.36",
   "questionary>=2.0",
+  "segno>=1.6",  # the QR code that pairs a phone. Pure Python, and it needs nothing else
   "typer>=0.12",
 ]
 

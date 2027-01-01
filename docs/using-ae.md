@@ -337,6 +337,16 @@ Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, af
 
 `ae work`, `ae clean`, `ae ctx` and `ae old` are gone, and so is opening Warp. The worktrees they made, in `.claude/worktrees` in each repo, are still there. Tidy up lists them with the others, and `ae` leaves them alone until you delete one there.
 
+### On your phone
+
+The app on your Mac can be reached from your phone over [Tailscale](https://tailscale.com), which only your own devices are on. There you see what needs you, and your chats: you answer, approve and reply. You don't start new work there, see a project's backlog or settings, or get notifications. Your Mac does the work, so it has to be awake, with the app running.
+
+1. Install Tailscale on the Mac and the phone and sign both in. In Tailscale's admin page, under DNS, switch on HTTPS certificates. That puts your Mac's and your network's name in a public list of certificates.
+2. In the app on the Mac, open **Settings**, then **Phone**. Press **Set it up**. It runs `tailscale serve --bg --https=8437 http://127.0.0.1:8437`, once. `ae` never uses Funnel, which would open it to the internet.
+3. Press **Pair a phone** and scan the code with the phone's camera. It works once, for 5 minutes. A Home Screen shortcut may ask to be paired once more.
+
+A paired phone stays signed in until you press **Remove** on the Mac. Its sign-in is a cookie, which your browser also sends to any other `https` page that the Mac serves under the same name, so don't serve something there that you don't trust. `ae` goes on listening on the Mac only: Tailscale hands the phone on to it. To take the address away again, run `tailscale serve --https=8437 off`.
+
 ## Keeping a project's work on this laptop
 
 If nothing may be pushed anywhere, run this once, with the name of the repo's folder:

@@ -3,7 +3,7 @@
 
 import * as api from '../api.js';
 import * as alerts from './alerts.js';
-import { $, draft, h, redraw, say } from '../kit.js';
+import { $, draft, font, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as chat from './chat.js';
 import { loose, namesApart, newAddress, route } from './chat-rules.js';
@@ -863,16 +863,7 @@ document.addEventListener('visibilitychange', async () => {
 });
 addEventListener('pageshow', (e) => { if (e.persisted) { ui.menu = ''; listen(); } });
 
-/** The kit's font is inside its style sheet as data, which the page's policy doesn't load from there. So its bytes are
- *  handed to the browser, which fetches nothing for them. */
-async function font() {
-  const sheetText = await (await fetch('inter.css')).text();
-  const data = sheetText.match(/base64,([A-Za-z0-9+/=]+)/)?.[1];
-  if (!data) return;
-  const face = new FontFace('Inter Kit', Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { weight: '100 900' });
-  document.fonts.add(await face.load());
-}
-font().catch(() => { /* the system's font does */ });
+font('inter.css').catch(() => { /* the system's font does */ });
 
 api.onKey(() => listen());
 if (globalThis.mode) globalThis.mode.told = () => draw();

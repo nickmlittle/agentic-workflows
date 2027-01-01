@@ -9,12 +9,13 @@ import { lastPart, seeing, switched, tried } from '../rules.js';
 import { route } from './chat-rules.js';
 import * as health from './health.js';
 import * as says from './now-rules.js';
+import * as phone from './phone-settings.js';
 import * as setup from './setup.js';
 import { chevron } from './moves.js';
 import * as allowed from './work-settings.js';
 
 const LAPTOP = 'laptop'; // the others are projects, by their id
-const TABS = [['general', 'General'], ['tools', 'AI tools'], ['projects', 'Projects']];
+const TABS = [['general', 'General'], ['tools', 'AI tools'], ['projects', 'Projects'], ['phone', 'Phone']];
 const GENERAL = /^(projects_folder|agents_at_once)$/;
 const APP = ['page_command', 'page_address', 'page_files', 'page_setup']; // how its app is run: your yes covers them
 const TERMINAL = ['install_dependencies', 'copy_env_files', 'lead_may_merge_small_fixes'];
@@ -588,7 +589,7 @@ export function draw(given) {
   allowed.begin({ kept: page.kept, tell: page.tell, draw: page.draw, down: page.down, tools: page.forCards('').tools });
   if (page.ready) {
     const where = `${tab}/${project}`;
-    if (shown !== where) { shown = where; trouble = ''; editing = ''; look(tab, project); }
+    if (shown !== where) { shown = where; trouble = ''; editing = ''; if (tab === 'phone') phone.look(page); else look(tab, project); }
   }
   const scroll = $('setscroll'), named = narrow() && project ? nameOf(project) : ''; // a phone's heading says which project
   scroll.inert = saving; // what's typed while it saves would be lost
@@ -608,10 +609,10 @@ export function draw(given) {
   const sig = [tab, project, editing, [...unfolded], narrow(), page.down, told.get(project || LAPTOP), told.has(LAPTOP), typed(edits.get(project || LAPTOP)), wrong, trouble, saving && 'saving',
     tab === 'general' && [globalThis.mode.chosen, globalThis.mode.now(), alerts.sig()],
     tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id), standing(one.id)]), project && [switched(page.kept.decisions.values(), project).map((one) => [one.id, one.rev]), askedOf(project)?.id, setup.fetched(), allowed.sigOf(project)]],
-    tab === 'tools' && chooses];
+    tab === 'tools' && chooses, tab === 'phone' && phone.sig()];
   if (!fresher('settings:form', sig)) { allowed.settle(); return; }
-  const none = page.down && !told.has(tab === 'projects' ? project : LAPTOP) && (page.kept.projects.size || tab !== 'projects');
-  const body = none ? h('p', { class: 'muted' }, 'ae isn\'t running.') : tab === 'projects' ? projects(project) : !told.get(LAPTOP) ? h('p', { class: 'muted' }, trouble || 'Looking at what\'s on this laptop.') : tab === 'tools' ? aiTools() : general();
+  const none = tab !== 'phone' && page.down && !told.has(tab === 'projects' ? project : LAPTOP) && (page.kept.projects.size || tab !== 'projects');
+  const body = none ? h('p', { class: 'muted' }, 'ae isn\'t running.') : tab === 'phone' ? phone.screen(page) : tab === 'projects' ? projects(project) : !told.get(LAPTOP) ? h('p', { class: 'muted' }, trouble || 'Looking at what\'s on this laptop.') : tab === 'tools' ? aiTools() : general();
   redraw(scroll, h('div', { class: `column2${tab === 'projects' && !narrow() ? ' wide' : ''}` }, body));
   allowed.settle();
 }

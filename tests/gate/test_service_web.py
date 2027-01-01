@@ -318,6 +318,12 @@ def at_its_walk(served, project, monkeypatch, name):
 
 EVERY_REQUEST = [
     ("GET", "state", None),
+    ("GET", "unseen", None),
+    ("GET", "phone", None),
+    ("POST", "phone_setup", {}),
+    ("POST", "phone_pair", {}),
+    ("POST", "phone_cancel", {}),
+    ("POST", "phone_remove", {"id": "x"}),
     ("GET", "now", None),
     ("POST", "here", {"at": "2020-01-01T00:00:00.000Z"}),
     ("GET", "conversation?id={chat}", None),
@@ -468,6 +474,8 @@ def request_of(request, served, chat, monkeypatch):
     bug = served.store.start_flow(project, "bug", "The map is grey.", "prove", "made")["id"]
     given["{flow}"] = served.store.flow_of(bug)["id"]
     served.store.flow_skip(given["{flow}"], "investigate", "first")  # so that there's a step to go back to
+    if request.param[1] == "phone_pair":
+        api(served, "phone_setup", {})
     if request.param[1] == "flow_sign_example":
         given["{example}"] = at_its_example(served, project)
     if request.param[1] in ("start_ticket", "cancel_start"):  # one that nothing is proposed for yet

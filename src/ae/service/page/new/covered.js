@@ -55,7 +55,8 @@ function who(w, rows, ctx) {
     const use = (e) => { const [tool, model] = e.target.value.split('|'); return ctx.tell(() => api.post('use', { task: w.task, role: row.role, tool, model })); };
     const missing = tools.length > 0 && gone(row.tool);
     return h('li', {}, h('b', {}, row.label),
-      h('select', { 'data-f': `${w.decision}:who:${row.role}`, 'aria-label': row.label, disabled: ctx.down, onchange: use }, [...all].sort(([a], [b]) => at(a) - at(b))
+      // A phone (`away`) reads who does it. It's changed on the Mac.
+      ctx.away ? h('span', {}, labelOf(row)) : h('select', { 'data-f': `${w.decision}:who:${row.role}`, 'aria-label': row.label, disabled: ctx.down, onchange: use }, [...all].sort(([a], [b]) => at(a) - at(b))
         .map(([key, one]) => h('option', { value: key, selected: key === own, disabled: tools.length > 0 && gone(one.tool) }, tools.length && gone(one.tool) ? `${toolName(one.tool)} (not on this laptop)` : labelOf(one)))),
       h('span', { class: missing ? 'bad' : 'muted' }, missing ? `${toolName(row.tool)} isn't on this laptop. Choose another.` : row.words));
   }));

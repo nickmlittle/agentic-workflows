@@ -302,16 +302,17 @@ function screen(w, ctx, its) {
   const described = (each) => `${each.width}×${each.height} of ${each.path}, for the ${each.by}${each.current ? '' : ', before the last change'}`;
   const built = `${w.decision}built`, other = `${w.decision}chosen`;
   const open = () => { for (const side of design ? ['built', 'chosen'] : ['built']) trying.start(`${w.decision}${side}`, { task: w.task, side, sha: w.about.sha, ...(at && { name: at.picture }) }, ctx.draw); };
+  // A phone (`away`) has ae's picture. The screen itself is tried on the Mac.
   return [
     h('h3', {}, design ? 'The finished screen, beside what you chose' : 'What ae pictured for the agents'),
     chosen?.what && h('p', {}, h('b', {}, chosen.what), !chosen.picture ? ' No picture shows this one, so ae doesn\'t know how to get to it. Both open at their start.' : ''),
     h('figure', {}, h('figcaption', {}, h('b', {}, 'As it was built. ')), trying.view(built, 'The finished screen', ctx.draw), !trying.running(built) && (at
       ? [h('p', { class: 'muted' }, `ae's picture: ${described(at)}`), url ? h('img', { src: url, alt: `The screen at ${described(at)}` }) : h('p', { class: 'muted' }, url === '' ? 'ae doesn\'t have this picture any more.' : 'Getting the picture.')]
       : h('p', { class: 'muted' }, 'No picture to show.'))),
-    design && h('figure', {}, h('figcaption', {}, h('b', {}, 'What you chose. '), rules.which(design)), trying.view(other, rules.which(design), ctx.draw) || h('p', { class: 'muted' }, 'It runs when you ask for it.')),
-    h('button', { type: 'button', class: 'underlined', 'data-f': `${w.decision}:try`, onclick: open }, design ? 'Try both side by side' : 'Try it'),
+    design && h('figure', {}, h('figcaption', {}, h('b', {}, 'What you chose. '), rules.which(design)), trying.view(other, rules.which(design), ctx.draw) || h('p', { class: 'muted' }, ctx.away ? 'To try both side by side, open this on your Mac.' : 'It runs when you ask for it.')),
+    !ctx.away && h('button', { type: 'button', class: 'underlined', 'data-f': `${w.decision}:try`, onclick: open }, design ? 'Try both side by side' : 'Try it'),
     pictures.length > 1 && h('p', {}, pictures.map((each, i) => [h('button', { type: 'button', class: 'underlined', 'data-f': `${w.decision}:shot${i}`, 'aria-pressed': String(each === at), onclick: () => { trying.close(built, ctx.draw); showing.set(w.decision, { picture: each.picture }); ctx.draw(); } }, `${i + 1}. ${described(each)}`), ' '])),
-    h('p', { class: 'muted' }, 'Both run shut off from the internet and from your files, with made-up data. You see what they draw, and it follows your clicks, keys and scrolling. ae can\'t tell what the agents made of it.'),
+    !ctx.away && h('p', { class: 'muted' }, 'Both run shut off from the internet and from your files, with made-up data. You see what they draw, and it follows your clicks, keys and scrolling. ae can\'t tell what the agents made of it.'),
   ];
 }
 
@@ -345,7 +346,7 @@ function merge(w, ctx) {
     h('button', { type: 'button', class: 'underlined', 'data-f': `${w.decision}:show${i}`, onclick: () => {
       const picture = pictureOf(its.pictures, it)?.picture || '';
       showing.set(w.decision, { picture, what: it.head || it.text });
-      for (const side of ['built', 'chosen']) trying.start(`${w.decision}${side}`, { task: w.task, side, sha: about.sha, ...(picture && { name: picture }) }, ctx.draw);
+      if (!ctx.away) for (const side of ['built', 'chosen']) trying.start(`${w.decision}${side}`, { task: w.task, side, sha: about.sha, ...(picture && { name: picture }) }, ctx.draw);
       ctx.draw();
     } }, 'Show it'))));
   const [yes, no] = [its.yes, its.plain && its.no];

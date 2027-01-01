@@ -464,6 +464,14 @@ class Store:
             one = self._one("entry", entry)
             return bool((one["data"] or {}).get("turn_over")) and self._one("session", one["session"])["state"] != "working"
 
+    def unseen(self) -> list[str]:
+        """The leads' chats in which the lead said something after what the owner has had on a screen."""
+        with self._reading():
+            return [row[0] for row in self._db.execute(
+                "SELECT DISTINCT conversation.id FROM conversation JOIN entry ON entry.conversation = conversation.id "
+                "WHERE conversation.attempt IS NULL AND entry.by = 'lead' AND entry.kind = 'message' "
+                "AND entry.place > conversation.seen")]
+
     def see(self, conversation: str, place: int) -> None:
         """The owner had this on the screen. It never goes back, and answers nothing."""
         with self._change():

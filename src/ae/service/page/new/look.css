@@ -779,6 +779,18 @@ body[data-view="settings"] .settings { display: flex; flex-direction: column; ma
   .settings .ask2 .in { display: grid; }
 }
 
+/* Phone: one thing under another, and the phones that are paired. */
+.settings .phoneset { display: grid; justify-items: start; gap: var(--space-md); padding-top: var(--space-xl); max-width: 58ch; overflow-wrap: anywhere; }
+.settings .phoneset pre { max-width: 100%; padding: var(--space-sm) var(--space-md); background: var(--mine); border-radius: var(--r); font-family: var(--mono); }
+.settings .phoneset b { color: var(--ink-strong); font-weight: var(--fw-find); }
+.settings .phoneset .wrongly { font-size: var(--fs); }
+.settings .phoneset .wrongly b { color: var(--bad); }
+.settings .phones { justify-self: stretch; list-style: none; margin: 0; padding: 0; }
+.settings .phones li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-lg); padding: var(--space-md) 0; border-bottom: 1px solid var(--line); }
+.settings .phones li > span { display: grid; min-width: 0; }
+.qr { width: 196px; max-width: 100%; height: auto; aspect-ratio: 1; border-radius: var(--r); }
+.codebig { color: var(--ink-strong); font-family: var(--mono); font-size: var(--fs-headline); letter-spacing: .08em; line-height: 32px; }
+
 /* ---- the rest of a project's settings, as drawn for ticket 367 ---- */
 .settings .sethead h1 { font-size: var(--fs-large); }
 .settings p, .settings li, .settings small { text-wrap: pretty; }
