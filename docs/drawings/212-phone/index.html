@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>212: ae on your phone</title>
+<style>
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; height: 100dvh; font: 13px/1.4 system-ui, sans-serif; background: #fff; color: #111; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 12px; border-bottom: 1px solid #ccc; }
+button { font: inherit; padding: 4px 10px; border: 1px solid #bbb; border-radius: 6px; background: #eee; color: #111; }
+button[aria-pressed="true"] { background: #111; color: #fff; }
+p { margin: 0; color: #555; }
+iframe { flex: 1; width: 100%; border: 0; }
+</style></head><body>
+<header><b>212: ae on your phone</b><span id="versions"></span><p id="what"></p></header>
+<iframe id="f" title="The chosen version"></iframe>
+<script>
+const VERSIONS = [
+  ['v1', 'Chosen, 1 January 2027 (what was decided besides it is on ticket 212: no Stop all work, an address of its own). Pairing, what needs you, answering each kind, talking to a lead, the Mac out of reach.'],
+];
+const show = (name) => {
+  f.src = name + '.html';
+  what.textContent = VERSIONS.find((v) => v[0] === name)[1];
+  versions.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === name)));
+};
+for (const [name] of VERSIONS) {
+  const b = document.createElement('button'); b.textContent = name; b.onclick = () => show(name); versions.append(b);
+}
+show(VERSIONS[0][0]);
+</script></body></html>
