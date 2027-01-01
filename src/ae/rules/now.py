@@ -26,6 +26,12 @@ STEPS = len(FLOW)
 MERGE_STAGE = "done"  # its time is mostly the owner's
 ENOUGH = 2  # pieces of finished work, before the time left is told
 BEGUN = ("in progress", "done")  # statuses of a ticket that somebody has worked on
+WHO = {"builder": "Developer", "reviewer": "Reviewer", "designer": "Designer", "ae": "Merge"}
+# Seconds with nothing heard from an agent before it counts as silent. A command of its own can run long without a word.
+SILENT, SILENT_RUNNING = 5 * 60, 15 * 60
+DOES = {"read": "Reads", "edit": "Changes", "run": "Runs", "search": "Searches for", "web": "Looks up",
+        "helper": "Asks a helper:", "other": "Uses"}
+MOST_SAID = 80  # letters of a step on a row
 
 
 def answer(records: Mapping[str, Any]) -> dict[str, Any]:
@@ -53,8 +59,11 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
                 if one["project"] == project["id"]
                 and (one["state"] in SHOWN or one["state"] == streams.PLANNED and one["id"] in begun)]
         fixes = _fixes([one for one in its if not one["stream"] and not workflow.is_design(one)], flights, since)
-        if rows or fixes:
-            projects.append({"project": project["id"], "name": project["name"], "streams": rows, "fixes": fixes})
+        designs = [flights[one["id"]] for one in its
+                   if workflow.is_design(one) and not one["stream"] and one["id"] in flights]
+        if rows or fixes or designs:
+            projects.append({"project": project["id"], "name": project["name"], "streams": rows, "fixes": fixes,
+                             "designs": designs})
         mine = [{"id": one["id"], "title": one["title"]} for one in listed
                 if one["project"] == project["id"] and one["state"] == streams.PLANNED and one["id"] not in begun]
         if mine:
@@ -330,13 +339,48 @@ def _flight(task: Row, stages: Sequence[Row], records: Mapping[str, Any]) -> dic
         name = FLOW.get(stage) or stage.rstrip("0123456789 ").capitalize()
     paused = _is_paused(task, records)
     state, why = _how(task, records, paused, name)
-    its = [one["id"] for one in records["attempts"] if one["task"] == task["id"]]
-    chat = next((one["id"] for attempt in reversed(its) for one in records["worker_conversations"] if one["attempt"] == attempt), None)
+    tries = [one for one in records["attempts"] if one["task"] == task["id"]]
+    chat = next((one["id"] for attempt in reversed(tries) for one in records["worker_conversations"]
+                 if one["attempt"] == attempt["id"]), None)
     stands = _stands(task, records, state, paused)
+    on = next((one for one in reversed(tries) if one["state"] == workflow.GOING), None)
+    role = on["role"] if on else "designer" if workflow.is_design(task) else _role(at["name"] if at else "done")
+    last = records.get("latest", {}).get(task["id"])
     return {"task": task["id"], "ticket": task["ticket"], "title": task["title"], "step": step, "of": of, "name": name,
+            "who": WHO[role], "does": _does(last) if on and role != "ae" else "", "worked": records.get("worked", {}).get(task["id"], 0),
+            "silent": _silent(task, records, last) if on and stands in ("running", "pausing") else None,
             "state": state, "why": why, "chat": chat, "paused": paused, "stands": stands,
             "until": records.get("limits", {}).get(task["id"]) if stands == "limit" else None,
             "tool": work.last["tool"] if (work := records["works"].get(task["id"])) and _quiet(work) == "limit" else ""}
+
+
+def _role(stage: str) -> str:
+    """Who's at a stage while no agent is."""
+    return "reviewer" if "review" in stage or stage.startswith("look") else "ae" if stage == MERGE_STAGE else "builder"
+
+
+def _does(last: Row | None) -> str:
+    """An agent's latest step, or what it said last, as a few words."""
+    if not last:
+        return "Starting"
+    about = (last["text"].strip().splitlines() or [""])[0]
+    if last["kind"] == "activity" and last["what"] in ("read", "edit"):
+        parts = about.replace("\\", "/").split("/")
+        if parts[0] == "" or parts[0].endswith(":") or len(about) > MOST_SAID:  # the file's name is at the end
+            about = "/".join(parts[-2:])
+    about = f"{about[:MOST_SAID]}…" if len(about) > MOST_SAID else about
+    if last["kind"] == "message":
+        return about or "Starting"
+    if last["tests"]:
+        return "Runs the tests"
+    return f"{DOES.get(last['what'], 'At work on')} {about}".strip()
+
+
+def _silent(task: Row, records: Mapping[str, Any], last: Row | None) -> int | None:
+    """For how many seconds nothing has been heard from its agent, once that's long enough to tell."""
+    heard = records.get("silent", {}).get(task["id"])
+    running = bool(last) and last["kind"] == "activity" and last["what"] == "run" and last["state"] == "going"
+    return round(heard) if heard is not None and heard >= (SILENT_RUNNING if running else SILENT) else None
 
 
 def _stands(task: Row, records: Mapping[str, Any], state: str, paused: bool) -> str:

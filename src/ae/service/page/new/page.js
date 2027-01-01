@@ -29,7 +29,7 @@ const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
 // `project` is the one whose chat was open last, until they go to Now.
 // `shown` is the line that's open beside Now. `lost` are those whose answer didn't get through.
-const ui = { down: '', problem: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set(), apart: new Set() };
+const ui = { down: '', problem: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set() };
 const scrolled = new Map(); // how far each opened one was read
 const came = new Map(); // view -> where it was opened from, and the address it was opened at
 let goingBack = false; // an arrow of a screen was pressed
@@ -114,6 +114,16 @@ setInterval(async () => {
   now = next;
   draw();
 }, 2000);
+
+/** How long an agent has been at it, and that nothing is heard from one, come with no change on record. */
+setInterval(async () => {
+  if (!now?.running || now.stopped || ui.down || document.hidden) return;
+  let next;
+  try { next = await askNow(); } catch { return; } // the loop says that it's down
+  if (!next) return;
+  now = next;
+  draw();
+}, 10000);
 
 /** They've seen what there was, up to when it was asked for. */
 const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? api.post('here', { at: now.at }).catch(() => {}) : Promise.resolve());
@@ -348,7 +358,7 @@ function queued(list, next) {
 const notSaved = () => h('span', { class: 'mine' }, h('i', { 'aria-hidden': 'true' }), 'not saved');
 
 /** On a project's name where something there needs the owner. */
-const needsDot = (project) => Boolean(now) && says.answerable(now).some((w) => w.project === project) && h('span', { class: 'needsdot', role: 'img', 'aria-label': 'needs you' });
+const needsDot = (project) => Boolean(now) && [...says.answerable(now), ...says.stuckAgents(now)].some((w) => w.project === project) && h('span', { class: 'needsdot', role: 'img', 'aria-label': 'needs you' });
 
 function side() {
   const at = route(location.hash), view = document.body.dataset.view;
@@ -376,7 +386,7 @@ function side() {
     h('h1', { class: 'first' }, 'Chats'),
     h('ul', { class: 'top' },
       h('li', {}, link('#new', 'new', `row new${view === 'new' ? ' on' : ''}`, icon('plus'), h('span', { class: 'name' }, 'New'))),
-      h('li', {}, h('a', { class: `row gonow${quiet ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now'), quiet && now && says.answerable(now).length > 0 && h('span', { class: 'tail' }, String(says.answerable(now).length))))),
+      h('li', {}, h('a', { class: `row gonow${quiet ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now'), quiet && now && says.waiting(now) > 0 && h('span', { class: 'tail' }, String(says.waiting(now)))))),
     projects.map((p) => {
       const streams = listedStreams.filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
       const inside = [
@@ -387,6 +397,7 @@ function side() {
         // One with no plan's outcome to go by is named as any chat is.
         ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name === (one.chat.title || 'New chat') ? chatName(one.chat) : one.name, 'planning')),
         ...quick.filter((c) => c.project === p.id).map((c) => chatRow(c)),
+        ...sideAgents(p.id),
       ];
       const onHealth = view === 'health' && at.project === p.id;
       if (onHealth || health.slow(p.id)) inside.push(h('li', {}, h('a', { class: `row${onHealth ? ' on' : ''}`, href: health.address(p.id), 'data-f': `sidehealth:${p.id}`, 'aria-current': onHealth ? 'page' : null }, h('span', { class: 'name' }, 'Health'), !onHealth && h('span', { class: 'tail' }, 'slow tests'))));
@@ -406,6 +417,18 @@ function side() {
       headed('projects', h('div', { class: 'allwork' }, stopControls('side')), 'Projects menu',
         [press('addproject', openAdd, 'row', 'New project')])),
   ];
+}
+
+/** On a laptop, each agent of a project under its other rows. Whoever waits for them has the dot that a question has. */
+function sideAgents(project) {
+  const its = now?.projects.find((p) => p.project === project);
+  if (!its) return [];
+  const asked = new Set(says.answerable(now).map((w) => w.task).filter(Boolean));
+  return says.flightsOf(its).map((f) => {
+    const row = says.agent(f), needs = asked.has(f.task);
+    return h('li', { class: 'agent' }, h('a', { class: `row${row.stuck ? ' bad' : ''}`, href: builder(f.task), 'data-f': `side:${f.task}`, title: `${f.title}: ${row.says}` },
+      needs ? mark({}) : mark(null, row.stuck, row.stands), h('span', { class: 'name' }, f.title), !needs && row.time && h('span', { class: 'tail' }, row.time)));
+  });
 }
 
 const ALL_WORK = {
@@ -501,15 +524,22 @@ const mark = (wait, stuck, stands) => h('span', { class: 'nm' },
     : wait ? h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }) : standsMark(stands));
 
 /** One thing that waits, as a line that opens it. */
-function waitLine(row, tail) {
-  const { wait: w, sub, name } = row, on = ui.shown === w.decision;
-  const lost = ui.lost.has(w.decision);
-  return h('li', { class: `nr waits${sub ? ' sub' : ''}${name ? '' : ' lone'}` },
+function waitLine({ wait: w, name, projectName }) {
+  const on = ui.shown === w.decision, lost = ui.lost.has(w.decision);
+  return h('li', { class: 'nr ag waits' },
     h('a', { class: `nl line${on ? ' on' : ''}`, href: `#now/${w.decision}`, 'data-line': w.decision, 'data-f': `line:${w.decision}`, 'aria-current': on ? 'true' : null },
-      mark(w), name && h('span', { class: 'nn' }, name),
-      h('span', { class: lost ? 'nw bad' : 'nw' }, lost ? 'Your answer didn\'t get through. ' : '', needs(w)),
-      hasDraft(w) && h('span', { class: 'draft' }, ' · draft')),
-    tail || h('span', { class: 'more gap', 'aria-hidden': 'true' }));
+      mark(w), h('span', { class: 'nn' }, name || projectName),
+      h('span', { class: lost ? 'nw bad' : 'nw you' }, lost ? 'Your answer didn\'t get through. ' : '', [name && projectName, says.waitSays(w, needs(w))].filter(Boolean).join(' · ')),
+      hasDraft(w) && h('span', { class: 'draft' }, ' · draft')));
+}
+
+/** An agent at work, as a row that opens its chat. `project` names its project, where the row isn't under it. */
+function agentLine(row) {
+  return h('li', { class: `nr ag${row.sub ? ' sub' : ''}` },
+    h('a', { class: 'nl', href: builder(row.flight.task), 'data-f': `t:${row.flight.task}` },
+      mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name),
+      h('span', { class: row.stuck ? 'nw bad' : 'nw' }, [row.projectName, row.says].filter(Boolean).join(' · ')),
+      h('span', { class: 'tm' }, row.time)));
 }
 
 /** The small bar and count at a row's right. Pressed, it shows what's lined up and done there, and Pause. */
@@ -528,15 +558,12 @@ function named(project, row, cls, ...inside) {
 }
 
 /** What a stream's count opens. */
-const beingBuiltLink = (f) => f && [h('h3', {}, 'Being built'), h('p', {}, h('a', { class: 'underlined', href: builder(f.task), 'data-f': `t:${f.task}` }, f.title))];
-
-function inside(s, next, lone) {
+function inside(s, next) {
   // What was done since they left also has the chat that asked for it, for a piece that has no builder's chat.
   const since = new Map((now.done || []).map((one) => [one.task, one]));
   const done = (s.finished || []).map((one) => ({ ...since.get(one.task), ...one }));
   const paused = s.state === 'paused';
   return h('li', { class: 'inside' },
-    beingBuiltLink(lone),
     s.next.length > 0 && [h('h3', {}, `${s.next.length} ${s.state === 'planned' ? 'not started' : 'lined up'}`), h('ul', {}, next)],
     done.length > 0 && [h('h3', {}, 'Done'), h('ul', {}, done.map((one) => h('li', {}, doneLink(one, `was:${one.ticket}`))))],
     !ui.down && s.state !== 'planned' && h('p', {},
@@ -547,14 +574,10 @@ function inside(s, next, lone) {
 /** What's being built, or a stream or the small fixes, as a row. */
 function listRow(group, row) {
   const cls = `nr${row.sub ? ' sub' : ''}`, says_ = (words) => h('span', { class: 'nw' }, words);
-  if (row.type === 'wait') return waitLine(row);
+  if (row.type === 'agent') return agentLine(row);
   if (row.type === 'planning') {
     return h('li', { class: `${cls} making` }, h('a', { class: 'nl', href: says.talk(row.conversation), 'data-f': `planning:${group.project}` },
       mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)), h('span', { class: 'more gap', 'aria-hidden': 'true' }));
-  }
-  if (row.type === 'flight') {
-    return h('li', { class: `${cls} making` }, h('a', { class: 'nl', href: builder(row.flight.task), 'data-f': `t:${row.flight.task}` },
-      mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)), h('span', { class: 'more gap', 'aria-hidden': 'true' }));
   }
   if (row.type === 'fixes') {
     const its = row.fixes, key = `next:fixes:${group.project}`, open = ui.open.has(`in:fixes:${group.project}`);
@@ -563,23 +586,27 @@ function listRow(group, row) {
       h('li', { class: `${cls}${row.says ? ' making' : ''}` },
         h('button', { type: 'button', class: 'nl', 'data-f': key, 'aria-expanded': String(open), onclick: toggle(`in:fixes:${group.project}`) }, mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)),
         count(`in:fixes:${group.project}`, row.name, 0, 0)),
-      open && h('li', { class: 'inside' }, beingBuiltLink(row.lone), its.next.length > 0 && [h('h3', {}, `${its.next.length} lined up`), h('ul', {}, next)],
+      open && h('li', { class: 'inside' }, its.next.length > 0 && [h('h3', {}, `${its.next.length} lined up`), h('ul', {}, next)],
         its.done_since > 0 && h('p', {}, `${its.done_since} done since you left`)),
     ];
   }
   const s = row.stream, key = `in:${s.id}`;
   const next = s.planned ? [] : queued(s.id, s.next);
   const tail = s.planned ? h('span', { class: 'more gap', 'aria-hidden': 'true' }) : count(key, s.title, s.done, s.total);
-  const top = row.wait ? waitLine({ wait: row.wait, name: row.name }, tail)
-    : h('li', { class: `${cls}${row.says ? ' making' : ''}` }, named(group.project, row, 'nl', mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)), tail);
-  return [top, !s.planned && ui.open.has(key) && inside(s, next, row.lone)];
+  const top = h('li', { class: `${cls}${row.says ? ' making' : ''}` }, named(group.project, row, 'nl', mark(null, false, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)), tail);
+  return [top, !s.planned && ui.open.has(key) && inside(s, next)];
 }
 
 function header() {
-  const words = says.heading(now), first = () => $('main').querySelector('a.line')?.dataset.line;
-  const jump = () => { const id = first(); if (id) location.hash = `#now/${id}`; };
+  const words = says.heading(now);
+  // To the first question, or to the chat of the first that's stuck where there's no question.
+  const jump = () => {
+    const id = $('main').querySelector('a.line')?.dataset.line;
+    const stuck = says.stuckAgents(now)[0];
+    if (id) location.hash = `#now/${id}`; else if (stuck) location.hash = builder(stuck.flight.task);
+  };
   return h('header', { class: 'nowhead' },
-    h('h1', {}, says.answerable(now).length ? press('jump', jump, 'jump', h('span', { class: 'needsdot', 'aria-hidden': 'true' }), words) : words),
+    h('h1', {}, says.waiting(now) ? press('jump', jump, 'jump', h('span', { class: 'needsdot', 'aria-hidden': 'true' }), words) : words),
     receiptNow(),
     h('p', { class: 'asides' },
       now.done.length > 0 && opener('since', 'quiet', `${now.done.length} done since you left`),
@@ -588,12 +615,17 @@ function header() {
 
 const receiptNow = () => asking.receipt({ now, tell, draw, down: Boolean(ui.down), words: lineWords, undone: (id) => location.replace(`#now/${id}`) });
 
-/** The whole list, by project. */
+/** What waits for them, and then the whole list by project. */
 function list() {
   // A project with no small fixes yet is told of too, so that its first one is new.
   for (const p of now.projects) if (!p.fixes) arrivals(`next:fixes:${p.project}`, []);
-  return says.rows(now, [...kept.projects.values()], ui.apart).map((group) => h('section', { class: 'group' },
-    h('h2', {}, group.name), h('ul', { class: 'rowlist' }, group.rows.map((row) => listRow(group, row)))));
+  const projects = [...kept.projects.values()], top = says.needs(now, projects);
+  return [
+    top.length > 0 && h('section', { class: 'group need' }, h('h2', {}, 'Waits for you'),
+      h('ul', { class: 'rowlist' }, top.map((row) => (row.type === 'wait' ? waitLine(row) : agentLine(row))))),
+    ...says.rows(now, projects).map((group) => h('section', { class: 'group' },
+      h('h2', {}, group.name), h('ul', { class: 'rowlist' }, group.rows.map((row) => listRow(group, row))))),
+  ];
 }
 
 /** What a line opens, beside Now, or over all of a phone's screen. */
@@ -725,7 +757,7 @@ function draw() {
   redraw($('more'), more());
   after();
   asking.drawn();
-  document.title = now && says.answerable(now).length ? `(${says.answerable(now).length}) ae` : 'ae';
+  document.title = now && says.waiting(now) ? `(${says.waiting(now)}) ae` : 'ae';
 }
 
 /* ---- leaving, coming back, and the start ---- */

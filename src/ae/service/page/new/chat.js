@@ -14,7 +14,7 @@ import * as flows from './flow.js';
 import * as flowSays from './flow-rules.js';
 import * as setup from './setup.js';
 import { bring, chevron, working } from './moves.js';
-import { answerable, need } from './now-rules.js';
+import { need, waiting as waitingNow } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
 import * as stands from './standing.js';
@@ -351,7 +351,7 @@ function header(it) {
   ].filter(Boolean);
   if (narrow.matches) {
     // As drawn for a phone: the name and how many wait, then where it's from and what can be done, then the tabs.
-    const waiting = ctx.now ? answerable(ctx.now).length : 0;
+    const waiting = ctx.now ? waitingNow(ctx.now) : 0;
     const asks = says.planCount(it.planAsks, it.pinned);
     const shot = shotOf(it), viewing = sheet || onRead || counted || (onPage && shot);
     // The tab of this chat goes back to its talk from the plan or the page.

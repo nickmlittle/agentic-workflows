@@ -340,31 +340,78 @@ def grouped(given):
     return js(said, n=given)
 
 
-@needs_node
-def test_a_streams_one_wait_is_on_its_row_and_more_are_under_it():
-    one = grouped(now([stream()], waits=[asked("d1")]))
-    assert one == [["tides", [["stream", "", "Harbour", "d1", ""]]]]
-    two = grouped(now([stream()], waits=[asked("d1", task="t1", title="The gate"), asked("d2")]))
-    assert two == [["tides", [["stream", "", "Harbour", "", ""], ["wait", "under", "The gate", "d1", ""],
-                              ["wait", "under", "", "d2", ""]]]]
+def needed(given):
+    """What's under "Waits for you": what each line is, whose it is and what it says."""
+    return js("r.needs(n).map((one) => [one.type, one.project, one.wait?.decision ?? one.name, one.says ?? ''])", n=given)
+
+
+def worker(task="t9", **more):
+    return {**flight(task=task), "who": "Developer", "does": "Reads shop/mail.py", "stands": "running", "worked": 190,
+            "silent": None, **more}
 
 
 @needs_node
-def test_a_thing_being_built_is_on_its_streams_row_and_under_it_once_something_waits_there():
-    building = flight(task="t9", state="working")
-    assert grouped(now([stream(flights=[building])])) == [["tides", [["stream", "", "Harbour", "", "Add a tide table: Build"]]]]
-    with_wait = grouped(now([stream(flights=[building])], waits=[asked("d1")]))
-    assert with_wait == [["tides", [["stream", "", "Harbour", "d1", ""], ["flight", "under", "Add a tide table", "", "Build"]]]]
-    # What waits for them is that wait's own row, so it isn't listed as being built too.
-    mine = grouped(now([stream(flights=[flight(task="t1", state="waits")])], waits=[asked("d1", task="t1", title="The gate")]))
-    assert mine == [["tides", [["stream", "", "Harbour", "", ""], ["wait", "under", "The gate", "d1", ""]]]]
+def test_every_wait_is_at_the_top_and_a_stream_keeps_its_row():
+    given = now([stream()], waits=[asked("d1", task="t1", title="The gate"), asked("d2")])
+    assert needed(given) == [["wait", "p1", "d1", ""], ["wait", "p1", "d2", ""]]
+    assert grouped(given) == [["tides", [["stream", "", "Harbour", "", ""]]]]
+
+
+@needs_node
+def test_each_agent_has_a_row_under_its_stream_also_when_it_is_the_only_one():
+    one = grouped(now([stream(flights=[worker()])]))
+    assert one == [["tides", [["stream", "", "Harbour", "", ""],
+                              ["agent", "under", "Add a tide table", "", "Developer · Reads shop/mail.py"]]]]
+    # What waits for them is that wait's own line, so it has no row of an agent too.
+    mine = now([stream(flights=[worker(task="t1", stands="asked", state="waits")])], waits=[asked("d1", task="t1", title="The gate")])
+    assert grouped(mine) == [["tides", [["stream", "", "Harbour", "", ""]]]]
+
+
+@needs_node
+def test_a_row_says_who_what_and_how_long():
+    row = lambda **more: js("r.agent(f)", f=worker(**more))
+    assert (row()["says"], row()["time"], row()["stuck"]) == ("Developer · Reads shop/mail.py", "3 min", False)
+    assert [row(worked=one)["time"] for one in (12, 59, 60, 3900)] == ["12 s", "59 s", "1 min", "1 h 5 min"]
+    stopped = row(state="stopped", stands="stopped")
+    assert (stopped["says"], stopped["time"]) == ("Developer · Stopped by you in Build", "")
+    turn = row(state="queued", stands="turn")
+    assert (turn["says"], turn["time"]) == ("Developer · Waits its turn", "")
+    # With no agent at it just then, such as while ae checks it, the step is what's said.
+    assert row(does="", who="Merge", name="Merge")["says"] == "Merge · Merge, at work"
+
+
+@needs_node
+def test_a_stuck_agent_is_counted_under_what_waits_for_them():
+    silent = worker(task="t8", silent=540)
+    failed = worker(task="t7", state="stuck", stands="stuck", why="It failed 3 times.")
+    given = now([stream(flights=[silent, worker()])], fixes={"flight": [failed], "next": [], "done_since": 0}, waits=[asked("d1")])
+    assert js("r.heading(n)", n=given) == "3 wait for you"
+    assert js("r.waiting(n)", n=given) == 3
+    assert needed(given) == [["wait", "p1", "d1", ""],
+                             ["agent", "p1", "Add a tide table", "Developer · Stuck: no sign of it for 9 min"],
+                             ["agent", "p1", "Add a tide table", "Developer · Stuck: It failed 3 times."]]
+    # It has its line there, so not one under its stream too.
+    assert grouped(given)[0][1] == [["stream", "", "Harbour", "", ""],
+                                    ["agent", "under", "Add a tide table", "", "Developer · Reads shop/mail.py"],
+                                    ["fixes", "", "Small fixes", "", ""]]
+    # One that ae asks about is that question, and is counted once.
+    held = now([stream(flights=[failed])], waits=[asked("d1", task="t7", kind="held")])
+    assert js("r.heading(n)", n=held) == "1 waits for you"
 
 
 @needs_node
 def test_what_was_just_answered_is_neither_listed_nor_shown_as_being_built():
-    building = flight(task="t1", state="working")
-    given = {**now([stream(flights=[building])]), "pressed": [asked("d1", task="t1", title="The gate")]}
+    given = {**now([stream(flights=[worker(task="t1", silent=600)])]), "pressed": [asked("d1", task="t1", title="The gate")]}
     assert grouped(given) == [["tides", [["stream", "", "Harbour", "", ""]]]]
+    assert needed(given) == []
+
+
+@needs_node
+def test_a_design_for_no_stream_has_a_row_and_counts_as_work():
+    given = now([stream(done=14)])
+    given["projects"][0]["designs"] = [worker(who="Designer", does="Starting")]
+    assert grouped(given)[0][1][-1] == ["agent", "", "Add a tide table", "", "Designer · Starting"]
+    assert js("r.heading(n)", n=given) == "Nothing waits for you"
 
 
 @needs_node
@@ -372,7 +419,8 @@ def test_what_is_in_no_stream_is_under_its_project_and_small_fixes_are_one_row()
     fixes = {"flight": [], "next": [{"task": "t", "ticket": "1", "title": "A typo"}], "done_since": 0}
     loose = asked("d1", stream=None, title="Project checks", kind="switch")
     assert grouped(now([stream()], fixes=fixes, waits=[loose])) == [["tides", [
-        ["stream", "", "Harbour", "", ""], ["wait", "", "Project checks", "d1", ""], ["fixes", "", "Small fixes", "", ""]]]]
+        ["stream", "", "Harbour", "", ""], ["fixes", "", "Small fixes", "", ""]]]]
+    assert needed(now([stream()], fixes=fixes, waits=[loose])) == [["wait", "p1", "d1", ""]]
 
 
 @needs_node
@@ -380,7 +428,17 @@ def test_a_project_with_only_a_planned_stream_or_a_wait_is_listed_too():
     given = {**now(), "projects": [], "planned": [{"project": "p2", "name": "reefs", "streams": [{"id": "s9", "title": "Beacons"}]}],
              "waits": [asked("d1", stream=None, project="p3", title="Charts")]}
     said = js("r.rows(n, [{ id: 'p3', name: 'charts' }]).map((g) => [g.name, g.rows.map((one) => [one.name, one.says ?? ''])])", n=given)
-    assert said == [["reefs", [["Beacons", "Not started"]]], ["charts", [["Charts", ""]]]]
+    assert said == [["reefs", [["Beacons", "Not started"]]]]
+    assert js("r.needs(n, [{ id: 'p3', name: 'charts' }]).map((one) => one.projectName)", n=given) == ["charts"]
+
+
+@needs_node
+def test_a_merge_that_waits_says_that_the_checks_passed_where_they_did():
+    said = lambda about, needs="Merge it?": js("r.waitSays(w, n)", w=wait("merge", about=about), n=needs)
+    assert said({"checked": True, "fits": True}) == "Merge · Checks passed. Merge it?"
+    assert said({"checked": False, "fits": True}) == "Merge · Merge it?"  # the project has none
+    assert said({"checked": True, "fits": False}, "It can't be merged as it is") == "Merge · It can't be merged as it is"
+    assert js("r.waitSays(w, 'Round the times?')", w=wait()) == "Round the times?"
 
 
 @needs_node
@@ -434,23 +492,6 @@ def test_talk_about_it_from_a_streams_second_chat_goes_to_that_chat():
              {"id": "second", "stream": "s1", "attempt": None, "made": "2"}]
     got = js("r.talkAbout(w, o, c)", w={**asked("d1"), "conversation": "second"}, o={"s1": {"chat": "first"}}, c=chats)
     assert got == "#chat/second//d1"
-
-
-@needs_node
-def test_answering_one_of_two_leaves_the_other_where_it_was():
-    one = {"task": "t9", "title": "The gate", "step": 1, "of": 6, "name": "Build", "state": "working", "why": "",
-           "chat": None, "paused": False, "ticket": "9"}
-    for flight, waits in (([], [asked("d1"), asked("d2")]), ([one], [asked("d1")])):
-        given = now([stream(flights=flight)], waits=waits)
-        after = {**given, "waits": waits[1:], "pressed": [waits[0]]}
-        later = {**after, "pressed": []}  # and when Undo is past, nothing moves either
-        shapes = js("""(() => { const apart = new Set();
-            return [a, b, c].map((n) => r.rows(n, [], apart)[0].rows.map((row) => [row.type, row.name, row.wait?.decision ?? ''])); })()""",
-                    a=given, b=after, c=later)
-        first, then, last = shapes
-        # The answered one's own line goes. A stream's row stays, without its words.
-        left = [[kind, name, "" if wait == "d1" else wait] for kind, name, wait in first if (kind, wait) != ("wait", "d1")]
-        assert then == left and last == left
 
 
 @needs_node

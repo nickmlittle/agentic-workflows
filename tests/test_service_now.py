@@ -7,7 +7,7 @@ import pytest
 from outside import commit, programs, ran  # noqa: F401
 from simulated_work import AGREED, BUILT, Bench
 
-from ae import tickets
+from ae import sessions, tickets
 from ae.rules import decisions, now as now_rules
 from ae.errors import AeError
 from ae.service import now, streams, web
@@ -601,3 +601,81 @@ def test_a_question_that_would_change_an_answer_says_what_it_would_change_and_wh
     (waits,) = on_now(bench)["waits"]
     assert waits["replaces"] == {"question": "Which paint?", "options": first["options"], "choices": ["a"], "words": ""}
     assert waits["replaces_why"] == "The green is sold out."
+
+
+# A row for each agent at work.
+
+
+def at_work(bench):
+    """A fix that a builder is at, and stays at."""
+    bench.tools.does = lambda session, text: None
+    bench.propose("A typo")
+    bench.works.answered(bench.store.answer(bench.store.ask_about(bench.task, "work")["id"], ["yes"]))
+    return bench.begins()
+
+
+def only_flight(bench, heard=None):
+    (project,) = now.answer(bench.store, bench.works.silent() if heard is None else heard)["projects"]
+    (flight,) = project["fixes"]["flight"]
+    return flight
+
+
+@pytest.mark.git
+def test_now_says_who_is_at_a_piece_of_work_what_it_does_and_how_long_it_has_been(bench):
+    session = at_work(bench)
+    flight = only_flight(bench)
+    assert (flight["who"], flight["silent"]) == ("Developer", None)
+    assert flight["worked"] >= 0
+    session._doing("a", sessions.READ, "shop/mail.py")
+    bench.until(lambda: only_flight(bench)["does"] == "Reads shop/mail.py")
+    session._doing("b", sessions.RUN, AGREED["checks"])
+    bench.until(lambda: only_flight(bench)["does"] == "Runs the tests")
+    session._doing("c", sessions.EDIT, "shop/mail.py")
+    bench.until(lambda: only_flight(bench)["does"] == "Changes shop/mail.py")
+
+
+@pytest.mark.git
+def test_an_agent_that_nothing_is_heard_from_is_silent(bench):
+    at_work(bench)
+    bench.now += 299
+    assert only_flight(bench)["silent"] is None
+    bench.now += 241
+    assert only_flight(bench)["silent"] == 540
+
+
+@pytest.mark.git
+def test_an_agent_that_runs_a_command_has_longer_before_it_counts_as_silent(bench):
+    session = at_work(bench)
+    session._doing("a", sessions.RUN, "make all")
+    bench.until(lambda: only_flight(bench)["does"] == "Runs make all")
+    bench.now += 600
+    assert only_flight(bench)["silent"] is None
+    bench.now += 400
+    assert only_flight(bench)["silent"] == 1000
+
+
+@pytest.mark.git
+def test_how_long_counts_the_time_that_agents_were_at_it(bench):
+    at_work(bench)
+    with bench.store._change():
+        bench.store._db.execute("UPDATE attempt SET began = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-190 seconds')")
+    assert 190 <= only_flight(bench)["worked"] < 250
+
+
+@pytest.mark.git
+def test_a_merge_says_its_step_and_not_that_it_is_starting(bench):
+    at_work(bench)
+    with bench.store._change():
+        bench.store._db.execute("UPDATE attempt SET role = 'ae'")  # ae's own merge has no talk to go by
+    flight = only_flight(bench)
+    assert (flight["who"], flight["does"]) == ("Merge", "")
+
+
+@pytest.mark.git
+def test_a_long_path_keeps_the_name_of_the_file(bench):
+    session = at_work(bench)
+    deep = "/work/projects/a-shop-with-a-long-name-41-gift-notes/src/ae/service/page/new/now-rules.js"
+    session._doing("a", sessions.READ, deep)
+    bench.until(lambda: only_flight(bench)["does"] == "Reads new/now-rules.js")
+    session._doing("b", sessions.EDIT, "C:\\work\\shop\\mail.py")
+    bench.until(lambda: only_flight(bench)["does"] == "Changes shop/mail.py")

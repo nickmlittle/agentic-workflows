@@ -46,6 +46,10 @@ class Runner:
         """Whether anything is at work, anywhere."""
         return False
 
+    def silent(self) -> dict[str, float]:
+        """For each piece of work with an agent at it: the seconds since anything was heard from that agent."""
+        return {}
+
     def opened(self, conversation: str) -> None:
         """The owner has it on the screen, so the agent can get ready."""
 
