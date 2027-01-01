@@ -86,7 +86,7 @@ def test_the_designs_of_such_a_flow_are_the_streams(talk):
     assert task["stream"] == its["id"]
 
 
-def test_what_was_recorded_without_a_stream_is_put_right(talk, monkeypatch):
+def test_what_was_recorded_without_a_stream_is_put_right(talk):
     its = a_stream(talk)
     chat = planned_for(talk, its)
     task = designs_in(talk, chat)
@@ -94,7 +94,7 @@ def test_what_was_recorded_without_a_stream_is_put_right(talk, monkeypatch):
     with sqlite3.connect(talk.path) as db:  # as ae recorded it before
         db.execute("UPDATE conversation SET stream = NULL WHERE id = ?", (chat,))
         db.execute("UPDATE task SET stream = NULL WHERE id = ?", (task["id"],))
-        db.execute(f"PRAGMA user_version = {len(schema.STEPS) - 1}")
+        db.execute(f"PRAGMA user_version = {schema.STEPS.index((schema._tie_features_to_their_streams,))}")
     db.close()
     talk.store = type(talk.store)(talk.path)
     assert talk.store.stream_talked_about(chat)["id"] == its["id"]

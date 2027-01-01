@@ -2098,7 +2098,7 @@ class Store:
         its = self._add("plan", project=project, conversation=chat, content=content, stream=stream, made=_now())
         asked = self.ask(chat, f"Start building: {content['outcome']}", kind=decisions.PLAN,
                          about={**planning.asked_about(content, None), "plan": its["id"], "flow": found["id"],
-                                "approval": found["approval"]},
+                                "approval": found["approval"], "joined": bool(stream)},
                          options=[{"id": decisions.YES, "label": "Start building"}])
         return self.answer(asked["id"], [decisions.YES])
 
@@ -2115,7 +2115,7 @@ class Store:
         content = planning.resumed(its["content"], done, again)
         self._put("plan", its["id"], content=content, conversation=chat)
         about = {**planning.asked_about(content, None), "plan": its["id"], "flow": found["id"], "approval": found["approval"],
-                 "again": True, **({"pressed_hours": found["approved"]["hours"]} if by_itself else {})}
+                 "again": True, "joined": yes["about"].get("joined", False), **({"pressed_hours": found["approved"]["hours"]} if by_itself else {})}
         words = (f"Nothing that you approved changed, so your “Start building” still counts: {content['outcome']}" if by_itself
                  else f"Start building: {content['outcome']}")
         asked = self.ask(chat, words, kind=decisions.PLAN, about=about,

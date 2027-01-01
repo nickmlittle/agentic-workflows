@@ -3221,7 +3221,7 @@ def test_start_building_a_feature_of_a_stream_builds_in_that_stream(world, git, 
     chat, flow = ready_to_start(world)
     project = world.store.project_of(chat)
     tracker = tickets_of(project)
-    epic = tracker.new(tickets.Draft("Gifts", "", "epic", status="in progress")).id
+    epic = tracker.new(tickets.Draft("Gifts", "Sell more at winter.", "epic", status="in progress")).id
     assert streams.look(world.store, project["id"], tracker, wanted=epic) == ""
     its = world.store.stream_of(project["id"], epic)
     if state == "done":
@@ -3230,8 +3230,11 @@ def test_start_building_a_feature_of_a_stream_builds_in_that_stream(world, git, 
         world.store.change_stream(its["id"], state="under way")  # as the press that started the feature leaves it
     world.store.tie(chat, its["id"])
     builds_each(world)
-    presses_start(world, flow)
+    decision = presses_start(world, flow)
     world.goes_on()
+    planning.write_agreed(world.store, tracker, decision["about"]["plan"])
+    assert tracker.show(epic).text.strip() == "Sell more at winter."
+    assert world.store.stream(its["id"])["outcome"] == "Sell more at winter."
     assert [one["id"] for one in world.store.streams(project["id"])] == [its["id"]]
     assert world.store.stream(its["id"])["state"] == "under way"
     assert {tracker.show(one["ticket"]).parent for one in of_the_flow(world)} == {epic}
