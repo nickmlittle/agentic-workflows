@@ -26,7 +26,7 @@ const copy = (x) => JSON.parse(JSON.stringify(x));
 const LOOK_OUTCOME = 'Every page of the shop, through checkout, has the new look.';
 
 function world(name) {
-  const w = { tickets: {}, builds: [], backlog: [], finished: [], dropped: [], nextId: 120, chat: [] };
+  const w = { tickets: {}, builds: [], backlog: [], finished: [], dropped: [], nextId: 120, chat: [], design: name !== 'empty' && !name.startsWith('draft') };
   const add = (list) => copy(list).map((t) => (w.tickets[t.id] = t).id);
   const say = (text) => w.chat.push({ who: 'lead', text });
   const look = (more = {}) => ({ id: 'b1', name: 'New look', outcome: LOOK_OUTCOME, core: [104], status: 'building', ...more });
@@ -35,6 +35,7 @@ function world(name) {
   const set = (id, st, more = {}) => Object.assign(w.tickets[id], { st }, more);
 
   if (name === 'empty') { say('Nothing is in the backlog yet. Tell me what you want the shop to do.'); return w; }
+  if (name.startsWith('draft')) return draft(w, name.slice(6), add, say);
   const a = add(LOOK), n = add(NEW); w.backlog = add(LATER);
   if (name === 'before') {
     const b = look({ name: 'New look and new features', outcome: 'The shop has the new look, and shoppers can save, give and review products.', status: 'planned', tickets: [...a, ...n] });
@@ -73,6 +74,17 @@ function world(name) {
     w.finished.push({ id: b.id, name: b.name, outcome: b.outcome, tickets: b.tickets, note: 'All 6 merged.' });
     w.chat = []; say('New look is all merged. Nothing waits for you. The next build starts when you say.');
   }
+  for (const b of w.builds) b.look = 'ready';
+  return w;
+}
+/** One jotted ticket in a build that hasn't started, at each thing the lead can come back with. */
+function draft(w, how, add, say) {
+  const titles = { looking: 'Order emails arrive twice', ready: 'Order emails arrive twice', plan: 'Gift cards', question: 'Search', failed: 'Sort search by price' };
+  const kinds = { looking: 'bug', ready: 'bug', plan: 'new', question: '', failed: 'better' };
+  const [id] = add([K(130, titles[how], kinds[how], how === 'ready' ? 30 : null, 'No words yet.')]);
+  w.builds = [{ id: 'b1', name: titles[how], outcome: how === 'ready' ? 'A buyer gets one email for each order.' : '', core: [], status: 'planned', tickets: [id], agreedIds: [id], agreed: 0, look: how }];
+  w.hold = how === 'looking';
+  say('You put one ticket in a build, so I look at it before anything can start.');
   return w;
 }
 const STATES = [
@@ -83,4 +95,9 @@ const STATES = [
   ['partly', 'Finished with leftovers'],
   ['done', 'All merged'],
   ['empty', 'Empty'],
+  ['draft-looking', 'Draft: the lead is looking'],
+  ['draft-ready', 'Draft: small, ready to start'],
+  ['draft-plan', 'Draft: needs planning'],
+  ['draft-question', 'Draft: the lead asks'],
+  ['draft-failed', 'Draft: the lead couldn\'t look'],
 ];

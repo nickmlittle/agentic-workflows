@@ -1,11 +1,11 @@
 'use strict';
-const KEY = 'ae-393-live-plan-v1';
+const KEY = 'ae-393-live-plan-v2';
 let store;
 try { store = JSON.parse(localStorage.getItem(KEY)); } catch { /* starts afresh */ }
 if (!store || !store.worlds) store = { state: 'before', worlds: {} };
 // What's open, picked or asked on the screen. Not kept.
 let ui;
-const fresh = () => ({ open: null, picked: new Set(), panel: null, edit: null, undo: [], receipt: null, tab: 'plan', tried: null });
+const fresh = () => ({ open: null, picked: new Set(), panel: null, edit: null, undo: [], receipt: null, tab: 'plan', tried: null, menu: null, selecting: false, label: '' });
 ui = fresh();
 
 const W = () => (store.worlds[store.state] ||= world(store.state));
@@ -16,9 +16,11 @@ const where = (id) => W().builds.find((b) => b.tickets.includes(id))?.id || (W()
 const listOf = (key) => (key === 'backlog' ? W().backlog : key.startsWith('done:') ? W().finished.find((f) => `done:${f.id}` === key).tickets : build(key).tickets);
 const started = (t) => ['building', 'review', 'stuck'].includes(t.st);
 const movable = (t) => t.st === 'todo';
+const LABELS = [['bug', 'bug'], ['better', 'improvement'], ['new', 'new feature']];
+const labelOf = (t) => (t.kind === 'look' ? 'improvement' : LABELS.find(([k]) => k === t.kind)?.[1] || '');
 const dur = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60}` : ''}`);
 const total = (b) => b.tickets.reduce((s, i) => s + T(i).min, 0);
-const left = (b) => b.tickets.reduce((s, i) => s + (T(i).st === 'merged' ? 0 : started(T(i)) ? Math.round(T(i).min / 2) : T(i).min), 0);
+const left = (b) => b.tickets.reduce((s, i) => s + (T(i).st === 'merged' ? 0 : started(T(i)) ? Math.round(T(i).min / 2) : T(i).min || 0), 0);
 const plural = (n, one = 'ticket') => `${n} ${one}${n === 1 ? '' : 's'}`;
 const q = (t) => `“${t.title}”`;
 
@@ -35,6 +37,7 @@ const held = (b, id) => asks(b)?.kind === 'time' && asks(b).added.includes(id);
 
 /** Every change goes in at once and can be taken back. */
 function change(words, fn) {
+  for (const b of W().builds) if (b.seen === undefined) b.seen = signature(b);
   const before = JSON.stringify({ ...W(), chat: undefined });
   if (fn() === false) return false;
   tidy();
@@ -53,6 +56,8 @@ function undo() {
 }
 const refuse = (words) => { ui.receipt = { words, bad: true }; draw(); return false; };
 
+const signature = (b) => b.tickets.map((i) => `${i}:${T(i).title}`).sort().join('|');
+
 /** A follow-up with nothing left in it goes; a running build with everything merged is finished, by itself. */
 function tidy() {
   const w = W();
@@ -61,6 +66,11 @@ function tidy() {
       w.builds.splice(w.builds.indexOf(b), 1);
       w.finished.unshift({ id: b.id, name: b.name, outcome: b.outcome, tickets: b.tickets, note: `All ${b.tickets.length} merged.` });
     } else if (!b.tickets.length) w.builds.splice(w.builds.indexOf(b), 1);
+    // The lead looks when a ticket comes into a build, and again when they change.
+    else if (b.status === 'planned' && b.seen !== signature(b)) {
+      if (b.seen !== undefined || b.look !== 'ready') Object.assign(b, { look: 'looking' });
+      b.seen = signature(b);
+    }
   }
 }
 
@@ -73,7 +83,7 @@ function pull(id) {
 }
 function newBuild(after) {
   const w = W(), from = after && build(after);
-  const b = { id: `b${w.nextId++}`, name: from ? `${from.name}: follow-up` : 'New build', outcome: 'Say what this build delivers.', core: [], status: 'planned', tickets: [], agreedIds: [], agreed: 0 };
+  const b = { id: `b${w.nextId++}`, name: from ? `${from.name}: follow-up` : '', outcome: '', core: [], status: 'planned', tickets: [], agreedIds: [], agreed: 0 };
   w.builds.splice(from ? w.builds.indexOf(from) + 1 : w.builds.length, 0, b);
   return b;
 }
@@ -84,7 +94,7 @@ function move(ids, to, { before, after, top } = {}) {
   const skipped = ids.length - fit.length;
   const name = to === 'new' ? 'a follow-up' : to === 'backlog' ? 'the backlog' : build(to).name;
   const what = fit.length === 1 ? q(T(fit[0])) : plural(fit.length);
-  return change(`Moved ${what} to ${name}.${skipped ? ` ${skipped} stayed, as work has begun.` : ''}`, () => {
+  return change(to === 'new' && !after ? `Put ${what} in a new build.` : `Moved ${what} to ${name}.${skipped ? ` ${skipped} stayed, as work has begun.` : ''}`, () => {
     const b = to === 'new' ? newBuild(after) : null;
     const key = b ? b.id : to;
     for (const i of fit) {
@@ -94,7 +104,9 @@ function move(ids, to, { before, after, top } = {}) {
       if (at < 0) at = list.length;
       list.splice(at, 0, i);
     }
-    if (b) rename(build(after), b);
+    if (b) { b.name ||= fit.length === 1 ? T(fit[0]).title : 'New build'; rename(build(after), b); }
+    if (!b && to !== 'backlog') build(to).name ||= T(fit[0]).title;
+    ui.open = null; ui.menu = null;
     ui.picked.clear();
   });
 }
@@ -127,10 +139,11 @@ const startBuild = (b) => change(`Started ${b.name}. It needs nothing from you u
 function fill(b) {
   if (b.paused) return;
   let going = b.tickets.filter((i) => started(T(i)) && T(i).st !== 'stuck').length;
-  for (const i of b.tickets) if (going < 2 && movable(T(i)) && !held(b, i)) { T(i).st = 'building'; going++; }
+  for (const i of b.tickets) if (going < 2 && movable(T(i)) && T(i).min && !held(b, i)) { T(i).st = 'building'; going++; }
 }
 /** The prototype's own button: time passes. */
 function later() {
+  if (W().hold) { W().hold = false; return draw(); }
   const all = W().builds.filter((x) => x.status === 'building'), going = all.filter((x) => !x.paused);
   if (!going.length) { ui.receipt = { words: all.length ? 'Paused, so nothing moves on.' : 'Nothing is being built.' }; return draw(); }
   for (const i of going.flatMap((b) => b.tickets)) {
@@ -150,7 +163,7 @@ function finish(b, to) {
   const merged = b.tickets.filter((i) => T(i).st === 'merged');
   change(`${merged.length ? 'Finished' : 'Cancelled'} ${b.name}. ${plural(rest.length)} went ${to === 'follow' ? 'into a follow-up' : 'to the top of the backlog'}.`, () => {
     for (const i of rest) { if (started(T(i))) T(i).kept = true; T(i).st = 'todo'; delete T(i).why; T(i).merging = false; }
-    if (to === 'follow' && rest.length) { const f = newBuild(b.id); f.tickets = rest; f.outcome = b.outcome; } else W().backlog.unshift(...rest);
+    if (to === 'follow' && rest.length) { const f = newBuild(b.id); f.tickets = rest; f.outcome = b.outcome; f.look = 'ready'; } else W().backlog.unshift(...rest);
     W().builds.splice(W().builds.indexOf(b), 1);
     if (merged.length) W().finished.unshift({ id: b.id, name: b.name, outcome: b.outcome, tickets: merged, note: `${merged.length} merged. ${rest.length} ${to === 'follow' ? 'went into a follow-up' : 'went back to the backlog'}.` });
     ui.panel = null;
@@ -181,29 +194,29 @@ const STEP = { building: 'Build', review: 'Review', stuck: 'Stuck in Build' };
 
 function words(t, b) {
   if (b && held(b, t.id)) return 'Waits for your yes';
+  if (b?.status === 'building' && movable(t) && !t.min) return 'The lead is looking';
   if (t.st === 'merged') return t.tried === 'ok' ? 'Merged, looks right' : t.tried === 'no' ? 'Merged, a fix is lined up' : 'Merged';
   if (started(t)) return t.paused ? 'Paused by you' : t.merging ? 'Merging' : STEP[t.st];
-  return `${dur(t.min)}${t.level === 'risky' ? ' · risky' : ''}`;
+  return t.min ? `${dur(t.min)}${t.level === 'risky' ? ' · risky' : ''}` : '';
 }
 
 function row(id, key) {
   const t = T(id), b = key === 'backlog' ? null : build(key), open = ui.open === id;
   const can = movable(t), mark = t.paused ? 'paused' : held(b || {}, id) ? 'todo' : t.st;
   const quick = t.st === 'merged' && !t.tried ? btn('Try it', () => { ui.open = id; ui.tried = id; draw(); }, '', `try${id}`)
-    : !b && W().builds.length ? btn('Add', () => move([id], W().builds[0].status === 'planned' ? W().builds[0].id : W().builds.at(-1).status === 'planned' ? W().builds.at(-1).id : 'new', { after: W().builds.at(-1).id }), '', `add${id}`) : null;
-  if (quick && !b) quick.title = 'Add to the next build that hasn\'t started';
+    : !b && !ui.selecting ? btn('Add to build', () => addToBuild(id), 'hover', `add${id}`) : null;
   const el = h('li', { class: `row ${t.st}${open ? ' open' : ''}`, 'data-id': id },
     h('div', { class: 'line', draggable: can ? 'true' : null,
       ondragstart: (e) => { e.dataTransfer.setData('text/plain', String(id)); e.dataTransfer.effectAllowed = 'move'; },
       ondragover: (e) => { e.preventDefault(); el.classList.add('drop-here'); }, ondragleave: () => el.classList.remove('drop-here'),
       ondrop: (e) => { e.preventDefault(); e.stopPropagation(); const from = Number(e.dataTransfer.getData('text/plain')); if (from && from !== id) move([from], key, { before: id }); } },
       h('span', { class: `grip${can ? ' can' : ''}`, 'aria-hidden': 'true' }, '⠿'),
-      h('label', { class: 'pick' }, h('input', { type: 'checkbox', 'aria-label': `Select ${t.title}`, 'data-f': `sel${id}`, checked: ui.picked.has(id), disabled: !can,
+      ui.selecting && h('label', { class: 'pick' }, h('input', { type: 'checkbox', 'aria-label': `Select ${t.title}`, 'data-f': `sel${id}`, checked: ui.picked.has(id), disabled: !can,
         title: can ? null : 'Work on it has begun, so it can\'t be moved', onchange: (e) => { e.target.checked ? ui.picked.add(id) : ui.picked.delete(id); draw(); } })),
       h('button', { type: 'button', class: 'name', 'data-f': `t${id}`, 'aria-expanded': String(open),
-        onclick: () => { ui.open = open ? null : id; ui.edit = null; ui.tried = null; draw(); },
+        onclick: () => { if (ui.selecting && can) { ui.picked.has(id) ? ui.picked.delete(id) : ui.picked.add(id); } else { ui.open = open ? null : id; ui.edit = null; ui.tried = null; } ui.menu = null; draw(); },
         onkeydown: (e) => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); step(id, e.key === 'ArrowUp' ? -1 : 1); } } },
-        svg(mark), t.title, h('span', { class: 'tag' }, [t.kind === 'new' ? 'new' : t.kind === 'bug' ? 'bug' : '', t.by === 'ae' ? 'added by ae' : '', t.kept && t.st === 'todo' ? 'stopped part-way' : ''].filter(Boolean).join(' · '))),
+        svg(mark), t.title, h('span', { class: 'tag' }, [labelOf(t), t.by === 'ae' ? 'added by ae' : '', t.kept && t.st === 'todo' ? 'stopped part-way' : ''].filter(Boolean).join(' · '))),
       h('span', { class: 'words' }, words(t, b)),
       h('span', { class: 'quick' }, quick),
       started(t) && h('span', { class: 'along', 'aria-hidden': 'true' }, Object.assign(h('i'), { style: `width:${ALONG[t.st]}%` }))),
@@ -229,28 +242,31 @@ function details(t, key, b) {
     parts.push(h('p', { class: 'muted small' }, 'Merged, so it can\'t be taken out. If it\'s wrong, say “Not right” and it becomes a fix.'),
       ui.tried !== t.id && h('div', { class: 'acts' }, btn('Try it', () => { ui.tried = t.id; draw(); })));
   } else if (started(t)) {
-    parts.push(h('p', { class: 'muted small' }, 'Work has begun, so it stays in this build and its level stays. “Stop and move to follow-up” stops its builder and keeps the half-built code.'),
-      h('div', { class: 'acts' },
-        btn(t.paused ? 'Continue' : 'Pause', () => change(`${t.paused ? 'Continued' : 'Paused'} ${q(t)}.`, () => { t.paused = !t.paused; })),
-        btn('Stop and move to follow-up', () => stopToFollow(t.id), '', 'stopmove'),
-        btn('Edit words', () => { ui.edit = { id: t.id, mode: 'edit' }; draw(); }, 'quiet')));
+    parts.push(h('p', { class: 'muted small' }, 'Work has begun. Stopping it keeps the half-built code.'),
+      h('div', { class: 'acts' }, btn('Stop and move to follow-up', () => stopToFollow(t.id), '', 'stopmove'),
+        menu(`m${t.id}`, `More for ${t.title}`, [
+          [t.paused ? 'Continue' : 'Pause', () => change(`${t.paused ? 'Continued' : 'Paused'} ${q(t)}.`, () => { t.paused = !t.paused; }), 'pause'],
+          ['Edit words', () => { ui.edit = { id: t.id, mode: 'edit' }; draw(); }, 'editw']])));
   } else {
-    const other = w.builds.filter((x) => x.id !== key);
     const next = b && w.builds[w.builds.indexOf(b) + 1];
     const below = b ? list.slice(at).filter((i) => movable(T(i))) : [];
-    parts.push(
-      h('div', { class: 'acts' }, h('span', { class: 'muted small' }, 'Move'),
-        b ? btn(next ? `To ${next.name}` : 'To a follow-up', () => move([t.id], next ? next.id : 'new', { after: key, top: true }), '', 'tonext') : null,
-        other.filter((x) => x !== next).map((x) => btn(`To ${x.name}`, () => move([t.id], x.id), '', `to${x.id}`)),
-        b ? btn('Back to backlog', () => move([t.id], 'backlog', { top: true })) : !w.builds.length ? btn('Start a build with it', () => move([t.id], 'new')) : btn('To a new build', () => move([t.id], 'new', { after: w.builds.at(-1).id }))),
-      b && at > 0 && below.length > 1 && h('div', { class: 'acts' }, btn(`Split the build here: ${plural(below.length)} go to a follow-up`, () => move(below, 'new', { after: key }))),
-      h('div', { class: 'acts' },
-        btn('↑ Up', () => step(t.id, -1), '', 'up'), btn('↓ Down', () => step(t.id, 1), '', 'down'),
-        btn('Edit', () => { ui.edit = { id: t.id, mode: 'edit' }; draw(); }),
-        btn('Split in two', () => { ui.edit = { id: t.id, mode: 'split' }; draw(); }),
-        h('span', { class: 'seg', role: 'group', 'aria-label': 'Level' }, ['everyday', 'risky'].map((l) =>
-          h('button', { type: 'button', class: 'btn', 'data-f': `lv${l}`, 'aria-pressed': String(t.level === l), onclick: () => t.level !== l && change(`${q(t)} is now ${l}.`, () => { t.level = l; }) }, l))),
-        btn('Drop', () => drop(t.id), 'quiet')));
+    const places = [
+      ...w.builds.filter((x) => x.id !== key).map((x) => [x.name, () => move([t.id], x.id), `to${x.id}`]),
+      b && !next && list.length > 1 && ['A follow-up build', () => move([t.id], 'new', { after: key }), 'tonext'],
+      !b && ['A new build', () => move([t.id], 'new'), 'tonew'],
+      b && ['Backlog', () => move([t.id], 'backlog', { top: true }), 'toback'],
+    ];
+    parts.push(h('div', { class: 'acts' },
+      btn('Edit', () => { ui.edit = { id: t.id, mode: 'edit' }; draw(); }),
+      menu(`v${t.id}`, `Move ${t.title}`, places, b ? 'Move' : 'Add to'),
+      menu(`m${t.id}`, `More for ${t.title}`, [
+        at > 0 && ['Move up', () => step(t.id, -1), 'up'],
+        at < list.length - 1 && ['Move down', () => step(t.id, 1), 'down'],
+        ['Split in two', () => { ui.edit = { id: t.id, mode: 'split' }; draw(); }, 'split'],
+        b && at > 0 && below.length > 1 && [`Split the build here (${below.length} go on)`, () => move(below, 'new', { after: key }), 'here'],
+        ...LABELS.filter(([k]) => k !== t.kind).map(([k, n]) => [`Label: ${n}`, () => change(`${q(t)} is now labelled ${n}.`, () => { t.kind = k; }), `lb${k}`]),
+        t.min && [`Make it ${t.level === 'risky' ? 'everyday' : 'risky'}`, () => change(`${q(t)} is now ${t.level === 'risky' ? 'everyday' : 'risky'}.`, () => { t.level = t.level === 'risky' ? 'everyday' : 'risky'; }), 'level'],
+        ['Drop', () => drop(t.id), 'drop']])));
   }
   return h('div', { class: 'more' }, parts);
 }
@@ -266,7 +282,7 @@ function editor(t, key) {
     ui.edit = null;
     if (!split) return change(`Changed ${q({ title: one })}.${started(t) ? ' Its builder has the new words.' : ''}`, () => { t.title = one; t.text = two; });
     change(`Split into “${one}” and “${two}”.`, () => {
-      const half = Math.max(10, Math.round(t.min / 2)), n = { ...t, id: W().nextId++, title: two, min: t.min - half };
+      const half = t.min && Math.max(10, Math.round(t.min / 2)), n = { ...t, id: W().nextId++, title: two, min: t.min && t.min - half };
       W().tickets[n.id] = n; t.title = one; t.min = half;
       const list = listOf(key); list.splice(list.indexOf(t.id) + 1, 0, n.id);
       const b = build(key); if (b?.agreedIds.includes(t.id)) b.agreedIds.push(n.id);
@@ -328,7 +344,7 @@ function buildView(b, index) {
   const w = W(), running = b.status === 'building', ts = b.tickets.map(T);
   const merged = ts.filter((t) => t.st === 'merged').length;
   const status = running ? `${merged} of ${ts.length} merged · about ${dur(left(b))} left${b.paused ? ' · paused' : ''}`
-    : `${index && w.builds[0].status ? 'Next' : 'Not started'} · ${plural(ts.length)} · about ${dur(total(b))}`;
+    : [index ? 'Next' : 'Not started', plural(ts.length), b.look === 'ready' && `about ${dur(total(b))}`].filter(Boolean).join(' · ');
   const name = ui.edit?.build === b.id ? null : h('h2', {}, b.name);
   let head;
   if (ui.edit?.build === b.id) {
@@ -336,33 +352,36 @@ function buildView(b, index) {
     const o = h('input', { class: 'field', value: b.outcome, 'aria-label': 'What it delivers', 'data-f': 'bout' });
     head = h('div', { class: 'panel' }, n, o, h('div', { class: 'acts' }, btn('Save', () => { const one = n.value.trim(); ui.edit = null; if (one) change(`Renamed to ${one}.`, () => { b.name = one; b.outcome = o.value.trim() || b.outcome; }); else draw(); }, 'go'), btn('Not now', () => { ui.edit = null; draw(); }, 'quiet')));
   }
+  const cancel = () => { ui.panel = { b: b.id, kind: 'finish', to: 'backlog' }; draw(); };
+  const ready = !running && b.look === 'ready' && !w.redesign;
   return h('section', { class: 'group', 'aria-label': b.name },
     h('div', { class: 'ghead' }, name, h('span', { class: 'count' }, status), h('span', { class: 'gap' }), h('span', { class: 'acts' },
-      !running && !w.redesign && btn('Start building', () => startBuild(b), index === 0 && !w.builds.some((x) => x.status === 'building') && !w.finished.length ? 'yes' : '', `start${b.id}`),
-      running && !w.redesign && btn(b.paused ? 'Continue' : 'Pause', () => change(`${b.paused ? 'Continued' : 'Paused'} ${b.name}.`, () => { b.paused = !b.paused; if (!b.paused) fill(b); }), 'quiet', `pause${b.id}`),
-      link('Rename', () => { ui.edit = { build: b.id }; draw(); }, `ren${b.id}`),
-      link(merged ? 'Finish here' : 'Cancel build', () => { ui.panel = { b: b.id, kind: 'finish', to: 'backlog' }; draw(); }, `fin${b.id}`))),
+      ready && btn('Start building', () => startBuild(b), index === 0 && !w.builds.some((x) => x.status === 'building') && !w.finished.length ? 'yes' : '', `start${b.id}`),
+      running && !w.redesign && btn(b.paused ? 'Continue' : 'Pause', () => change(`${b.paused ? 'Continued' : 'Paused'} ${b.name}.`, () => { b.paused = !b.paused; if (!b.paused) fill(b); }), '', `pause${b.id}`),
+      menu(`b${b.id}`, `More for ${b.name}`, [
+        ['Rename', () => { ui.edit = { build: b.id }; draw(); }, `ren${b.id}`],
+        w.design && ['Open the design', () => { ui.receipt = { words: 'In the app this opens the signed-off design “New look”.' }; draw(); }, `open${b.id}`],
+        w.design && !w.redesign && ['Change the design', () => { ui.panel = { b: b.id, kind: 'design' }; draw(); }, `des${b.id}`],
+        [merged ? 'Finish here' : 'Cancel build', cancel, `fin${b.id}`]]))),
     head,
-    h('div', { class: 'blocks', role: 'img', 'aria-label': `${merged} of ${ts.length} merged` }, ts.map((t) => h('i', { class: held(b, t.id) ? 'held' : t.st }))),
-    !head && h('p', { class: 'outcome' }, b.outcome),
-    h('p', { class: 'design' }, w.redesign ? 'The design is being changed. This build waits for your sign-off.' : 'Design: “New look”, signed off 28 Dec.',
-      link('Open', () => { ui.receipt = { words: 'In the app this opens the signed-off design.' }; draw(); }, `open${b.id}`),
-      !w.redesign && link('Change', () => { ui.panel = { b: b.id, kind: 'design' }; draw(); }, `des${b.id}`)),
-    panel(b), question(b),
+    (running || merged > 0) && h('div', { class: 'blocks', role: 'img', 'aria-label': `${merged} of ${ts.length} merged` }, ts.map((t) => h('i', { class: held(b, t.id) ? 'held' : t.st }))),
+    !head && b.outcome && h('p', { class: 'outcome' }, b.outcome),
+    w.redesign && h('p', { class: 'design' }, 'The design is being changed. This build waits for your sign-off.'),
+    verdict(b), panel(b), question(b),
     rows(b.tickets, b.id, 'No tickets.'));
 }
 
 function plan() {
   const w = W();
   if (!w.builds.length && !w.backlog.length && !w.finished.length) {
-    return h('div', { class: 'blank' }, h('h2', {}, 'Nothing in the backlog'), h('p', { class: 'muted' }, 'Tell the lead what you want, or add a ticket.'), adder(true));
+    return h('div', { class: 'blank' }, h('h2', {}, 'Nothing in the backlog'), h('p', { class: 'muted' }, 'Jot an idea above, or tell the lead what you want.'));
   }
   return [
     w.builds.map(buildView),
     h('section', { class: 'group', 'aria-label': 'Backlog' },
       h('div', { class: 'ghead' }, h('h2', {}, 'Backlog'), h('span', { class: 'count' }, `${plural(w.backlog.length)}, most wanted first`), h('span', { class: 'gap' })),
       h('p', { class: 'design' }, 'Not in a build. Nothing here starts by itself.'),
-      rows(w.backlog, 'backlog', 'Nothing waits here.'), adder()),
+      rows(w.backlog, 'backlog', 'Nothing waits here.')),
     w.finished.length > 0 && h('section', { class: 'group' }, w.finished.map((f, i) => h('details', { open: i === 0 && (store.state === 'done' || store.state === 'partly') },
       h('summary', {}, h('b', {}, `${f.name}, finished. `), h('span', { class: 'muted' }, f.note)),
       h('p', { class: 'outcome' }, f.outcome), rows(f.tickets, `done:${f.id}`, '')))),
@@ -370,14 +389,19 @@ function plan() {
       h('ul', { class: 'rows' }, w.dropped.map((i) => h('li', { class: 'row' }, h('div', { class: 'more' }, h('div', { class: 'acts' }, h('span', {}, T(i).title), link('Put back', () => change(`Put ${q(T(i))} back.`, () => { pull(i); w.backlog.push(i); }), `back${i}`)))))))),
   ];
 }
-function adder(big) {
-  const input = h('input', { class: 'field', placeholder: 'Add a ticket to the backlog', 'aria-label': 'New ticket', 'data-f': 'newticket' });
-  return h('form', { class: 'acts', style: 'margin-top:8px', onsubmit: (e) => {
+/** Jot an idea: a title, and a label if you like. The lead looks at it once it's in a build. */
+function adder() {
+  const input = h('input', { type: 'text', class: 'field', placeholder: 'Jot an idea', 'aria-label': 'New ticket', 'data-f': 'newticket', autocomplete: 'off' });
+  const picks = LABELS.map(([k, n]) => h('button', { type: 'button', class: 'btn', 'data-k': k, 'data-f': `new${k}`, 'aria-pressed': String(ui.label === k),
+    onclick: () => { ui.label = ui.label === k ? '' : k; picks.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === ui.label))); } }, n));
+  return h('form', { class: 'adder', onsubmit: (e) => {
     e.preventDefault();
-    const title = input.value.trim();
+    const title = input.value.trim(), kind = ui.label;
     if (!title) return input.focus();
-    change(`Added “${title}” to the backlog.`, () => { const w = W(), id = w.nextId++; w.tickets[id] = { id, title, kind: 'better', min: 30, text: 'No words yet.', level: 'everyday', st: 'todo' }; w.backlog.push(id); });
-  } }, input, h('button', { class: `btn${big ? ' go' : ''}`, 'data-f': 'addticket' }, 'Add'));
+    input.value = ''; ui.label = '';
+    change(`Added “${title}” to the backlog.`, () => { const w = W(), id = w.nextId++; w.tickets[id] = { id, title, kind, min: null, text: 'No words yet.', level: 'everyday', st: 'todo' }; w.backlog.push(id); });
+  } }, h('div', { class: 'jot' }, input, h('button', { class: 'btn', 'data-f': 'addticket' }, 'Add')),
+    h('div', { class: 'labels', role: 'group', 'aria-label': 'Label, if you like' }, picks));
 }
 
 function selbar() {
@@ -392,8 +416,87 @@ function selbar() {
     btn(from === 'backlog' ? 'Make a new build' : 'Move to a follow-up', () => move(order, 'new', { after: from === 'backlog' ? w.builds.at(-1)?.id : from }), 'go', 'selnew'),
     w.builds.filter((b) => order.some((i) => where(i) !== b.id)).map((b) => btn(`To ${b.name}`, () => move(order, b.id), '', `sel-${b.id}`)),
     order.some((i) => where(i) !== 'backlog') && btn('To backlog', () => move(order, 'backlog', { top: true }), '', 'selback'),
-    from !== 'backlog' && news.length > ids.length && link(`Select all ${news.length} marked new`, () => { news.forEach((i) => ui.picked.add(i)); draw(); }, 'selallnew'),
+    from !== 'backlog' && news.length > ids.length && link(`Select all ${news.length} new features`, () => { news.forEach((i) => ui.picked.add(i)); draw(); }, 'selallnew'),
     link('Clear', () => { ui.picked.clear(); draw(); }, 'selclear'));
+}
+
+// A few more things, behind one press.
+function menu(key, label, items, words_) {
+  const list = items.filter(Boolean), open = ui.menu === key;
+  if (!list.length) return null;
+  return h('span', { class: 'menu' },
+    h('button', { type: 'button', class: `btn${words_ ? '' : ' quiet dots'}`, 'aria-label': label, 'aria-haspopup': 'true', 'aria-expanded': String(open), 'data-f': key,
+      onclick: () => { ui.menu = open ? null : key; draw(); } }, words_ || '⋯'),
+    open && h('span', { class: 'drop', role: 'group', 'aria-label': label }, list.map(([n, fn, f]) => h('button', { type: 'button', 'data-f': f, onclick: () => { ui.menu = null; fn(); draw(); } }, n))));
+}
+function addToBuild(id) {
+  const open = W().builds.filter((b) => b.status === 'planned'), last = W().builds.at(-1);
+  if (open.length) move([id], open[0].id); else if (last) move([id], last.id); else move([id], 'new');
+}
+const small = (t) => { t.min ||= 30; t.kind ||= 'better'; };
+const isBig = (t) => !t.min && (t.kind === 'new' || /\b(and|all|whole|redo|rebuild)\b/i.test(t.title));
+const isUnclear = (t) => !t.min && (t.title.trim().split(/\s+/).length < 2);
+/** What the lead comes back with. Here it goes by the label and the words; the real lead reads the code. */
+function looked(b) {
+  const ts = b.tickets.map(T);
+  if (ts.some(isUnclear)) b.look = 'question';
+  else if (ts.some(isBig)) b.look = 'plan';
+  else {
+    ts.forEach(small);
+    b.look = 'ready';
+    if (!b.outcome) b.outcome = ts.length === 1 ? `You get: ${ts[0].title}.` : `You get ${ts.length} changes: ${ts.map((t) => t.title).join(', ')}.`;
+  }
+}
+function planned(b) {
+  for (const id of [...b.tickets]) {
+    const t = T(id);
+    if (t.min) continue;
+    const title = t.title;
+    Object.assign(t, { title: `${title}: the screen`, min: 60, kind: t.kind || 'new' });
+    for (const [more, min] of [['saving it', 45], ['the email', 30]]) {
+      const n = { ...t, id: W().nextId++, title: `${title}: ${more}`, min };
+      W().tickets[n.id] = n; b.tickets.splice(b.tickets.indexOf(id) + 1, 0, n.id);
+    }
+    b.outcome ||= `You get: ${title}, from its screen to the email it sends.`;
+  }
+  b.look = 'ready'; b.seen = signature(b);
+}
+let waiting;
+function think() {
+  clearTimeout(waiting);
+  const w = W();
+  const busy = () => w.builds.some((b) => (b.status === 'planned' && ['looking', 'planning'].includes(b.look)) || (b.status === 'building' && b.tickets.some((i) => movable(T(i)) && !T(i).min)));
+  if (w.hold || !busy()) return;
+  waiting = setTimeout(() => {
+    for (const b of w.builds) {
+      if (b.status === 'planned' && b.look === 'looking') looked(b);
+      else if (b.status === 'planned' && b.look === 'planning') planned(b);
+      else if (b.status === 'building') {
+        // A jotted ticket that joins a running build: a big one shows up as longer than agreed, and asks you.
+        for (const i of b.tickets) if (movable(T(i)) && !T(i).min) { if (isBig(T(i))) T(i).min = 150; else small(T(i)); }
+        fill(b);
+      }
+    }
+    draw();
+  }, 2500);
+}
+/** What the lead has to say about a build that hasn't started, and the one thing to do next. */
+function verdict(b) {
+  if (b.status !== 'planned' || b.look === 'ready') return null;
+  const ts = b.tickets.map(T);
+  if (b.look === 'looking') return h('p', { class: 'looking', role: 'status' }, svg('building'), 'The lead is looking at this. You can go and do something else.');
+  if (b.look === 'planning') return h('p', { class: 'looking', role: 'status' }, svg('building'), 'The lead is planning it.');
+  if (b.look === 'failed') return h('div', { class: 'panel' }, h('h3', { class: 'bang' }, 'The lead couldn\'t look at this'), h('p', {}, 'Claude can\'t be reached. Your ticket is kept. It tries again by itself at 14:30.'),
+    h('div', { class: 'acts' }, btn('Try now', () => { b.look = 'looking'; draw(); }, '', 'retry')));
+  if (b.look === 'plan') {
+    const t = ts.find(isBig) || ts[0];
+    return h('div', { class: 'panel' }, h('h3', {}, 'This needs planning first'), h('p', {}, `“${t.title}” is more than one piece of work: a screen, saving it and an email. The lead would write the tickets and a time for you to agree to.`),
+      h('div', { class: 'acts' }, btn('Plan it', () => { b.look = 'planning'; draw(); }, 'yes', 'planit'), btn('Talk about it', () => talk(), 'quiet')));
+  }
+  const t = ts.find(isUnclear) || ts[0];
+  const answer = (title) => change(`You said: ${title}.`, () => { t.title = title; if (b.name.length < 12) b.name = title; });
+  return h('div', { class: 'panel' }, h('h3', {}, h('span', { class: 'needsdot' }), `What should change about “${t.title}”?`), h('p', {}, 'The title alone doesn\'t say, so nothing can start yet.'),
+    h('div', { class: 'acts' }, btn(`${t.title} is slow`, () => answer(`${t.title} is slow`), '', 'ans1'), btn(`${t.title} gives wrong results`, () => answer(`${t.title} gives wrong results`), '', 'ans2'), btn('Something else', () => talk(), 'quiet')));
 }
 
 // ---- The chat: the same changes, in words. It only knows a few sentences here. ----
@@ -436,12 +539,14 @@ function chat() {
   return [h('h2', {}, 'Lead'),
     h('div', { class: 'log' }, W().chat.map((c) => c.who === 'me' ? h('p', { class: 'mine' }, c.text)
       : h('p', {}, c.text, ' ', c.undo > 0 && c.undo === ui.undo.length && link('Undo', () => { undo(); }, 'chatundo')))),
-    h('div', { class: 'say' }, ['split off the new features', 'leave out wishlist', 'finish here'].map((s) => link(s, () => hear(s), s))),
+    h('div', { class: 'say' }, [W().builds[0]?.tickets.some((i) => T(i).kind === 'new') && W().builds[0].tickets.length > 1 && 'split off the new features', find('wishlist') && 'leave out wishlist', W().builds[0] && 'finish here'].filter(Boolean).map((s) => link(s, () => hear(s), s))),
     h('form', { class: 'box', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) hear(input.value); } }, input, h('button', { class: 'btn', 'aria-label': 'Send', 'data-f': 'send' }, '↑'))];
 }
 
 function draw() {
   const at = document.activeElement?.dataset?.f, y = scrollY;
+  // What's half typed stays, also when the lead comes back with something meanwhile.
+  const typed = [...document.querySelectorAll('input[type=text][data-f], input.field, textarea')].map((e) => [e.dataset.f, e.value, e.defaultValue]).filter(([f, v, d]) => f && v !== d);
   const w = W();
   const select = h('select', { 'aria-label': 'State', 'data-f': 'state', onchange: (e) => { store.state = e.target.value; ui = fresh(); scrollTo(0, 0); draw(); } },
     STATES.map(([v, n]) => h('option', { value: v, selected: v === store.state }, n)));
@@ -452,18 +557,22 @@ function draw() {
   document.getElementById('main').replaceChildren(...[
     h('div', { class: 'top' },
       h('div', { class: 'bar' }, h('h1', {}, 'harbor-shop'), h('span', { class: 'muted small' }, 'Plan and backlog'), h('span', { class: 'gap' }),
+        (w.backlog.length > 0 || w.builds.length > 0) && link(ui.selecting ? 'Done' : 'Select', () => { ui.selecting = !ui.selecting; ui.picked.clear(); ui.menu = null; draw(); }, 'select'),
         waiting > 0 && h('span', {}, h('span', { class: 'needsdot' }), `${waiting} waits for you`)),
       h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show' }, tab('plan', 'Plan'), tab('talk', 'Talk')),
       ui.receipt && h('div', { class: `receipt${ui.receipt.bad ? ' bad' : ''}`, role: 'status' }, ui.receipt.bad ? h('b', {}, ui.receipt.words) : h('span', {}, ui.receipt.words),
         ui.receipt.undo && link('Undo', undo, 'undo'))),
-    plan(), selbar(),
+    adder(), plan(), selbar(),
   ].flat(5).filter(Boolean));
   document.getElementById('chat').replaceChildren(...chat());
   document.body.classList.toggle('talking', ui.tab === 'talk');
   const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight;
+  for (const [f, v] of typed) { const e = document.querySelector(`[data-f="${CSS.escape(f)}"]`); if (e) e.value = v; }
+  think();
   if (at) document.querySelector(`[data-f="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
   scrollTo(0, y);
   save();
 }
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && (ui.open || ui.panel || ui.picked.size)) { ui.open = null; ui.panel = null; ui.edit = null; ui.picked.clear(); draw(); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.menu) { ui.menu = null; draw(); } else if (e.key === 'Escape' && (ui.open || ui.panel || ui.picked.size)) { ui.open = null; ui.panel = null; ui.edit = null; ui.picked.clear(); draw(); } });
+addEventListener('click', (e) => { if (ui.menu && e.target.isConnected && !e.target.closest('.menu')) { ui.menu = null; draw(); } });
 draw();

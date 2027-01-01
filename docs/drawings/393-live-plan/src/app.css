@@ -134,3 +134,33 @@ main { margin: 36px 340px 0 220px; padding: 0 20px 96px; }
   .link { display: inline-block; padding: 6px 0; }
   .selbar { left: 8px; right: 8px; bottom: 8px; }
 }
+
+.adder { max-width: 860px; margin-top: var(--space-lg); display: grid; gap: var(--space-sm); }
+.jot { display: flex; gap: var(--space-sm); }
+.jot .field { max-width: none; }
+.labels { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.adder:not(:has(input:not(:placeholder-shown))) .labels { display: none; }
+.looking { margin: var(--space-sm) 0; color: var(--quiet); }
+.menu { position: relative; display: inline-flex; }
+.dots { min-width: 36px; font-size: var(--fs-large); }
+.drop { position: absolute; top: calc(100% + 4px); right: 0; z-index: 6; display: grid; min-width: 220px; padding: 4px; border-radius: var(--r-panel); background: var(--overlay); box-shadow: var(--shadow-2); }
+.more .drop { left: 0; right: auto; }
+.drop button { min-height: 32px; padding: 4px var(--space-sm); border-radius: var(--r); }
+.drop button:hover { background: var(--hover); }
+.line { grid-template-columns: 20px minmax(0, 1fr) auto auto; }
+.line:has(.pick) { grid-template-columns: 20px 16px minmax(0, 1fr) auto auto; }
+.along { grid-column: 2 / -1; }
+.line:has(.pick) .along { grid-column: 3 / -1; }
+@media (min-width: 900px) { .quick .hover { visibility: hidden; } .line:hover .hover, .line:focus-within .hover { visibility: visible; } .quick { min-width: 104px; } }
+@media (max-width: 899px) {
+  .line { grid-template-columns: minmax(0, 1fr) auto; }
+  .line:has(.pick) { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  .line > .name { grid-area: 1 / 1; } .line > .words { grid-area: 2 / 1; } .line > .quick { grid-area: 1 / 2 / span 2; }
+  .line:has(.pick) > .name { grid-area: 1 / 2; } .line:has(.pick) > .words { grid-area: 2 / 2; } .line:has(.pick) > .quick { grid-area: 1 / 3 / span 2; }
+  .quick .hover { display: none; }
+  .along, .line:has(.pick) .along { grid-column: 1 / -1; }
+  .more { padding-left: 4px; }
+  .drop { position: fixed; inset: auto 0 0 0; padding: 8px 8px 20px; border-radius: var(--r-card) var(--r-card) 0 0; }
+  .more .drop { right: 0; }
+  .drop button { min-height: 48px; }
+}
