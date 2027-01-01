@@ -11,35 +11,35 @@ window.work = {
   "title": "Retire the old stream, Backlog and build steps",
   "version": "v4",
   "page": "../393-live-plan/v4.html",
-  "finished": "fa084c0",
+  "finished": "1b40bd6",
   "examples": [
     {
       "says": "You split your UI-first example into two builds on the page, without the lead.",
-      "mark": "",
+      "mark": "different",
       "how": "a test, and tried by hand in headless Chrome",
-      "note": ""
+      "note": "The split is on the page, without the lead. Afterwards ae asks the lead to name the two builds (ticket 395's), which v4 didn't show."
     },
     {
       "says": "You stop a ticket that's being built: it goes to that build's follow-up, and the rest carries on.",
-      "mark": "",
+      "mark": "same",
       "how": "tests from ticket 396, with a stand-in for the agent",
       "note": ""
     },
     {
       "says": "A one-word edit leaves \"Start building\" there.",
-      "mark": "",
+      "mark": "same",
       "how": "tests from ticket 395",
       "note": ""
     },
     {
       "says": "You finish a build with work left over, and it goes back to the backlog.",
-      "mark": "",
+      "mark": "same",
       "how": "tests from ticket 396, with a stand-in for the agent",
       "note": ""
     },
     {
       "says": "The lead can't be reached: your ticket is kept, the build says so, and nothing starts.",
-      "mark": "",
+      "mark": "same",
       "how": "tests from ticket 395",
       "note": ""
     }
@@ -50,7 +50,9 @@ window.work = {
     "A new feature arrives on Plan and backlog as one ticket for the whole of it. If the lead says it needs a plan, their tickets take its place.",
     "A running build is not listed as a stream in the sidebar. It still has its row on Now, which opens Plan and backlog.",
     "The Backlog page's ticket comments, finding a ticket and \"Start it\" went with it. To start one ticket, make it a build of its own.",
-    "There is no chat beside the list (since ticket 394). A button opens the lead's chat."
+    "There is no chat beside the list (since ticket 394). A button opens the lead's chat.",
+    "A build's rows don't say which tickets are risky.",
+    "No Design link in these pictures: the trial build has no design."
   ],
   "pictures": [
     {
@@ -71,7 +73,8 @@ window.work = {
     "A real lead or agent.",
     "A GitHub tracker.",
     "A real phone and a screen reader.",
-    "The pictures differ in data and in light or dark."
+    "The fixes made after the review (a new sign-off reaching a feature's build, and the design lock) were not reviewed again.",
+    "The pictures were taken just before this page's commit, with made-up tickets."
   ],
   "open": [
     "uv run python scripts/try_page.py busy --still",
