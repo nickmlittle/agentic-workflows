@@ -4861,6 +4861,17 @@ class Store:
                 "SELECT kind, began, ended, how, round((julianday(COALESCE(ended, ?)) - julianday(began)) * 86400, 1) AS seconds "
                 f"FROM span WHERE task = ? AND kind IN ({', '.join('?' * len(kinds))}) ORDER BY rowid", (_now(), task, *kinds))]
 
+    def last_times(self, task: str) -> dict[str, int]:
+        """How many seconds each stage took the last time that one of the project's other work was through it, by
+        its name: what its agents were at it, or for a merge what ae was."""
+        with self._reading():
+            return {one["name"]: round(one["seconds"]) for one in self._db.execute(
+                "SELECT stage.name AS name, SUM((julianday(attempt.ended) - julianday(attempt.began)) * 86400) AS seconds "
+                "FROM stage JOIN task ON task.id = stage.task JOIN attempt ON attempt.stage = stage.id "
+                "WHERE task.project = (SELECT project FROM task WHERE id = ?) AND task.id != ? "
+                "AND stage.state = 'done' AND attempt.ended IS NOT NULL "
+                "GROUP BY stage.id ORDER BY stage.ended, stage.rowid", (task, task))}
+
     def _keep_turn(self, session: str, event: Mapping[str, Any]) -> None:
         kind = event.get("kind")
         if kind == "turn_began":

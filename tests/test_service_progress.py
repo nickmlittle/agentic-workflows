@@ -149,7 +149,9 @@ def test_the_steps_of_a_merge_on_the_laptop_and_after_ae_was_started_again(appro
     approved.goes_on()
     assert seen[0] == {"main": ("done", "nothing new on main"), "merge": ("done", ""), "tidy": ("waiting", "")}
     approved.again()
-    assert steps(approved) == {} and approved.work.task["tidied"] == "yes"  # what came of it is told instead
+    assert approved.work.task["tidied"] == "yes"
+    # They can still be read once it's tidied up.
+    assert steps(approved) == {"main": ("done", "nothing new on main"), "merge": ("done", ""), "tidy": ("done", "")}
 
 
 @pytest.fixture

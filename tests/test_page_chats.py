@@ -301,3 +301,56 @@ def test_the_pane_pins_the_questions_of_the_stream_it_shows():
     # Read for another stream than the chat's: that one's, and none of the chat's own, which go under the box.
     assert js(ask, w=every, here=[own, builder, none], c=TALK, shown="s2") == [other]
     assert js(ask, w=every, here=[own, none], c=QUICK, shown=None) == [none]
+
+
+# Opening any agent, review or merge (390).
+
+
+@needs_node
+def test_the_address_of_a_merge_says_which_screen():
+    assert js("r.route(h)", h="#work/t%201/merge") == {"view": "work", "id": "t 1", "step": "merge"}
+    assert js("r.route(h)", h="#work/t1") == {"view": "work", "id": "t1"}
+
+
+@needs_node
+def test_a_step_in_the_bar_says_which_stage_and_who_is_at_it():
+    one = work("first review", [attempt("build"), attempt("first review", state="going")])
+    first, review, *_, merge = js("r.steps(one)", one=one)["list"]
+    assert (first["stage"], first["role"]) == (one["stages"][0]["id"], "builder")
+    assert review["role"] == "reviewer"
+    assert (merge["role"], merge["stage"]) == ("ae", one["stages"][-1]["id"])
+
+
+@needs_node
+def test_tapping_a_review_opens_the_chat_of_who_reviewed_it_and_of_its_latest_try():
+    tries = [attempt("build"), attempt("first review"), attempt("first review", state="going")]
+    tries[2]["id"], tries[2]["number"] = "again", tries[1]["number"] + 1
+    one = work("first review", tries)
+    one["worker_conversations"] = [{"id": f"c-{each['id']}", "attempt": each["id"]} for each in tries]
+    assert js("r.agentOf(one, one.stages[1].id)", one=one) == "c-again"
+    assert js("r.agentOf(one, one.stages[0].id)", one=one) == f"c-{tries[0]['id']}"
+    assert js("r.agentOf(one, one.stages[2].id)", one=one) == ""  # not begun
+    assert js("r.agentOf(one, one.stages.at(-1).id)", one=one) == ""  # a merge has no chat
+
+
+@needs_node
+def test_the_bar_as_drawn_says_how_long_a_step_took_and_took_last_time():
+    one = work("first review", [attempt("build"), attempt("first review", state="going")])
+    one["attempts"][0].update(began="2026-03-01T10:00:00Z", ended="2026-03-01T10:06:00Z")
+    one["last_times"] = {"fix": 120, "done": 100}
+    words = [step["words"] for step in js("r.steps(one)", one=one)["list"]]
+    assert words[0] == "6 min"
+    assert words[2] == "last time 2 min"
+    assert words[-1] == "last time 2 min"
+
+
+@needs_node
+def test_a_step_that_has_not_begun_says_so_when_it_is_tapped():
+    assert js("r.noAgent(s, l)", s={"how": "waiting", "words": "x"}, l=360) == "Not started. Last time 6 min here."
+    assert js("r.noAgent(s, l)", s={"how": "waiting", "words": "x"}, l=None) == "Not started."
+    assert js("r.noAgent(s, l)", s={"how": "skipped", "words": "not needed"}, l=None) == "Left out: not needed."
+
+
+@needs_node
+def test_what_is_typed_says_who_it_goes_to():
+    assert js("['builder', 'reviewer', 'designer'].map(r.roleOf)") == ["developer", "reviewer", "designer"]

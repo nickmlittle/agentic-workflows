@@ -2,17 +2,20 @@
 // before a builder began, or a small fix that the lead merged. Once a builder has a chat, that opens in its place.
 
 import * as api from '../api.js';
-import { clock, h, homeless, prose, redraw, when } from '../kit.js';
+import { clock, draft, drafts, h, homeless, prose, redraw, when } from '../kit.js';
 import * as work from '../work-rules.js';
-import { after, fileList, shut } from './built.js';
+import { after, fileList, fold, shut } from './built.js';
 import * as asking from './ask.js';
 import { talk as leadChat } from './backlog.js';
 import * as chat from './chat.js';
+import { merging, refusesYes } from './chat-rules.js';
 import { talk } from './now-rules.js';
 import { working } from './moves.js';
 import * as stands from './standing.js';
 
-let id = '', ctx = null;
+let id = '', ctx = null, merge = false; // `merge`: it's the screen of its merge
+let box = null, sending = false; // what's typed to the lead about a merge
+const sent = new Map(); // task -> what was said of its merge from here, each with the chat and place it has there
 let changed = null; // what's different in the files of a merged one, once it has been asked for
 
 /** The chat of whoever builds or draws it, if one has begun. */
@@ -21,8 +24,9 @@ export function builderChat(kept, task, more = []) {
   return [...kept.conversations.values(), ...more].filter((c) => c.attempt && builds(kept.attempts.get(c.attempt))).sort((a, b) => (a.made < b.made ? -1 : 1)).at(-1);
 }
 
-export function show(task, context) {
-  if (task !== id) { changed = null; shut(); asking.stir(); }
+export function show(task, context, step = '') {
+  if (task !== id || merge !== (step === 'merge')) { changed = null; box = null; shut(); asking.stir(); }
+  merge = step === 'merge';
   id = task;
   ctx = context;
   chat.watch(task, context);
@@ -77,13 +81,81 @@ function agreed(one) {
   !done && task.state !== 'dropped' && h('p', { class: 'quietline' }, 'No builder has started, so there\'s no chat yet. It opens here once one does.')];
 }
 
+/* ---- the merge, step by step, and what's said of it ---- */
+
+const HOWS = { done: 'done', going: 'now', failed: 'failed', halfway: 'cut off', waiting: 'not yet', skipped: 'left out' };
+
+function mergeSteps(one) {
+  const list = work.landingOf(one, { down: ctx.down });
+  if (!list.length) {
+    const done = one.task.state === 'done';
+    const last = one.last_times?.[one.stages.at(-1)?.name];
+    return h('p', { class: 'quietline' }, done ? `Merged ${when(Date.parse(one.task.ended))}.` : `Not started.${last ? ` Last time ${work.about(last)} here.` : ''}`);
+  }
+  const asks = (ctx.now?.waits || []).some((w) => w.task === one.task.id && w.kind === 'merge');
+  const ran = one.evidence.findLast((each) => each.kind === 'checks');
+  const out = String(ran?.data.said || '').trim();
+  return [
+    h('ul', { class: 'mergesteps' }, list.map((step) => h('li', { class: step.how },
+      h('span', {}, h('b', {}, step.name), step.words ? `, ${step.words}` : '', ' ', h('span', { class: 'muted' }, step.id === 'yes' && asks ? 'waits for you' : HOWS[step.how])),
+      h('span', { class: 'muted' }, work.lasted(one, step, Date.now()))))),
+    out && fold('mergesaid', 'What the checks said', 'Open', draw, h('pre', { class: 'diff' }, out.split('\n').slice(-40).join('\n'))),
+  ];
+}
+
+const keyOf = (task) => `merge:${task}`;
+
+/** Merging is ae's own, so what's typed here goes to the lead: to the chat that the work came from. */
+async function tellLead(one) {
+  const { task } = one, typed = box.value.trim(), waits = (ctx.now?.waits || []).filter((w) => w.task === task.id);
+  if (!typed || sending || ctx.down) return;
+  if (refusesYes(typed, waits)) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); draw(); return; }
+  sending = true;
+  let entry;
+  const done = await ctx.tell(async () => { ({ entry } = await api.post('say', { conversation: task.conversation, text: `About the merge of “${task.title}”: ${typed}`, once: crypto.randomUUID() })); });
+  sending = false;
+  if (!done) return;
+  sent.set(task.id, [...sent.get(task.id) || [], { typed, place: entry.place }]);
+  draft(keyOf(task.id), '');
+  if (box) box.value = '';
+  await chat.load(task.conversation);
+  draw();
+}
+
+/** What they wrote, and what the lead has answered to each since. */
+function saidHere(one) {
+  const mine = sent.get(one.task.id) || [];
+  const replies = mine.length ? chat.said(one.task.conversation) : [];
+  return mine.flatMap((each, i) => [h('div', { class: 'me' }, h('p', {}, each.typed)),
+    replies.filter((r) => r.by === 'lead' && r.kind === 'message' && r.place > each.place && !(mine[i + 1] && r.place > mine[i + 1].place))
+      .map((r) => h('div', { class: 'reply' }, prose(r.text)))])
+    .concat(mine.length ? h('p', { class: 'quietline' }, h('a', { class: 'underlined', href: talk(one.task.conversation), 'data-f': 'leadchat' }, 'Open the lead\'s chat')) : []);
+}
+
+function toLead(one) {
+  if (!box) {
+    box = h('textarea', { rows: '1', 'data-f': 'mergebox', 'aria-label': 'Message', placeholder: 'Say something about this merge' });
+    box.value = drafts[keyOf(one.task.id)] || '';
+    box.addEventListener('input', () => { draft(keyOf(one.task.id), box.value); draw(); });
+    box.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(max-width: 899px)').matches) return;
+      e.preventDefault();
+      if (!e.repeat) tellLead(chat.works.get(id));
+    });
+  }
+  const send = h('button', { type: 'button', class: 'send', 'data-f': 'mergesend', disabled: ctx.down || !box.value.trim(), onclick: () => tellLead(chat.works.get(id)) },
+    h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send'));
+  return h('div', { class: 'box' }, box, h('div', { class: 'to' }, h('div', { class: 'who' }, h('span', {}, 'To the lead')), send));
+}
+
 export function draw() {
   if (!id) return;
+  const typing = box && document.activeElement === box && [box.selectionStart, box.selectionEnd];
   const one = chat.works.get(id);
-  const made = one && builderChat(ctx.kept, id, one.worker_conversations);
+  const made = !merge && one && builderChat(ctx.kept, id, one.worker_conversations);
   if (made) { queueMicrotask(() => { if (id) location.replace(talk(made.id)); }); return; }
-  const box = document.getElementById('chat');
-  box.className = 'chat';
+  const screen = document.getElementById('chat');
+  screen.className = 'chat';
   const task = one?.task;
   const stream = task && ctx.kept.streams.get(task.stream);
   const head = h('header', { class: 'chathead' },
@@ -92,15 +164,22 @@ export function draw() {
     h('span', { class: 'gap' }),
     one && h('span', { class: 'tools' }, stands.tools(one, context())));
   const steps = h('div', { class: one && !one.attempts.length ? 'steps unbegun' : 'steps' });
-  if (one) chat.stepsInto(steps, task.id);
+  const stage = one?.stages.find((each) => each.plan.role === 'ae')?.id;
+  if (one) chat.stepsInto(steps, task.id, null, false, { viewed: chat.looking(task.id)?.stage || (merge ? stage : ''), press: (step) => chat.toStep(task.id, step, merge ? merging(task.id) : '') });
+  const later = one && chat.looking(task.id);
   const waits = (ctx.now?.waits || []).filter((w) => w.task === id && !w.quiet);
   const answered = [...ctx.now?.pressed || [], ...ctx.now?.settled || []];
   const here = ctx.forCards('', { phone: matchMedia('(max-width: 899px)').matches });
-  redraw(box, head, steps, one && stands.banners(one, context()),
-    h('div', { class: 'talk' }, h('div', { class: 'column' }, one && agreed(one), after(one, ctx, draw),
-      one && asking.cards(waits, (w) => w.task === id && answered.includes(w), here))),
+  redraw(screen, head, steps, one && stands.banners(one, context()),
+    h('div', { class: 'talk' }, h('div', { class: 'column' },
+      later ? h('p', { class: 'quietline' }, later.words)
+        : one && [merge ? [mergeSteps(one), one.doing && h('p', { class: 'quietline' }, working(), ` ${one.doing}`), saidHere(one)] : agreed(one), after(one, ctx, draw),
+          asking.cards(waits, (w) => w.task === id && answered.includes(w), here)])),
     h('div', { class: 'below' }, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), one && chat.waitingFor({ task }),
-      one && stands.line(one, context(), { chatless: true, talk: task.ticket && (() => leadChat(task.project, ctx, { id: task.ticket, title: task.title })) })));
+      one && stands.line(one, context(), { chatless: !merge, talk: !merge && task.ticket && (() => leadChat(task.project, ctx, { id: task.ticket, title: task.title })) }),
+      merge && !later && one && task.conversation && toLead(one)));
+  // Building it all anew takes the box out of the page for a moment, and the keyboard with it.
+  if (typing) { box.focus(); box.setSelectionRange(...typing); }
   asking.drawn();
 }
 

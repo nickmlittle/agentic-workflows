@@ -1165,3 +1165,18 @@ body[data-view="chat"] .chat.counted { display: grid; grid-template: "head head"
 @media (max-width: 899px) {
   .settings .tick { min-height: 44px; }
 }
+
+/* The bar's steps are buttons where they can be opened. */
+.steps button { display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 44px; text-align: left; }
+.steps li.viewed b { text-decoration: underline; text-underline-offset: 3px; }
+.mergesteps { list-style: none; }
+.mergesteps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-md); padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.mergesteps li.failed b, .mergesteps li.halfway b { color: var(--bad); }
+/* On a phone too each step is named, as it's pressed to open it. Only the current one has words under. */
+@media (max-width: 899px) {
+  .steps ol:has(button) { padding-bottom: 0; align-items: flex-start; }
+  .steps li button .label, .steps li.current button .label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; flex-direction: column; gap: 0; white-space: normal; font-size: 11px; line-height: 14px; }
+  .steps li button .words { display: none; }
+  .steps li.current button .words, .steps ol.still li button .words { display: block; }
+  .steps ol:has(button) + .went { display: none; }
+}
