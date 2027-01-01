@@ -11,7 +11,7 @@ window.work = {
   "title": "Open any agent, review or merge",
   "version": "v1",
   "page": "../383-watch/v1.html",
-  "finished": "5587df7",
+  "finished": "6490084 (the reviewer saw 8e91a32; fixes came after)",
   "examples": [
     {
       "says": "You type two fixes and do nothing: both start after 10 seconds, with no button pressed.",
@@ -40,8 +40,8 @@ window.work = {
     {
       "says": "You tap a review or a merge and read its steps.",
       "mark": "",
-      "how": "",
-      "note": ""
+      "how": "tests, and tried in try_page with made-up agents",
+      "note": "The reviewer marked this different: the merge's box lost the keyboard after a letter, Merge in the bar could stop working after a step that was left out, and on a phone a waiting merge had no way to its steps. All are fixed, with a test each. Nobody has reviewed the fixes, so there's no mark."
     }
   ],
   "others": [
@@ -50,6 +50,8 @@ window.work = {
     "The merge question is the app's existing, fuller one, not the short \"Merge it?\".",
     "A step nobody has begun has no box, as there's nobody to tell. The drawing keeps one. A merge's always has its box.",
     "Pause stays beside Stop, and the step names are the app's (First review, Second review, Final fixes).",
+    "A waiting merge's question is long, so its yes and no are below what's on screen until you scroll. The drawing shows them at once.",
+    "On a phone, a waiting merge's question on Now has a link, \"Read its steps\".",
     "The pictures' made-up work differs from the drawing's, as the drawing's can't be run."
   ],
   "pictures": [
