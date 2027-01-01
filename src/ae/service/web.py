@@ -564,14 +564,15 @@ class Requests:
             "review": workflow.review_now(work),
             "doing": doing, **self._checks(work.task),
             "landing": self._landing(work),
+            "last_times": self.store.last_times(id),
             # The newest that ae took of the page as it's being built, which the new page shows on a phone.
             "pictures": [one for one in looking.records(settings.data_dir(), id) if one.get("picture")][-1:],
         }
 
     def _landing(self, work: workflow.Work) -> dict | None:
-        """How far its merge is, from the first look at main until it's tidied up. None before and after that."""
+        """How far its merge is, from the first look at main, and what it was once it's merged. None before that."""
         task, stage = work.task, work.stage or (work.stages[-1] if work.stages else None)
-        ends = task["state"] == workflow.DONE and not task["tidied"]
+        ends = task["state"] == workflow.DONE
         if not stage or not task["base"] or not ends and (task["state"] != workflow.GOING or stage["plan"]["role"] != workflow.AE):
             return None
         github = self.runner.on_github(task["id"])

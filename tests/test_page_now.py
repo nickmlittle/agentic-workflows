@@ -501,3 +501,10 @@ def test_the_address_of_an_opened_line_and_of_a_question_in_a_chat():
     assert route("#now") == {"view": "now", "id": ""}
     assert route("#chat/c1//d1") == {"view": "chat", "id": "c1", "at": "d1"}
     assert route("#chat/c1/p1") == {"view": "chat", "id": "c1", "plan": "p1"}
+
+
+@needs_node
+def test_a_row_opens_whoever_is_at_the_work_and_a_merge_opens_its_own_screen():
+    assert js("r.opens(f, '#x')", f={"task": "t1", "who": "Reviewer", "chat": "c 2"}) == "#chat/c%202"
+    assert js("r.opens(f, '#x')", f={"task": "t 1", "who": "Merge", "chat": "c2"}) == "#work/t%201/merge"
+    assert js("r.opens(f, '#x')", f={"task": "t1", "who": "Developer", "chat": None}) == "#x"

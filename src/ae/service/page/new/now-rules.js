@@ -170,6 +170,10 @@ export function doneBy({ projects, done }) {
 
 /** The screen of a piece of work that has no builder's chat. */
 export const piece = (task) => `#work/${encodeURIComponent(task)}`;
+/** A piece of work's merge, which has no agent's chat of its own. */
+export const merging = (task) => `${piece(task)}/merge`;
+/** Where an agent's row leads: to the chat of whoever is at the work, or to its merge. `usual` while there's neither. */
+export const opens = (f, usual) => (f.who === 'Merge' ? merging(f.task) : f.chat ? talk(f.chat) : usual);
 /** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own, and the question `at` which it
  *  opens. */
 export const talk = (conversation, plan, at) => `#chat/${[conversation, ...(plan || at ? [plan || ''] : []), ...(at ? [at] : [])].map(encodeURIComponent).join('/')}`;

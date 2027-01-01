@@ -679,3 +679,23 @@ def test_a_long_path_keeps_the_name_of_the_file(bench):
     bench.until(lambda: only_flight(bench)["does"] == "Reads new/now-rules.js")
     session._doing("b", sessions.EDIT, "C:\\work\\shop\\mail.py")
     bench.until(lambda: only_flight(bench)["does"] == "Changes shop/mail.py")
+
+
+# What a piece of work's screen says of its bar and of its merge.
+
+
+@pytest.mark.git
+def test_a_merge_keeps_its_steps_and_the_next_work_is_told_how_long_each_stage_took(bench):
+    bench.works.doing = bench.works.does  # the team that the page asks is this and the leads
+    requests = web.Requests(bench.store, bench.works)
+    first = bench.propose("The gate")
+    bench.works.answered(bench.store.answer(bench.store.ask_about(first, "work")["id"], ["yes"]))
+    bench.goes_all_the_way()
+    done = requests.work(first)
+    assert done["work"]["task"]["state"] == "done" and done["work"]["task"]["tidied"]
+    assert any(part["kind"] == "merge" for part in done["landing"]["parts"])
+    assert done["last_times"] == {}  # nothing before it
+
+    second = bench.propose("The fence")
+    took = requests.work(second)["last_times"]
+    assert {"build", "done"} <= set(took) and all(seconds >= 0 for seconds in took.values())

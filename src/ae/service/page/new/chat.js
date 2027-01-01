@@ -31,6 +31,7 @@ const shots = new Map(); // task and picture -> its address, '' if it's gone, nu
 let watched = ''; // the piece of work whose own screen is open, which has no chat
 let gone = ''; // a chat that ae couldn't give
 let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '', wanted = ''; // `wanted`: the plan the address names
+let ahead = ''; // a step that nobody is at, that was tapped to look at
 let tried = null, trying = false; // the review that was just tried again, with how often it had met a limit, and whether a press is on its way
 let onPage = null; // a phone's "Page" tab, of a builder's chat. null until it's known whether there's a picture to open on
 // The long question that was picked to be read beside the talk, and whether a phone has it in the talk's place.
@@ -75,6 +76,10 @@ export const context = () => ({ kept: ctx.kept, now: ctx.now, down: ctx.down, te
 /** After ae was away, what was said meanwhile is fetched again. */
 export function forget() { talks.clear(); works.clear(); built.forget(); gone = ''; }
 
+/** Has what was said in a chat, also where it isn't the one on screen. */
+export const load = (conversation) => ctx.tell(() => fetchTalk(conversation));
+export const said = (conversation) => [...talks.get(conversation)?.entries.values() || []].sort((a, b) => a.place - b.place);
+
 /* ---- the steps of a builder's work ---- */
 
 export function fetchWork(task) {
@@ -99,7 +104,8 @@ async function fetchNow(task) {
   if (undecided || works.get(task)?.pictures?.at(-1)?.picture !== had || JSON.stringify(works.get(task)?.review) !== said || look()?.task?.id === task) draw();
 }
 
-export function stepsInto(box, task, trouble, counted = false) {
+/** `pick` makes each step a button: `viewed` is the stage that's on screen, and `press` is given the step. */
+export function stepsInto(box, task, trouble, counted = false, pick = null) {
   const one = task && works.get(task);
   const question = one && ctx.now?.waits.filter((w) => w.task === task && !w.quiet && (w.kind !== 'work' || one.task.base)).at(-1);
   const until = trouble?.how === 'limit' && trouble.until ? clock(trouble.until * 1000) : '';
@@ -110,10 +116,14 @@ export function stepsInto(box, task, trouble, counted = false) {
   // Done or dropped work is at no step.
   const still = shown && !shown.list.some((step) => step.current);
   redraw(box, shown && [
-    h('ol', { 'aria-label': 'Steps', class: still ? 'still' : '' }, shown.list.map((step) => h('li', { class: `${step.how}${step.current ? ' current' : ''}`, 'aria-current': step.current ? 'step' : null },
-      h('span', { class: 'seg', 'aria-hidden': 'true' }),
-      h('span', { class: 'unseen' }, stands(step)),
-      h('span', { class: 'label' }, h('b', {}, step.name), ' ', h('span', { class: `words ${step.cls}` }, step.words || ''))))),
+    h('ol', { 'aria-label': 'Steps', class: still ? 'still' : '' }, shown.list.map((step) => {
+      const viewed = pick?.viewed === step.stage;
+      const inside = [h('span', { class: 'seg', 'aria-hidden': 'true' }),
+        h('span', { class: 'unseen' }, stands(step)),
+        h('span', { class: 'label' }, h('b', {}, step.name), ' ', h('span', { class: `words ${step.cls}` }, step.words || ''))];
+      return h('li', { class: `${step.how}${step.current ? ' current' : ''}${viewed ? ' viewed' : ''}`, 'aria-current': step.current ? 'step' : null },
+        pick ? h('button', { type: 'button', 'data-f': `step:${step.id}`, 'aria-pressed': String(viewed), onclick: () => pick.press(step) }, inside) : inside);
+    })),
     // A phone has room for one step's words under the bar. With one, the skipped ones are named by themselves, and
     // without one, every step is listed with how it went.
     still && h('div', { class: 'went', 'aria-hidden': 'true' }, shown.list.map((step) => h('p', {},
@@ -123,7 +133,25 @@ export function stepsInto(box, task, trouble, counted = false) {
   ]);
 }
 
-const drawSteps = (it) => stepsInto(parts.steps, it?.task?.id, it?.trouble, it?.attempt?.role === 'builder'); // whose counts say how the tests are
+/** Goes to who was at a step: their chat, or the merge's screen. One that nobody was at only says so. */
+export function toStep(task, step, here) {
+  const one = works.get(task);
+  const to = step.role === 'ae' ? says.merging(task) : one && says.agentOf(one, step.stage);
+  ahead = to ? '' : step.stage;
+  if (to && to !== here) location.replace(step.role === 'ae' ? to : says.talk(to));
+  else ctx.draw();
+}
+/** The stage that was tapped and has nobody, with what's said of it. */
+export function looking(task) {
+  const one = ahead && works.get(task);
+  const step = one && says.steps(one, { down: ctx.down })?.list.find((each) => each.stage === ahead);
+  return step ? { stage: ahead, words: says.noAgent(step, one.last_times?.[step.key]) } : null;
+}
+const drawSteps = (it) => {
+  const task = it?.task?.id;
+  const pick = task && { viewed: looking(task)?.stage || it.attempt?.stage, press: (step) => toStep(task, step, it.conv.id) };
+  stepsInto(parts.steps, task, it?.trouble, it?.attempt?.role === 'builder', pick || null); // a builder's counts say how the tests are
+};
 
 /* ---- a review that isn't simply the first one's ---- */
 
@@ -176,7 +204,7 @@ export async function show(conversation, context, plan = '', at = '') {
   ctx = context;
   const changed = conversation !== id;
   if (changed) Object.assign(list, { slash: false, shut: false, mark: 0 });
-  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = reading = counted = ''; onRead = false; built.shut(); asking.stir(); }
+  if (changed || plan !== wanted) { sheet = false; onPage = null; picked = tried = reading = counted = ahead = ''; onRead = false; built.shut(); asking.stir(); }
   id = conversation;
   wanted = plan;
   if (at) reading = at; // a long one is opened beside the talk, and a phone shows the talk where it's asked
@@ -497,6 +525,8 @@ function inTalk(it) {
 function talkOf(it) {
   const waiting = rules.waiting(it.entries);
   const reads = !ctx.down && flowSays.atWork(it.flow);
+  const later = it.task && looking(it.task.id);
+  if (later) return h('div', { class: 'column' }, h('p', { class: 'quietline' }, later.words));
   return h('div', { class: 'column' },
     it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
@@ -608,14 +638,16 @@ async function send() {
 function foot() {
   const it = look();
   if (!it) return;
-  parts.box.closest('div.box').hidden = closed(it);
+  parts.box.closest('div.box').hidden = closed(it) || Boolean(it.task && looking(it.task.id));
   const reader = flowSays.box(it.flow, flows.openPin(it.flow));
-  const to = it.task ? 'Builder' : reader?.to || 'Lead';
-  parts.box.placeholder = canSend(it) || ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
+  const role = it.task && it.attempt && says.roleOf(it.attempt.role);
+  const to = role ? `To the ${role}` : reader?.to || 'Lead';
+  const hint = reader?.hint || (role ? `Say something to the ${role}` : 'Say something');
+  parts.box.placeholder = canSend(it) || ctx.down || idle(it) ? hint : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
   const ref = backlog.about(id);
   redraw(parts.about, ref && h('p', { class: 'aboutline' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
     h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));
-  const kept = ctx.down ? 'What you type is kept. It can be sent once ae is back.' : idle(it) && parts.box.value.trim() && !says.finished(it.attempt) ? 'Kept here. It can be sent once the builder is at work.' : '';
+  const kept = ctx.down ? 'What you type is kept. It can be sent once ae is back.' : idle(it) && parts.box.value.trim() && !says.finished(it.attempt) ? `Kept here. It can be sent once the ${role || 'builder'} is at work.` : '';
   redraw(parts.kept, kept && h('p', { class: 'quietline', role: 'status' }, kept));
   const some = offered();
   drawCommands(some);

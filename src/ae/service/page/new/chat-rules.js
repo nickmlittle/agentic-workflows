@@ -2,7 +2,7 @@
 
 import { answered, likeAnAnswer } from '../rules.js';
 import * as work from '../work-rules.js';
-export { piece, talk } from './now-rules.js';
+export { merging, piece, talk } from './now-rules.js';
 
 export function route(hash) {
   const [view, id, plan, at] = hash.slice(1).split('/');
@@ -11,7 +11,8 @@ export function route(hash) {
     // `#backlog/<project>`, and `#backlog/<project>/<ticket>` with one open.
     if (view === 'backlog' && id) return { view, project: decodeURIComponent(id), id: plan ? decodeURIComponent(plan) : '' };
     if (view === 'health' && id) return { view, project: decodeURIComponent(id) };
-    if ((view === 'now' || view === 'work') && id) return { view, id: decodeURIComponent(id) };
+    if (view === 'work' && id) return { view, id: decodeURIComponent(id), ...(plan && { step: decodeURIComponent(plan) }) };
+    if (view === 'now' && id) return { view, id: decodeURIComponent(id) };
     // `#settings`, `#settings/tools`, `#settings/projects/<id>`.
     if (view === 'settings') return { view, id: id === 'tools' || id === 'projects' ? id : 'general', project: plan ? decodeURIComponent(plan) : '' };
   } catch { return { view: 'now', id: '' }; }
@@ -185,13 +186,34 @@ export function steps(one, more = {}) {
   if (work.isDesign(one)) return null;
   const all = work.stepsOf(one, more).flat(), at = work.over(one) ? null : work.current(one);
   const said = (step) => { const [words = '', cls = ''] = work.under(one, step, more); return { words, cls }; };
+  // As drawn: a step that's done says how long it took, and one still to come how long it took last time.
+  const timed = (step) => {
+    const took = step.kind !== 'merge' && ['done', 'unsure'].includes(step.how) ? work.spent(one, step.stage) : 0;
+    const last = step.how === 'waiting' ? one.last_times?.[step.stage?.name] : 0;
+    if (took) return { words: work.about(took), cls: '' };
+    return last ? { words: `last time ${work.about(last)}`, cls: '' } : said(step);
+  };
   const runs = all.filter((step) => step.kind === 'tests');
   const told = [['going', 'cut', 'turn'], ['failed']].flatMap((hows) => runs.filter((step) => hows.includes(step.how)));
   return {
-    list: all.filter((step) => step.kind !== 'tests').map((step) => ({ id: step.id, name: step.name, how: step.how, current: step.stage === at, ...said(step) })),
+    list: all.filter((step) => step.kind !== 'tests').map((step) => ({
+      id: step.id, name: step.name, how: step.how, current: step.stage === at, stage: step.stage?.id, key: step.stage?.name, role: step.stage?.plan.role, ...timed(step),
+    })),
     tests: told.map((step) => ({ name: work.called(step), ...said(step) })),
   };
 }
+
+/** The chat of whoever was last at a stage of the work, or '' if nobody has been: a merge is ae's own. `one` is its /api/work. */
+export function agentOf(one, stage) {
+  const tries = one.attempts.filter((each) => each.stage === stage && each.role !== 'ae').sort((a, b) => b.number - a.number);
+  return tries.map((each) => one.worker_conversations?.find((c) => c.attempt === each.id)?.id).find(Boolean) || '';
+}
+
+const ROLES = { builder: 'developer', reviewer: 'reviewer', designer: 'designer' };
+export const roleOf = (role) => ROLES[role] || role;
+
+/** What a step says when it's tapped and nobody has been at it. `last` is how long it took last time, in seconds. */
+export const noAgent = (step, last) => (step.how === 'skipped' ? `Left out: ${step.words}.` : `Not started.${last ? ` Last time ${work.about(last)} here.` : ''}`);
 
 /** Where what's already loaded begins: what was said before it is asked for by this. */
 export const firstPlace = (entries) => Math.min(...entries.map((one) => one.place));

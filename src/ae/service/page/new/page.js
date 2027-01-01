@@ -323,7 +323,7 @@ function open() {
   if (at.view !== 'work') piecework.leave();
   if (at.view === 'chat') { chat.show(at.id, context, at.plan, at.at); return; }
   chat.leave();
-  if (at.view === 'work') piecework.show(at.id, context);
+  if (at.view === 'work') piecework.show(at.id, context, at.step);
 }
 
 /* ---- small parts ---- */
@@ -426,7 +426,7 @@ function sideAgents(project) {
   const asked = new Set(says.answerable(now).map((w) => w.task).filter(Boolean));
   return says.flightsOf(its).map((f) => {
     const row = says.agent(f), needs = asked.has(f.task);
-    return h('li', { class: 'agent' }, h('a', { class: `row${row.stuck ? ' bad' : ''}`, href: builder(f.task), 'data-f': `side:${f.task}`, title: `${f.title}: ${row.says}` },
+    return h('li', { class: 'agent' }, h('a', { class: `row${row.stuck ? ' bad' : ''}`, href: agentAt(f), 'data-f': `side:${f.task}`, title: `${f.title}: ${row.says}` },
       needs ? mark({}) : mark(null, row.stuck, row.stands), h('span', { class: 'name' }, f.title), !needs && row.time && h('span', { class: 'tail' }, row.time)));
   });
 }
@@ -482,6 +482,9 @@ function building(s) {
 
 /* ---- Now ---- */
 
+/** Where a row of an agent leads. */
+const agentAt = (f) => says.opens(f, builder(f.task));
+
 /** The builder's chat of a piece of work, or the screen of the work while there's none. */
 function builder(task) {
   const its = piecework.builderChat(kept, task);
@@ -492,7 +495,7 @@ function block(f) {
   const its = says.flight(f);
   const along = h('i');
   along.style.width = `${its.along}%`; // set here, as the page's policy allows no style in the markup
-  return h('li', {}, h('a', { class: `block ${its.kind}`, href: builder(f.task), 'data-f': `t:${f.task}` },
+  return h('li', {}, h('a', { class: `block ${its.kind}`, href: agentAt(f), 'data-f': `t:${f.task}` },
     h('b', {}, its.kind === 'stuck' && h('span', { 'aria-label': 'stuck' }, '! '), f.title),
     h('span', { class: 'says' }, its.says, h('span', { class: 'unseen' }, `, step ${f.step} of ${f.of}`)),
     h('span', { class: 'along', 'aria-hidden': 'true' }, along)));
@@ -536,7 +539,7 @@ function waitLine({ wait: w, name, projectName }) {
 /** An agent at work, as a row that opens its chat. `project` names its project, where the row isn't under it. */
 function agentLine(row) {
   return h('li', { class: `nr ag${row.sub ? ' sub' : ''}` },
-    h('a', { class: 'nl', href: builder(row.flight.task), 'data-f': `t:${row.flight.task}` },
+    h('a', { class: 'nl', href: agentAt(row.flight), 'data-f': `t:${row.flight.task}` },
       mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name),
       h('span', { class: row.stuck ? 'nw bad' : 'nw' }, [row.projectName, row.says].filter(Boolean).join(' · ')),
       h('span', { class: 'tm' }, row.time)));
@@ -603,7 +606,7 @@ function header() {
   const jump = () => {
     const id = $('main').querySelector('a.line')?.dataset.line;
     const stuck = says.stuckAgents(now)[0];
-    if (id) location.hash = `#now/${id}`; else if (stuck) location.hash = builder(stuck.flight.task);
+    if (id) location.hash = `#now/${id}`; else if (stuck) location.hash = agentAt(stuck.flight);
   };
   return h('header', { class: 'nowhead' },
     h('h1', {}, says.waiting(now) ? press('jump', jump, 'jump', h('span', { class: 'needsdot', 'aria-hidden': 'true' }), words) : words),
