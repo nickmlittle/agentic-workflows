@@ -1,11 +1,11 @@
 'use strict';
-const KEY = 'ae-393-live-plan-v3';
+const KEY = 'ae-393-live-plan-v4';
 let store;
 try { store = JSON.parse(localStorage.getItem(KEY)); } catch { /* starts afresh */ }
 if (!store || !store.worlds) store = { state: 'before', worlds: {} };
 // What's open, picked or asked on the screen. Not kept.
 let ui;
-const fresh = () => ({ open: null, picked: new Set(), panel: null, edit: null, undo: [], receipt: null, tab: 'plan', tried: null, menu: null, selecting: false, label: '', picking: null });
+const fresh = () => ({ open: null, picked: new Set(), panel: null, edit: null, undo: [], receipt: null, tab: 'plan', tried: null, menu: null, selecting: false, label: '', picking: null, answering: null, jumped: -1 });
 ui = fresh();
 
 const W = () => (store.worlds[store.state] ||= world(store.state));
@@ -42,7 +42,8 @@ function change(words, fn) {
   if (fn() === false) return false;
   tidy();
   ui.undo.push({ before, words });
-  ui.receipt = { words, undo: true };
+  ui.receipt = { words, undo: true, build: ui.joined };
+  ui.joined = null;
   draw();
   return true;
 }
@@ -56,7 +57,7 @@ function undo() {
 }
 const refuse = (words) => { ui.receipt = { words, bad: true }; draw(); return false; };
 
-const signature = (b) => b.tickets.map((i) => `${i}:${T(i).title}`).sort().join('|');
+const signature = (b) => b.tickets.map((i) => `${i}:${T(i).title}:${T(i).min ? 'seen' : 'new'}`).sort().join('|');
 
 /** A follow-up with nothing left in it goes; a running build with everything merged is finished, by itself. */
 function tidy() {
@@ -84,7 +85,7 @@ function pull(id) {
 }
 function newBuild(after) {
   const w = W(), from = after && build(after);
-  const b = { id: `b${w.nextId++}`, name: from ? `${from.name}: follow-up` : '', outcome: '', core: [], status: 'planned', tickets: [], agreedIds: [], agreed: 0 };
+  const b = { id: `b${w.nextId++}`, from: from?.id, name: from ? `${from.name}: follow-up` : '', outcome: '', core: [], status: 'planned', tickets: [], agreedIds: [], agreed: 0 };
   w.builds.splice(from ? w.builds.indexOf(from) + 1 : w.builds.length, 0, b);
   return b;
 }
@@ -107,6 +108,7 @@ function move(ids, to, { before, after, top } = {}) {
     }
     if (b) { b.name ||= fit.length === 1 ? T(fit[0]).title : 'New build'; rename(build(after), b); }
     if (!b && to !== 'backlog') build(to).name ||= T(fit[0]).title;
+    ui.joined = to !== 'backlog' && !b && build(to).status === 'building' && fit.some((i) => !T(i).min) ? to : null;
     ui.open = null; ui.menu = null;
     ui.picked.clear();
   });
@@ -117,17 +119,24 @@ function rename(from, to) {
   Object.assign(to, { name: 'New features', outcome: 'Shoppers can save, give and review products.' });
   if (from.name === 'New look and new features') Object.assign(from, { name: 'New look', outcome: LOOK_OUTCOME, core: from.tickets.includes(104) ? [104] : [] });
 }
+function toTop(id) {
+  const list = listOf(where(id));
+  change(`Moved ${q(T(id))} to the top.`, () => { list.splice(list.indexOf(id), 1); const first = list.findIndex((i) => movable(T(i))); list.splice(first < 0 ? list.length : first, 0, id); });
+}
 function step(id, by) {
   const key = where(id), list = listOf(key), at = list.indexOf(id), to = at + by;
   if (!movable(T(id)) || to < 0 || to >= list.length) return;
   change(`Moved ${q(T(id))} ${by < 0 ? 'up' : 'down'}.`, () => { list.splice(at, 1); list.splice(to, 0, id); });
 }
+/** The build that was split off this one. Never another one that only happens to come next. */
+const followUp = (id) => W().builds.find((b) => b.from === id && b.status === 'planned');
 function stopToFollow(id) {
   const t = T(id), key = where(id);
   if (t.merging) return refuse(`Couldn't stop ${q(t)}: it's merging right now. Nothing changed. In a minute it shows as merged.`);
-  const next = W().builds[W().builds.indexOf(build(key)) + 1];
-  change(`Stopped ${q(t)} and moved it to ${next ? next.name : 'a follow-up'}. The half-built code is kept.`, () => {
-    const to = next || newBuild(key);
+  const own = followUp(key);
+  change(`Stopped ${q(t)} and moved it to ${own ? own.name : `${build(key).name}: follow-up`}. The half-built code is kept.`, () => {
+    const to = own || newBuild(key);
+    if (!own) Object.assign(to, { outcome: `You get: ${t.title}.`, auto: true });
     pull(id); to.tickets.unshift(id); Object.assign(t, { st: 'todo', paused: false, kept: true }); delete t.why;
     fill(build(key));
   });
@@ -244,8 +253,8 @@ function details(t, key, b) {
     parts.push(h('p', { class: 'muted small' }, 'Merged, so it can\'t be taken out. If it\'s wrong, say “Not right” and it becomes a fix.'),
       ui.tried !== t.id && h('div', { class: 'acts' }, btn('Try it', () => { ui.tried = t.id; draw(); })));
   } else if (started(t)) {
-    parts.push(h('p', { class: 'muted small' }, 'Work has begun. Stopping it keeps the half-built code.'),
-      h('div', { class: 'acts' }, btn('Stop and move to follow-up', () => stopToFollow(t.id), '', 'stopmove'),
+    parts.push(h('p', { class: 'muted small' }, 'Work has begun. Stopping it keeps the half-built code, but building it again starts afresh.'),
+      h('div', { class: 'acts' }, btn(`Stop and move to ${followUp(key)?.name || `${b.name}: follow-up`}`, () => stopToFollow(t.id), '', 'stopmove'),
         menu(`m${t.id}`, `More for ${t.title}`, [
           [t.paused ? 'Continue' : 'Pause', () => change(`${t.paused ? 'Continued' : 'Paused'} ${q(t)}.`, () => { t.paused = !t.paused; }), 'pause'],
           ['Edit words', () => { ui.edit = { id: t.id, mode: 'edit' }; draw(); }, 'editw']])));
@@ -262,6 +271,7 @@ function details(t, key, b) {
       btn('Edit', () => { ui.edit = { id: t.id, mode: 'edit' }; draw(); }),
       menu(`v${t.id}`, `Move ${t.title}`, places, b ? 'Move' : 'Add to'),
       menu(`m${t.id}`, `More for ${t.title}`, [
+        at > list.findIndex((i) => movable(T(i))) && ['Move to top', () => toTop(t.id), 'top'],
         at > 0 && ['Move up', () => step(t.id, -1), 'up'],
         at < list.length - 1 && ['Move down', () => step(t.id, 1), 'down'],
         ['Split in two', () => { ui.edit = { id: t.id, mode: 'split' }; draw(); }, 'split'],
@@ -273,6 +283,12 @@ function details(t, key, b) {
   return h('div', { class: 'more' }, parts);
 }
 
+/** How many words differ. The real lead judges what a change does to the work; here a word or two is small. */
+function wordsChanged(a, b) {
+  const count = new Map();
+  for (const [text, by] of [[a, 1], [b, -1]]) for (const w of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) count.set(w, (count.get(w) || 0) + by);
+  return [...count.values()].reduce((s, n) => s + Math.abs(n), 0);
+}
 function editor(t, key) {
   const split = ui.edit.mode === 'split';
   const name = h('input', { class: 'field', value: split ? `${t.title}: first part` : t.title, 'aria-label': 'Title', 'data-f': 'etitle' });
@@ -282,10 +298,12 @@ function editor(t, key) {
     const one = name.value.trim(), two = text.value.trim();
     if (!one || (split && !two)) { name.style.borderColor = 'var(--bad)'; return refuse(split ? 'Both parts need a title.' : 'A ticket needs a title.'); }
     ui.edit = null;
-    if (!split) return change(`Changed ${q({ title: one })}.${started(t) ? ' Its builder has the new words.' : ''}`, () => {
-      if (build(key)?.status === 'planned' && (one !== t.title || two !== t.text)) t.min = null; // new words, so it's reviewed again
-      t.title = one; t.text = two;
-    });
+    if (!split) {
+      // Only a change that could alter the work or its time is reviewed again, and only this ticket.
+      const again = build(key)?.status === 'planned' && t.min && wordsChanged(`${t.title} ${t.text}`, `${one} ${two}`) > 2;
+      const said = again ? ' That changes the work, so this ticket needs a new review.' : build(key)?.status === 'planned' && t.min ? ' A small change, so no new review.' : '';
+      return change(`Changed ${q({ title: one })}.${started(t) ? ' Its builder has the new words.' : said}`, () => { if (again) { t.was = t.min; t.min = null; } t.title = one; t.text = two; });
+    }
     change(`Split into “${one}” and “${two}”.`, () => {
       const half = t.min && Math.max(10, Math.round(t.min / 2)), n = { ...t, id: W().nextId++, title: two, min: t.min && t.min - half };
       W().tickets[n.id] = n; t.title = one; t.min = half;
@@ -359,8 +377,9 @@ function buildView(b, index) {
   }
   const toReview = running && !b.reviewing ? ts.filter((t) => movable(t) && !t.min).length : 0;
   const cancel = () => { ui.panel = { b: b.id, kind: 'finish', to: 'backlog' }; draw(); };
-  return h('section', { class: 'group', 'aria-label': b.name },
+  return h('section', { class: 'group', 'aria-label': b.name, 'data-b': b.id },
     h('div', { class: 'ghead' }, name, h('span', { class: 'count' }, status), h('span', { class: 'gap' }), h('span', { class: 'acts' },
+      !running && !w.redesign && w.design && b.look === 'ready' && link('Design', () => { ui.receipt = { words: 'In the app this opens the signed-off design “New look”.' }; draw(); }, `design${b.id}`),
       !running && !w.redesign && nextStep(b, index === 0 && !w.builds.some((x) => x.status === 'building') && !w.finished.length),
       toReview > 0 && btn(`Review ${toReview} new`, () => { b.reviewing = true; draw(); }, 'go', `done${b.id}`),
       running && !w.redesign && !toReview && btn(b.paused ? 'Continue' : 'Pause', () => change(`${b.paused ? 'Continued' : 'Paused'} ${b.name}.`, () => { b.paused = !b.paused; if (!b.paused) fill(b); }), '', `pause${b.id}`),
@@ -372,7 +391,8 @@ function buildView(b, index) {
         [merged ? 'Finish here' : 'Cancel build', cancel, `fin${b.id}`]]))),
     head,
     (running || merged > 0) && h('div', { class: 'blocks', role: 'img', 'aria-label': `${merged} of ${ts.length} merged` }, ts.map((t) => h('i', { class: held(b, t.id) ? 'held' : t.st }))),
-    !head && b.outcome && h('p', { class: 'outcome' }, b.outcome),
+    !head && (reason(b) && !running ? h('p', { class: 'outcome' }, reason(b)) : b.outcome && h('p', { class: 'outcome' }, b.outcome)),
+    !running && answerBox(b),
     w.redesign && h('p', { class: 'design' }, 'The design is being changed. This build waits for your sign-off.'),
     panel(b), question(b),
     rows(b.tickets, b.id, 'No tickets.'), picker(b));
@@ -381,7 +401,7 @@ function buildView(b, index) {
 function plan() {
   const w = W();
   if (!w.builds.length && !w.backlog.length && !w.finished.length) {
-    return h('div', { class: 'blank' }, h('h2', {}, 'Nothing in the backlog'), h('p', { class: 'muted' }, 'Jot an idea above, or tell the lead what you want.'));
+    return h('div', { class: 'blank' }, h('h2', {}, 'Nothing in the backlog'), h('p', { class: 'muted' }, 'Jot an idea, or tell the lead what you want.'));
   }
   return [
     w.builds.map(buildView),
@@ -441,6 +461,8 @@ const isBig = (t) => !t.min && (t.kind === 'new' || /\b(and|all|whole|redo|rebui
 const isUnclear = (t) => !t.min && (t.title.trim().split(/\s+/).length < 2);
 /** What the lead comes back with. Here it goes by the label and the words; the real lead reads the code. */
 function looked(b) {
+  // A ticket that was reviewed before and then changed is only timed again.
+  for (const i of b.tickets) if (!T(i).min && T(i).was) { T(i).min = T(i).was + 15; delete T(i).was; }
   const ts = b.tickets.map(T), say = (text) => W().chat.push({ who: 'lead', text });
   if (ts.some(isUnclear)) { b.look = 'question'; say(`What should change about “${ts.find(isUnclear).title}”? The title alone doesn't say, so nothing can start yet.`); }
   else if (ts.some(isBig)) { b.look = 'plan'; say(`“${ts.find(isBig).title}” is more than one piece of work: a screen, saving it and an email. It needs a plan first.`); }
@@ -493,13 +515,32 @@ function status_(b, index, ts) {
   return [needs && h('span', { class: 'needsdot' }), ['looking', 'planning'].includes(b.look) && svg('building'),
     [STATUS[b.look] || (index ? 'Next' : 'Not started'), plural(ts.length), b.look === 'ready' && `about ${dur(total(b))}`].filter(Boolean).join(' · ')];
 }
+/** Why a build that hasn't started can't yet: said on the build, and by the lead in the chat. */
+function reason(b) {
+  const ts = b.tickets.map(T);
+  if (b.look === 'plan') return `“${(ts.find(isBig) || ts[0]).title}” is more than one piece of work: a screen, saving it and an email. It needs a plan first.`;
+  if (b.look === 'question') return `What should change about “${(ts.find(isUnclear) || ts[0]).title}”? The title alone doesn't say.`;
+  if (b.look === 'failed') return 'Claude is out of reach. Your ticket is kept.';
+  return '';
+}
+function answer(b, text) {
+  const t = T(b.tickets.find((i) => isUnclear(T(i))) || b.tickets[0]);
+  ui.answering = null;
+  change('You answered the lead.', () => { t.text = text; t.title = `${t.title}: ${text}`; b.name = t.title; looked(b); });
+}
+function answerBox(b) {
+  if (b.look !== 'question' || ui.answering !== b.id) return null;
+  const input = h('input', { type: 'text', class: 'field', 'aria-label': 'Your answer', placeholder: 'Your answer', 'data-f': `reply${b.id}` });
+  return h('form', { class: 'jot reply', onsubmit: (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return input.focus(); input.value = ''; answer(b, text); } },
+    input, h('button', { class: 'btn', 'data-f': `send${b.id}` }, 'Send'));
+}
 /** The one next step of a build that hasn't started. */
 function nextStep(b, first) {
   const go = (words_, cls, f, fn) => btn(words_, fn, cls, `${f}${b.id}`);
   if (b.look === 'ready') return go('Start building', first ? 'yes' : '', 'start', () => startBuild(b));
   if (b.look === 'draft') return go('Ask for review', 'go', 'done', () => { b.look = 'looking'; ui.picking = null; draw(); });
   if (b.look === 'plan') return go('Plan it', 'yes', 'plan', () => { b.look = 'planning'; draw(); });
-  if (b.look === 'question') return go('Answer', 'yes', 'answer', () => talk());
+  if (b.look === 'question') return go('Answer', 'yes', 'answer', () => { ui.answering = b.id; draw(); document.querySelector(`[data-f="reply${b.id}"]`)?.focus(); });
   if (b.look === 'failed') return go('Try now', '', 'retry', () => { b.look = 'looking'; draw(); });
   return null;
 }
@@ -548,8 +589,7 @@ function hear(text) {
     ui.panel = { b: first.id, kind: 'finish', to: 'backlog' }; ui.tab = 'plan';
     reply('Here\'s what that does. It waits for your press on the plan.');
   } else if (w.builds.some((b) => b.look === 'question')) {
-    const b = w.builds.find((x) => x.look === 'question'), t = T(b.tickets.find((i) => isUnclear(T(i))) || b.tickets[0]);
-    change('You answered the lead.', () => { t.text = text; t.title = `${t.title}: ${text}`; b.name = t.title; looked(b); });
+    answer(w.builds.find((x) => x.look === 'question'), text);
     reply('Thanks, that\'s enough. It\'s ready to start.'); ui.tab = 'plan';
   } else reply('In this prototype I know: “split off the new features”, “leave out wishlist”, “move gift cards to backlog”, “finish here” and “undo”.');
   draw();
@@ -564,6 +604,10 @@ function chat() {
     h('form', { class: 'box', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) hear(input.value); } }, input, h('button', { class: 'btn', 'aria-label': 'Send', 'data-f': 'send' }, '↑'))];
 }
 
+function reviewNow(id) {
+  const b = id && build(id), n = b && !b.reviewing ? b.tickets.filter((i) => movable(T(i)) && !T(i).min).length : 0;
+  return n > 0 && btn(`Review ${n} new`, () => { b.reviewing = true; ui.receipt = { words: `The lead is reviewing what joined ${b.name}.` }; draw(); }, 'go', 'joinedreview');
+}
 function draw() {
   const at = document.activeElement?.dataset?.f, y = scrollY;
   // What's half typed stays, also when the lead comes back with something meanwhile.
@@ -573,20 +617,26 @@ function draw() {
     STATES.map(([v, n]) => h('option', { value: v, selected: v === store.state }, n)));
   document.getElementById('proto').replaceChildren(h('b', {}, 'Prototype'), h('label', {}, h('span', { class: 'unseen-phone' }, 'State '), select),
     link('Let time pass', later, 'later'), link('Start again', () => { delete store.worlds[store.state]; ui = fresh(); draw(); }, 'again'));
-  const waiting = w.builds.filter(asks).length;
+  const first = (b) => w.builds.indexOf(b) === 0 && !w.builds.some((x) => x.status === 'building') && !w.finished.length;
+  const waiting = w.builds.filter((b) => (b.status === 'building' ? asks(b) : !w.redesign && (['plan', 'question'].includes(b.look) || (b.look === 'ready' && first(b)))));
   const tab = (v, n) => h('button', { type: 'button', 'aria-pressed': String(ui.tab === v), 'data-f': `tab${v}`, onclick: () => { ui.tab = v; draw(); } }, n);
   document.getElementById('main').replaceChildren(...[
     h('div', { class: 'top' },
       h('div', { class: 'bar' }, h('h1', {}, 'harbor-shop'), h('span', { class: 'muted small' }, 'Plan and backlog'), h('span', { class: 'gap' }),
         (w.backlog.length > 0 || w.builds.length > 0) && link(ui.selecting ? 'Done' : 'Select', () => { ui.selecting = !ui.selecting; ui.picked.clear(); ui.menu = null; draw(); }, 'select'),
-        waiting > 0 && h('span', {}, h('span', { class: 'needsdot' }), `${waiting} waits for you`)),
+        waiting.length > 0 && h('button', { type: 'button', class: 'waits', 'data-f': 'waits', onclick: () => {
+          ui.jumped = (ui.jumped + 1) % waiting.length; ui.tab = 'plan'; draw();
+          const at = document.querySelector(`[data-b="${waiting[ui.jumped].id}"]`);
+          at.scrollIntoView({ block: 'start' }); at.classList.add('arrived'); setTimeout(() => at.classList.remove('arrived'), 1600);
+        } }, h('span', { class: 'needsdot' }), `${waiting.length} ${waiting.length === 1 ? 'waits' : 'wait'} for you`)),
       h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show' }, tab('plan', 'Plan'), tab('talk', 'Talk')),
       ui.receipt && h('div', { class: `receipt${ui.receipt.bad ? ' bad' : ''}`, role: 'status' }, ui.receipt.bad ? h('b', {}, ui.receipt.words) : h('span', {}, ui.receipt.words),
-        ui.receipt.undo && link('Undo', undo, 'undo'))),
+        reviewNow(ui.receipt.build), ui.receipt.undo && link('Undo', undo, 'undo'))),
     adder(), plan(), selbar(),
   ].flat(5).filter(Boolean));
   document.getElementById('chat').replaceChildren(...chat());
   document.body.classList.toggle('talking', ui.tab === 'talk');
+  document.body.classList.toggle('selecting', ui.selecting);
   const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight;
   for (const [f, v] of typed) { const e = document.querySelector(`[data-f="${CSS.escape(f)}"]`); if (e) e.value = v; }
   think();
