@@ -1,0 +1,53 @@
+/* What this drawing adds to the app's own sheets. */
+.settings .found { align-items: baseline; row-gap: var(--space-sm); }
+.found .val { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-md); }
+.found .val > code, .found .val > span { min-width: 0; overflow-wrap: anywhere; }
+.found dd small.next { color: var(--ink); }
+.found .edit { display: grid; gap: 6px; justify-items: start; }
+.found .edit input, .found .edit select { justify-self: stretch; }
+.found .edit select { justify-self: start; min-width: 200px; }
+.settings .linky { color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; font-size: var(--fs-small); min-height: 24px; }
+.settings .fold2 { display: grid; gap: var(--space-xl); justify-items: stretch; }
+.settings .fold2 > h3 { color: var(--ink-strong); font-weight: var(--fw-find); margin-bottom: calc(-1 * var(--space-md)); padding-top: var(--space-md); border-top: 1px solid var(--line); }
+.settings .fold2 > h3:first-child { border-top: 0; padding-top: 0; }
+.settings .fold2 > h3 + .hint { margin-top: calc(-1 * var(--space-sm)); }
+.settings .morehead { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.settings .tick.off { cursor: default; color: var(--quiet); }
+.note2 { position: fixed; left: 50%; bottom: 72px; z-index: 30; translate: -50% 0; margin: 0; padding: 8px 12px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r); font-size: var(--fs-small); white-space: nowrap; }
+@media (max-width: 899px) {
+  .settings .linky, .settings .morehead { min-height: 44px; }
+  .found .edit input, .found .edit select { min-height: 44px; }
+  .settings .few span, .settings input[type="text"], .settings select { min-height: 44px; }
+  .settings .savebar { max-height: 40vh; }
+}
+.settings .morehead + .hint { margin-top: calc(-1 * var(--space-lg)); }
+
+/* v2: from the Impeccable critique. */
+.settings p, .settings li, .settings small { text-wrap: pretty; }
+.settings .hint, .settings .banner p, .settings .ask2 p, .settings .found small { max-width: 58ch; }
+.settings input[type="text"], .settings select { border-color: var(--edge); }
+.settings input[type="text"]:focus, .settings select:focus { border-color: var(--ink-strong); }
+.settings .sethead h1 { font-size: var(--fs-large); }
+.settings .linky, .settings .underlined { display: inline-flex; align-items: center; justify-content: center; min-height: 24px; min-width: 44px; }
+.settings .group2 > h2 .morehead { font: inherit; font-size: var(--fs-title); }
+.settings .plist .mine { display: flex; margin-left: 0; }
+.settings .jump { display: flex; flex-wrap: wrap; gap: 0 var(--space-md); font-size: var(--fs-small); color: var(--quiet); align-items: center; }
+.settings .savebar .part + .part { border-top: 1px solid var(--line); margin-top: var(--space-sm); padding-top: var(--space-sm); }
+.settings .savebar summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.settings .savebar .close { margin-left: var(--space-sm); }
+@media (min-width: 900px) {
+  .settings .savebar .in.wide { margin-left: 240px; max-width: 620px; }
+}
+@media (max-width: 899px) {
+  .settings .linky, .settings .underlined { min-height: 44px; }
+  .settings .found { row-gap: 0; }
+  .settings .found dt { margin-top: var(--space-lg); }
+  .settings .found dd { margin: 2px 0 0; }
+  .settings .found .val { align-items: center; }
+  .settings .found .val .linky { margin-block: -12px; }
+  .settings .picks { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-xs); }
+  .settings .picks button { flex: 1 0 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; padding: var(--space-xs) var(--space-sm); }
+  .settings .picks small { color: var(--quiet); font-size: var(--fs-mini); line-height: 16px; font-weight: var(--fw-read); }
+  .settings .picks .mine { margin-left: 4px; }
+}
+@media (max-width: 899px) { .settings .savebar .close { margin-block: -13px; } }
