@@ -382,7 +382,7 @@ function side() {
       const inside = [
         ...streams.map((s) => {
           const its = rows.get(s.id);
-          return streamRow(s, `s:${s.id}`, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id));
+          return streamRow(s, `s:${s.id}`, its ? `${its.done}/${its.total}` : s.state === 'planned' ? 'planning' : '', waits.has(s.id));
         }),
         // One with no plan's outcome to go by is named as any chat is.
         ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name === (one.chat.title || 'New chat') ? chatName(one.chat) : one.name, 'planning')),
@@ -441,9 +441,9 @@ function doneLink(one, f) {
 }
 
 /** Each item of a stream: done, being built with its step, and lined up. What a finished stream didn't do is left in the
- *  backlog. */
+ *  backlog, and what's left of one still in planning is not started. */
 function building(s) {
-  const rest = s.state === 'done' ? 'left in the backlog' : 'lined up';
+  const rest = s.state === 'done' ? 'left in the backlog' : s.state === 'planned' ? 'not started' : 'lined up';
   const doneKey = `pane-done:${s.id}`, nextKey = `pane-next:${s.id}`;
   const bar = (kinds) => h('span', { class: 'strips', 'aria-hidden': 'true' }, kinds.map((kind) => h('span', { class: `strip ${kind}` })));
   const next = queued(s.id, s.next);
@@ -537,9 +537,9 @@ function inside(s, next, lone) {
   const paused = s.state === 'paused';
   return h('li', { class: 'inside' },
     beingBuiltLink(lone),
-    s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', {}, next)],
+    s.next.length > 0 && [h('h3', {}, `${s.next.length} ${s.state === 'planned' ? 'not started' : 'lined up'}`), h('ul', {}, next)],
     done.length > 0 && [h('h3', {}, 'Done'), h('ul', {}, done.map((one) => h('li', {}, doneLink(one, `was:${one.ticket}`))))],
-    !ui.down && h('p', {},
+    !ui.down && s.state !== 'planned' && h('p', {},
       press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'btn', paused ? 'Continue' : 'Pause'),
       says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'btn', 'Stop now')));
 }

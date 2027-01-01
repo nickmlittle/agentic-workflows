@@ -1,6 +1,7 @@
 """What Now shows: all of it in one answer, so that the page only draws it.
 
-A row for each stream that's under way or paused, one for each project's small fixes, each stream that's only planned, the
+A row for each stream that's under way or paused, or is still planned and has work under way, one for each project's small
+fixes, each stream that's only planned, the
 same as a row for each that's done, for its chat, what waits for the owner, what was done since they were last here, what
 was decided without them, and the chat that each stream opens.
 """
@@ -41,16 +42,19 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
     listed = [one for one in records["streams"]
               if streams.shows(one, records["plans"], records["tasks"], records["conversations"])]
 
+    # A piece of work can be approved before its stream's plan is, so such a stream is shown as any other.
+    begun = {one["stream"] for one in going}
     projects, planned = [], []
     for project in records["projects"]:
         its = [one for one in records["tasks"] if one["project"] == project["id"]]
         rows = [_stream(one, its, records, flights, took) for one in records["streams"]
-                if one["project"] == project["id"] and one["state"] in SHOWN]
+                if one["project"] == project["id"]
+                and (one["state"] in SHOWN or one["state"] == streams.PLANNED and one["id"] in begun)]
         fixes = _fixes([one for one in its if not one["stream"] and not workflow.is_design(one)], flights, since)
         if rows or fixes:
             projects.append({"project": project["id"], "name": project["name"], "streams": rows, "fixes": fixes})
         mine = [{"id": one["id"], "title": one["title"]} for one in listed
-                if one["project"] == project["id"] and one["state"] == streams.PLANNED]
+                if one["project"] == project["id"] and one["state"] == streams.PLANNED and one["id"] not in begun]
         if mine:
             planned.append({"project": project["id"], "name": project["name"], "streams": mine})
 

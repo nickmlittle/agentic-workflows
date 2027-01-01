@@ -170,6 +170,38 @@ def test_the_one_small_fix_being_built_is_linked_from_its_row():
     assert "t:f1" in found[0]
 
 
+# A stream still in planning, with one piece of its work being built.
+PLANNING = """
+    const had = answers.now;
+    answers.now = () => { const a = had(), s = a.projects[0].streams[0]; a.over = []; Object.assign(s, { state: 'planned', phase: 'plan', next: [{ ticket: '10', title: 'Mark low water' }], flight: [{ task: 'f1',
+      ticket: '9', title: 'Mark high water', step: 1, of: 6, name: 'Build', state: 'working', why: '', chat: null, paused: false }] }); return a; };
+    hears.then({ ...none(), rev: ++rev, streams: [{ id: 's', rev, project: 'p', title: 'Tide tables', state: 'planned', place: 1 }],
+      conversations: [{ id: 'c', rev, project: 'p', stream: 's', made: '1', title: 'Times', seen: 99 }] });
+    await settle();
+"""
+
+
+def test_work_in_a_stream_still_in_planning_shows_in_the_list_and_on_now():
+    links, buttons, now_, tail = screen(PLANNING + """
+        main().querySelectorAll('button').find((b) => b.getAttribute('data-f') === 'in:s').onclick(); await settle();
+        out.push(main().querySelectorAll('a').map((a) => a.getAttribute('data-f')), main().querySelectorAll('button').map((b) => b.textContent), said(main()));
+        location.hash = '#chat/c'; heard.hashchange[0]({ oldURL: 'http://ae/new/index.html#now' });
+        await settle(); receipt?.(); await settle(); out.push(said(document.getElementById('side').querySelector('[data-f="s:s"]')));
+    """, waits=[])
+    assert tail == "Tide tables1/4"  # not "planning"
+    assert "1 not started" in now_ and "lined up" not in now_  # nothing starts by itself before the plan is agreed
+    assert "t:f1" in links and "Pause" not in buttons  # only a stream under way can be paused
+
+
+def test_the_chat_of_a_stream_still_in_planning_says_how_its_work_goes():
+    text = screen(PLANNING + """
+        location.hash = '#chat/c'; heard.hashchange[0]({ oldURL: 'http://ae/new/index.html#now' });
+        await settle(); receipt?.(); await settle(); out.push(said(document.getElementById('plan')));
+    """, waits=[])[0]
+    assert "Plan, 1 of 4" in text and "Mark high water" in text
+    assert "1 not started" in text and "lined up" not in text
+
+
 def test_on_a_phone_the_keyboard_cant_reach_what_the_panel_covers():
     for phone, covered in ((True, True), (False, False)):
         seen = screen("""
