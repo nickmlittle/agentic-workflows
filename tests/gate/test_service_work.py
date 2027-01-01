@@ -1,5 +1,6 @@
 """What the service keeps of a piece of work, and that nobody gets past its rules."""
 
+import os
 import shutil
 import sqlite3
 from contextlib import suppress
@@ -3739,6 +3740,71 @@ def signs_example(world, flow, pick):
 
 def built_for(world, pick):
     return [one for one in world.store.tasks() if one["ticket"] == pick["ticket"] and not rules.is_design(one)]
+
+
+def names_screens(world, project, *places):
+    """A walkthrough in `project`, as far as the developer who names its screens. What they saw: what's in their folder,
+    and whether they may read each of these places and their folder's own `readme.txt`."""
+    world.store.start_flow(project, "walk", "Cooking", "prove", "walk")
+    saw = []
+
+    def does(session, text):
+        folder, box = session.start.folder, session.start.limits.sandbox
+        saw.append((sorted(one.name for one in folder.iterdir() if one.name != ".git"),
+                    [box.may_read(one) for one in (*places, folder / "readme.txt")]))
+        worked, told = session.uses("report", summary="A screen of cooking.", screens=[SCREEN])
+        assert worked, told
+        session.says("Done.")
+
+    world.tools.does = does
+    world.works.wake()
+    world.goes_on()
+    return saw
+
+
+def test_the_developer_who_names_a_walkthroughs_screens_cant_read_the_live_data(world, commit):
+    main = world.repo
+    commit(main, ".gitignore", "data/\n")
+    (main / "data").mkdir()
+    (main / "data" / "shop.db").write_text("the owner's own", encoding="utf-8")
+    project = world.store.make_project("Shop", [str(main)])["project"]["id"]
+    saw = names_screens(world, project, main / "data" / "shop.db", main / "readme.txt")
+    assert saw == [([".gitignore", "readme.txt"], [False, False, True])]
+    assert (main / "data" / "shop.db").read_text(encoding="utf-8") == "the owner's own"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a link needs more rights on Windows")
+def test_nor_data_that_is_a_link_in_an_app_that_is_set_up_in_another_folder(world, tmp_path, git, commit):
+    kiosk, kept = world.repo.parent / "kiosk", tmp_path / "kept"
+    kiosk.mkdir()
+    kept.mkdir()
+    (kept / "shop.db").write_text("the owner's own", encoding="utf-8")
+    git("init", "-q", "-b", "main", cwd=kiosk)
+    commit(kiosk, ".gitignore", "data\n")
+    (kiosk / "data").symlink_to(kept)
+    made = world.store.make_project("Shop", [str(world.repo), str(kiosk)])
+    project = made["project"]["id"]
+    switched_on(world.store, made["conversation"]["id"], {
+        **simulated_work.AGREED, "repo": "kiosk", "page_command": "python3 app.py", "page_address": "http://127.0.0.1:8000/",
+        "page_files": "app.py"})
+    settings.save_project("kiosk", settings.ProjectSettings(page_data="data"))
+    (saw,) = [may for _, may in names_screens(world, project, kiosk / ".gitignore", kept / "shop.db")]
+    assert saw == [False, False, True]
+
+
+def test_where_a_tool_has_no_sandbox_nobody_is_started_to_name_the_screens(world, monkeypatch):
+    for tool in world.tools.each.values():
+        monkeypatch.setattr(tool, "no_sandbox", lambda: "It has no sandbox here.")
+    project = world.store.make_project("Shop", [str(world.repo)])["project"]["id"]
+    chat = world.store.start_flow(project, "walk", "Cooking", "prove", "walk")["id"]
+    world.works.wake()
+    world.goes_on()
+    assert not world.tools.opened and not world.store.wanted_shoots()
+    (step,) = [one for one in world.store.flow_of(chat)["steps"] if one["block"] == "walk"]
+    assert step["state"] == "stuck"
+    (shown,) = [one for one in now.answer(world.store.records_of_now())["flows"] if one["conversation"] == chat]
+    (why,) = [one["reading"]["why"] for one in shown["steps"] if one.get("reading")]
+    assert why.startswith("It has no sandbox here.") and "your data" in why
 
 
 def test_a_designer_and_then_a_developer_answer_about_a_spot_with_its_picture(world, git):

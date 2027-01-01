@@ -132,11 +132,17 @@ class _Reading:
             given = self._store.read_of(self.id)
             project = self._store.project_of(given["conversation"])
             main = _main(project, given["merged"] and given["merged"][0])
-            if self._readings._tool(self.tool).find() is None:
-                raise AeError(f"{self._readings._tool(self.tool).label} isn't on this laptop.")
+            tool = self._readings._tool(self.tool)
+            if tool.find() is None:
+                raise AeError(f"{tool.label} isn't on this laptop.")
+            names_screens = given["gives"] == "screens"
+            if names_screens and tool.no_sandbox():
+                raise AeError(f"{tool.no_sandbox()} So nothing would keep your data from the agent that names the "
+                              "screens, and it wasn't started.", "ae takes a walkthrough's pictures on a Mac only.")
             with self._readings._git_of(main):
                 sha = worktrees._git(main, "rev-parse", _ref(main, given["merged"]))
-                copy = copies.make(main, main, sha, self.id, KIND)
+                # Who names a walkthrough's screens needs only the code, and must not come to the owner's data.
+                copy = copies.make(main, main, sha, self.id, KIND, source_only=names_screens)
             outcome = self._read(main, copy, given)
             changed = copies.changed(copy.folder, sha) if outcome else ""
             if not outcome or self._stop.is_set():
@@ -173,11 +179,12 @@ class _Reading:
         """None if it was stopped before anyone began."""
         if self._stop.is_set():
             return None
-        gives = given["gives"]
+        gives, copy_of, hides = given["gives"], main, ()
         if gives == "revise":
             given["signed"] += f"\n\n{reviewed.told(self._store, self.flow)}"
         if gives == "screens":
-            here, _ = app_of.app(self._store, self._store.project_of(given["conversation"]))
+            here, its = app_of.app(self._store, self._store.project_of(given["conversation"]))
+            copy_of, hides = None, _live_data(main, its, here.page_data)
             if here.page_address:
                 given["signed"] = (f"ae starts the app with `{here.page_command}`, and its front page is "
                                    f"{looking.path_of(here.page_address)}.")
@@ -187,7 +194,7 @@ class _Reading:
             given["chosen"])
         job = workers.Job(
             role=worker.READER, name=f"read-{given['block']}-{self.id[:8]}", folder=copy.folder, asked=asked, tool=self.tool,
-            model=choice.model, effort=choice.effort, most=MOST, copy_of=main, python_path=copy.python_path,
+            model=choice.model, effort=choice.effort, most=MOST, copy_of=copy_of, python_path=copy.python_path, hides=hides,
             must_ask=(given["kind"], given["block"]) in workflow.ASKS, gives=gives, shown=_pictures(given.get("picture")))
         self._worker = workers.Worker(job, self._hear, self._readings._tool)
         self._there.set()
@@ -203,6 +210,13 @@ class _Reading:
         self._there.wait()
         with suppress(sessions.Closed, sessions.Over):
             self._worker.answer(event.id, sessions.Answer(yes=False, note=rip.NOT_BY_ITSELF, from_ae=True))
+
+
+def _live_data(main: Path, app: Path | None, data: str) -> tuple[Path, ...]:
+    """Where the owner's live data can be: the project's main folder, the app's if that's another, and the data files
+    that the project names, as one that's a link really is somewhere else."""
+    folder = app or main
+    return (main, folder, *(folder / one for one in looking.declared(data)))
 
 
 def _pictures(named: tuple[str, str, str] | None) -> tuple[tuple[str, bytes], ...]:
