@@ -4929,8 +4929,8 @@ class Store:
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "latest": self._latest_steps(),
-                # Seconds that agents have been at each piece of work, all their tries together. Waiting between them
-                # doesn't count.
+                # Seconds that agents have been at each piece of work, all their tries together. The time between two
+                # tries doesn't count, and a wait for the owner's answer inside one does.
                 "worked": dict(self._db.execute(
                     "SELECT task, CAST(round(sum(max(0, julianday(coalesce(ended, 'now')) - julianday(began))) * 86400) "
                     "AS INTEGER) FROM attempt GROUP BY task").fetchall()),

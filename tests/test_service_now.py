@@ -660,3 +660,22 @@ def test_how_long_counts_the_time_that_agents_were_at_it(bench):
     with bench.store._change():
         bench.store._db.execute("UPDATE attempt SET began = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-190 seconds')")
     assert 190 <= only_flight(bench)["worked"] < 250
+
+
+@pytest.mark.git
+def test_a_merge_says_its_step_and_not_that_it_is_starting(bench):
+    at_work(bench)
+    with bench.store._change():
+        bench.store._db.execute("UPDATE attempt SET role = 'ae'")  # ae's own merge has no talk to go by
+    flight = only_flight(bench)
+    assert (flight["who"], flight["does"]) == ("Merge", "")
+
+
+@pytest.mark.git
+def test_a_long_path_keeps_the_name_of_the_file(bench):
+    session = at_work(bench)
+    deep = "/work/projects/a-shop-with-a-long-name-41-gift-notes/src/ae/service/page/new/now-rules.js"
+    session._doing("a", sessions.READ, deep)
+    bench.until(lambda: only_flight(bench)["does"] == "Reads new/now-rules.js")
+    session._doing("b", sessions.EDIT, "C:\\work\\shop\\mail.py")
+    bench.until(lambda: only_flight(bench)["does"] == "Changes shop/mail.py")

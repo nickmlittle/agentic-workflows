@@ -347,7 +347,7 @@ def _flight(task: Row, stages: Sequence[Row], records: Mapping[str, Any]) -> dic
     role = on["role"] if on else "designer" if workflow.is_design(task) else _role(at["name"] if at else "done")
     last = records.get("latest", {}).get(task["id"])
     return {"task": task["id"], "ticket": task["ticket"], "title": task["title"], "step": step, "of": of, "name": name,
-            "who": WHO[role], "does": _does(last) if on else "", "worked": records.get("worked", {}).get(task["id"], 0),
+            "who": WHO[role], "does": _does(last) if on and role != "ae" else "", "worked": records.get("worked", {}).get(task["id"], 0),
             "silent": _silent(task, records, last) if on and stands in ("running", "pausing") else None,
             "state": state, "why": why, "chat": chat, "paused": paused, "stands": stands,
             "until": records.get("limits", {}).get(task["id"]) if stands == "limit" else None,
@@ -364,6 +364,10 @@ def _does(last: Row | None) -> str:
     if not last:
         return "Starting"
     about = (last["text"].strip().splitlines() or [""])[0]
+    if last["kind"] == "activity" and last["what"] in ("read", "edit"):
+        parts = about.replace("\\", "/").split("/")
+        if parts[0] == "" or parts[0].endswith(":") or len(about) > MOST_SAID:  # the file's name is at the end
+            about = "/".join(parts[-2:])
     about = f"{about[:MOST_SAID]}…" if len(about) > MOST_SAID else about
     if last["kind"] == "message":
         return about or "Starting"
