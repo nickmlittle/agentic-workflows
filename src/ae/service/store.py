@@ -2198,7 +2198,92 @@ class Store:
         """The yes that building goes by: "Start building", or the last one since. None before that press."""
         yeses = self._all("decision", "conversation = ? AND kind = ? AND state = 'answered'", flow["conversation"], decisions.PLAN,
                           order="rowid")
-        return next((one for one in reversed(yeses) if one["about"].get("flow") == flow["id"] and one["choices"] == [decisions.YES]), None)
+        found = next((one for one in reversed(yeses) if one["about"].get("flow") == flow["id"] and one["choices"] == [decisions.YES]), None)
+        out = found and self._left_out(flow)
+        if not out:
+            return found
+        # What the owner has taken out of the build since is no part of what it goes by. The record of the yes stays.
+        made = found["outcome"].get("made", {}).get("tickets", {})
+        tickets = [one for one in found["about"]["tickets"] if made.get(one["id"]) not in out]
+        return {**found, "about": {**found["about"], "tickets": tickets}}
+
+    def _left_out(self, flow: Row) -> set[str]:
+        """The tickets that the owner has taken out of this feature's build."""
+        return {note["ticket"] for note in self._flow_notes(flow) if note["move"] == "left_out"}
+
+    # A ticket that the owner takes out of a build that's running: see `ae.service.reviewed.leave_out`.
+
+    def builds_of(self, project: str) -> list[Row]:
+        """The features of a project that a ticket can be left out of, or has been: the `listed` tickets of each one's
+        build, and those `out` of it."""
+        with self._reading():
+            found = []
+            for one in self._all("flow", "kind = 'feature'"):
+                if self._one("conversation", one["conversation"])["project"] != project:
+                    continue
+                flow = self._with_steps(one)
+                yes = flow["started"]
+                out = [note for note in self._flow_notes(flow) if note["move"] == "left_out"]
+                if not yes or flow["at"] != "build" and not out:
+                    continue
+                made = yes["outcome"].get("made", {}).get("tickets", {})
+                found.append({
+                    "flow": flow["id"], "at": flow["at"],
+                    "listed": [{"id": each["id"], "title": each["title"], "ticket": made[each["id"]]}
+                               for each in yes["about"]["tickets"] if each["id"] in made],
+                    "out": [{"id": f"out {note['ticket']}", "title": note["title"], "ticket": note["ticket"]} for note in out]})
+            return found
+
+    def to_leave_out(self, flow: str, ticket: str, words: str | None = None, said_in: str | None = None) -> Row:
+        """What taking this ticket out of the build takes: its `works` that are open. It raises if it can't be. `words` are
+        the owner's, where it isn't their press, and `said_in` the chat they wrote them in, if not the feature's. One that's `out` already can be asked again, so that what a tracker
+        failed at is done."""
+        with self._reading():
+            found = self._with_steps(self._one("flow", flow))
+            yes = found["started"]
+            made = (yes or {}).get("outcome", {}).get("made", {})
+            again = bool(yes) and ticket in self._left_out(found)  # the flow may have left Build since
+            if not again and ((found["kind"], found["at"]) != ("feature", "build") or made.get("state") != backlog.MADE or not yes["same"]):
+                raise AeError("A ticket is left out of a feature's build while it's running.", "Look again at where the flow is.")
+            if words is not None:
+                self._owners(said_in or found["conversation"], {"quote": words})
+            project = self._one("conversation", found["conversation"])["project"]
+            about = {"project": self._one("project", project), "epic": made["epic"]}
+            if again:
+                return {**about, "works": []}
+            planned = [made["tickets"].get(one["id"]) for one in yes["about"]["tickets"]]
+            if ticket not in planned:
+                raise AeError(f"Ticket {ticket} isn't in this build.")
+            if ticket in self._over(project):
+                raise AeError(f"Ticket {ticket} is merged or dropped already, so it can't be left out.")
+            if len(planned) == 1:
+                raise AeError("That's the only ticket in this build, so there'd be nothing to check.", "Pause the feature instead.")
+            works = [one["id"] for one in self._all("task", "project = ? AND ticket = ? AND state IN (?, ?)", project, ticket,
+                                                    workflow.PROPOSED, workflow.GOING)
+                     if not workflow.is_design(one) and one["flow"] in (None, flow)]
+            return {**about, "works": works}
+
+    def left_out_of_build(self, flow: str, ticket: str) -> None:
+        """Keep that this ticket is out of the build, and take it out of the stream's plan, whose yes covers it no more."""
+        with self._change():
+            found = self._with_steps(self._one("flow", flow))
+            if ticket in self._left_out(found):
+                return
+            project = self._one("conversation", found["conversation"])["project"]
+            made = found["started"]["outcome"]["made"]["tickets"]
+            title = next(one["title"] for one in found["started"]["about"]["tickets"] if made.get(one["id"]) == ticket)
+            plan = self._one("plan", found["started"]["about"]["plan"])
+            content = plan["content"]
+            gone = {one["id"] for one in content["tickets"] if ticket in (one.get("ticket"), made.get(one["id"]))}
+            tickets = [{**one, "after": [each for each in one.get("after", ()) if each not in gone]}
+                       for one in content["tickets"] if one["id"] not in gone]
+            self._put("plan", plan["id"], content={**content, "tickets": tickets,
+                                                   **({"own": [id for id in content["own"] if id not in gone]} if "own" in content else {})})
+            for one in self._all("stream_ticket", "project = ? AND ticket = ?", project, ticket):
+                self._put("stream_ticket", one["id"], stream=None, status="ready")
+            self._add_entry(found["conversation"], "note", "owner", f"You left ticket {ticket} out of the build",
+                            data={"how": FLOW_NOTE, "move": "left_out", "block": "build", "press": "",
+                                  "ticket": ticket, "title": title})
 
     def adjust_plan(
         self, conversation: str, words: str, level: str, which: list[Any], drop: list[Any], order: list[Any],
@@ -2244,7 +2329,8 @@ class Store:
                     or made.get("state") != backlog.MADE or not yes["same"]):
                 return None
             project = self._one("conversation", found["conversation"])["project"]
-            return {"project": self._one("project", project), "epic": made["epic"], "over": self._over(project),
+            return {"project": self._one("project", project), "epic": made["epic"],
+                    "over": self._over(project) | self._left_out(found),
                     "reviewed": planning.as_reviewed(yes["about"]["tickets"], made["tickets"]), "led": self._led_back(found)}
 
     def given_of(self, flow: str) -> Row | None:
@@ -2255,7 +2341,7 @@ class Store:
                 return None
             project = self._one("conversation", found["conversation"])["project"]
             return {"project": self._one("project", project), "epic": found["started"]["outcome"]["made"]["epic"],
-                    "over": self._over(project), "given": found["given"]}
+                    "over": self._over(project) | self._left_out(found), "given": found["given"]}
 
     def plan_again(self, flow: str, why: Sequence[str], press: str = "", spikes: Sequence[str] = ()) -> bool:
         """Back to Build plan, as the tickets aren't what was reviewed. Nothing new starts until all of what's left is
@@ -2279,7 +2365,7 @@ class Store:
             found = self._with_steps(self._one("flow", flow))
             yes = found["started"]
             project = self._one("conversation", found["conversation"])["project"]
-            over = self._over(project)
+            over = self._over(project) | self._left_out(found)
             made = yes["outcome"]["made"]
             before = planning.as_reviewed(yes["about"]["tickets"], made["tickets"])
             levels = {made["tickets"][one["id"]] for one in yes["about"]["tickets"]

@@ -1275,6 +1275,12 @@ class Works:
         """How many of GitHub's checks passed and how many there are, while its merge waits for them."""
         return self.merging.github.get(task)
 
+    def unblocked(self) -> None:
+        """What a ticket waits for may be over, so look again at once."""
+        for one in self._all_lanes():
+            one.blocked_at = 0.0
+        self.wake()
+
     # Around the work.
 
     def _ticket(self, lane: Lane, work: workflow.Work) -> None:
@@ -1295,9 +1301,7 @@ class Works:
             return
         self.store.after(task, ticket_is=wanted)
         if wanted == going.DONE:  # what waits for it looks again at once
-            for one in self._all_lanes():
-                one.blocked_at = 0.0
-            self.wake()
+            self.unblocked()
 
     def _note(self, lane: Lane, work: workflow.Work) -> None:
         """What the owner said to its builder goes on its ticket, a line each."""

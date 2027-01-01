@@ -5,7 +5,7 @@ These run in the service. So a lead never has the page's key, or a way to answer
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -174,7 +174,8 @@ class Desk:
                  }, "name", "changes"), self._propose, "proposes", "name"),
             Tool("adjust_plan", "Change a new feature's build plan as the owner says, once it's written and until “Start building”: "
                  "how careful to be with tickets, what they say, their order, and what's left out of the build. Nothing is written "
-                 "or reviewed again, and “Start building” goes by it. With only `quote`, nothing changes and it answers with the "
+                 "or reviewed again, and “Start building” goes by it. While it's being built, `drop` still takes a ticket that "
+                 "isn't merged out of the build: its work ends, and it's back in the backlog. With only `quote`, nothing changes and it answers with the "
                  "plan. A ticket is named by its number in that list, its title, or # and its number in the tracker.",
                  _object({
                      "quote": {"type": "string", "description": "The owner's own words for the change, exactly"},
@@ -546,6 +547,9 @@ class Desk:
         return told
 
     def _adjust_plan(self, given: Given) -> str:
+        builds = self._builds_to_leave(given)
+        if builds:
+            return self._leave_out(builds, given)
         level, which, drop, order, wording = (given.get(name) or empty for name, empty in
                                               (("level", ""), ("tickets", []), ("drop", []), ("order", []), ("wording", [])))
         words = str(given.get("quote") or "")
@@ -564,6 +568,38 @@ class Desk:
             if self._works:
                 self._works.wake()
         return "\n".join(told)
+
+    def _builds_to_leave(self, given: Given) -> list[Row]:
+        """The running builds that this call is about: this chat's own feature, or from a chat of no flow, any of the
+        project's. None while a plan is what's changed."""
+        own = self._store.flow_of(self._conversation)
+        if not own and not given.get("drop"):
+            return []
+        found = [one for one in self._store.builds_of(self._project["id"]) if not own or one["flow"] == own["id"]]
+        if not own or not found or found[0]["at"] == "build":
+            return found
+        names = given.get("drop") or []  # past Build, only to finish what the tracker failed at
+        return found if names and all(_in_builds(found, name, own) for name in names) else []
+
+    def _leave_out(self, builds: list[Row], given: Given) -> str:
+        """The same once it's being built, where the only change is a ticket left out."""
+        if any(given.get(name) for name in ("level", "tickets", "order", "wording")):
+            raise AeError("While it's being built, the only change is to leave a ticket out, with `drop`.")
+        own = self._store.flow_of(self._conversation)
+        gone = []
+        for name in given.get("drop") or ():
+            hits = _in_builds(builds, name, own)
+            if len(hits) != 1:
+                raise AeError(f"There's no ticket “{name}” in a running build." if not hits else
+                              f"More than one build has a ticket “{name}”. Name it by # and its number in the tracker.")
+            gone += hits
+        if not gone:
+            return "\n".join(f"{at}. {one['title']}, ticket {one['ticket']}" for at, one in enumerate(builds[0]["listed"], 1))
+        from ae.service import reviewed  # it reads the tickets by way of this
+        for flow, one in gone:
+            reviewed.leave_out(self._store, self._works, flow, one["ticket"], str(given.get("quote") or ""), self._conversation)
+        return "\n".join(f"Ticket {one['ticket']}, {one['title']}, is out of the build and back in the backlog. Its work has ended."
+                         for _, one in gone)
 
     def _linked(self) -> dict[str, tuple[str, ...]]:
         """What each ticket of this chat's build plan that's there already waits for."""
@@ -1171,6 +1207,21 @@ def _reviews_with(tool: Any, builder: str) -> str:
     """The first of the owner's reviewers that's on the laptop."""
     order = settings.load_settings().reviewers.split(",")
     return next((name for name in order if tool(name).find() is not None), builder)
+
+
+def _in_builds(builds: list[Row], name: Any, own: Row | None) -> list[tuple[str, Row]]:
+    """The tickets that `name` means, each with its flow. Only in the feature's own chat is a bare number a place in its
+    list: elsewhere it's the tracker's."""
+    wanted = str(name).strip()
+    if not own and wanted.isdigit():
+        wanted = f"#{wanted}"
+    found = []
+    for build in builds:
+        every = [*build["listed"], *build["out"]]
+        with suppress(AeError):
+            id = planning.named(every, wanted)
+            found.append((build["flow"], next(one for one in every if one["id"] == id)))
+    return found
 
 
 def _refuse(why: str) -> None:
