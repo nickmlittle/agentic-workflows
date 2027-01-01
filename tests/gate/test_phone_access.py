@@ -22,7 +22,8 @@ from ae.errors import AeError
 from ae.service import phone, web
 
 ORIGIN = f"https://{HOST}"
-PAIRED = "__Secure-ae-phone"
+PAIRED = "__Secure-ae-phone-2"
+BEFORE = "__Secure-ae-phone"  # its name until ticket 402, when it went with all of /api/
 API = "/api/ae-phone/"  # where the phone asks, and the only place its cookie goes
 
 
@@ -426,7 +427,7 @@ class Browser:
 
     def paired_before(self, token):
         """The cookie as ae set it until now."""
-        self.keeps([f"{PAIRED}={token}; Max-Age=34560000; Path=/api/; Secure; HttpOnly; SameSite=Strict"],
+        self.keeps([f"{BEFORE}={token}; Max-Age=34560000; Path=/api/; Secure; HttpOnly; SameSite=Strict"],
                    f"{ORIGIN}/api/state")
 
     def sends(self, url):
@@ -435,9 +436,15 @@ class Browser:
         return request.get_header("Cookie")
 
     def asks(self, path, body=None, **headers):
+        """As a page's `fetch`, which goes where it's sent on to."""
         url = f"{ORIGIN}{path}"
         status, said, answer = from_phone(self.server, path, body, Cookie=self.sends(url), **headers)
-        self.keeps(answer.headers.get_all("Set-Cookie") or [], url)
+        cookies = answer.headers.get_all("Set-Cookie") or []
+        names = [one.split("=")[0] for one in cookies]
+        assert len(names) == len(set(names)), cookies  # a server shouldn't set one name twice in an answer
+        self.keeps(cookies, url)
+        if status == 307:
+            return self.asks(answer.headers["Location"], body, **headers)
         return status, said
 
     def kept(self):
@@ -497,30 +504,56 @@ def test_pairing_anew_drops_the_old_cookie_too(served):
     assert browser.asks(API + "state")[0] == 200
 
 
+def old_page_asks(chat, decision):
+    """What a page that was open before the update still asks."""
+    return (("/api/state", None), ("/api/changes?after=0", None),
+            ("/api/say", {"conversation": chat, "text": "From before.", "once": "1"}),
+            ("/api/answer", {"decision": decision, "choices": ["yes"]}))
+
+
+def nothing_was_done(served, chat, decision):
+    assert "From before." not in json.dumps(served.store.conversation(chat))
+    assert served.store.decision(decision)["state"] == "open"
+
+
 def test_a_page_left_open_over_the_update_does_nothing_and_is_told_to_open_ae_again(served):
     """It still asks under /api/, where the old cookie comes. That's where a paired phone gets the new one."""
     chat, decision = waiting(served)
     set_up(served)
     token = paired(served)
-    for path, body in (("/api/changes?after=0", None), ("/api/say", {"conversation": chat, "text": "From before.", "once": "1"}),
-                       ("/api/answer", {"decision": decision, "choices": ["yes"]}), ("/api/pair", {"code": "AAAA-AAAA"})):
+    for path, body in old_page_asks(chat, decision):
         browser = Browser(served.server)
         browser.paired_before(token)
         status, said = browser.asks(path, body)
         assert status == 404 and "Close this page" in said["error"] and set(said) == {"error"}, path
         assert browser.kept() == [(API, token)], path
-    assert "From before." not in json.dumps(served.store.conversation(chat))
-    assert served.store.decision(decision)["state"] == "open"
+        # A second such page, once the cookie has moved: it isn't told that the phone was removed.
+        status, said = browser.asks(path, body)
+        assert status == 404 and "Close this page" in said["error"], path
+        assert browser.kept() == [(API, token)], path
+    nothing_was_done(served, chat, decision)
 
 
-def test_a_page_left_open_on_a_removed_phone_only_loses_the_old_cookie(served):
+def test_a_page_left_open_on_a_removed_phone_is_told_so_and_clears_what_it_shows(served):
+    """A 401 is what makes that page forget what it has loaded and what was typed in it."""
+    chat, decision = waiting(served)
     set_up(served)
     token = paired(served)
     removed(served)
+    for path, body in old_page_asks(chat, decision):
+        browser = Browser(served.server)
+        browser.paired_before(token)
+        status, said = browser.asks(path, body)
+        assert status == 401 and set(said) == {"error"}, path
+        assert browser.kept() == [], path
+    nothing_was_done(served, chat, decision)
+
+
+def test_a_pairing_screen_left_open_over_the_update_still_pairs(served):
+    set_up(served)
     browser = Browser(served.server)
-    browser.paired_before(token)
-    assert browser.asks("/api" + "/state")[0] == 404
-    assert browser.kept() == []
+    assert browser.asks("/api/pair", {"code": new_code(served)})[0] == 200
+    assert [path for path, _ in browser.kept()] == [API]
 
 
 def test_only_aes_own_page_can_make_a_phone_drop_or_move_its_cookie(served):

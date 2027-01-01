@@ -38,8 +38,10 @@ LISTENS = PORT  # tests give another
 CODE_LASTS = 5 * 60  # seconds
 TRIES = 10  # wrong ones, and the code is gone
 LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # none that looks like another
-COOKIE = "__Secure-ae-phone"
+COOKIE = "__Secure-ae-phone-2"  # a name of its own, so that the one before can be taken off in the same answer
+COOKIE_BEFORE = "__Secure-ae-phone"
 API = "/api/ae-phone/"  # where the phone asks, and the only place its cookie goes
+MOVED = f"{API}updated"  # where a page from before ae was updated is sent on to
 KEPT_FOR = 400 * 24 * 60 * 60  # seconds, which is the longest a browser keeps one, and it's renewed at each visit
 HERE_WITHIN = 60  # seconds since a phone was last heard from, for it to be here now
 GETS = ("state", "now", "changes", "conversation", "work", "files", "picture", "tools", "building", "design", "unseen")
@@ -49,7 +51,7 @@ NOT_PAIRED = "This phone isn't paired with ae."
 UPDATED = "ae was updated. Close this page and open it again."
 ONLY = "Secure; HttpOnly; SameSite=Strict"  # the page can't read it, and no other site's request carries it
 # Until ticket 402 the cookie went with all of /api/, which other programs use too. This takes that one off a phone.
-FORGET_BEFORE = f"{COOKIE}=; Max-Age=0; Path=/api/; {ONLY}"
+FORGET_BEFORE = f"{COOKIE_BEFORE}=; Max-Age=0; Path=/api/; {ONLY}"
 
 
 def _cookie(token: str) -> str:
@@ -311,18 +313,17 @@ class Handler(web.Handler):
         if not path.startswith("/api/"):
             kind, body = self._file(PAGES.get(path, path))
             return self._send(200, kind, body)
-        ours = ("phone", (None, [self.server.address]))
         if not path.startswith(API):
-            self._from_before(ours)
-        token = self._must_be_paired(ours)
+            return self._send_on()
+        token = self._must_be_paired(("phone", (None, [self.server.address])))
         name, takes = self._request(path, {name: web.GETS[name] for name in GETS})
         self._serve(name, web._fitting(web._query(query, {**takes[0], **takes[1]}), *takes), token)
 
     def _post(self) -> None:
         self._must_be_from_the_tailnet()
-        ours = ("phone", ([self.server.address],))
         if not self.path.startswith(API):
-            self._from_before(ours)
+            return self._send_on()
+        ours = ("phone", ([self.server.address],))
         if self.path == f"{API}pair":
             self._must_be_the_phones_page(ours)
             given = web._fitting(self._body(), {}, {"code": web.TEXT})
@@ -352,7 +353,7 @@ class Handler(web.Handler):
         given = [part.strip().partition("=") for header in self.headers.get_all("Cookie") or []
                  for part in header.split(";")]
         # Also another program on this name can set a cookie, so any one of them that's good will do.
-        tokens = [value for name, _, value in given if name == COOKIE][:5]
+        tokens = [value for name, _, value in given if name in (COOKIE, COOKIE_BEFORE)][:5]
         return next((token for token in tokens if self.server.access.phones.find(token)), "")
 
     def _not_paired(self) -> web.Refused:
@@ -364,15 +365,17 @@ class Handler(web.Handler):
         token = self._paired_token()
         if not token:
             raise self._not_paired()
+        if self.path.partition("?")[0] == MOVED:  # a paired phone, which gets the new cookie before the old one goes
+            self.cookies = [_cookie(token), FORGET_BEFORE]
+            raise web.Refused(404, UPDATED)
         return token
 
-    def _from_before(self, ours: tuple) -> None:
-        """Asked outside `API`, as by a page that was open when ae was updated. Nothing is done for it. The old cookie
-        still comes here, so this is also where a paired phone gets the new one before the old one goes."""
-        self._must_be_the_phones_page(ours)
-        token = self._paired_token()
-        self.cookies = [*([_cookie(token)] if token else []), FORGET_BEFORE]
-        raise web.Refused(404, UPDATED)
+    def _send_on(self) -> None:
+        """Asked outside `API`, as by a page that was open when ae was updated. Nothing is done here. It's sent to under
+        `API`, where either cookie comes, so that a removed phone is told that it is, and the page forgets what it has."""
+        self.close_connection = True  # a body that wasn't read mustn't be taken for the next request
+        to = f"{API}pair" if self.path == "/api/pair" else MOVED
+        self._send(307, "application/json", b"{}", {**self.server.headers, "Location": to})
 
     def _serve(self, name: str, given: dict[str, Any], token: str) -> None:
         access = self.server.access
