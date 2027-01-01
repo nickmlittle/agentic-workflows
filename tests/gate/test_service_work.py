@@ -4154,7 +4154,7 @@ def test_the_order_that_the_owner_asks_for_holds_also_where_tickets_share_a_file
 
 def test_an_order_that_cannot_work_is_said_and_nothing_changes(world, git):
     chat, flow = recorded(world)
-    with pytest.raises(AeError, match="follows"):
+    with pytest.raises(AeError, match="share no file"):
         adjusts(world, chat, "Sell first.", order=["2", "1"])
     assert planned_tickets(world, flow) == ["Keep gift cards", "Sell one"]
 
@@ -4240,6 +4240,30 @@ def test_leaving_out_a_ticket_that_was_there_leaves_what_the_tracker_says_of_oth
     assert tracker.show(other).blocked_by == (number,)
 
 
+def test_a_new_order_replaces_what_follows_only_as_they_share_a_file_and_says_so(world, git):
+    chat, flow = recorded(world, {**PLAN, "tickets": [*PLAN["tickets"], {**TILL, "after": ["2"]}]})
+    told = adjusts(world, chat, "Stop the guessing before selling.", order=["1", "3", "2"])
+    assert "“Sell one” went before “Stop guessing”" in told
+    assert planned_tickets(world, flow) == ["Keep gift cards", "Stop guessing", "Sell one"]
+    starts_building(world, flow)
+    made = {one.title: one for one in made_for(world, chat)}
+    assert made["Stop guessing"].id in made["Sell one"].blocked_by
+    assert made["Sell one"].id not in made["Stop guessing"].blocked_by
+
+
+def test_a_new_order_takes_a_shared_files_link_out_of_the_tracker_too(world, git):
+    chat, flow = recorded(world, {**PLAN, "tickets": [PLAN["tickets"][1] | {"after": []}, TILL]})
+    tracker = tracker_of(world, chat)
+    first = tracker.new(tickets.Draft("Sell one", "At checkout.", "feature")).id
+    second = tracker.new(tickets.Draft("Stop guessing", "Limit the tries.", "feature", blocked_by=(first,))).id
+    plan = world.store.flow_row(flow)["plan"]
+    for one, number in zip(plan["content"]["tickets"], (first, second)):
+        one["ticket"] = number
+    world.store._put("flow", flow, plan=plan)
+    told = adjusts(world, chat, "Stop the guessing before selling.", order=["2", "1"])
+    assert "“Sell one” went before “Stop guessing”" in told and tracker.show(second).blocked_by == ()
+
+
 def test_an_order_against_a_link_in_the_tracker_is_said(world, git):
     chat, flow = recorded(world, {**PLAN, "tickets": [PLAN["tickets"][0], {**PLAN["tickets"][1], "after": []}]})
     tracker = tracker_of(world, chat)
@@ -4262,6 +4286,22 @@ def test_nothing_of_a_plan_changes_before_its_review_is_done(world, git):
 def test_a_plan_whose_review_the_owner_skipped_can_still_be_changed(world, git):
     chat, flow = ready_to_start(world, skip_review=True)
     adjusts(world, chat, level="everyday")
+
+
+def test_a_tickets_new_wording_is_what_the_builder_and_the_tracker_get(world, git):
+    chat, flow = recorded(world, {**PLAN, "tickets": [PLAN["tickets"][0], {**PLAN["tickets"][1], "after": []}]})
+    tracker = tracker_of(world, chat)
+    there = tracker.new(tickets.Draft("Sell one", "At checkout.", "feature")).id
+    takes(world, flow, there)
+    adjusts(world, chat, "Say more about both.", wording=[
+        {"ticket": "1", "text": "Kept for a year."}, {"ticket": "Sell one", "text": "Only at the till."}])
+    assert planned_tickets(world, flow) == ["Keep gift cards", "Sell one"]
+    starts_building(world, flow)
+    assert tracker.show(there).text.strip() == "Only at the till."
+    assert {one.text.strip() for one in made_for(world, chat)} == {"Kept for a year.", "Only at the till."}
+    briefs = [one["agreed"]["what"] for one in world.store.tasks() if not rules.is_design(one)]
+    assert any("Kept for a year." in one for one in briefs) and any("Only at the till." in one for one in briefs)
+    assert at_of(world.store, chat) == "build"
 
 
 def test_who_writes_and_reads_a_build_plan_is_told_the_projects_notes(world, git, monkeypatch):

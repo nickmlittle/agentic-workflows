@@ -173,7 +173,7 @@ class Desk:
                      "yes": YES,
                  }, "name", "changes"), self._propose, "proposes", "name"),
             Tool("adjust_plan", "Change a new feature's build plan as the owner says, once it's written and until “Start building”: "
-                 "how careful to be with tickets, their order, and what's left out of the build. Nothing is written "
+                 "how careful to be with tickets, what they say, their order, and what's left out of the build. Nothing is written "
                  "or reviewed again, and “Start building” goes by it. With only `quote`, nothing changes and it answers with the "
                  "plan. A ticket is named by its number in that list, its title, or # and its number in the tracker.",
                  _object({
@@ -183,6 +183,9 @@ class Desk:
                      "tickets": {"type": "array", "items": TEXT, "description": "Those that `level` is for. Leave it out for all"},
                      "order": {"type": "array", "items": TEXT, "description": "Every ticket that stays, in the order they want"},
                      "drop": {"type": "array", "items": TEXT, "description": "Those to leave out of the build"},
+                     "wording": {"type": "array", "description": "What tickets are to say instead. Their titles stay",
+                                 "items": _object({"ticket": TEXT, "text": {"type": "string", "description":
+                                                   "The whole new text, which the builder gets"}}, "ticket", "text")},
                  }, "quote"), self._adjust_plan, "proposes", "quote"),
             Tool("plan", "The plan of a stream, while you talk it through: the outcome, a rough time, what's agreed, its tickets and what's still open. "
                  "Give only what's new or changes, and ae keeps the rest. It answers with the whole plan. Once there's an outcome, a time and a ticket, "
@@ -528,18 +531,20 @@ class Desk:
         return told
 
     def _adjust_plan(self, given: Given) -> str:
-        level, which, drop, order = (given.get(name) or empty for name, empty in
-                                     (("level", ""), ("tickets", []), ("drop", []), ("order", [])))
+        level, which, drop, order, wording = (given.get(name) or empty for name, empty in
+                                              (("level", ""), ("tickets", []), ("drop", []), ("order", []), ("wording", [])))
         words = str(given.get("quote") or "")
         linked = self._linked() if order else {}
-        change = (self._conversation, words, level, which, drop, order, linked)
-        gone, said, epic = self._store.adjust_plan(*change, save=False)
+        change = (self._conversation, words, level, which, drop, order, linked, wording)
+        gone, said, epic, cut = self._store.adjust_plan(*change, save=False)
         if gone and epic:  # first, so that it can be tried again if the tracker fails
             self._take_out(gone, epic)
+        for number, waited in cut:
+            tickets_of(self._project).edit(number, tickets.Changes(not_blocked_by=(waited,)))
         self._store.adjust_plan(*change)
         flow = self._store.flow_of(self._conversation)
         told = [planning.listed(flow["plan"]["content"]), *said]
-        if level or drop or order:
+        if level or drop or order or wording:
             told.append("It's in the plan. The owner's press on “Start building” goes by this.")
             if self._works:
                 self._works.wake()

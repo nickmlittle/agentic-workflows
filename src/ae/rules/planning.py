@@ -131,16 +131,20 @@ def _say(ticket: Row, says: Mapping[str, Any]) -> None:
 
 def adjusted(
     content: Mapping[str, Any], level: str, which: list[Any], drop: list[Any], order: list[Any],
-    linked: Mapping[str, Any] = {},
-) -> tuple[Row, list[str]]:
+    linked: Mapping[str, Any] = {}, wording: list[Mapping[str, Any]] = [],
+) -> tuple[Row, list[str], list[tuple[str, str]]]:
     """A build plan that's recorded, changed on the owner's word before "Start building": the `level` of the tickets in
     `which`, or of all if that's empty, those to `drop`, and all that's left in another `order`. A ticket is named by its
-    number in the plan as it's listed, its title, or `#` and its number in the tracker. Also what to tell them of those
-    that followed one that's taken out. An order that can't work is refused: `linked` has what each numbered ticket waits
-    for in the tracker, where the start won't unlink it."""
-    content, said = _copied(content), []
+    number in the plan as it's listed, its title, or `#` and its number in the tracker.
+
+    A new order replaces what follows only as two tickets share a file. Against any other follow it's refused. `linked`
+    has what each numbered ticket waits for in the tracker, where the start won't unlink it. Also what to tell them, and
+    the links to take out of the tracker, each as the ticket and what it waited for."""
+    content, said, cut = _copied(content), [], []
     tickets = content["tickets"]
     chosen, gone, wanted = ([_named(tickets, one) for one in part] for part in (which, drop, order))
+    for id, text in [(_named(tickets, one.get("ticket")), _text(one.get("text"))) for one in wording]:
+        _found(content, "tickets", id).update(text=text, text_said=True)
     for id in dict.fromkeys(gone):
         title = _found(content, "tickets", id)["title"]
         said += [f"“{one['title']}” was to follow “{title}”, and no longer does. Check that it stands without it."
@@ -156,18 +160,23 @@ def adjusted(
     if wanted:
         if sorted(wanted) != sorted(one["id"] for one in tickets):
             raise AeError("Give every ticket that stays once in `order`.")
+        had = {one["id"]: follows(tickets, one) for one in tickets}
         tickets.sort(key=lambda one: wanted.index(one["id"]))
         for at, one in enumerate(tickets):
-            for first in one.get("after", ()):
-                if wanted.index(first) > at:
-                    raise AeError(f"“{one['title']}” follows “{_found(content, 'tickets', first)['title']}”, so it can't "
+            later = {other["id"]: other for other in tickets[at + 1:]}
+            waits = {other["id"] for other in later.values() if other.get("ticket") in linked.get(one.get("ticket", ""), ())}
+            for id in dict.fromkeys([*(id for id in [*had[one["id"]], *one.get("after", ())] if id in later), *waits]):
+                other = later[id]
+                if not any(both_touch(mine, theirs) for mine in one.get("files", ()) for theirs in other.get("files", ())):
+                    raise AeError(f"“{one['title']}” waits for “{other['title']}”, and they share no file, so it can't "
                                   "come before it.", "Nothing was changed. Tell them that.")
-            for number in linked.get(one.get("ticket", ""), ()):
-                for other in tickets[at + 1:]:
-                    if other.get("ticket") == number:
-                        raise AeError(f"“{one['title']}” waits for “{other['title']}” in the tracker, so it can't come "
-                                      "before it.", "Nothing was changed. Tell them that.")
-    return content, said
+                said.append(f"“{other['title']}” went before “{one['title']}” as they share a file. Now it's the other "
+                            "way round. Check that it still works so.")
+                if id in one.get("after", ()):
+                    one["after"] = [each for each in one["after"] if each != id]
+                if id in waits:
+                    cut.append((one["ticket"], other["ticket"]))
+    return content, said, cut
 
 
 def _named(tickets: list[Row], given: Any) -> str:

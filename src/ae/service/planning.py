@@ -84,6 +84,10 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
                     _as_planned(tracker, number, item)
                 _into(tracker, epic, number)
                 _put_in_order(tracker, number, touches, blockers)
+                if about.get("flow") and item.get("text_said") and (said := tracker.show(number)).text.strip() != item["text"]:
+                    if said.text.strip():
+                        tracker.comment(number, f"What it said before the owner changed it:\n\n{said.text.strip()}")
+                    tracker.edit(number, tickets.Changes(text=item["text"]))
                 level = item.get("level") or tickets.EVERYDAY  # only ever raised, unless the owner set it
                 if about.get("flow") and (level == tickets.RISKY or item.get("level_said")) and tracker.show(number).level != level:
                     tracker.edit(number, tickets.Changes(

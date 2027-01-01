@@ -2135,8 +2135,8 @@ class Store:
 
     def adjust_plan(
         self, conversation: str, words: str, level: str, which: list[Any], drop: list[Any], order: list[Any],
-        linked: Mapping[str, Any] = {}, save: bool = True,
-    ) -> tuple[list[str], list[str], str]:
+        linked: Mapping[str, Any] = {}, wording: list[Any] = [], save: bool = True,
+    ) -> tuple[list[str], list[str], str, list[tuple[str, str]]]:
         """Change this chat's recorded build plan on the owner's `words`, without writing it again. The tracker's numbers
         of the tickets taken out, what to tell them, and the epic that the feature has in the tracker, if one. The press on
         "Start building" goes by the plan as it is then. Without `save`, nothing changes."""
@@ -2152,7 +2152,7 @@ class Store:
                 raise AeError("The plan's review isn't done, so this would be lost.", "Do it once the review is done.")
             kept = found["plan"]
             linked = linked if found["given"] is None else {}  # a plan made again unlinks what it turns round
-            content, said = planning.adjusted(kept["content"], level, which, drop, order, linked)
+            content, said, cut = planning.adjusted(kept["content"], level, which, drop, order, linked, wording)
             left = {one["id"] for one in content["tickets"]}
             gone = [one["ticket"] for one in kept["content"]["tickets"] if one["id"] not in left and one.get("ticket")]
             given = found["given"]
@@ -2162,7 +2162,7 @@ class Store:
                 self._put("flow", found["id"], plan={**kept, "content": content}, given=given)
             stream = self._live_stream(self._one("conversation", conversation))
             made = (found["started"] or {}).get("outcome", {}).get("made", {})
-            return gone, said, made.get("epic") or (self._one("stream", stream)["epic"] if stream else "")
+            return gone, said, made.get("epic") or (self._one("stream", stream)["epic"] if stream else ""), cut
 
     # A feature whose plan was reviewed goes back to Build plan when its tickets change: see `ae.service.reviewed`.
 
