@@ -94,6 +94,7 @@ def test_what_was_recorded_without_a_stream_is_put_right(talk):
     with sqlite3.connect(talk.path) as db:  # as ae recorded it before
         db.execute("UPDATE conversation SET stream = NULL WHERE id = ?", (chat,))
         db.execute("UPDATE task SET stream = NULL WHERE id = ?", (task["id"],))
+        db.execute("DROP TABLE held_start")  # which came later, and is made again
         db.execute(f"PRAGMA user_version = {schema.STEPS.index((schema._tie_features_to_their_streams,))}")
     db.close()
     talk.store = type(talk.store)(talk.path)

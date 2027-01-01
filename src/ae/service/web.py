@@ -119,6 +119,10 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "resume": ({}, {"task": TEXT, "stream": TEXT}),
     "start_ticket": ({"project": TEXT, "ticket": TEXT, "once": TEXT}, {}),
     "cancel_start": ({"entry": TEXT}, {}),
+    "dont_start": ({"held": TEXT}, {}),
+    "start_now": ({"held": TEXT}, {}),
+    "leave_out": ({"held": TEXT, "part": NUMBER, "out": SWITCH}, {}),
+    "typing": ({"held": TEXT}, {}),
     "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT, "stream": TEXT}),
     "start_chat": ({"project": TEXT, "words": TEXT, "once": TEXT}, {}),
     "start_flow": ({"project": TEXT, "kind": TEXT, "words": TEXT, "mode": TEXT, "once": TEXT}, {}),
@@ -627,6 +631,22 @@ class Requests:
 
     def resume(self, task: str = "", stream: str = "") -> dict:
         self.runner.resume(task, stream)
+        return {}
+
+    def dont_start(self, held: str) -> dict:
+        self.runner.dont_start(held)
+        return {}
+
+    def start_now(self, held: str) -> dict:
+        self.runner.start_now(held)
+        return {}
+
+    def leave_out(self, held: str, part: int, out: bool) -> dict:
+        self.runner.leave_out(held, part, out)
+        return {}
+
+    def typing(self, held: str) -> dict:
+        self.runner.typing(held)
         return {}
 
     def start_ticket(self, project: str, ticket: str, once: str) -> dict:

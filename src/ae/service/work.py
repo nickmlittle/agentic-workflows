@@ -28,6 +28,7 @@ from ae.service import reviewed
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
+from ae.service.oneline import OneLine
 from ae.service.fixing import Fixes
 from ae.service.pictures import Practice, Takes
 from ae.service.reading import Readings
@@ -136,6 +137,7 @@ class Works:
         self.takes = Takes(store, self.wake)
         self.practice = Practice(store, self.merging._git_of, self.wake, self.takes.sweep_once)
         self.fixes = Fixes(store, tool)
+        self.oneline = OneLine(store, tool, clock)
         if runs:
             self._thread.start()
 
@@ -454,7 +456,7 @@ class Works:
             try:
                 self.readings.look()
                 self.takes.look()
-                if self.fixes.look():
+                if any([self.fixes.look(), self.oneline.look()]):
                     woken = {ALL}
                 self.practice.look()  # after the flows have moved
                 for task in self._to_see_to() if ALL in woken else woken:
@@ -467,6 +469,7 @@ class Works:
     def _patience(self) -> float | None:
         waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at, lane.main_at, lane.note_at, lane.review_at, lane.blocked_at) if at]
         waits += [at - self.clock() for at in self.readings.waits()]
+        waits += self.oneline.waits()
         waits += [NUMBER_AGAIN] if self._waits_for_a_place() else []
         return max(0.05, min(waits)) if waits else None
 
@@ -482,7 +485,7 @@ class Works:
                 if 0 < getattr(lane, kept) <= self.clock():
                     setattr(lane, kept, 0)
                     found.add(lane.task)
-        return found | ({ALL} if self.readings.due() else set())
+        return found | ({ALL} if self.readings.due() or self.oneline.due() else set())
 
     def _to_see_to(self) -> list[str]:
         """All that isn't over, or has something left to do after that."""
@@ -520,6 +523,7 @@ class Works:
         self.readings.look()
         self.takes.look()
         self.fixes.look()
+        self.oneline.look()
         while any([self._one_thing(self._lane(task)) for task in self._to_see_to()]):
             pass
         self.practice.look()
@@ -1656,6 +1660,21 @@ class Team(Runner):
 
     def flow_moved(self) -> None:
         self.works.wake()
+
+    def dont_start(self, held: str) -> None:
+        self.works.oneline.dont_start(held)
+        self.works.wake()
+
+    def start_now(self, held: str) -> None:
+        self.works.oneline.start_now(held)
+        self.works.wake()
+
+    def leave_out(self, held: str, part: int, out: bool) -> None:
+        self.works.oneline.leave_out(held, part, out)
+        self.works.wake()
+
+    def typing(self, held: str) -> None:
+        self.works.oneline.typing(held)
 
     def alone_in(self, main: Path) -> AbstractContextManager[None]:
         return self.works.merging._git_of(main)

@@ -1180,3 +1180,15 @@ body[data-view="chat"] .chat.counted { display: grid; grid-template: "head head"
   .steps li.current button .words, .steps ol.still li button .words { display: block; }
   .steps ol:has(button) + .went { display: none; }
 }
+
+/* The held start under the lead's line: what's about to begin, and the way to stop it. */
+.held2 { display: grid; gap: var(--space-xs); padding-left: var(--space-md); border-left: 2px solid var(--line-strong); }
+.held2 ul, .heldrows { display: grid; gap: var(--space-hair); }
+.held2 li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-height: 32px; }
+.held2 li span { min-width: 0; overflow-wrap: anywhere; }
+.held2 li small { color: var(--quiet); font-size: var(--fs-small); }
+.held2 li.out span { color: var(--quiet); text-decoration: line-through; }
+.held2 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+.held2 .count { font-variant-numeric: tabular-nums; }
+.heldrows li { overflow-wrap: anywhere; }
+@media (max-width: 899px) { .held2 li, .held2 button { min-height: 44px; } }

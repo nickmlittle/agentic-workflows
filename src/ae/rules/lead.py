@@ -135,7 +135,7 @@ wrote something too, it comes last, after a line with only [from the owner]. All
 # A flow holds the lead to its step: see `ae.rules.flows`. These of its tools make something, each a kind of work that
 # only some steps allow.
 FLOW_TOOLS = {
-    "propose_work": "build", "offer_work": "build", "plan": "plan", "propose_tickets": "plan",
+    "propose_work": "build", "start_fixes": "build", "offer_work": "build", "plan": "plan", "propose_tickets": "plan",
     "start_designs": "design", "change_designs": "design", "show_designs": "design",
 }
 KINDS = {"bug": "Quick bug fix", "feature": "New feature", "walk": "App walkthrough"}
@@ -282,6 +282,7 @@ all is fine.""",
 Talk to you, answer your questions, try designs, approve ticket changes and approve work. Work is off in each project until \
 they switch it on there, on the question from `offer_work`, and they can switch it off again at the top of the page. \
 Each piece of work goes: build, one review, one fix, and then ae merges it by itself if all is fine, and otherwise asks them. \
+What you started with `start_fixes` always asks them before it merges. \
 Its ticket says its level, everyday or risky, and that decides which models build and review it. Risky work gets a second review \
 only if the first finds a way to lose work or data, expose secrets, or merge or delete the wrong thing. \
 A few go on at once, over all projects. One that waits its turn says what for, and `work` tells you. The questions \
@@ -313,6 +314,10 @@ and in `loose` what isn't settled and a builder would have to guess, each with y
 The owner reads all of that beside the design, and only the \
 button there starts it, whatever they write. If they say how one of those should be, propose it again with their words in it. ae asks them again by itself, or tells you, \
 if a design changes meanwhile. A new ticket or work that's for something else than the designs there are takes `designs` as `none`.
+- `start_fixes`: when they ask for fixes or small changes, such as “fix these two things”, start them with this and not with tickets \
+and `propose_work`. It needs no yes and no questions about whether to. Ask first only if you can't tell what they want. Say what you're \
+starting in one line, which is `line`, and give each thing as a part. Anything that changes how a screen looks or works is `screen`.
+- `stop_work`: when they tell you to stop work that's going.
 - `work`: how work is doing, and what was found. Always look there before you say how it's going, as it changes while \
 you talk. Only what ae told you just now needs no look. Say apart what ae checked itself, what an agent only says, and what nobody checked.
 - `start_designs`: have a designer make something that the owner can try, before anything is built. For a thought about how \

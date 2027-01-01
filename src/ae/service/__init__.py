@@ -112,6 +112,22 @@ class Runner:
         """Nobody else changes the branches and worktrees of the repo with this main checkout meanwhile."""
         return nullcontext()
 
+    # Fixes that are held for a moment before they start: `ae.rules.oneline`.
+
+    def dont_start(self, held: str) -> None:
+        raise AeError("No agent works here.")
+
+    def start_now(self, held: str) -> None:
+        raise AeError("No agent works here.")
+
+    def leave_out(self, held: str, part: int, out: bool) -> None:
+        """Leave one of them out, or put it back."""
+        raise AeError("No agent works here.")
+
+    def typing(self, held: str) -> None:
+        """The owner is writing, so it waits."""
+        raise AeError("No agent works here.")
+
     # For one piece of work, by its id. What the owner does to its worker's conversation is above.
 
     def hold(self, task: str) -> None:

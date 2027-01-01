@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, commands, decisions, designs, fixing, flows, going, lead, planning, prototypes, rip, streams, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, fixing, flows, going, lead, oneline, planning, prototypes, rip, streams, switch, workflow
 from ae.rules import now as now_rules
 from ae.service import looking, schema
 
@@ -59,6 +59,7 @@ TOLD = {
     ),
     "stream_ticket": ("id", "project", "ticket", "stream", "title", "status", "rev"),
     "plan": ("id", "project", "conversation", "stream", "content", "made", "rev"),
+    "held_start": ("id", "project", "conversation", "entry", "line", "repo", "parts", "at", "state", "why", "made", "rev"),
     "decided": ("id", "project", "stream", "what", "why", "back", "made", "conversation", "ticket", "how", "changed", "undoing", "rev"),
     "stage": (
         "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
@@ -93,6 +94,7 @@ LISTS = {
     "streams": "stream",
     "stream_tickets": "stream_ticket",
     "plans": "plan",
+    "held_starts": "held_start",
     "stages": "stage",
     "attempts": "attempt",
     "evidence": "evidence",
@@ -111,7 +113,7 @@ UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped')
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
     "sessions", "said", "shots", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had", "pending", "heard", "report",
-    "draft", "files", "still_open", "example", "example_signed", "tried", "given", "notes", "sign", "practice",
+    "draft", "files", "parts", "still_open", "example", "example_signed", "tried", "given", "notes", "sign", "practice",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -130,6 +132,7 @@ SAID_OVER = 10  # seconds that Now still has what became of a pressed answer, fo
 LONGEST_YES = 2_000  # letters of the message that's kept with what it started. The message has the rest
 UNNAMED = ("", "New stream")  # what a new chat is called until something is said in it
 STREAM_OPENING = "I'd like to plan a new stream:"  # what the page puts in a new stream's box
+ONE_LINE = "one line"  # a line in a chat's talk where a held start is: the page draws its card there
 
 # When projects stopped getting a lead chat as they're made. Every one from before this has one.
 NO_MORE_LEADS = "2026-12-30T09:54:15.000Z"
@@ -254,6 +257,7 @@ class Store:
                     raise AeError("That agent is done, so it can't be told anything.", "Tell the lead instead.")
                 if looking:
                     self._its_design(conversation, looking["set"], looking["key"])
+                self.call_off(conversation, oneline.MORE)
                 its_chat = self._one("conversation", conversation)
                 # Only a chat that a press made, which has its `once`: an old lead chat is known by having neither.
                 unnamed = (not its_chat["attempt"] and not its_chat["stream"] and its_chat["title"] in UNNAMED
@@ -876,9 +880,11 @@ class Store:
 
     # A yes in the talk. The lead only says which message it was: see `ae.rules.rip`.
 
-    def propose_together(self, conversation: str, pieces: Sequence[Mapping[str, Any]], yes: str = "") -> list[Row]:
+    def propose_together(self, conversation: str, pieces: Sequence[Mapping[str, Any]], yes: str = "",
+                         held: Row | None = None) -> list[Row]:
         """Pieces of work, each as `propose` takes it: all of them or none. Each has a question of its own, as a yes is
-        only for exactly that. The page shows them as one. With a `yes`, a message of the owner's, they're approved."""
+        only for exactly that. The page shows them as one. With a `yes`, a message of the owner's, they're approved, and so
+        with a `held` start that ran out unstopped."""
         with self._change():
             made = []
             for piece in pieces:
@@ -891,9 +897,70 @@ class Store:
                 asked = self.ask_about(one["id"], decisions.WORK)
                 if yes:
                     self.start_on(one["id"], yes)
+                elif held:
+                    self._start_held(one["id"], asked, held)
                 elif len(made) > 1:
                     self.outcome(asked["id"], "together", together)
             return made
+
+    def _start_held(self, task: str, asked: Row, held: Row) -> None:
+        """The owner saw exactly these in the talk and didn't stop it. It's on record as their own message."""
+        work = self._work(task)
+        _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
+        _refuse(workflow.why_not_about(work, decisions.WORK))
+        said = self._one("entry", held["entry"])
+        self._taken_for_yes(asked, [decisions.YES], {
+            "entry": said["id"], "words": said["text"][:LONGEST_YES], "said": said["made"], "held": held["id"]})
+
+    # Fixes held for a moment before they start: `ae.rules.oneline`.
+
+    def hold_start(self, conversation: str, line: str, parts: Sequence[Row], repo: str, at: float) -> Row:
+        """The lead starts these on the owner's last message, unless they stop it before `at`. One that still waits for the
+        same message is replaced. Once they stopped it, or it started, that message starts nothing more."""
+        line = " ".join(line.split())
+        if not line:
+            raise AeError("Say in one `line` what you're starting.")
+        with self._change():
+            found = self._one("conversation", conversation)
+            if found["attempt"]:
+                raise AeError("Only the lead starts work.")
+            if self.waiting(conversation):
+                raise AeError("The owner has written more since. Read that first, and then start what still stands.")
+            mine = self._all("entry", "conversation = ? AND kind = 'message' AND by = 'owner' AND state = 'done'",
+                             conversation, order="place")
+            _refuse(rip.why_no_yes(mine[-1:]))
+            said = mine[-1]
+            for one in self._all("held_start", "conversation = ? AND entry = ?", conversation, said["id"]):
+                if one["state"] != oneline.HELD and one["why"] != oneline.REPLACED:
+                    raise AeError("That message started this already, or they stopped it. Ask them in the talk.")
+            self.call_off(conversation, oneline.REPLACED)
+            held = self._add("held_start", project=found["project"], conversation=conversation, entry=said["id"], line=line,
+                             repo=repo, parts=list(parts), at=at, state=oneline.HELD, why="", made=_now())
+            self._add_entry(conversation, "note", "lead", line, data={"how": ONE_LINE, "held": held["id"]})
+            return held
+
+    def held_start(self, id: str) -> Row:
+        with self._reading():
+            return self._one("held_start", id)
+
+    def held_starts(self) -> list[Row]:
+        with self._reading():
+            return self._all("held_start", order="rowid")
+
+    def change_held(self, id: str, was: Sequence[str], **values: Any) -> Row:
+        """Only while it's still in one of the states `was`, so that a press that comes late does nothing."""
+        with self._change():
+            found = self._one("held_start", id)
+            if found["state"] not in was:
+                raise AeError("That's over already." if found["state"] != oneline.HELD else "It still waits to start.")
+            return self._put("held_start", id, **values)
+
+    def call_off(self, conversation: str, why: str) -> None:
+        """Nothing that still waits there starts. With no conversation, nothing anywhere."""
+        with self._change():
+            where, values = ("conversation = ? AND ", (conversation,)) if conversation else ("", ())
+            for one in self._all("held_start", f"{where}state = ?", *values, oneline.HELD):
+                self._put("held_start", one["id"], state=oneline.DROPPED, why=why)
 
     def _no_work_yet(self, project: str, ticket: str) -> None:
         its = self._all("task", "project = ? AND ticket = ?", project, ticket)
@@ -3815,6 +3882,7 @@ class Store:
             ("decision", "it has questions or decisions"), ("task", "it has work"), ("plan", "it has a plan"),
             ("design_set", "it has designs"), ("news", "it has news of work"), ("aside", "it has work"),
             ("decided", "something was decided there without you"),
+            ("held_start", "something was started there"),
         ):
             if self._all(table, "conversation = ?", chat["id"]):
                 return why
@@ -4725,6 +4793,7 @@ class Store:
         """All work, until it's called with False. Each pause of a piece of work or of a stream stays as it is."""
         with self._change():
             if stop:
+                self.call_off("", oneline.STOPPED)
                 done = self._db.execute("INSERT OR IGNORE INTO stopped VALUES (1, ?)", (_now(),))
             else:
                 done = self._db.execute("DELETE FROM stopped")
@@ -4920,6 +4989,7 @@ class Store:
                 "streams": self._all("stream", order="place, rowid"),
                 "stream_tickets": self._all("stream_ticket"),
                 "plans": self._all("plan"),
+                "held_starts": self._all("held_start"),
                 # Of work that isn't over, so that a page knows whose question it is.
                 "attempts": self._all("attempt", UNDER_WAY),
                 "worker_conversations": self._all(
