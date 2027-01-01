@@ -41,13 +41,14 @@ const told = new Map(); // what ae has, as this page last read it
 const edits = new Map(); // what the owner changed and hasn't saved, by field. Empty for answers that are fine as they are
 const moved = new Map(); // how often each was changed or saved, so that a read that began before doesn't count
 const unfolded = new Set(); // what's folded away and was opened: a project's id, or the laptop for its terminal agents
-let editing = '', back = '', listOpen = false; // the line that's being changed, the box Enter was pressed in, and a phone's list of changes
+let editing = '', back = null, listOpen = false; // the line that's being changed, the box Enter was pressed in, and a phone's list of changes
 let page; // what `page.js` gives
 let shown = '', wrong = {}, trouble = '', failed = '', asking = null, saved = null, saving = false, elsewhere = new Map(); // `trouble` is with reading them, `failed` with saving
 
 export const unsaved = () => edits.size > 0;
 /** Escape takes back what's open, if anything is: a question, or a line that's being changed. */
 export function shutAsk() {
+  if (saving) return true; // what's on its way stays as it was typed
   if (asking) { goBack(); return true; }
   if (allowed.shut()) return true;
   const key = document.activeElement?.closest?.('.edit')?.getAttribute('data-key') || editing;
@@ -209,6 +210,10 @@ async function save(agreed = {}) {
   try {
     for (const [scope, changed] of [...edits]) {
       const was = told.get(scope), given = { mark: was.mark, changed };
+      if (scope !== LAPTOP && onIn(scope)?.about.page_command && APP.some((field) => field in changed)) { // a yes came while they typed
+        failed = `${nameOf(scope)}: Your yes covers its app now, so what you typed for it can't be saved. Tell the lead, or press Put it back.`;
+        continue;
+      }
       const got = await (scope === LAPTOP ? api.post('save_settings', given) : api.post('save_project', { project: scope, agreed: agreed[scope] || [], ...given }));
       if (got.wrong) { wrong[scope] = got.wrong; continue; }
       if (got.elsewhere) { elsewhere.set(scope, got.elsewhere); continue; }
@@ -227,7 +232,7 @@ async function save(agreed = {}) {
   const first = Object.keys(wrong)[0];
   const to = first && (first === LAPTOP ? (GENERAL.test(Object.keys(wrong[first])[0]) ? '#settings' : '#settings/tools') : `#settings/projects/${encodeURIComponent(first)}`);
   const at = route(location.hash), entered = back;
-  back = '';
+  back = null;
   if (!first && !asking) editing = '';
   if (at.view !== 'settings') { page.draw(); return; }
   if (to) location.hash = to;
@@ -236,7 +241,7 @@ async function save(agreed = {}) {
   if (asking) $('setbar').querySelector('h3')?.focus({ preventScroll: true });
   else if (first) $('setscroll').querySelector('[aria-invalid="true"]')?.focus();
   else {
-    if (entered) ($('setscroll').querySelector(`[data-f="${entered}"]`) || $('setscroll').querySelector(`[data-f="change${entered}"]`))?.focus({ preventScroll: true });
+    if (entered) ($('setscroll').querySelector(`[data-f="${entered.scope}${entered.field}"]`) || $('setscroll').querySelector(`[data-f="change${entered.scope}|${entered.field}"]`))?.focus({ preventScroll: true });
     else if (document.activeElement === document.body) ($('setbar').querySelector('[data-f="savesettings"]') || $('sethead').querySelector('h1'))?.focus({ preventScroll: true });
     if (saved) say(`Saved. ${saved.list.map((one) => one.what).join('. ')}.`);
   }
@@ -260,7 +265,7 @@ function input(scope, field, more = {}) {
   const described = [HINTS[field] && `hint-${field}`, wrong[scope]?.[field] && `why-${field}`].filter(Boolean).join(' ');
   const box = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'data-f': `${scope}${field}`, placeholder: HINTS[field]?.[1] ?? null, ...faulty(scope, field), ...more,
     'aria-describedby': described || null, oninput: () => change(scope, field, box.value),
-    onkeydown: (e) => { if (e.key === 'Enter' && !page.down) { e.preventDefault?.(); back = `${scope}|${field}`; save(); } } });
+    onkeydown: (e) => { if (e.key === 'Enter' && !page.down) { e.preventDefault?.(); back = { scope, field }; save(); } } });
   box.value = valueOf(scope, field) ?? '';
   return box;
 }
@@ -399,6 +404,7 @@ const lastYes = (id) => [...page.kept.decisions.values()].filter((one) => one.ki
 /** The chat with the project's lead: the one that the last yes was given in, or its first. */
 const leadOf = (id, yes) => yes?.conversation || [...page.kept.conversations.values()].filter((one) => one.project === id && !one.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0]?.id;
 
+const theirsToChange = 'what you said yes to. To change them, tell the lead.';
 const trying = (yes) => seeing(yes) === 'going' || tried(yes) === 'going';
 /** Whether the yes is shown line by line. While it isn't, what would be changed there is under More settings. */
 const inLines = (id) => { const on = onIn(id), yes = on || lastYes(id); return Boolean(yes) && !askedOf(id) && !(on && (trying(on) || seeing(on) === 'failed')); };
@@ -426,7 +432,8 @@ function row(id, field, running, more) {
 const fixed = (term, words, more) => [h('dt', {}, term), h('dd', {}, words ? code(words) : h('span', {}, 'Nothing'), more)];
 function mainSelect(id) {
   const at = told.get(id);
-  return select(id, 'main', (at.branches.length ? at.branches : [at.values.main]).map((one) => [one, one]), { 'aria-label': NAMES.main });
+  const described = ['hint-main', wrong[id]?.main && 'why-main'].filter(Boolean).join(' ');
+  return select(id, 'main', (at.branches.length ? at.branches : [at.values.main]).map((one) => [one, one]), { 'aria-label': NAMES.main, 'aria-describedby': described });
 }
 
 /** How it's set up, as the yes that counts has it: what was found, how it went and the way to have it looked at again. */
@@ -439,8 +446,9 @@ function howSetUp(id, at) {
   if (asked) return [line('The lead has found how. ', h('b', {}, 'It waits for your yes.')), open('Read and answer', 'btn yes')];
   if (!yes) return [line('Not set up yet. The lead does it when you next plan here: it finds how the project is run and checked, and asks you once.'), go('setup', () => setup.tell(ctx, lead, 'I\'d like to set this project up. Look up how it\'s run and checked, and ask me.'), 'btn', 'Set it up now')];
   const { about, outcome } = yes, app = seeing(yes), checks = tried(yes), see = outcome.see || {};
-  if (on && trying(yes)) return [line('ae is trying it now.'), open('See how it goes')];
-  if (on && app === 'failed') return [h('p', {}, h('b', {}, '! Agents can\'t see this app. '), see.why, ' Planning here waits.'), h('div', { class: 'acts' }, open('See what to do', 'btn go'), go('tryagain', () => page.tell(() => api.post('retry', { decision: yes.id, part: 'try' })), 'btn', 'Try again'))];
+  const covered = on && about.page_command && hint(`Its app's command, address, files and fetch command are ${theirsToChange}`);
+  if (on && trying(yes)) return [line('ae is trying it now.'), covered, open('See how it goes')];
+  if (on && app === 'failed') return [h('p', {}, h('b', {}, '! Agents can\'t see this app. '), see.why, ' Planning here waits.'), covered, h('div', { class: 'acts' }, open('See what to do', 'btn go'), go('tryagain', () => page.tell(() => api.post('retry', { decision: yes.id, part: 'try' })), 'btn', 'Try again'))];
   const ran = { passed: 'Passed', failed: 'Didn\'t pass when ae tried it', anyway: 'Didn\'t pass, and you said to go on' }[checks];
   const theirs = about.own?.length > 0 && h('small', {}, `${about.own.join(', ')} is your own data.`);
   const editable = !at.why_not, stays = editable && valueOf(id, 'stays') === 'yes' && !at.gone;
@@ -448,7 +456,7 @@ function howSetUp(id, at) {
     if (!about.page_command) return [h('dt', {}, 'The app'), h('dd', {}, at.values?.page_command ? 'Run as set under More settings.' : 'No screen yet. ae asks when the first one appears.')];
     if (on || !editable) {
       return [fixed(NAMES.page_command, about.page_command), fixed(NAMES.page_address, about.page_address), fixed(NAMES.page_files, about.page_files, theirs),
-        fixed(NAMES.page_setup, about.page_setup, on && h('small', {}, 'These four are what you said yes to. To change them, tell the lead.'))];
+        fixed(NAMES.page_setup, about.page_setup, on && h('small', {}, `These four are ${theirsToChange}`))];
     }
     return APP.map((field) => row(id, field, null));
   };

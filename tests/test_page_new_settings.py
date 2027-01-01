@@ -585,3 +585,40 @@ def test_links_down_the_page_and_what_a_project_never_set_up_has_under_more():
     """)
     assert got[0] == ["Work", "How it's set up", "More settings"]
     assert {"pcheck_command", "ppage_command", "ppage_data", "pcopy_env_files"} <= set(got[1])
+
+
+# What the review of ticket 368 found.
+
+
+def test_what_was_typed_for_the_app_is_not_saved_once_a_yes_covers_it():
+    got = project(f"""
+        await hit('pmore'); await types('ppage_command', 'x');
+        await comes({{ decisions: [{json.dumps({**APPON, "state": "answered"})}] }}); await save(); out.push(saves(), bar().textContent);
+    """.replace("await comes", "await (async (more) => { hears.then({ ...none(), rev: ++rev, ...more }); await settle(); await settle(); })"), switches=[])
+    assert got[0] == [] and "Your yes covers its app now" in got[1] and "→ x" in got[1]
+
+
+def test_escape_while_it_saves_keeps_what_was_typed():
+    got = project("""
+        await hit('changep|check_command'); await types('pcheck_command', 'x'); let then;
+        answers.save_project = async () => { await new Promise((done) => { then = done; }); return { why_not: 'The disk is full.' }; };
+        const going = byF('savesettings').onclick({}); await settle(); await esc(); then(); await going; await settle(); await settle();
+        out.push(bar().textContent, String(field('pcheck_command').value), location.hash);
+    """, switches=[APPON])
+    assert "The disk is full." in got[0] and got[1:] == ["x", AT]
+
+
+@pytest.mark.parametrize("see", ["failed", "going"])
+def test_why_the_app_cannot_be_changed_is_said_also_while_it_is_tried_or_could_not_be_seen(see):
+    yes = {**APPON, "outcome": {"try": {"state": "passed"}, "see": {"state": see, "why": "It did not start."}}}
+    got = project("out.push(view().textContent);", switches=[yes])
+    assert "what you said yes to. To change them, tell the lead." in got[0]
+
+
+def test_enter_leaves_the_keyboard_on_the_box_and_the_main_branch_has_its_help():
+    got = project("""
+        await hit('pmore'); await types('ppage_data', 'data'); document.activeElement = document.body;
+        field('ppage_data').onkeydown({ key: 'Enter' }); await settle(); out.push(document.activeElement === field('ppage_data'));
+        await hit('changep|main'); out.push(field('pmain').attrs['aria-describedby']);
+    """, switches=[APPON])
+    assert got == [True, "hint-main"]
