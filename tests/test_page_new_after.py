@@ -119,3 +119,31 @@ def test_an_old_bookmark_of_a_talk_opens_its_chat():
                       "conversations: [{ id: 'c1', rev: 1, project: 'p', made: '1', stream: null, title: '', away: null, seen: 0 }] });"
                       "answers.conversation = () => ({ entries: [], decisions: [], earlier: 0, more: false, of: {} });")
     assert at == "#chat/c1"
+
+
+# What the review found.
+
+# A chat of a builder at the work `t`, with one answer that has a command in it.
+BUILDER = (
+    "const chats = { ...none(), rev, problem: '', projects: [{ id: 'p', rev: 1, name: 'p', folders: [], settings: '' }], "
+    "conversations: [{ id: 'c1', rev: 1, project: 'p', made: '1', stream: null, title: '', away: null, seen: 9, attempt: 'a1' }], "
+    "attempts: [{ id: 'a1', rev: 1, task: 't', stage: 's1', role: 'builder', number: 1, state: 'finished' }] };"
+    "answers.state = () => chats;"
+    "answers.conversation = () => ({ entries: [{ id: 'e1', rev: 1, conversation: 'c1', session: 's', place: 1, kind: 'message', by: 'lead', "
+    "text: 'Run:\\n\\n```\\nmake check\\n```', state: 'done', made: '2026-03-01T10:00:00Z', design_set: null, data: {} }], "
+    "decisions: [], earlier: 0, more: false, of: {} });"
+)
+
+
+def test_a_command_in_an_answer_has_a_button_that_copies_it():
+    copied, = page("const chat = document.getElementById('chat'); let got; "
+                   "Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (text) => { got = text; } } } });"
+                   "await chat.querySelectorAll('button').find((one) => one.textContent === 'Copy').onclick(); await settle(); out.push(got);",
+                   at="#chat/c1", before=BUILDER)
+    assert copied == "make check"
+
+
+def test_what_was_typed_to_a_builder_on_the_page_before_is_in_the_box():
+    box, = page("out.push(document.getElementById('chat').querySelector('textarea').value);", at="#chat/c1",
+                before=BUILDER + "kept['ae-drafts'] = JSON.stringify({ 'w-s1': 'Use the old colours.' });")
+    assert box == "Use the old colours."

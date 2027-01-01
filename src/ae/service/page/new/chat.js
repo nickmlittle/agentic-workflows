@@ -188,6 +188,7 @@ export async function show(conversation, context, plan = '', at = '') {
   }
   if (changed) {
     build();
+    oldDraft(id);
     parts.box.value = drafts[keyOf(id)] || '';
     grow();
   }
@@ -299,6 +300,13 @@ function look() {
 function keyOf(conversation) {
   const attempt = ctx.kept.attempts.get(ctx.kept.conversations.get(conversation)?.attempt);
   return attempt?.role === 'builder' ? `task:${attempt.task}` : conversation;
+}
+/** The page before kept what was typed to whoever is at a step under the step's own name. */
+function oldDraft(conversation) {
+  const old = `w-${ctx.kept.attempts.get(ctx.kept.conversations.get(conversation)?.attempt)?.stage}`;
+  if (!drafts[old]) return;
+  draft(keyOf(conversation), [drafts[keyOf(conversation)], drafts[old]].filter(Boolean).join('\n'));
+  draft(old, '');
 }
 /** A later try of the work has this builder's place. */
 const superseded = (it) => it.attempt?.role === 'builder' && [...ctx.kept.attempts.values()].some((one) => one.task === it.attempt.task && one.role === 'builder' && one.number > it.attempt.number);
@@ -437,7 +445,7 @@ function cameOf(step) {
 
 function item(it, one) {
   if (one.k === 'me') return h('div', { class: 'me' }, h('p', {}, one.text));
-  if (one.k === 'lead') return h('div', { class: 'reply' }, prose(one.text, { live: one.live }));
+  if (one.k === 'lead') return h('div', { class: 'reply' }, prose(one.text, { live: one.live, copy: one.id }));
   if (one.k === 'act') {
     const last = one.steps.at(-1);
     const head = one.live ? (last ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 80)}` : 'Thinking') : rules.sumUp(one.steps);

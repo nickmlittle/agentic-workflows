@@ -296,6 +296,9 @@ body[data-view="chat"].planned .chat { margin-right: 372px; }
 .prose ul { list-style: disc; }
 .prose pre { max-height: none; }
 .prose table { display: block; overflow-x: auto; border-collapse: collapse; }
+/* A command or prompt in an answer, with its Copy button. */
+.prose .block { height: auto; padding: 0; }
+.prose .block > button.plain { align-self: flex-end; min-height: 32px; color: var(--quiet); font-size: var(--fs-small); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .prose td, .prose th { padding: 2px var(--space-sm); border: 1px solid var(--line); text-align: left; }
 .prose a { text-decoration: underline; }
 .quietline, .act { color: var(--quiet); font-size: var(--fs-small); line-height: 20px; }
@@ -459,6 +462,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .asked { grid-template-columns: minmax(0, 1fr); }
   .do { justify-content: flex-start; max-width: none; }
   .btn, a.block { min-height: 44px; }
+  .prose .block > button.plain { min-height: 44px; min-width: 44px; }
   .tick { display: flex; min-height: 44px; align-items: center; }
   .tick input { margin-top: 0; }
   .covered .tick + p, .covered .tick + dl { margin-top: 0; }

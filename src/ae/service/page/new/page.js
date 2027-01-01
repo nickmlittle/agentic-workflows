@@ -434,7 +434,9 @@ function held(where) {
  *  told, or else the screen of the work. */
 function doneLink(one, f) {
   if (!one.task) return one.title;
-  const chat = one.chat || one.conversation;
+  // Where tidying left its folder, the chat that asked for it doesn't say why. The work's own screen does.
+  const left = !['', 'yes', 'kept', undefined].includes(kept.tasks.get(one.task)?.tidied);
+  const chat = one.chat || (!left && one.conversation);
   return h('a', { class: 'underlined', href: chat ? says.talk(chat) : says.piece(one.task), 'data-f': f }, one.title);
 }
 

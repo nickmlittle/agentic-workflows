@@ -164,3 +164,24 @@ def test_a_browser_that_cannot_make_one_is_not_said_to_have_them_on():
         await press_(); out.push(text(), document.getElementById('tell').textContent);
     """.replace("press_()", "hits('Turn them on')"))
     assert "Alerts are blocked" in words and "alerts blocked" in words and told_ != "Alerts are on."
+
+
+# A question of the lead of a project, as it comes up.
+ASKS = """
+const ask = (id, more = {}) => ({ id, rev: rev + 1, project: 'p', conversation: 'lead', kind: 'question', state: 'open', question: 'SECRET?', about: {}, options: [], pick: [], choices: null, asked: later(), outcome: {}, ...more });
+const asks = async (...each) => { decisions_ = [...decisions_, ...each]; await change({ decisions: each }); };
+"""
+
+
+def test_several_at_once_are_one():
+    got, = alerts(ASKS + "away(); await asks(ask('q')); await passes(1000); await asks(ask('r')); await passes(3000); out.push(told());",
+                  at="#now", on=True, how="granted")
+    assert len(got) == 1 and got[0][1].count("The lead has a question.") == 2
+
+
+def test_what_another_page_told_or_showed_is_not_told_again():
+    got, ids = alerts(ASKS + """
+        away(); await asks(ask('q')); kept['ae-alerted'] = JSON.stringify(['asks q']); await passes(3000); const first = told();
+        await asks(ask('n')); await passes(3000); out.push([...first, ...told()], JSON.parse(kept['ae-alerted']));
+    """, at="#now", on=True, how="granted")
+    assert got == [["shop", "The lead has a question."]] and ids == ["asks q", "asks n"]

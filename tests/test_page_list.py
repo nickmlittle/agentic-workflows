@@ -177,3 +177,16 @@ def test_on_a_phone_the_keyboard_cant_reach_what_the_panel_covers():
             await opened('d1'); out.push(held()); await opened(''); location.replace('#now'); await settle(); out.push(held());
         """, phone=phone)
         assert seen == [[covered, covered], [False, False]]
+
+
+@pytest.mark.parametrize("tidied, where", [("yes", "#chat/c"), ("An agent is still in it.", "#work/t")])
+def test_a_finished_piece_with_no_chat_of_a_builder_goes_where_there_is_something_to_see(tidied, where):
+    href, = screen(f"""
+        const was = answers.now; answers.now = () => {{ const it = was(); const [stream] = it.projects[0].streams;
+          Object.assign(stream, {{ finished: [{{ task: 't', ticket: '5', title: 'A till' }}], done: 1 }});
+          it.done = [{{ task: 't', ticket: '5', title: 'A till', conversation: 'c', chat: null, ended: '2', project: 'p', stream: 's' }}]; return it; }};
+        rev++; hears.then({{ ...none(), rev, tasks: [{{ id: 't', project: 'p', title: 'A till', state: 'done', tidied: {json.dumps(tidied)} }}] }}); await settle();
+        await main().querySelector('button[data-f="in:s"]').onclick(); await settle();
+        out.push(main().querySelector('a[data-f="was:5"]').getAttribute('href'));
+    """)
+    assert href == where
