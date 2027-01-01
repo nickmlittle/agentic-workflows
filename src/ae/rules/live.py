@@ -1,0 +1,150 @@
+"""The live plan of a project: its tickets in one order, most wanted first, and builds that are cut from the top. Every
+function gives a new plan and the words that say what it did, and changes nothing that it was given.
+
+The tickets are the tracker's. A plan keeps only where each stands: `backlog`, and each build's `tickets`, as numbers.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, Sequence
+
+from ae.errors import AeError
+
+Plan = dict[str, Any]
+
+BACKLOG, A_NEW_BUILD, FOLLOW_UP = "backlog", "new", "follow"
+# `plain` are those that were given no label, and `dropped` those that were dropped from here, with what they were.
+NEW: Plan = {"backlog": [], "builds": [], "plain": [], "dropped": [], "next": 1}
+PRIORITIES = {"high": 0, "medium": 1, "low": 2}
+
+
+def seen(plan: Plan, tickets: Sequence[dict[str, Any]]) -> Plan:
+    """The plan with the tickets that are there now: any that nobody placed joins the end of the backlog, and what isn't
+    there is left out. `titles` is for what's said."""
+    plan = copy.deepcopy(plan)
+    titles = {one["id"]: one["title"] for one in tickets}
+    placed: set[str] = set()
+
+    def there(numbers: list[str]) -> list[str]:
+        found = [one for one in numbers if one in titles and one not in placed]
+        placed.update(found)
+        return found
+
+    for build in plan["builds"]:
+        build["tickets"] = there(build["tickets"])
+    plan["builds"] = [one for one in plan["builds"] if one["tickets"]]
+    plan["backlog"] = there(plan["backlog"])
+    new = sorted((one for one in tickets if one["id"] not in placed),
+                 key=lambda one: (PRIORITIES.get(one["priority"], 1), len(one["id"]), one["id"]))
+    plan["backlog"] += [one["id"] for one in new]
+    plan["titles"] = titles
+    return plan
+
+
+def _build(plan: Plan, id: str) -> dict[str, Any]:
+    found = next((one for one in plan["builds"] if one["id"] == id), None)
+    if found is None:
+        raise AeError("That build isn't there any more.", "Look at the list as it is now.")
+    return found
+
+
+def _list(plan: Plan, key: str) -> list[str]:
+    return plan["backlog"] if key == BACKLOG else _build(plan, key)["tickets"]
+
+
+def _where(plan: Plan, ticket: str) -> str:
+    if ticket in plan["backlog"]:
+        return BACKLOG
+    found = next((one["id"] for one in plan["builds"] if ticket in one["tickets"]), "")
+    if not found:
+        raise AeError("That ticket isn't on the list any more.", "Look at the list as it is now.")
+    return found
+
+
+def quoted(plan: Plan, ticket: str) -> str:
+    return f"“{plan['titles'][ticket]}”"
+
+
+def plural(count: int) -> str:
+    return f"{count} ticket{'' if count == 1 else 's'}"
+
+
+def _new_build(plan: Plan, after: str, name: str) -> dict[str, Any]:
+    build = {"id": f"b{plan['next']}", "from": after, "name": name, "outcome": "", "tickets": []}
+    plan["next"] += 1
+    if after:
+        found = _build(plan, after)
+        build["name"] = f"{found['name']}: follow-up"
+        plan["builds"].insert(plan["builds"].index(found) + 1, build)
+    else:
+        plan["builds"].append(build)
+    return build
+
+
+def take_out(plan: Plan, ticket: str) -> None:
+    """Off whichever list it's on, in place."""
+    _list(plan, _where(plan, ticket)).remove(ticket)
+
+
+def _without_empty(plan: Plan) -> None:
+    plan["builds"] = [one for one in plan["builds"] if one["tickets"]]
+
+
+def move(plan: Plan, tickets: Sequence[str], to: str, before: str = "", top: bool = False, after: str = "") -> tuple[Plan, str]:
+    """Tickets go to a build, the backlog or a new build: before one that's there, to the top, or else to the end. With
+    `after`, the new build is that one's follow-up."""
+    plan = copy.deepcopy(plan)
+    tickets = list(dict.fromkeys(tickets))
+    if not tickets:
+        raise AeError("Move what?", "Pick a ticket first.")
+    was = [_where(plan, one) for one in tickets]
+    one = quoted(plan, tickets[0]) if len(tickets) == 1 else plural(len(tickets))
+    before = "" if before in tickets else before
+    # Within one list it's a change of order, and said as that.
+    step = ""
+    if len(tickets) == 1 and was == [to]:
+        old = _list(plan, to).index(tickets[0])
+        step = "to the top" if top else ""
+    if to != A_NEW_BUILD:
+        _list(plan, to)  # refused while nothing has been taken out
+    name = plan["titles"][tickets[0]] if len(tickets) == 1 else "New build"
+    new = _new_build(plan, after, name) if to == A_NEW_BUILD else None
+    for each in tickets:
+        take_out(plan, each)
+    place = _list(plan, new["id"] if new else to)
+    at = place.index(before) if before in place else 0 if top else len(place)
+    place[at:at] = tickets
+    _without_empty(plan)
+    if new:
+        said = f"Moved {one} to a follow-up." if after else f"Put {one} in a new build."
+    elif was == [to] * len(tickets):
+        step = step or ("up" if len(tickets) == 1 and at < old else "down")
+        said = f"Moved {one} {step}."
+    else:
+        said = f"Moved {one} to {'the backlog' if to == BACKLOG else _build(plan, to)['name']}."
+    return plan, said
+
+
+def cancel(plan: Plan, build: str, to: str) -> tuple[Plan, str]:
+    """A build that hasn't started goes: its tickets to the top of the backlog, or into a follow-up of it."""
+    plan = copy.deepcopy(plan)
+    found = _build(plan, build)
+    rest = found["tickets"]
+    if to == FOLLOW_UP:
+        _new_build(plan, build, "")["tickets"] = rest
+        went = "into a follow-up"
+    else:
+        plan["backlog"][:0] = rest
+        went = "to the top of the backlog"
+    plan["builds"].remove(found)
+    return plan, f"Cancelled {found['name']}. {plural(len(rest))} went {went}."
+
+
+def rename(plan: Plan, build: str, name: str, outcome: str) -> tuple[Plan, str]:
+    plan = copy.deepcopy(plan)
+    name, outcome = " ".join(name.split()), " ".join(outcome.split())
+    if not name:
+        raise AeError("A build needs a name.")
+    _build(plan, build).update(name=name, outcome=outcome)
+    return plan, f"Renamed to {name}."

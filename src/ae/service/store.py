@@ -59,6 +59,7 @@ TOLD = {
     ),
     "stream_ticket": ("id", "project", "ticket", "stream", "title", "status", "rev"),
     "plan": ("id", "project", "conversation", "stream", "content", "made", "rev"),
+    "live": ("id", "project", "content", "rev"),
     "held_start": ("id", "project", "conversation", "entry", "line", "repo", "parts", "at", "state", "why", "made", "rev"),
     "decided": ("id", "project", "stream", "what", "why", "back", "made", "conversation", "ticket", "how", "changed", "undoing", "rev"),
     "stage": (
@@ -1766,6 +1767,19 @@ class Store:
                 self._put_if_new("task", task, stream=its[task["ticket"]])
             elif task["ticket"] and task["stream"] in looked:
                 self._put_if_new("task", task, stream=None)
+
+    def live(self, project: str) -> Row | None:
+        """Where its tickets stand on Plan and backlog. None before anything was changed there."""
+        with self._reading():
+            return next((one["content"] for one in self._all("live", "project = ?", project)), None)
+
+    def set_live(self, project: str, content: Row) -> None:
+        with self._change():
+            its = next(iter(self._all("live", "project = ?", project)), None)
+            if its:
+                self._put("live", its["id"], content=content)
+            else:
+                self._add("live", project=project, content=content)
 
     def streams(self, project: str) -> list[Row]:
         """All of a project, in the order that they're to be done."""

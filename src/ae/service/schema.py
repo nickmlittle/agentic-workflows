@@ -715,6 +715,15 @@ STEPS: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
             rev INTEGER NOT NULL
         )""",
     ),
+    (
+        # Where each ticket of a project stands on Plan and backlog, and its builds: `ae.rules.live`.
+        """CREATE TABLE live (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL UNIQUE REFERENCES project (id),
+            content TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+    ),
 )
 
 

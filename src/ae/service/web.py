@@ -35,7 +35,7 @@ from urllib.parse import parse_qsl
 from ae import settings
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import designs, known, looking, preferences, prototypes, reviewed, screens_tried, shut_in, walk
+from ae.service import designs, known, live, looking, preferences, prototypes, reviewed, screens_tried, shut_in, walk
 from ae.service.desk import as_row, tickets_of
 from ae.service.store import Store, with_pictures
 
@@ -90,6 +90,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "prototype": ({"project": TEXT, "place": TEXT}, {}),
     "health": ({"project": TEXT}, {}),
     "backlog": ({"project": TEXT}, {}),
+    "live": ({"project": TEXT}, {}),
     "settings": ({}, {}),
     "project_settings": ({"project": TEXT}, {}),
     "worktrees": ({"project": TEXT}, {}),
@@ -168,6 +169,15 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "screen_do": ({"screen": TEXT, "act": NAMED}, {}),
     "screen_close": ({"screen": TEXT}, {}),
     "pick_up": ({}, {"entry": TEXT, "set": TEXT}),
+    "live_add": ({"project": TEXT, "title": TEXT}, {"label": TEXT}),
+    "live_move": ({"project": TEXT, "tickets": TEXTS, "to": TEXT}, {"before": TEXT, "top": SWITCH, "after": TEXT}),
+    "live_edit": ({"project": TEXT, "ticket": TEXT}, {"title": TEXT, "text": TEXT, "label": TEXT}),
+    "live_split": ({"project": TEXT, "ticket": TEXT, "first": TEXT, "second": TEXT}, {}),
+    "live_drop": ({"project": TEXT, "ticket": TEXT}, {}),
+    "live_put_back": ({"project": TEXT, "ticket": TEXT}, {}),
+    "live_rename": ({"project": TEXT, "build": TEXT, "name": TEXT}, {"outcome": TEXT}),
+    "live_cancel": ({"project": TEXT, "build": TEXT, "to": TEXT}, {}),
+    "live_undo": ({"project": TEXT, "press": TEXT}, {}),
     "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
     "save_project": ({"project": TEXT, "changed": NAMED, "agreed": TEXTS}, {"mark": TEXT}),
 }
@@ -242,6 +252,7 @@ class Requests:
         self._prototypes = prototypes.Prototypes(store)
         self._screens = screens_tried.Screens(store)
         self._preferences = preferences.Preferences(store, lambda: runner.tools())
+        self._live = live.Live(store)
         self._clears, self._making, self._looking_over = None, threading.Lock(), threading.Lock()
         self._backlogs: dict[str, dict] = {}  # project -> the last list of its tickets that was read
         self._looked: dict[str, float] = {}  # project -> when its epics were last looked at
@@ -339,6 +350,39 @@ class Requests:
             "tickets": [{**as_row(one.ticket), "comments": [each.text for each in one.ticket.comments],
                          "blocked_by": list(one.ticket.blocked_by), "made": one.made, "closed": one.closed} for one in kept]}
         return answer
+
+    # Plan and backlog: see `ae.service.live`.
+
+    def live(self, project: str) -> dict:
+        return self._live.view(project)
+
+    def live_add(self, project: str, title: str, label: str = "") -> dict:
+        return self._live.add(project, title, label)
+
+    def live_move(self, project: str, tickets: list[str], to: str, before: str = "", top: bool = False, after: str = "") -> dict:
+        return self._live.move(project, tickets, to, before, top, after)
+
+    def live_edit(self, project: str, ticket: str, title: str | None = None, text: str | None = None,
+                  label: str | None = None) -> dict:
+        return self._live.edit(project, ticket, title, text, label)
+
+    def live_split(self, project: str, ticket: str, first: str, second: str) -> dict:
+        return self._live.split(project, ticket, first, second)
+
+    def live_drop(self, project: str, ticket: str) -> dict:
+        return self._live.drop(project, ticket)
+
+    def live_put_back(self, project: str, ticket: str) -> dict:
+        return self._live.put_back(project, ticket)
+
+    def live_rename(self, project: str, build: str, name: str, outcome: str = "") -> dict:
+        return self._live.rename(project, build, name, outcome)
+
+    def live_cancel(self, project: str, build: str, to: str) -> dict:
+        return self._live.cancel(project, build, to)
+
+    def live_undo(self, project: str, press: str) -> dict:
+        return self._live.undo(project, press)
 
     def project(self, name: str, folders: list[str], once: str) -> dict:
         # As people write them. From `~` on, it's this laptop's own user.

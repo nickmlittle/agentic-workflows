@@ -11,6 +11,8 @@ export function route(hash) {
     if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }), ...(at && { at: decodeURIComponent(at) }) };
     // `#backlog/<project>`, and `#backlog/<project>/<ticket>` with one open.
     if (view === 'backlog' && id) return { view, project: decodeURIComponent(id), id: plan ? decodeURIComponent(plan) : '' };
+    // `#plan/<project>`: Plan and backlog.
+    if (view === 'plan' && id) return { view, project: decodeURIComponent(id) };
     if (view === 'health' && id) return { view, project: decodeURIComponent(id) };
     if (view === 'work' && id) return { view, id: decodeURIComponent(id), ...(plan && { step: decodeURIComponent(plan) }) };
     if (view === 'now' && id) return { view, id: decodeURIComponent(id) };
