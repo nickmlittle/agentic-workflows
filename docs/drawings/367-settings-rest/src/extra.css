@@ -1,0 +1,23 @@
+/* What this drawing adds to the app's own sheets. */
+.settings .found { align-items: baseline; row-gap: var(--space-sm); }
+.found .val { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-md); }
+.found .val > code, .found .val > span { min-width: 0; overflow-wrap: anywhere; }
+.found dd small.next { color: var(--ink); }
+.found .edit { display: grid; gap: 6px; justify-items: start; }
+.found .edit input, .found .edit select { justify-self: stretch; }
+.found .edit select { justify-self: start; min-width: 200px; }
+.settings .linky { color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; font-size: var(--fs-small); min-height: 24px; }
+.settings .fold2 { display: grid; gap: var(--space-xl); justify-items: stretch; }
+.settings .fold2 > h3 { color: var(--ink-strong); font-weight: var(--fw-find); margin-bottom: calc(-1 * var(--space-md)); padding-top: var(--space-md); border-top: 1px solid var(--line); }
+.settings .fold2 > h3:first-child { border-top: 0; padding-top: 0; }
+.settings .fold2 > h3 + .hint { margin-top: calc(-1 * var(--space-sm)); }
+.settings .morehead { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.settings .tick.off { cursor: default; color: var(--quiet); }
+.note2 { position: fixed; left: 50%; bottom: 72px; z-index: 30; translate: -50% 0; margin: 0; padding: 8px 12px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r); font-size: var(--fs-small); white-space: nowrap; }
+@media (max-width: 899px) {
+  .settings .linky, .settings .morehead { min-height: 44px; }
+  .found .edit input, .found .edit select { min-height: 44px; }
+  .settings .few span, .settings input[type="text"], .settings select { min-height: 44px; }
+  .settings .savebar { max-height: 40vh; }
+}
+.settings .morehead + .hint { margin-top: calc(-1 * var(--space-lg)); }
