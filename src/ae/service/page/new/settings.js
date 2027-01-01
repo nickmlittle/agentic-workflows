@@ -534,10 +534,11 @@ function go(tab, project = '') { location.hash = hashOf(tab, project); }
 const touched = (tab) => [...edits].some(([scope, all]) => (scope !== LAPTOP ? tab === 'projects' : Object.keys(all).some((field) => (GENERAL.test(field) ? 'general' : 'tools') === tab)));
 
 function saveBar() {
+  const column = `in${route(location.hash).id === 'projects' ? ' wide' : ''}`; // the projects' form stands beside their list
   if (asking) {
     const [head, ...rest] = asking.question.split('\n').sort((a, b) => b.endsWith('?') - a.endsWith('?'));
     const left = pending();
-    return h('div', { class: 'savebar ask2', role: 'group', 'aria-label': head }, h('div', { class: 'in' }, h('h3', { tabindex: '-1' }, `${nameOf(asking.scope)}: ${head}`), rest.map((one) => h('p', {}, one)),
+    return h('div', { class: 'savebar ask2', role: 'group', 'aria-label': head }, h('div', { class: column }, h('h3', { tabindex: '-1' }, `${nameOf(asking.scope)}: ${head}`), rest.map((one) => h('p', {}, one)),
       saved && h('div', { class: 'said' }, h('p', { class: 'muted' }, 'Already saved:'), listed(saved.list)),
       left.length > 0 && h('div', { class: 'said' }, h('p', { class: 'muted' }, 'Yes saves:'), listed(left)),
       h('div', { class: 'acts' }, button('Yes, and save', agree, 'btn yes', { disabled: page.down, 'data-f': 'agree' }), button('No, go back', goBack, 'btn', { 'data-f': 'goback' }))));
@@ -547,7 +548,7 @@ function saveBar() {
   const held = Object.keys(wrong).filter((scope) => wrong[scope].tickets?.includes('Change this once')).map(nameOf);
   const close = () => button('Close', () => { saved = null; page.draw(); $('sethead').querySelector('h1')?.focus({ preventScroll: true }); }, 'linky close', { 'data-f': 'closesaved' });
   const rest = down || failed || trouble || elsewhere.size > 0 || faults > 0 || list.length > 0;
-  return h('div', { class: 'savebar' }, h('div', { class: 'in' }, h('div', { class: 'said' },
+  return h('div', { class: 'savebar' }, h('div', { class: column }, h('div', { class: 'said' },
     saved && h('div', { class: 'part' }, h('p', {}, h('b', {}, 'Saved.'), ` ${whenItCounts(saved.list)} ${besides(saved.list)}`, close()), listed(saved.list)),
     rest && h('div', { class: 'part' },
       down && h('p', { class: 'bad', role: 'alert' }, 'ae isn\'t running. What you changed stays here, and can be saved once it\'s back.'),
@@ -592,7 +593,7 @@ export function draw(given) {
         words, touched(id) && h('span', { class: 'mine' }, h('i', { 'aria-hidden': 'true' }), h('span', { class: 'unseen' }, 'not saved'))))));
   }
 
-  const bar = [pending(), asking, saved, saving, trouble, failed, wrong, page.down, [...elsewhere]];
+  const bar = [tab, pending(), asking, saved, saving, trouble, failed, wrong, page.down, [...elsewhere]];
   if (fresher('settings:bar', bar)) redraw($('setbar'), saveBar());
 
   const typed = (all) => Object.entries(all || {}).map(([field, value]) => (TYPED.includes(field) ? field : [field, value]));
