@@ -215,6 +215,23 @@ def test_each_screen_remembers_its_own_panel_width(kept_for):
 
 
 @needs_node
+@pytest.mark.parametrize("opened", ["decided", "health", "settings"])
+def test_a_double_press_on_the_panels_edge_gives_half(opened):
+    # A change of size tells the window that its parts moved, and glides there unless less motion is asked for. The
+    # stand-ins can do neither, so the first is heard by nobody and less motion is what's asked.
+    set_ = (f"{WIDE}globalThis.dispatchEvent = () => true;\nkept['design-size:{opened}'] = 'full';\n"
+            "globalThis.matchMedia = (asked) => ({ matches: asked.includes('reduced-motion'), addEventListener() {} });\n")
+    twice = f"document.getElementById('screens').querySelector('[data-f=\"grab\"]').happen('dblclick'); await settle(); out.push({SIZE});"
+    if opened == "decided":
+        got = shows(f"{set_}await hit('decided:d1'); {twice}", at="#decided")
+    elif opened == "health":
+        got = health(f"{set_}await goes('#health/p'); await goes('#health/p/tests'); {twice}")
+    else:
+        got = settings(f"{set_}await hit('sec:general'); {twice}", at="#settings")
+    assert got == ["Half"]
+
+
+@needs_node
 @pytest.mark.parametrize("width, said", [("full", True), ("half", False)])
 def test_what_new_says_is_wrong_is_seen_also_where_the_flows_take_the_talks_place(width, said):
     got = page(f"""{WIDE}kept['design-size:writeup'] = '{width}';

@@ -4,7 +4,7 @@
 import * as alerts from 'ae:alerts';
 import * as its from 'ae:settings';
 import { Group, Link, ListLayout, Pane, Row, Button } from '../../design/react/index.js';
-import { down, openRow, ownSize, SIDE, shutRow } from '../shell.jsx';
+import { down, openRow, SIDE, shutRow } from '../shell.jsx';
 import { General, Tools } from './laptop.jsx';
 import { Mine } from './parts.jsx';
 import { Phone } from './phone.jsx';
@@ -110,7 +110,7 @@ export function Settings({ context, at, back }) {
     );
   }
   return (
-    <ListLayout name="settings" side={SIDE} kind={ownSize('settings')} banner={down(context)} opened={beside} foot={!beside && bar}
+    <ListLayout name="settings" side={SIDE} kind="settings" usual="half" banner={down(context)} opened={beside} foot={!beside && bar}
       head={<><button type="button" className="back narrow-only" data-f="setback" aria-label="Back" onClick={back}>‹</button><h1 tabIndex={-1}>Settings</h1></>}>
       <Group title="This laptop">
         {Object.entries(its.SECTIONS).map(([section, name]) => row(section, `sec:${section}`, name, about(section), touched(section), address(section)))}

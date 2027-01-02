@@ -14,15 +14,16 @@ export const Sizes = createContext(null);
 
 const kept = new Map(); /* for a browser that won't keep them */
 const recall = (kind) => {
-  try { return kept.get(kind) || localStorage.getItem(`design-size:${kind}`) || USUAL[kind]; } catch { return kept.get(kind) || USUAL[kind]; }
+  try { return kept.get(kind) || localStorage.getItem(`design-size:${kind}`); } catch { return kept.get(kind); }
 };
 const keep = (kind, size) => {
   kept.set(kind, size);
   try { localStorage.setItem(`design-size:${kind}`, size); } catch {}
 };
 
-/* What `kind` has to say of the screen `own` is in. Without a kind there are no sizes, and `phone` still holds. */
-export function useSizes(kind, own) {
+/* What `kind` has to say of the screen `own` is in. Without a kind there are no sizes, and `phone` still holds.
+   `ownUsual` is the size a kind that isn't listed above starts at and returns to. */
+export function useSizes(kind, own, ownUsual) {
   const [room, setRoom] = useState(() => ({ width: window.innerWidth, zone: 0, below: 0 }));
   const [drag, setDrag] = useState(null);
   const [, again] = useState(0);
@@ -59,7 +60,8 @@ export function useSizes(kind, own) {
   const phone = room.width < 900, active = Boolean(kind) && !phone, build = kind === 'build';
   const ladder = build ? ['contracted', 'standard', 'expanded'] : room.width >= HALF_FROM ? ['narrow', 'half', 'full'] : ['narrow', 'full'];
   const fit = (size) => (ladder.includes(size) ? size : ladder[0]);
-  const size = active ? drag?.size || fit(recall(kind)) : null;
+  const usual = USUAL[kind] || ownUsual;
+  const size = active ? drag?.size || fit(recall(kind) || usual) : null;
 
   /* How high or wide a size is, for where a drag can land. */
   const extent = (name) => {
@@ -124,7 +126,7 @@ export function useSizes(kind, own) {
 
   return {
     active, phone, build, size, ladder, drag, extent, set, start,
-    usual: () => set(ladder.includes(USUAL[kind]) ? USUAL[kind] : ladder[0]),
+    usual: () => set(fit(usual)),
     step: (by) => set(ladder[ladder.indexOf(size) + by]),
     /* Where a build is low, a question takes one line in Standard. */
     short: build && size === 'standard' && room.zone > 0 && room.zone / 2 < 390,

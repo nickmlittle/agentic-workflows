@@ -9,7 +9,7 @@ JavaScript in `src/ae/service/page`.
 | Folder | What's in it |
 | --- | --- |
 | `screens` | ae's five screens. `screens.css` is the little that's ae's own |
-| `design` | The design system's stylesheets and React parts, copied unchanged from its commit adec307 |
+| `design` | The design system's stylesheets and React parts, copied unchanged from its commit fdd50ee |
 
 `page/new/redraw.js` and `page/new/menus.js` are the design system's files from the same commit.
 
