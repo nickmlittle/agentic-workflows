@@ -27,7 +27,7 @@ export function plan(it, ctx) {
   };
   const id = it.id || about.plan; // the plan's row has the one, and a question about it the other
   const since = arrivals(`plan:${id}`, rowsOf(about), Date.now(), true);
-  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => moving(h('li', { 'data-row': `${id}:${one.id}` }, words(one, note(one, more(one)))), 'just', since(one.id))))];
+  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => moving(h('li', { 'data-row': `${id}:${one.id}`, 'data-f': `row:${id}:${one.id}` }, words(one, note(one, more(one)))), 'just', since(one.id))))];
   const waits = (one) => (one.waits || []).filter((id) => open.has(id)).map((id) => `waits for: ${open.get(id)}`);
   return [
     about.outcome && [h('h3', {}, 'Outcome'), h('p', { class: 'outcome' }, about.outcome)],

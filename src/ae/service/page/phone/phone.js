@@ -203,7 +203,7 @@ function pairScreen() {
   const removed = localStorage.getItem(PAIRED) === 'removed';
   const box = h('input', {
     id: 'code', 'data-f': 'code', class: ui.wrong ? 'wrong' : '', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: '9', placeholder: 'XXXX-XXXX',
-    oninput: () => { ui.code = box.value; }, onkeydown: (e) => { if (e.key === 'Enter') pair(); },
+    oninput: () => { ui.code = redraw.live(box).value; }, onkeydown: (e) => { if (e.key === 'Enter') pair(); },
   });
   box.value = ui.code;
   return h('main', { class: 'pair' },
@@ -377,9 +377,10 @@ function chatScreen(id) {
     h('h1', {}, h('span', { class: 'muted' }, `${project}, `), c?.title || 'New chat')));
   redraw(parts.talk, h('div', { class: 'column' },
     older.has(id) && press('earlier', () => { tell(() => fetchTalk(id, talks.get(id)), 'That didn\'t reach your Mac. Try again.'); }, 'underlined earlier', 'Earlier'),
-    shown.map((one) => (one.kind === 'note' ? h('p', { class: 'quietline' }, one.text)
-      : one.by === 'owner' ? h('div', { class: `me${one.state === 'waiting' ? ' waiting' : ''}` }, h('p', {}, one.text), one.state === 'waiting' && h('span', { class: 'quietline' }, 'Waiting to be read.'))
-        : h('div', { class: 'reply' }, prose(one.text)))),
+    // Each is named, so that earlier ones coming in don't take what's scrolled in it.
+    shown.map((one) => (one.kind === 'note' ? h('p', { class: 'quietline', 'data-f': `said:${one.id}` }, one.text)
+      : one.by === 'owner' ? h('div', { class: `me${one.state === 'waiting' ? ' waiting' : ''}`, 'data-f': `said:${one.id}` }, h('p', {}, one.text), one.state === 'waiting' && h('span', { class: 'quietline' }, 'Waiting to be read.'))
+        : h('div', { class: 'reply', 'data-f': `said:${one.id}` }, prose(one.text)))),
     working && !ui.down && h('p', { class: 'muted' }, turning(), 'Working'),
     ui.hint && h('p', { class: 'trouble', role: 'alert' }, ui.hint)));
   redraw(parts.to, h('span', {}, ui.down ? 'Your words are kept here' : `To ${other || `the ${project} lead`}`),
