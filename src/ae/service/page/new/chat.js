@@ -4,7 +4,7 @@
 import * as api from '../api.js';
 import { about } from './lead-chat.js';
 import * as built from './built.js';
-import { clock, draft, drafts, h, homeless, patch, prose, redraw, when } from '../kit.js';
+import { clock, draft, drafts, h, homeless, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
 import { many } from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
@@ -106,7 +106,7 @@ async function fetchNow(task) {
 }
 
 /** `pick` makes each step a button: `viewed` is the stage that's on screen, and `press` is given the step. */
-export function stepsInto(box, task, trouble, counted = false, pick = null) {
+export function stepsOf(task, trouble, counted = false, pick = null) {
   const one = task && works.get(task);
   const question = one && ctx.now?.waits.filter((w) => w.task === task && !w.quiet && (w.kind !== 'work' || one.task.base)).at(-1);
   const until = trouble?.how === 'limit' && trouble.until ? clock(trouble.until * 1000) : '';
@@ -116,7 +116,7 @@ export function stepsInto(box, task, trouble, counted = false, pick = null) {
   const stands = (step) => ({ done: 'Done: ', unsure: 'Done: ', waiting: 'Not started: ', skipped: 'Left out: ', going: 'Now: ' })[step.how] || '';
   // Done or dropped work is at no step.
   const still = shown && !shown.list.some((step) => step.current);
-  redraw(box, shown && [
+  return shown && [
     h('ol', { 'aria-label': 'Steps', class: still ? 'still' : '' }, shown.list.map((step) => {
       const viewed = pick?.viewed === step.stage;
       const inside = [h('span', { class: 'seg', 'aria-hidden': 'true' }),
@@ -131,7 +131,7 @@ export function stepsInto(box, task, trouble, counted = false, pick = null) {
       `${step.name}: `, h('span', { class: `words ${step.cls}` }, step.words || (step.how === 'waiting' ? 'not started' : 'done'))))),
     !still && skipped.length > 0 && h('p', { class: 'skips', 'aria-hidden': 'true' }, skipped.map((step) => `${step.name} ${step.words}`).join(' · ')),
     !counted && shown.tests.map((run) => h('p', { class: `words ${run.cls}` }, `${run.name}: ${run.words}`)),
-  ]);
+  ];
 }
 
 /** Goes to who was at a step: their chat, or the merge's screen. One that nobody was at only says so. */
@@ -153,7 +153,7 @@ export function looking(task) {
 const drawSteps = (it) => {
   const task = it?.task?.id;
   const pick = task && { viewed: looking(task)?.stage || it.attempt?.stage, press: (step) => toStep(task, step, it.conv.id) };
-  stepsInto(parts.steps, task, it?.trouble, it?.attempt?.role === 'builder', pick || null); // a builder's counts say how the tests are
+  redraw(parts.steps, stepsOf(task, it?.trouble, it?.attempt?.role === 'builder', pick || null)); // a builder's counts say how the tests are
 };
 
 /* ---- a review that isn't simply the first one's ---- */
@@ -515,11 +515,14 @@ function lookedAt(it) {
   return found;
 }
 
+/** Each part of the talk is named for what it shows, so that an update keeps what's scrolled or opened in it. */
+const called = (name, block) => [block].flat(9).filter(Boolean).map((el, n) => { el.dataset.f ??= `${name}:${n}`; return el; });
+
 function inTalk(it) {
-  const all = says.inShort(it.list).map((one) => ({ at: one.at, block: item(it, one) }));
+  const all = says.inShort(it.list).map((one) => ({ at: one.at, block: called(`said:${one.id}`, item(it, one)) }));
   for (const one of lookedAt(it)) {
     const later = all.findIndex((each) => each.at > one.at);
-    all.splice(later < 0 ? all.length : later, 0, one);
+    all.splice(later < 0 ? all.length : later, 0, { at: one.at, block: called(`seen:${one.at}`, one.block) });
   }
   return all.map((one) => one.block);
 }
@@ -529,7 +532,7 @@ function talkOf(it) {
   const reads = !ctx.down && flowSays.atWork(it.flow);
   const later = it.task && looking(it.task.id);
   if (later) return h('div', { class: 'column' }, h('p', { class: 'quietline' }, later.words));
-  return h('div', { class: 'column' },
+  return h('div', { class: 'column', 'data-f': `talk:${id}` },
     it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
     inTalk(it),
@@ -673,8 +676,6 @@ function beside(it, long) {
   const under = narrow.matches && has && sheet;
   document.getElementById('chat').classList.toggle('sided', under);
   if (under) box.style.setProperty('--under', `${parts.head.getBoundingClientRect().bottom}px`);
-  // Drawing it again makes a new element to scroll, which is put where the one before it was, for the same plan.
-  const of = `${id}:${it.asked?.about.plan || it.plan?.id}`, at = box.querySelector(':scope > .planned')?.scrollTop;
   redraw(box, has ? pane({
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: it.asked, here: id,
     mine: (w) => it.isPlans(w) && !talked.has(w.decision),
@@ -682,8 +683,6 @@ function beside(it, long) {
   }, ctx.forCards('', { phone: narrow.matches, shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
   const scrolls = box.querySelector(':scope > .planned');
   if (!scrolls) return;
-  if (box.dataset.of === of && at) scrolls.scrollTop = at;
-  box.dataset.of = of;
   bring(scrolls, matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
@@ -762,7 +761,7 @@ function drawCounts(it) {
   };
   const row = built.row(one, files, { narrow: narrow.matches, down: ctx.down, shown: counted, pick });
   redraw(parts.counts, row);
-  if (counted && !row?.querySelector(`[data-f="count:${counted}"]`)) counted = '';
+  if (counted && !parts.counts.querySelector(`[data-f="count:${counted}"]`)) counted = '';
   return counted ? built.panel(counted, one, { files, down: ctx.down, entries: it.entries, draw, shut: shutCounts }) : null;
 }
 
@@ -774,20 +773,13 @@ function drawFlow(it, long, panel) {
   const flow = it.flow, box = document.getElementById('chat');
   const steps = Boolean(flow) && !says.hasPane(it), written = steps || Boolean(long);
   const on = narrow.matches && (Boolean(long) || (steps && flows.onPane(flow)));
-  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', steps && !long && flows.soFar(flow) && 'sofar', steps && !long && flows.wide(flow) && 'wide', on && 'on-pane'].filter(Boolean).join(' ');
+  box.className = ['chat', box.className.split(' ').filter((one) => ['paged', 'sided'].includes(one)).join(' '), flow && 'flowed', written && 'written', long && 'answering', steps && !long && flows.soFar(flow) && 'sofar', steps && !long && flows.wide(flow) && 'wide', on && 'on-pane', panel && 'counted'].filter(Boolean).join(' ');
   redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && steps) : []);
-  box.classList.toggle('counted', Boolean(panel));
   if (panel) {
-    // Only what changed is drawn again, so that what's being read stays where it was.
-    const had = parts.writeup.querySelector('.panel');
-    if (had?.dataset.id === panel.dataset.id) patch(had, panel);
-    else redraw(parts.writeup, panel);
+    redraw(parts.writeup, panel);
     return narrow.matches;
   }
-  // What was read of a long one stays where it was.
-  const read = parts.writeup.querySelector('.read'), at = read?.dataset.id === long?.decision && read?.scrollTop;
   redraw(parts.writeup, long ? answering(it, long) : steps ? flows.writeup(flow, ctx) : []);
-  if (at) parts.writeup.querySelector('.read').scrollTop = at;
   return on;
 }
 

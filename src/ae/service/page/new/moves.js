@@ -1,16 +1,30 @@
-// What moves, and for how long. The page is drawn again whenever something changes, which makes new elements, so each
-// is told how far along its movement is already: it goes on from there and never starts over. How it moves is in
-// `look.css`, where nothing moves if the computer asks for less movement.
+// What moves, and for how long. A drawing again keeps most elements and makes some anew, so each says when its movement
+// began. The one that's new is told how far along that is: it goes on from there and never starts over. One that stayed
+// is left alone, as telling it again would make it jump. How it moves is in `look.css`, where nothing moves if the
+// computer asks for less movement.
 
 const TURN = 180, ARRIVES = 1600, ROUND = 1600; // ms: a chevron's turn, a highlight and one round of the working mark
+const NOW_AND_THEN = 50; // ms: two drawings a moment apart can work out the same beginning this far apart
 
 /** Gives `el` the movement `cls`, `since` ms into it. None if that's null. */
 export function moving(el, cls, since) {
   if (since === null) return el;
   el.classList.add(cls);
-  el.style.animationDelay = `-${since}ms`;
+  el.setAttribute('data-since', Date.now() - since);
   return el;
 }
+
+const told = new WeakMap(); // element on screen -> when the movement it was told of began
+
+globalThis.document?.addEventListener('redraw:done', (e) => {
+  for (const el of e.target.querySelectorAll('[data-since]')) {
+    const began = Number(el.getAttribute('data-since'));
+    if (Math.abs(told.get(el) - began) < NOW_AND_THEN) continue;
+    told.set(el, began);
+    // 0 is for what goes round for good: all of those go round together.
+    el.style.animationDelay = `-${began ? Date.now() - began : Date.now() % ROUND}ms`;
+  }
+});
 
 const seen = new Map(); // list -> its items, each with when it was added. 0 for one that was there at first
 
@@ -61,5 +75,7 @@ export function working() {
   const el = document.createElement('span');
   el.className = 'mark';
   el.append(drawing(12, 'M6 1a5 5 0 1 1-5 5'));
-  return moving(el, 'work', Date.now() % ROUND);
+  el.classList.add('work');
+  el.setAttribute('data-since', 0);
+  return el;
 }

@@ -29,7 +29,7 @@ export function pane({ plan, stream, waits, shown, mine, streams = null, here = 
       building && ['under way', 'paused'].includes(stream.state) && !ctx.down && h('button', { type: 'button', class: 'underlined', 'data-f': 'planpause', onclick: () => ctx.tell(() => api.post(paused ? 'resume' : 'pause', { stream: stream.id })) }, paused ? 'Continue' : 'Pause'),
       building && !ctx.down && says.finishing(stream) && h('button', { type: 'button', class: 'underlined', 'data-f': 'planstopnow', onclick: () => ctx.tell(() => api.post('pause', { stream: stream.id, now: true })) }, 'Stop now'),
       h('button', { type: 'button', class: 'underlined shut', 'data-f': 'planshut', onclick: ctx.shut }, 'Close')),
-    h('div', { class: 'planned' },
+    h('div', { class: 'planned', 'data-f': `planned:${here}:${shown?.about.plan || plan?.id}` },
       // What's asked about is what's shown, also while what was agreed before is being built.
       shown ? [agreed({ about: shown.about, conversation: shown.conversation }, ctx), building && ctx.building(stream)]
         : unagreed ? [ctx.building(stream), plan && agreed(plan, ctx)]
@@ -38,7 +38,7 @@ export function pane({ plan, stream, waits, shown, mine, streams = null, here = 
       others.map((w) => h('p', { class: 'muted' }, `Another plan waits: ${w.about.outcome || w.question} `, h('button', { type: 'button', class: 'underlined', 'data-f': `pick:${w.decision}`, onclick: () => ctx.pick(w.decision) }, 'Show')))),
     // Also with nothing left to ask: an answer that was just pressed keeps its Undo here. An empty one takes no room.
     // The questions come first, and starting the plan after them.
-    h('div', { class: 'pinned' },
+    h('div', { class: 'pinned', 'data-f': `pinned:${here}` },
       // With all that their yes covers, as they're not the plan that's on the screen.
       streams && asking.cards(streams.waits, streams.said, { ...ctx, here }),
       asking.cards(shown ? [shown] : [], mine, { ...ctx, full: true })),

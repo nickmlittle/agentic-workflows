@@ -52,7 +52,8 @@ function who(w, rows, ctx) {
     const own = value(row.tool, row.model), all = new Map([[own, row]]);
     for (const tool of tools) for (const model of tool.models?.length ? tool.models : ['auto']) if (!all.has(value(tool.name, model))) all.set(value(tool.name, model), { tool: tool.name, model });
     const at = (key) => tools.findIndex((one) => one.name === key.split('|')[0]);
-    const use = (e) => { const [tool, model] = e.target.value.split('|'); return ctx.tell(() => api.post('use', { task: w.task, role: row.role, tool, model })); };
+    // A list keeps what was picked until ae says otherwise, so one that ae wouldn't take is put back.
+    const use = async (e) => { const list = e.target, [tool, model] = list.value.split('|'); if (!await ctx.tell(() => api.post('use', { task: w.task, role: row.role, tool, model }))) list.value = own; };
     const missing = tools.length > 0 && gone(row.tool);
     return h('li', {}, h('b', {}, row.label),
       // A phone (`away`) reads who does it. It's changed on the Mac.

@@ -107,7 +107,7 @@ const keyOf = (task) => `merge:${task}`;
 
 /** Merging is ae's own, so what's typed here goes to the lead: to the chat that the work came from. */
 async function tellLead(one) {
-  const { task } = one, typed = box.value.trim(), waits = (ctx.now?.waits || []).filter((w) => w.task === task.id);
+  const { task } = one, typed = (drafts[keyOf(task.id)] || '').trim(), waits = (ctx.now?.waits || []).filter((w) => w.task === task.id);
   if (!typed || sending || ctx.down) return;
   if (refusesYes(typed, waits)) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); draw(); return; }
   sending = true;
@@ -117,7 +117,6 @@ async function tellLead(one) {
   if (!done) return;
   sent.set(task.id, [...sent.get(task.id) || [], { typed, place: entry.place }]);
   draft(keyOf(task.id), '');
-  if (box) box.value = '';
   await chat.load(task.conversation);
   draw();
 }
@@ -133,16 +132,15 @@ function saidHere(one) {
 }
 
 function toLead(one) {
-  if (!box) {
-    box = h('textarea', { rows: '1', 'data-f': 'mergebox', 'aria-label': 'Message', placeholder: 'Say something about this merge' });
-    box.value = drafts[keyOf(one.task.id)] || '';
-    box.addEventListener('input', () => { draft(keyOf(one.task.id), box.value); draw(); });
-    box.addEventListener('keydown', (e) => {
+  const key = keyOf(one.task.id);
+  const box = h('textarea', { rows: '1', 'data-f': 'mergebox', 'aria-label': 'Message', placeholder: 'Say something about this merge',
+    oninput: () => { draft(key, redraw.live(box).value); draw(); },
+    onkeydown: (e) => {
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(max-width: 899px)').matches) return;
       e.preventDefault();
       if (!e.repeat) tellLead(chat.works.get(id));
-    });
-  }
+    } });
+  box.value = drafts[key] || '';
   const send = h('button', { type: 'button', class: 'send', 'data-f': 'mergesend', disabled: ctx.down || !box.value.trim(), onclick: () => tellLead(chat.works.get(id)) },
     h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send'));
   return h('div', { class: 'box' }, box, h('div', { class: 'to' }, h('div', { class: 'who' }, h('span', {}, 'To the lead')), send));
@@ -150,7 +148,6 @@ function toLead(one) {
 
 export function draw() {
   if (!id) return;
-  const typing = box && document.activeElement === box && [box.selectionStart, box.selectionEnd];
   const one = chat.works.get(id);
   const made = !merge && one && builderChat(ctx.kept, id, one.worker_conversations);
   if (made) { queueMicrotask(() => { if (id) location.replace(talk(made.id)); }); return; }
@@ -163,23 +160,21 @@ export function draw() {
     h('h1', { tabindex: '-1', class: 'placed' }, stream && [h('span', { class: 'sep in' }, stream.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, '\u00a0›\u00a0')], h('span', {}, task ? task.title : one === null ? 'ae couldn\'t show this work' : '')),
     h('span', { class: 'gap' }),
     one && h('span', { class: 'tools' }, stands.tools(one, context())));
-  const steps = h('div', { class: one && !one.attempts.length ? 'steps unbegun' : 'steps' });
   const stage = one?.stages.find((each) => each.plan.role === 'ae')?.id;
-  if (one) chat.stepsInto(steps, task.id, null, false, { viewed: chat.looking(task.id)?.stage || (merge ? stage : ''), press: (step) => chat.toStep(task.id, step, merge ? merging(task.id) : '') });
+  const steps = h('div', { class: one && !one.attempts.length ? 'steps unbegun' : 'steps' },
+    one && chat.stepsOf(task.id, null, false, { viewed: chat.looking(task.id)?.stage || (merge ? stage : ''), press: (step) => chat.toStep(task.id, step, merge ? merging(task.id) : '') }));
   const later = one && chat.looking(task.id);
   const waits = (ctx.now?.waits || []).filter((w) => w.task === id && !w.quiet);
   const answered = [...ctx.now?.pressed || [], ...ctx.now?.settled || []];
   const here = ctx.forCards('', { phone: matchMedia('(max-width: 899px)').matches });
   redraw(screen, head, steps, one && stands.banners(one, context()),
-    h('div', { class: 'talk' }, h('div', { class: 'column' },
+    h('div', { class: 'talk', 'data-f': `work:${id}` }, h('div', { class: 'column' },
       later ? h('p', { class: 'quietline' }, later.words)
         : one && [merge ? [mergeSteps(one), one.doing && h('p', { class: 'quietline' }, working(), ` ${one.doing}`), saidHere(one)] : agreed(one), after(one, ctx, draw),
           asking.cards(waits, (w) => w.task === id && answered.includes(w), here)])),
     h('div', { class: 'below' }, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), one && chat.waitingFor({ task }),
       one && stands.line(one, context(), { chatless: !merge, talk: !merge && task.ticket && (() => leadChat(task.project, ctx, { id: task.ticket, title: task.title })) }),
       merge && !later && one && task.conversation && toLead(one)));
-  // Building it all anew takes the box out of the page for a moment, and the keyboard with it.
-  if (typing) { box.focus(); box.setSelectionRange(...typing); }
   asking.drawn();
 }
 

@@ -56,7 +56,7 @@ const presses = new Map(); // the last press on each, as an earlier one may be d
 /** A text to use elsewhere. Until it's closed it has no button, so that nobody copies half of it. */
 function drawBlock({ block, closed }, key) {
   const can = Boolean(key && closed), lines = block.split('\n'), el = h('div', { class: 'block' }, h('pre', {}, isDiff(lines) ? changedLines(lines) : block), can && [button('Copy', () => copy(key, block), 'plain', { 'data-f': key }), h('p', { hidden: true }, COULDNT)]);
-  if (can) showCopied(key, el); // so it's the same as the one on screen, and `patch` leaves that where it is
+  if (can) showCopied(key, el); // so it's built as the one on screen is, and an update leaves that alone
   return el;
 }
 function showCopied(key, within = document) {
@@ -91,26 +91,19 @@ export const homeless = (path) => path.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/,
 export const after = { toggled() {} }; // what has to be done once something was opened or closed
 /** A line that opens for more, and stays open when it's drawn again. */
 export function opens(key, head, words, inside) {
-  const el = h('details', { open: ui.opened.has(key) }, h('summary', { 'data-f': key, onclick: () => { if (el.open) ui.opened.delete(key); else ui.opened.add(key); } }, h('span', {}, head), h('span', { class: 'more' }, h('span', { class: 'shut' }, words), h('span', { class: 'open' }, 'Close'))), inside);
-  el.ontoggle = () => { if (el.isConnected) after.toggled(); };
+  const el = h('details', { open: ui.opened.has(key) }, h('summary', { 'data-f': key, onclick: () => { if (redraw.live(el).open) ui.opened.delete(key); else ui.opened.add(key); } }, h('span', {}, head), h('span', { class: 'more' }, h('span', { class: 'shut' }, words), h('span', { class: 'open' }, 'Close'))), inside);
+  el.ontoggle = () => { if (redraw.live(el).isConnected) after.toggled(); };
   return el;
 }
 
-/** A part that opens where it stands. Only that is drawn again, so nothing above it moves and nothing is asked for. */
-export function folds(key, make) {
-  let el = null;
-  const flip = () => { if (ui.opened.has(key)) ui.opened.delete(key); else ui.opened.add(key); const had = el; el = make(ui.opened.has(key), flip); had.replaceWith(el); el.querySelector(`[data-f="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }); after.toggled(); };
-  el = make(ui.opened.has(key), flip);
-  return el;
-}
 /** A line of the talk: a dot that says how it stands, or none, and what's beside it. */
 export const row = (dot, ...inside) => h('div', { class: 'row' }, h('span', dot === null ? {} : { class: `dot ${dot}`, 'aria-hidden': 'true' }), h('div', {}, inside));
 
 /** Words of the owner's own, kept until they're sent. */
 export function ownWords(key, label, name, take, one = false) {
-  const wrong = h('p', { role: 'alert' }), box = h(one ? 'input' : 'textarea', { ...(one ? { type: 'text', autocomplete: 'off' } : { rows: 2 }), 'data-f': `${key}words`, oninput: () => { draft(key, box.value); after.typed?.(); } });
+  const wrong = h('p', { role: 'alert' }), box = h(one ? 'input' : 'textarea', { ...(one ? { type: 'text', autocomplete: 'off' } : { rows: 2 }), 'data-f': `${key}words`, oninput: () => { draft(key, redraw.live(box).value); after.typed?.(); } });
   box.value = drafts[key] || '';
-  return h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); if (!box.value.trim()) { wrong.textContent = 'There\'s nothing in it yet.'; return; } take(box.value.trim()); } }, h('label', {}, label, box), h('button', { type: 'submit', class: 'solid' }, name), wrong);
+  return h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); const words = redraw.live(box).value.trim(); if (!words) { redraw.live(wrong).textContent = 'There\'s nothing in it yet.'; return; } take(words); } }, h('label', {}, label, box), h('button', { type: 'submit', class: 'solid' }, name), wrong);
 }
 export const askKey = (id) => `ask-${id}`;
 /** Whether the box for own words is open under a question. It is if something was written in it. */
@@ -119,21 +112,9 @@ export const turned = (id) => ui.own[id] ?? Boolean(drafts[askKey(id)]);
 let sigs = {};
 export const fresher = (key, what) => { const sig = JSON.stringify(what); if (sigs[key] === sig) return false; sigs[key] = sig; return true; };
 export const forget = () => { sigs = {}; };
-/** Draws again without losing where the keyboard is. */
-export function redraw(box, ...inside) {
-  const was = box.contains(document.activeElement) && document.activeElement, f = was && was.dataset.f, from = was && was.selectionStart, to = was && was.selectionEnd;
-  box.replaceChildren(...inside.flat(9).filter(Boolean));
-  const el = f && box.querySelector(`[data-f="${CSS.escape(f)}"]`);
-  if (!el) return;
-  el.focus({ preventScroll: true });
-  if (el.tagName === 'TEXTAREA' || el.type === 'text') el.setSelectionRange(from, to);
-}
-/** While words come in, only the last part changes, so what's selected above it stays selected. */
-export function patch(old, fresh) {
-  const a = [...old.children], b = [...fresh.children];
-  b.forEach((el, i) => { if (!a[i]) old.append(el); else if (!a[i].isEqualNode(el)) a[i].replaceWith(el); });
-  a.slice(b.length).forEach((el) => el.remove());
-}
+/** `redraw.js`, which the page loads first: what's on screen is brought up to date where it stands, so that nobody loses
+ *  their place. What a handler reads or changes of what it built, it finds with `redraw.live`. */
+export const redraw = globalThis.redraw;
 
 /** The kit's font is inside its style sheet as data, which the page's policy doesn't load from there. So its bytes are
  *  handed to the browser, which fetches nothing for them. */

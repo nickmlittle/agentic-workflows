@@ -140,7 +140,7 @@ export function panel(name, one, { files, down, entries, draw, shut }) {
   const live = !work.over(one) && work.current(one).plan.role !== 'ae';
   const inside = name === 'found' ? findings(one, down, draw) : name === 'tests' ? testing(one, down, entries, draw) : name === 'report' ? report(one)
     : [h('h2', {}, live ? 'Its changes so far' : 'What it changed'), fileList('file:', files, draw)];
-  return h('aside', { class: 'read panel', 'data-id': name, 'aria-label': NAMES[name] }, h('button', { type: 'button', class: 'underlined shut2', 'data-f': 'shutpanel', onclick: shut }, 'Close'), inside);
+  return h('aside', { class: 'read panel', 'data-f': `panel:${one.task.id}:${name}`, 'data-id': name, 'aria-label': NAMES[name] }, h('button', { type: 'button', class: 'underlined shut2', 'data-f': 'shutpanel', onclick: shut }, 'Close'), inside);
 }
 
 /* ---- once it's merged: what only the owner can check, and what's left behind ---- */

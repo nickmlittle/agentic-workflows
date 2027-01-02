@@ -189,7 +189,7 @@ async function addProject(e) {
 function addForm() {
   const form = ui.adding;
   const field = (name, label, more) => {
-    const box = h('input', { type: 'text', autocomplete: 'off', 'data-f': `project:${name}`, ...more, oninput: () => { form[name] = box.value; } });
+    const box = h('input', { type: 'text', autocomplete: 'off', 'data-f': `project:${name}`, ...more, oninput: () => { form[name] = redraw.live(box).value; } });
     box.value = form[name];
     return h('label', {}, label, box);
   };
@@ -670,7 +670,8 @@ function drawPanel() {
   for (const id of ['main', 'side']) $(id).inert = covered;
   redraw(box, ui.shown ? panel() : []);
   const now_ = box.querySelector('.read');
-  if (now_) now_.scrollTop = scrolled.get(now_.dataset.id) || 0;
+  // One that was shut and is opened again is where it was read to. One that stayed on screen hasn't moved.
+  if (now_ && now_ !== read) now_.scrollTop = scrolled.get(now_.dataset.id) || 0;
   return had;
 }
 

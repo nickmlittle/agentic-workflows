@@ -214,5 +214,5 @@ export function writeup(flow, ctx) {
   ].flat(4).filter(Boolean);
   const buttons = acts.length > 0 && !ctx.down && h('footer', {}, acts.map((act) => pressable(act)),
     left && h('span', { class: 'muted' }, left));
-  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose' }, body), buttons].filter(Boolean);
+  return [h('header', {}, h('h2', {}, title), h('span', {}, tag)), h('div', { class: 'read prose', 'data-f': `writeup:${flow.flow}:${of(flow).see}` }, body), buttons].filter(Boolean);
 }
