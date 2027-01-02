@@ -86,6 +86,13 @@ a.crumb { text-decoration: underline; text-decoration-color: var(--edge); text-u
 /* Rows that are one line on a laptop, and a row each on a phone: the name, where it's from, and its tabs. */
 .head-row { display: contents; }
 .end-of-row { display: inline-flex; flex: none; align-items: center; gap: var(--space-md); }
+/* With chats' tabs in it, a header's last part gives way: the tabs scroll, or take their own line, and the buttons stay.
+   Where it came from is cut short first. The tabs' width is what they ask for, however many there are. */
+.head .end-of-row:has(> .tabs) { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.head .end-of-row:has(> .tabs) > * { flex: none; }
+.head .end-of-row > .tabs { flex: 1 1 120px; width: 120px; min-width: 0; max-width: max-content; }
+.head .spacer:has(+ .end-of-row > .tabs) { flex: none; margin-inline-start: auto; }
+.head .aside:has(~ .end-of-row > .tabs) { flex-shrink: 100000; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .head h1 { flex: none; max-width: 100%; }
 .head input.field { width: 220px; min-width: 0; }
 .head:has(+ .chat-top) { border-bottom: 0; }
@@ -113,6 +120,8 @@ a.crumb { text-decoration: underline; text-decoration-color: var(--edge); text-u
   .head-row h1 { flex: 1; }
   .head-row + .head-row:last-child { border-top: var(--stroke) solid var(--line); }
   .head-row > .end-of-row { justify-content: flex-end; margin-inline-start: auto; }
+  /* A phone has no room for all of it beside where it came from, so then it goes under that, as wide as the screen. */
+  .head-row:has(> .end-of-row > .tabs) { flex-wrap: wrap; }
   .head input.field { width: 100%; }
   .head-row:has(input) { padding-bottom: var(--space-sm); }
   .side-form .field { min-height: var(--h-touch); font-size: var(--fs-input); }

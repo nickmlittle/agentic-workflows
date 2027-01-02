@@ -280,6 +280,31 @@ out.drawn = await run(`(async () => {
   return { row: kept, code: code_kept, above, moved }
 })()`)
 
+// A piece of work with no builder's chat opens at its top, and its own name can be read behind its stream's.
+out.work = null
+await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 480, deviceScaleFactor: 1, mobile: false })
+for (const id of await run(`(async () => (await (await fetch('/api/state', { headers: { 'X-AE-Key': sessionStorage.getItem('ae-key') } })).json()).tasks.map((t) => t.id))()`)) {
+  await go(`#work/${id}`)
+  if (!await run(`location.hash === '#work/${id}' && !!document.querySelector('#chat .talk [data-ask]')`)) continue
+  out.work = await run(`(() => {
+    const talk = document.querySelector('#chat .talk'), title = document.querySelector('#chat header h1'), own = title.lastElementChild.getBoundingClientRect()
+    return { long: talk.scrollHeight - talk.clientHeight > 40, top: talk.scrollTop, title: own.width > 60 && own.right <= title.getBoundingClientRect().right + 1 }
+  })()`)
+  // And one that only gets too long for its window later, as when its files arrive, is still read from the top.
+  // Loaded anew, as what was read before is remembered.
+  await go('#now')
+  await send('Page.reload')
+  await sleep(300)
+  await until(`!!document.querySelector('#side a[href^="#chat"]')`, 'the page again')
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 3000, deviceScaleFactor: 1, mobile: false })
+  await go(`#work/${id}`)
+  await sleep(500)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 480, deviceScaleFactor: 1, mobile: false })
+  await sleep(300)
+  out.work.later = await run(`document.querySelector('#chat .talk').scrollTop`)
+  break
+}
+
 // The phone's page draws with the same script. With a phone that ae doesn't know, it asks for the code, and what's typed
 // after it has been drawn again is what's sent.
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.pathname.startsWith('/phone/')) {

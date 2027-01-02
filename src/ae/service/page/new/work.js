@@ -1,8 +1,10 @@
 // The screen of a piece of work that has no builder's chat: one that waits its turn or gets ready, one that was stopped
-// before a builder began, or a small fix that the lead merged. Once a builder has a chat, that opens in its place.
+// before a builder began, or a small fix that the lead merged. Once a builder has a chat, that opens in its place. It's
+// drawn as a chat is, on the design system's layout of a talk (`ui/screens/chat.jsx`).
 
 import * as api from '../api.js';
-import { clock, draft, drafts, h, homeless, prose, redraw, when } from '../kit.js';
+import { clock, draft, drafts, h, homeless, prose, when, working } from '../kit.js';
+import * as screens from './built/screens.js';
 import * as work from '../work-rules.js';
 import { after, fileList, fold, shut } from './built.js';
 import * as asking from './ask.js';
@@ -10,11 +12,11 @@ import { talk as leadChat } from './lead-chat.js';
 import * as chat from './chat.js';
 import { merging, refusesYes } from './chat-rules.js';
 import { talk } from './now-rules.js';
-import { working } from './moves.js';
 import * as stands from './standing.js';
 
 let id = '', ctx = null, merge = false; // `merge`: it's the screen of its merge
-let box = null, sending = false; // what's typed to the lead about a merge
+let host = null, topped = null; // what it's drawn into, new each time it's opened, and the one that's been put at its top
+let sending = false; // what's typed to the lead about a merge is on its way
 const sent = new Map(); // task -> what was said of its merge from here, each with the chat and place it has there
 let changed = null; // what's different in the files of a merged one, once it has been asked for
 
@@ -25,7 +27,7 @@ export function builderChat(kept, task, more = []) {
 }
 
 export function show(task, context, step = '') {
-  if (task !== id || merge !== (step === 'merge')) { changed = null; box = null; shut(); asking.stir(); }
+  if (task !== id || merge !== (step === 'merge')) { changed = null; host = null; shut(); asking.stir(); }
   merge = step === 'merge';
   id = task;
   ctx = context;
@@ -36,6 +38,8 @@ export function show(task, context, step = '') {
 export function leave() {
   if (!id) return;
   id = '';
+  host = null;
+  screens.chat(null);
   chat.watch('');
 }
 
@@ -132,18 +136,27 @@ function saidHere(one) {
 }
 
 function toLead(one) {
-  const key = keyOf(one.task.id);
-  const box = h('textarea', { rows: '1', 'data-f': 'mergebox', 'aria-label': 'Message', placeholder: 'Say something about this merge',
-    oninput: () => { draft(key, redraw.live(box).value); draw(); },
+  const key = keyOf(one.task.id), words = drafts[key] || '';
+  const box = h('textarea', { rows: '1', 'data-f': 'mergebox', 'aria-label': 'Message', placeholder: 'Say something about this merge', value: words,
+    oninput: (e) => { draft(key, e.currentTarget.value); draw(); },
     onkeydown: (e) => {
-      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(max-width: 899px)').matches) return;
+      if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent?.isComposing || e.isComposing || matchMedia('(max-width: 899px)').matches) return;
       e.preventDefault();
       if (!e.repeat) tellLead(chat.works.get(id));
     } });
-  box.value = drafts[key] || '';
-  const send = h('button', { type: 'button', class: 'send', 'data-f': 'mergesend', disabled: ctx.down || !box.value.trim(), onclick: () => tellLead(chat.works.get(id)) },
+  const send = h('button', { type: 'button', class: 'send', 'data-f': 'mergesend', disabled: ctx.down || !words.trim(), onclick: () => tellLead(chat.works.get(id)) },
     h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send'));
   return h('div', { class: 'box' }, box, h('div', { class: 'to' }, h('div', { class: 'who' }, h('span', {}, 'To the lead')), send));
+}
+
+/** Where it's drawn: an element of its own in place of the chat's. */
+function hosted() {
+  if (host) return host;
+  host = h('div', { class: 'ds' });
+  const screen = document.getElementById('chat');
+  screen.className = 'chat';
+  screen.replaceChildren(host);
+  return host;
 }
 
 export function draw() {
@@ -151,31 +164,57 @@ export function draw() {
   const one = chat.works.get(id);
   const made = !merge && one && builderChat(ctx.kept, id, one.worker_conversations);
   if (made) { queueMicrotask(() => { if (id) location.replace(talk(made.id)); }); return; }
-  const screen = document.getElementById('chat');
-  screen.className = 'chat';
+  screens.chat(hosted(), (pinned) => view(one, pinned));
+  asking.drawn();
+  if (one) atTop();
+}
+
+/** It's read from its top, though the design system's talk starts at its foot: it goes there once it's too long for its
+ *  window, which can be as it's drawn or only later, as its files arrive. These watch after the talk's own do, so they
+ *  have the last word, that once. */
+function atTop() {
+  if (topped === host) return;
+  topped = host;
+  const talk = host.querySelector('.talk');
+  if (!talk || !globalThis.ResizeObserver) return;
+  const top = () => {
+    if (talk.scrollHeight <= talk.clientHeight) return;
+    talk.scrollTop = 0;
+    for (const each of watching) each.disconnect();
+  };
+  const watching = [new ResizeObserver(top), new MutationObserver(top)];
+  watching[0].observe(talk);
+  watching[1].observe(talk, { childList: true, subtree: true });
+  globalThis.requestAnimationFrame?.(top);
+}
+
+/** What the screen has, as a chat's has it. */
+function view(one, pinned) {
   const task = one?.task;
   const stream = task && ctx.kept.streams.get(task.stream);
-  const head = h('header', { class: 'chathead' },
-    h('a', { class: 'back', href: '#now', 'data-f': 'back', 'aria-label': 'Back to Now' }, '‹'),
-    h('h1', { tabindex: '-1', class: 'placed' }, stream && [h('span', { class: 'sep in' }, stream.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, '\u00a0›\u00a0')], h('span', {}, task ? task.title : one === null ? 'ae couldn\'t show this work' : '')),
-    h('span', { class: 'gap' }),
-    one && h('span', { class: 'tools' }, stands.tools(one, context())));
+  const wrap = (inside) => h('div', { class: 'ae-look hosted' }, inside);
   const stage = one?.stages.find((each) => each.plan.role === 'ae')?.id;
   const steps = h('div', { class: one && !one.attempts.length ? 'steps unbegun' : 'steps' },
     one && chat.stepsOf(task.id, null, false, { viewed: chat.looking(task.id)?.stage || (merge ? stage : ''), press: (step) => chat.toStep(task.id, step, merge ? merging(task.id) : '') }));
   const later = one && chat.looking(task.id);
   const waits = (ctx.now?.waits || []).filter((w) => w.task === id && !w.quiet);
   const answered = [...ctx.now?.pressed || [], ...ctx.now?.settled || []];
-  const here = ctx.forCards('', { phone: matchMedia('(max-width: 899px)').matches });
-  redraw(screen, head, steps, one && stands.banners(one, context()),
-    h('div', { class: 'talk', 'data-f': `work:${id}` }, h('div', { class: 'column' },
-      later ? h('p', { class: 'quietline' }, later.words)
-        : one && [merge ? [mergeSteps(one), one.doing && h('p', { class: 'quietline' }, working(), ` ${one.doing}`), saidHere(one)] : agreed(one), after(one, ctx, draw),
-          asking.cards(waits, (w) => w.task === id && answered.includes(w), here)])),
-    h('div', { class: 'below' }, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), one && chat.waitingFor({ task }),
+  const here = ctx.forCards('', { phone: matchMedia('(max-width: 899px)').matches, pinned });
+  const tools = (one ? stands.tools(one, context()) : []).filter(Boolean);
+  return {
+    name: `work:${id}${merge ? ':merge' : ''}`,
+    title: [stream && [h('span', { class: 'sep in' }, stream.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, '\u00a0›\u00a0')], h('span', {}, task ? task.title : one === null ? 'ae couldn\'t show this work' : '')],
+    actions: tools.length ? tools : null, // none leaves no row for them on a phone
+    onBack: () => { location.hash = '#now'; },
+    banner: one && stands.banners(one, context()), top: steps,
+    talk: wrap([later ? h('p', { class: 'quietline' }, later.words)
+      : one && [merge ? [mergeSteps(one), one.doing && h('p', { class: 'quietline' }, working(), ` ${one.doing}`), saidHere(one)] : agreed(one), after(one, ctx, draw),
+        asking.cards(waits, (w) => w.task === id && answered.includes(w), here)]]),
+    asks: wrap([ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), one && chat.waitingFor({ task }),
       one && stands.line(one, context(), { chatless: !merge, talk: !merge && task.ticket && (() => leadChat(task.project, ctx, { id: task.ticket, title: task.title })) }),
-      merge && !later && one && task.conversation && toLead(one)));
-  asking.drawn();
+      merge && !later && one && task.conversation && toLead(one)]),
+    box: null, beside: null,
+  };
 }
 
 const context = () => chat.context();

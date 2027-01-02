@@ -269,3 +269,10 @@ def test_chats_on_a_phone_are_on_the_design_systems_list_and_on_a_laptop_they_ar
     """
     assert shows(look, at="#chats", phone=True) == [['line-item', True, True]]
     assert shows(look, at="#chats") == [[None, False, False]]
+
+
+def test_the_temporary_holder_of_the_old_code_is_gone():
+    """The work screens were the last to draw with it (ticket 422). Only agents' words, which may still be arriving, are
+    left to `redraw.js`."""
+    assert not (UI / "screens" / "old.jsx").exists()
+    assert [one.name for one in sorted((UI / "screens").rglob("*.jsx")) if "redraw(" in one.read_text("utf-8")] == ["words.jsx"]

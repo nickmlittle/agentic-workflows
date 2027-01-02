@@ -2,9 +2,8 @@
 // bottom. Text from agents and tickets only ever goes in as text.
 
 import * as api from '../api.js';
-import { h } from '../kit.js';
+import { chevron, h } from '../kit.js';
 import { plan as agreed } from './covered.js';
-import { chevron } from './moves.js';
 import * as says from './now-rules.js';
 import * as asking from './ask.js';
 

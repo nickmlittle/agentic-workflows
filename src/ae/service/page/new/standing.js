@@ -58,9 +58,9 @@ export function line(one, ctx, { chatless = false, talk = null } = {}) {
     ? press('nevermind', () => { ending = ''; ctx.draw(); focus('[data-f="end"]'); }, 'btn endslot', 'Never mind')
     : button('end', 'End this work', () => { ending = id; ctx.draw(); focus('[data-f="nevermind"]'); }, 'btn quiet endslot'));
   const made = {
-    carry: () => button('carry', 'Carry on', onIt(ctx, id, 'carry_on', carried, '.chathead h1'), 'btn go'),
-    again: () => button('askagain', 'Ask me again', onIt(ctx, id, 'carry_on', `Merge “${task.title}”? waits for you.`, '.chathead h1')),
-    continue: () => button('continue', 'Continue', onIt(ctx, id, 'resume', 'It goes on.', '.chathead h1'), 'btn go'),
+    carry: () => button('carry', 'Carry on', onIt(ctx, id, 'carry_on', carried, '#chat header h1'), 'btn go'),
+    again: () => button('askagain', 'Ask me again', onIt(ctx, id, 'carry_on', `Merge “${task.title}”? waits for you.`, '#chat header h1')),
+    continue: () => button('continue', 'Continue', onIt(ctx, id, 'resume', 'It goes on.', '#chat header h1'), 'btn go'),
     stop: () => button('stopline', 'Stop', onIt(ctx, id, 'hold', 'Stopped.', '[data-f="carry"]')),
     settings: () => press('worksettings', () => { location.hash = settingsOf(task.project); }, 'btn', 'Settings'),
     end,
@@ -71,7 +71,7 @@ export function line(one, ctx, { chatless = false, talk = null } = {}) {
   const words = off ? 'Everything is kept, and it can go on once that\'s on again.' : at ? ['Nothing was merged. Its files are kept in ', h('code', {}, at), ', on its own branch.'] : its.words;
   const asked = ending === id && buttons.includes('end') && h('div', { class: 'sure2 endask', role: 'group', 'aria-label': 'End this work?' },
     h('p', {}, h('b', {}, 'End this work? '), endWords(task)),
-    button('endit', 'End it', () => { ending = ''; act(ctx, id, () => api.post('drop', { task: id }), 'You ended this work.', '.chathead h1'); }));
+    button('endit', 'End it', () => { ending = ''; act(ctx, id, () => api.post('drop', { task: id }), 'You ended this work.', '#chat header h1'); }));
   return [asked, h('div', { class: 'stands' },
     h('p', {}, bold && h('b', {}, `${bold} `), words),
     h('div', { class: 'acts' }, buttons.map((name) => made[name]()), talk && its.state !== 'ended' && press('talkit', talk, 'btn quiet', 'Talk about it')))];
@@ -105,7 +105,7 @@ export function banners(one, ctx) {
   return [down, h('div', { class: 'banner2' },
     h('p', {}, h('b', {}, `${name}'s usage limit is reached${until && ` until ${until}`}. `), `The ${stage?.plan.role || 'builder'} goes on by itself then, from where it was. `, note),
     h('button', { type: 'button', class: 'btn', 'data-f': 'trynow', disabled: ctx.down, onclick: async () => { tried = ''; followed = task; if (await ctx.tell(() => api.post('carry_on', { task }))) { tried = task; await ctx.refresh(task); ctx.draw(); } } }, 'Try now'),
-    other && h('button', { type: 'button', class: 'btn', 'data-f': 'takeover', disabled: ctx.down, onclick: () => { followed = task; return act(ctx, task, () => api.post('answer', { decision: wait.decision, choices: [other.id] }), `${NAMES[other.id.slice(4)] || other.id.slice(4)} takes over.`, '.chathead h1'); } }, `Have ${NAMES[other.id.slice(4)] || other.id.slice(4)} take over`),
+    other && h('button', { type: 'button', class: 'btn', 'data-f': 'takeover', disabled: ctx.down, onclick: () => { followed = task; return act(ctx, task, () => api.post('answer', { decision: wait.decision, choices: [other.id] }), `${NAMES[other.id.slice(4)] || other.id.slice(4)} takes over.`, '#chat header h1'); } }, `Have ${NAMES[other.id.slice(4)] || other.id.slice(4)} take over`),
     tried === task && h('p', { class: 'quietline', role: 'status' }, `Tried just now: still no usage${until && `, until ${until}`}.`))];
 }
 

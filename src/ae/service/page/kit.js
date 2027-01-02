@@ -24,10 +24,13 @@ const looked = new Set(remembered(SEEN, []));
 export const hasSeen = (task) => looked.has(task);
 export function noteSeenWork(task) { if (!looked.has(task)) { looked.add(task); remember(SEEN, [...looked].slice(-200)); } }
 
+const DRAWN = new Set(['svg', 'path']); // an icon's parts, which only show as those of a drawing
 function element(tag, props = {}, ...inside) {
-  const el = document.createElement(tag);
+  const el = DRAWN.has(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   for (const [name, value] of Object.entries(props)) {
-    if (name.startsWith('on') || (name === 'value' && tag === 'textarea')) el[name] = value; else if (value === true) el.setAttribute(name, ''); else if (value !== false && value != null) el.setAttribute(name, value);
+    // Set on the element, as the page's policy allows no style in the markup.
+    if (name === 'style' && typeof value === 'object') Object.assign(el.style, value);
+    else if (name.startsWith('on') || (name === 'value' && (tag === 'textarea' || (tag === 'input' && props.type === 'text')))) el[name] = value; else if (value === true) el.setAttribute(name, ''); else if (value !== false && value != null) el.setAttribute(name, value);
   }
   el.append(...inside.flat(9).filter((one) => one || one === 0));
   return el;
@@ -40,6 +43,16 @@ export function drawWith(make, draw) {
   h = make;
   try { return draw(); } finally { h = had; }
 }
+const TURN = 180; // ms: a chevron's turn
+const drawing = (box, d, more = {}) => h('svg', { viewBox: `0 0 ${box} ${box}`, 'aria-hidden': 'true', ...more }, h('path', { d }));
+/** Points down, and up while what it's on is open. `turned` is when that was pressed, to show it turning (`moves.js`). */
+export function chevron(open, turned = 0) {
+  const turns = Date.now() - turned < TURN;
+  return drawing(10, 'M2 3.5 5 6.5 8 3.5', { class: turns ? `chev ${open ? 'opening' : 'shutting'}` : 'chev', 'data-since': turns ? turned : null });
+}
+/** The turning mark: an agent is at work. The words beside it say so to a screen reader. */
+export const working = () => h('span', { class: 'mark work', 'data-since': 0 }, drawing(12, 'M6 1a5 5 0 1 1-5 5'));
+
 export const button = (name, press, cls = 'plain', more = {}) => h('button', { type: 'button', class: cls, 'data-f': name, onclick: press, ...more }, name);
 /** What's going on in the line of steps. The turning line looks like "not needed" whenever it's level. */
 export const ring = () => h('span', { class: 'ring', 'aria-hidden': 'true' });

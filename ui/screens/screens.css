@@ -92,10 +92,16 @@
 .ds .head .planopen { flex: none; white-space: nowrap; }
 .ds .head .planopen[aria-current] { color: var(--ink-strong); font-weight: var(--fw-find); }
 .ds .head .reddot, .ds .below-box .reddot { display: inline-block; flex: none; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: var(--needs); }
+/* A question under what's said of a piece of work stands apart from it. */
+.ds .talk .ae-look p + .asked { margin-top: var(--space-md); }
+
+/* A piece of work under a stream: both names share the line, and the stream's gives way first. */
+.ds .head h1:has(> .sep.in) { display: flex; flex: 1 1 0; min-width: 0; max-width: none; }
+.ds .head h1:has(> .sep.in) > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ds .head h1:has(> .sep.in) > span:not(.sep) { flex: 0 1 auto; min-width: 0; }
+.ds .head h1:has(> .sep.in) > .sep { flex: none; color: var(--quiet); font-weight: var(--fw-read); }
+.ds .head h1:has(> .sep.in) > .sep.in { flex: 0 100 auto; min-width: 6ch; }
 @media (max-width: 899px) {
+  .ds .head h1 > .sep { display: none; }
   .ds .head .plus, .ds .head .planopen, .ds .head .nwait, .ds .head .which { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 }
-/* With many side chats the tabs scroll, and what can be pressed stays on the window. */
-.ds .head .end-of-row { flex: 1 1 auto; flex-wrap: wrap; min-width: 0; justify-content: flex-end; }
-.ds .head .end-of-row > * { flex: none; }
-.ds .head .end-of-row > .tabs { flex: 1 1 160px; min-width: 0; }

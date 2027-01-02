@@ -2,13 +2,12 @@
 // ae's tests and the builder's report. What it says comes from `built-rules.js`. Whatever an agent wrote goes in as text.
 
 import * as api from '../api.js';
-import { h, homeless, prose } from '../kit.js';
+import { chevron, h, homeless, prose, working } from '../kit.js';
 import { drawLooks } from '../looked.js';
 import { which } from '../rules.js';
 import * as work from '../work-rules.js';
 import * as says from './built-rules.js';
 import { tryIt } from './design.js';
-import { chevron, working } from './moves.js';
 
 const NAMES = { found: 'Findings', files: 'Changed files', tests: 'Tests', report: 'The builder\'s report' };
 const MARKS = { done: 'M2 6.5l2.6 2.6L10 3.5', kept: 'M2.5 6h7', todo: 'M6 2.2a3.8 3.8 0 1 0 .01 0z', bad: 'M6 2v5M6 9.6v.01', none: 'M6 6h.01' };
@@ -40,21 +39,16 @@ export const stale = (task) => { const its = had.get(task); if (its) its.sig = '
 /** Folds everything again, as what's shown is of other work. */
 export const shut = () => open.clear();
 
-function mark(kind) {
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
-  svg.setAttribute('viewBox', '0 0 12 12');
-  svg.setAttribute('class', `tickmark ${kind}`);
-  svg.setAttribute('aria-hidden', 'true');
-  path.setAttribute('d', MARKS[kind]);
-  svg.append(path);
-  return svg;
-}
+const mark = (kind) => h('svg', { viewBox: '0 0 12 12', class: `tickmark ${kind}`, 'aria-hidden': 'true' }, h('path', { d: MARKS[kind] }));
 const unseen = (words) => words && h('span', { class: 'unseen' }, words);
-const bar = (part) => Object.assign(h('i'), { style: `width:${Math.round(part * 100)}%` });
+const bar = (part) => h('i', { style: { width: `${Math.round(part * 100)}%` } });
+
+/** What the row has, by the names that open each. */
+export const counted = (one, files, { narrow, down }) => says.counts(one, files, { narrow, down, now: Date.now() });
 
 /** The row. `shown` is which of them is open, and `pick` opens or shuts one. */
 export function row(one, files, { narrow, down, shown, pick }) {
-  const list = says.counts(one, files, { narrow, down, now: Date.now() });
+  const list = counted(one, files, { narrow, down });
   return list.length > 0 && h('div', { class: 'counts', role: 'group', 'aria-label': 'This work so far' }, list.map((each) => h('button', {
     type: 'button', class: 'count', 'data-f': `count:${each.id}`, 'aria-expanded': String(shown === each.id), onclick: () => pick(shown === each.id ? '' : each.id),
   },

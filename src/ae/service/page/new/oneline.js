@@ -45,7 +45,9 @@ export function tick(kept, down) {
     if (held.state !== 'held') { told.delete(held.id); continue; }
     const writing = Boolean(drafts[held.conversation]?.trim());
     const count = document.querySelector(`[data-held="${CSS.escape(held.id)}"]`);
-    if (count) count.textContent = says.heldCard(held, Date.now() / 1000, writing).count;
+    // Its words are changed where they are, as React holds that text and writes to it again.
+    const words = says.heldCard(held, Date.now() / 1000, writing).count;
+    if (count?.firstChild && count.firstChild.nodeValue !== undefined) count.firstChild.nodeValue = words; else if (count) count.textContent = words;
     if (writing && !down && Date.now() - (told.get(held.id) || 0) >= AGAIN) {
       told.set(held.id, Date.now());
       api.post('typing', { held: held.id }).catch(() => {});

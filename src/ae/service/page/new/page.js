@@ -3,7 +3,7 @@
 
 import * as api from '../api.js';
 import * as alerts from './alerts.js';
-import { $, draft, font, h, redraw, say } from '../kit.js';
+import { $, chevron, draft, font, h, redraw, say, working } from '../kit.js';
 import * as asking from './ask.js';
 import * as chat from './chat.js';
 import { loose, namesApart, newAddress, route } from './chat-rules.js';
@@ -11,7 +11,7 @@ import { alreadyThere } from './covered.js';
 import * as designs from './design.js';
 import { waitsToSign } from './flow-rules.js';
 import * as health from './health.js';
-import { arrivals, chevron, moving, working } from './moves.js';
+import { arrivals } from './moves.js';
 import * as oneline from './oneline.js';
 import * as says from './now-rules.js';
 import * as settings from './settings.js';
@@ -187,8 +187,7 @@ async function addProject(e) {
 function addForm() {
   const form = ui.adding;
   const field = (name, label, more) => {
-    const box = h('input', { type: 'text', autocomplete: 'off', 'data-f': `project:${name}`, ...more, oninput: () => { form[name] = redraw.live(box).value; } });
-    box.value = form[name];
+    const box = h('input', { type: 'text', autocomplete: 'off', 'data-f': `project:${name}`, ...more, value: form[name], oninput: (e) => { form[name] = e.currentTarget.value; } });
     return h('label', {}, label, box);
   };
   return h('form', { class: 'newproject', 'aria-label': 'New project', onsubmit: addProject },
@@ -346,7 +345,10 @@ const opener = (key, cls, ...inside) => h('button', { type: 'button', 'data-f': 
  *  that what's added meanwhile isn't taken for new when it's opened later. */
 function queued(list, next) {
   const key = (one) => one.ticket || one.title, since = arrivals(`next:${list}`, next.map(key));
-  return next.map((one) => moving(h('li', {}, one.title), 'just', since(key(one))));
+  return next.map((one) => {
+    const added = since(key(one));
+    return h('li', { class: added === null ? null : 'just', 'data-since': added === null ? null : Date.now() - added }, one.title);
+  });
 }
 
 /* ---- the list on the left ---- */
@@ -526,8 +528,7 @@ function builder(task) {
 
 function block(f) {
   const its = says.flight(f);
-  const along = h('i');
-  along.style.width = `${its.along}%`; // set here, as the page's policy allows no style in the markup
+  const along = h('i', { style: { width: `${its.along}%` } });
   return h('li', {}, h('a', { class: `block ${its.kind}`, href: agentAt(f), 'data-f': `t:${f.task}` },
     h('b', {}, its.kind === 'stuck' && h('span', { 'aria-label': 'stuck' }, '! '), f.title),
     h('span', { class: 'says' }, its.says, h('span', { class: 'unseen' }, `, step ${f.step} of ${f.of}`)),
@@ -550,10 +551,8 @@ function standsMark(stands) {
   if (!MARKS[stands]) return null;
   const [shape, word] = MARKS[stands];
   if (shape === 'turn') return [working(), h('span', { class: 'unseen' }, word)];
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
-  svg.setAttribute('viewBox', '0 0 12 12'); svg.setAttribute('class', `tickmark ${shape === 'ring' ? 'todo' : 'twobars'}`); svg.setAttribute('aria-hidden', 'true');
-  path.setAttribute('d', shape === 'ring' ? 'M6 2.2a3.8 3.8 0 1 0 .01 0z' : 'M4 2.5v7M8 2.5v7');
-  svg.append(path);
+  const svg = h('svg', { viewBox: '0 0 12 12', class: `tickmark ${shape === 'ring' ? 'todo' : 'twobars'}`, 'aria-hidden': 'true' },
+    h('path', { d: shape === 'ring' ? 'M6 2.2a3.8 3.8 0 1 0 .01 0z' : 'M4 2.5v7M8 2.5v7' }));
   return [svg, h('span', { class: 'unseen' }, word)];
 }
 const mark = (wait, stuck, stands) => h('span', { class: 'nm' },
