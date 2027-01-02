@@ -132,10 +132,10 @@ def test_talking_about_a_ticket_opens_the_leads_chat_with_it_attached():
         await talk('p', {{ kept: known }}, {{ id: '70', title: 'Gift notes' }}); out.push(location.hash);
         await go(location.hash);
         const chat = document.getElementById('chat');
-        out.push(chat.querySelector('p.aboutline')?.textContent, posted.filter(([name]) => name === 'say'));
+        out.push(chat.querySelector('p.about-line')?.textContent, posted.filter(([name]) => name === 'say'));
         const box = chat.querySelector('textarea'); box.value = 'Is it big?'; box.hears_input();
         await tap(chat, 'send');
-        out.push([posted.find(([name]) => name === 'say')?.[1].text, chat.querySelector('p.aboutline')?.textContent || null]);
+        out.push([posted.find(([name]) => name === 'say')?.[1].text, chat.querySelector('p.about-line')?.textContent || null]);
     """)
     assert got[0] == "#chat/talk" and "70" in got[1] and "Gift notes" in got[1] and got[2] == []
     assert got[3] == ["About ticket 70, “Gift notes”: Is it big?", None]

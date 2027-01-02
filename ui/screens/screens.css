@@ -62,9 +62,40 @@
 
 /* A question's card is drawn as chats draw it, with ae's own look, so its parts don't stand in the pane twice. */
 .ds .ae-look .read { padding: 0; overflow: visible; }
-.ds .ae-look .asked { display: block; max-width: 720px; padding: 0; border: 0; }
+.ds .ae-look .asked:not([data-brief]) { display: block; max-width: 720px; padding: 0; border: 0; }
 .ds .ae-look .asked > .what > h3 { color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); line-height: var(--lh-large); }
 .ds .foot .foot { padding: 0; border: 0; background: none; }
 /* For half a second after one is opened its answers show that they aren't ready, as a press then isn't taken. */
 .ds .settling .btn { opacity: .4; cursor: default; }
 .ds .foot .question .own textarea { min-height: 64px; }
+
+/* A chat. What the page draws itself, inside what React draws, keeps `look.css`'s look; these give it its room. */
+.ds .ae-look.inline, .ds .ae-look .plan-host, .ds .ae-look .writeup-host, .ds .pane > .ae-look.hosted > div, .ds .ae-look.hosted:empty, .ds .below-box { display: contents; }
+.ds .pane > .ae-look.hosted { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.ds .pane > .ae-look .plan { display: flex; flex: 1; flex-direction: column; min-height: 0; background: var(--page); }
+.ds .pane > .ae-look .writeup.counting { display: block; overflow-y: auto; }
+.ds .pane > .ae-look .writeup:not(.counting) { display: grid; flex: 1; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.ds .chat-top > .ae-look.pictured { display: flex; flex-direction: column; align-items: center; gap: var(--space-sm); min-height: 0; max-height: 70vh; overflow-y: auto; padding: var(--space-md) var(--space-lg); }
+#side[hidden] { display: none; }
+/* Names that both sets of styles have. */
+.ds .ae-look .steps { display: block; }
+.ds .ae-look.pictured img { flex: none; max-width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: var(--r); }
+@media (max-width: 899px) {
+  .ds .pane > .ae-look .writeup:not(.counting) { grid-template-rows: minmax(0, 1fr) auto; }
+  .ds .pane > .ae-look .writeup:not(.counting) > header { display: none; }
+  #side:is(body[data-view="chats"] *) { display: none; }
+}
+.ds .pane > .ae-look .writeup > .read { padding: 16px 24px 24px; }
+/* What `look.css` gave a chat's header and its rows, which it doesn't reach here. */
+.ds li.needs .name { color: var(--ink-strong); font-weight: var(--fw-find); }
+.ds .head .plus { flex: none; color: var(--quiet); white-space: nowrap; }
+.ds .head .planopen { flex: none; white-space: nowrap; }
+.ds .head .planopen[aria-current] { color: var(--ink-strong); font-weight: var(--fw-find); }
+.ds .head .reddot, .ds .below-box .reddot { display: inline-block; flex: none; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: var(--needs); }
+@media (max-width: 899px) {
+  .ds .head .plus, .ds .head .planopen, .ds .head .nwait, .ds .head .which { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+}
+/* With many side chats the tabs scroll, and what can be pressed stays on the window. */
+.ds .head .end-of-row { flex: 1 1 auto; flex-wrap: wrap; min-width: 0; justify-content: flex-end; }
+.ds .head .end-of-row > * { flex: none; }
+.ds .head .end-of-row > .tabs { flex: 1 1 160px; min-width: 0; }

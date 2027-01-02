@@ -1,8 +1,7 @@
 // Now: what waits for the owner, then each project with its streams and who is at what, and the question that's opened
 // beside it. What it says is in `now-rules.js`. Text from agents and tickets only ever goes in as text.
 //
-// The rows that lead somewhere are links with the shared class names: the design system's `Row` is a button, which
-// can't be opened in another tab.
+// The rows that lead somewhere are the design system's `Row` with an `href`, so that they can be opened in another tab.
 
 import * as api from 'ae:api';
 import * as asking from 'ae:ask';
@@ -10,7 +9,7 @@ import { arrivals } from 'ae:moves';
 import * as says from 'ae:now';
 import { hasDraft } from 'ae:sheet';
 import { builderChat } from 'ae:work';
-import { Bang, CountEnd, Draft, Finding, Findings, Group, ListLayout, NeedsDot, Pane, Question, Spinner } from '../design/react/index.js';
+import { Bang, CountEnd, Draft, Finding, Findings, Group, ListLayout, NeedsDot, Pane, Question, Row, Spinner } from '../design/react/index.js';
 import { asReact } from './card.jsx';
 import { BAR, phone, SIDE } from './shell.jsx';
 
@@ -50,16 +49,9 @@ function standsMark(stands) {
 const mark = (wait, stuck, stands) => (stuck || wait?.kind === 'held' ? <Bang /> : wait ? <NeedsDot /> : standsMark(stands));
 
 /** One line: its mark, name and why. With `href` it leads there, and otherwise `onPress` does something. */
-function Line({ f, mark: its, name, why, num, tone, current, href, onPress, sub, children, end, ...more }) {
-  const Tag = href ? 'a' : 'button';
-  return (
-    <li className={['line-item', sub && 'sub', num !== undefined && 'timed'].filter(Boolean).join(' ')}>
-      <Tag className="line" data-f={f} {...(href ? { href } : { type: 'button', onClick: onPress })} aria-current={current ? 'true' : undefined} {...more}>
-        <span className="mark">{its}</span><span className="name">{name}</span><span className={tone ? `why ${tone}` : 'why'}>{why}</span>{num && <span className="num">{num}</span>}{children}
-      </Tag>
-      {end}
-    </li>
-  );
+export function Line({ f, num, sub, needs, current, href, onPress, ...more }) {
+  return <Row data-f={f} href={href} onOpen={onPress} current={current} num={num || undefined}
+    className={[sub && 'sub', needs && 'needs', num !== undefined && 'timed'].filter(Boolean).join(' ') || undefined} {...more} />;
 }
 
 /** One thing that waits, as a line that opens it. */
@@ -173,7 +165,7 @@ function Headline({ context, view }) {
 
 // What's pinned under a question, as the design system's card: what stands by the buttons, the buttons, your own words.
 // What stands by the buttons keeps ae's own look, as the design system has no part for all of it.
-const pinned = ({ over, answers, boxes }) => (
+export const pinned = ({ over, answers, boxes }) => (
   <Question stacked answers={answers} own={boxes.length > 0 && boxes}>{over.flat().some(Boolean) && <div className="ae-look">{over}</div>}</Question>
 );
 

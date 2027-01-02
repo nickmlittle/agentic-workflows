@@ -168,6 +168,87 @@ for (const [width, height] of [[1280, 480], [390, 600]]) {
     }
   }
 }
+// What a chat has to press is on the window, and on a phone is big enough to press. Only on the busy day.
+const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+const chatWith = async (selector) => {
+  for (const view of few.filter((one) => one.startsWith('#chat/'))) { await go(view); if (await run(`!!document.querySelector(${JSON.stringify(selector)})`)) return view }
+  return null
+}
+const press = async (selector) => { await run(`document.querySelector(${JSON.stringify(selector)}).click()`); await sleep(600) }
+const inWindow = (selector) => run(`(() => { const all = [...document.querySelectorAll(${JSON.stringify(selector)})].filter((e) => e.getClientRects().length); return all.length > 0 && all.every((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 }) })()`)
+const small = (selector) => run(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter((e) => e.getClientRects().length).map((e) => [e.dataset.f, Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)]).filter(([, w, h]) => w < 44 || h < 44)`)
+out.fits = {}
+await size(1280, 800)
+if (await chatWith('#chat [data-f="slash"]')) {
+  await press('#chat [data-f="slash"]')
+  out.fits.commands = await inWindow('#chat .commands li') && await run(`document.querySelector('#chat .commands').getBoundingClientRect().bottom <= document.querySelector('#chat textarea').getBoundingClientRect().top`)
+  await press('#chat [data-f="slash"]')
+}
+for (const [width, height] of [[1280, 800], [390, 700]]) {
+  await size(width, height)
+  if (!await chatWith('#chat [data-f^="read:"]')) break
+  await press('#chat [data-f^="read:"]')
+  await sleep(600)
+  out.fits[`answers ${width}`] = await inWindow('#chat .pane .foot .acts button')
+}
+await size(390, 700)
+if (await chatWith('#chat [data-brief]')) out.fits.framed = await run(`parseFloat(getComputedStyle(document.querySelector('#chat [data-brief]')).borderTopWidth) >= 1`)
+if (await chatWith('#chat [data-f="plus"]')) {
+  out.fits.small = await small('#chat [data-f="plus"], #chat [data-f="planopen"], #chat [data-f="slash"], #chat [data-f="waiting"]')
+  out.fits.dot = await run(`document.querySelector('#chat [data-f="waiting"] .reddot')?.getBoundingClientRect().width === 8`)
+  for (let i = 0; i < 4; i += 1) { await press('#chat [data-f="plus"]'); await sleep(600) }
+  for (const [width, height] of [[390, 700], [1280, 800]]) {
+    await size(width, height)
+    await sleep(300)
+    out.fits[`header ${width}`] = await inWindow('#chat header.head [data-f]:not(.tabs *)')
+  }
+}
+await size(390, 700)
+await go('#chats')
+out.fits.bold = await run(`Number(getComputedStyle(document.querySelector('#screens li.needs .name') || document.body).fontWeight) >= 600`)
+
+// A phone's New project, from More, opens on Chats with the keyboard in its name.
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 600, deviceScaleFactor: 1, mobile: false })
+await go('#now')
+await run(`[...document.querySelectorAll('#tabs button')].find((b) => b.textContent.includes('More')).click()`)
+await sleep(200)
+await run(`document.querySelector('#more [data-f="moreproject"]').click()`)
+await sleep(600)
+out.added = await run(`[location.hash, !!document.querySelector('#screens form.newproject'), document.activeElement?.dataset.f]`)
+
+// Words that are still arriving are added to, and what's selected in them stays selected.
+await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 480, deviceScaleFactor: 1, mobile: false })
+out.arriving = null
+for (const view of few.filter((one) => one.startsWith('#chat/'))) {
+  await go(view)
+  const found = await run(`(async () => {
+    const part = await (await fetch('/api/conversation?id=${view.slice(6).split(/[/?]/)[0]}&most=100', { headers: { 'X-AE-Key': sessionStorage.getItem('ae-key') } })).json()
+    const bare = (one) => one.text.replace(/[*_\`#]/g, '').trim().slice(0, 4)
+    const shown = [...document.querySelectorAll('#chat .talk *')].filter((el) => el.firstChild?.nodeType === 3)
+    const entry = part.entries.findLast((one) => one.kind === 'message' && one.by !== 'user' && one.by !== 'owner' && shown.some((el) => el.firstChild.textContent.startsWith(bare(one))))
+    if (!entry) return false
+    const start = bare(entry)
+    const words = shown.findLast((el) => el.firstChild.textContent.startsWith(start))
+    window.__words = words.firstChild
+    const range = document.createRange()
+    range.setStart(window.__words, 0); range.setEnd(window.__words, 4)
+    getSelection().removeAllRanges(); getSelection().addRange(range)
+    const ask = window.fetch
+    window.fetch = async (path, given) => {
+      const said = await ask(path, given)
+      if (!String(path).startsWith('/api/changes')) return said
+      const body = await said.json()
+      body.entries = [...(body.entries || []), { ...entry, text: entry.text + ' And one more thing.' }]
+      window.fetch = ask
+      return new Response(JSON.stringify(body), { status: 200 })
+    }
+    return start
+  })()`)
+  if (!found) continue
+  await news()
+  out.arriving = { grew: await run(`document.querySelector('#chat .talk').textContent.includes('And one more thing.')`), selected: await run('String(getSelection())') === found }
+  break
+}
 // A row that's added above another doesn't take its place on screen, and a code block stays where it was scrolled.
 out.drawn = await run(`(async () => {
   const { h, prose, redraw } = await import('/kit.js')

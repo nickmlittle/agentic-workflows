@@ -199,10 +199,11 @@ export function card(w, ctx) {
     }
     return row.map(([, button]) => button);
   };
-  const buttons = h('div', { class: 'do' },
+  const whyButton = () => more && h('button', { type: 'button', class: 'underlined why', 'data-f': `why:${w.decision}`, 'aria-expanded': String(!shut), onclick: why }, shut ? 'Why' : 'Less');
+  const buttons = !ctx.pinned && h('div', { class: 'do' },
     inOrder(),
     !here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it'),
-    more && h('button', { type: 'button', class: 'underlined why', 'data-f': `why:${w.decision}`, 'aria-expanded': String(!shut), onclick: why }, shut ? 'Why' : 'Less'));
+    whyButton());
   const boxes = its.boxes.filter((one) => one.open).map(written);
   const named = { 'data-ask': w.decision, role: 'group', 'aria-label': w.question };
   if (panel) {
@@ -220,9 +221,11 @@ export function card(w, ctx) {
         ctx.pinned ? ctx.pinned({ over, answers: [inOrder(), !here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it')], boxes }) : [over, buttons, boxes]),
     ];
   }
-  return h('div', { class: its.whole && !beside ? 'asked whole' : 'asked', tabindex: '-1', 'data-f': `card:${w.decision}`, ...named },
-    h('div', { class: 'what' }, read, !shut && rest, !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`), its.covers && h('p', { class: 'covers' }, its.covers), its.note && h('p', {}, its.note)),
-    sure, buttons, boxes);
+  const what = h('div', { class: 'what' }, read, !shut && rest, !shut && reason && h('p', { class: 'muted' }, `Why ${pick.label}: ${reason}`), its.covers && h('p', { class: 'covers' }, its.covers), its.note && h('p', {}, its.note));
+  const attrs = { class: its.whole && !beside ? 'asked whole' : 'asked', tabindex: '-1', 'data-f': `card:${w.decision}`, ...named };
+  // A chat drawn with React puts it on the design system's question card, as Now does.
+  if (ctx.pinned) return h('div', attrs, ctx.pinned({ over: [what, sure], answers: [inOrder(), !here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it'), whyButton()], boxes }));
+  return h('div', attrs, what, sure, buttons, boxes);
 }
 
 /** These questions, and what was just answered of those that `here` picks. */

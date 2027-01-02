@@ -59,7 +59,7 @@ const sent = (name) => posted.filter(([one]) => one === name).map(([, body]) => 
 const boxes = () => main().querySelectorAll('input').filter((one) => one.attrs.type === 'checkbox');
 const limitbox = () => main().querySelector('input[data-f="testlimit"]');
 const gives = async (words) => { const box = limitbox(); box.value = words; box.oninput(); main().querySelector('form').onsubmit({ preventDefault() {} }); await settle(); };
-const dots = async (name) => { const one = buttons(side()).find((b) => b.getAttribute('data-f') === `menu:${name}`); await one.onclick({}); await settle(); };
+const dots = async (name) => { const one = buttons(phone ? document.getElementById('screens') : side()).find((b) => b.getAttribute('data-f') === `menu:${name}`); await one.onclick({}); await settle(); };
 """
 
 
@@ -206,7 +206,7 @@ def test_health_opens_from_settings_and_back_again():
 
 def test_a_chat_goes_back_to_where_it_was_opened_from():
     got = shows("""
-        await goes('#chat/talk'); out.push(el('chat').querySelector('.back').getAttribute('href'));
+        await goes('#chat/talk'); el('chat').querySelector('.back').onclick({}); out.push(location.hash);
     """, at="#now", phone=True)
     assert got == ["#now"]
 

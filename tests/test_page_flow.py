@@ -156,7 +156,7 @@ def test_looking_back_then_going_back_and_undo():
 @needs_node
 def test_going_back_on_a_phone_opens_that_steps_write_up():
     talking, gone_back = page("""
-        const of = () => chat().className;
+        const of = () => chat().querySelector('section.chat').className;
         await pressed('Investigate'); out.push(of()); await pressed('Go back to this step'); out.push(of());
     """, flow(), phone=True)
     assert "on-pane" not in talking and "on-pane" in gone_back
@@ -171,7 +171,7 @@ def test_a_step_not_reached_yet_cant_be_opened():
 @needs_node
 def test_a_phone_shows_the_talk_or_the_write_up_by_its_tabs():
     first, then = page("""
-        const of = () => chat().className;
+        const of = () => chat().querySelector('section.chat').className;
         out.push(of()); await pressed('The change'); out.push(of());
     """, flow(), phone=True)
     assert "on-pane" not in first and "on-pane" in then
@@ -582,16 +582,16 @@ def test_a_skipped_interview_still_shows_the_mark_and_lets_it_be_changed():
 
 @needs_node
 def test_the_interview_has_the_narrow_column_that_is_drawn_for_it():
-    interviewing, later = [page("out.push(chat().className);", one)[0] for one in (feature(), feature(at="design"))]
-    assert "sofar" in interviewing.split() and "sofar" not in later.split()
+    interviewing, later = [page("out.push(chat().querySelector('section.chat').className);", one)[0] for one in (feature(), feature(at="design"))]
+    assert "narrow-pane" in interviewing.split() and "narrow-pane" not in later.split()
 
 
 @needs_node
 def test_changing_the_mark_after_the_interview_shows_the_step_it_went_back_to():
     seen, = page("""
-        await pressed('Front end'); await pressed('Change to back end only'); out.push(chat().className);
+        await pressed('Front end'); await pressed('Change to back end only'); out.push(chat().querySelector('section.chat').className);
     """, feature(at="design"))
-    assert "sofar" not in seen.split()
+    assert "narrow-pane" not in seen.split()
 
 
 STEPS = [("interview", "Interview", "The lead asks, you answer."), ("design", "Design", "You and the designer go back and forth."),
