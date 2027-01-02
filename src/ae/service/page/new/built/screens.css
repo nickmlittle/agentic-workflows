@@ -5085,6 +5085,39 @@
   border-radius: 50%;
   background: var(--needs);
 }
+.ds .talk .ae-look.whole {
+  display: contents;
+}
+.ds .ae-look.whole > h2,
+.ds .ae-look.whole .agreed h2 {
+  color: var(--ink-strong);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-find);
+}
+.ds .ae-look.whole .asked:not([data-brief]) {
+  max-width: none;
+}
+.ds .ae-look.whole .question .covered h3 {
+  color: var(--quiet);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-read);
+}
+.ds .ae-look .steps.ofwork .label {
+  color: inherit;
+  font-weight: inherit;
+}
+.ds .ae-look .steps.ofwork .words {
+  font-weight: var(--fw-read);
+}
+.ds .ae-look .btn.needs {
+  text-decoration: none;
+}
+@media (max-width: 899px) {
+  .ds .ae-look.whole > button.underlined {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .ds .talk .ae-look p + .asked {
   margin-top: var(--space-md);
 }
@@ -5093,6 +5126,10 @@
   flex: 1 1 0;
   min-width: 0;
   max-width: none;
+}
+.ds .head h1:has(> .sep.in) ~ .spacer,
+.ds .head:has(h1 > .sep.in) .spacer {
+  flex: 0 0 0;
 }
 .ds .head h1:has(> .sep.in) > span {
   overflow: hidden;

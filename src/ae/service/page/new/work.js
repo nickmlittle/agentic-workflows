@@ -174,7 +174,7 @@ function view(one, pinned) {
   const stream = task && ctx.kept.streams.get(task.stream);
   const wrap = (inside) => h('div', { class: 'ae-look hosted' }, inside);
   const stage = one?.stages.find((each) => each.plan.role === 'ae')?.id;
-  const steps = h('div', { class: one && !one.attempts.length ? 'steps unbegun' : 'steps' },
+  const steps = h('div', { class: one && !one.attempts.length ? 'steps ofwork unbegun' : 'steps ofwork' },
     one && chat.stepsOf(task.id, null, false, { viewed: chat.looking(task.id)?.stage || (merge ? stage : ''), press: (step) => chat.toStep(task.id, step, merge ? merging(task.id) : '') }));
   const later = one && chat.looking(task.id);
   const waits = (ctx.now?.waits || []).filter((w) => w.task === id && !w.quiet);
@@ -188,7 +188,7 @@ function view(one, pinned) {
     actions: tools.length ? tools : null, // none leaves no row for them on a phone
     onBack: () => { location.hash = '#now'; },
     banner: one && stands.banners(one, context()), top: steps,
-    talk: wrap([later ? h('p', { class: 'quietline' }, later.words)
+    talk: h('div', { class: 'ae-look whole' }, [later ? h('p', { class: 'quietline' }, later.words)
       : one && [merge ? [mergeSteps(one), one.doing && h('p', { class: 'quietline' }, working(), ` ${one.doing}`), saidHere(one)] : agreed(one), after(one, ctx, draw),
         asking.cards(waits, (w) => w.task === id && answered.includes(w), here)]]),
     asks: wrap([ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), one && chat.waitingFor({ task }),

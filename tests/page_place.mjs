@@ -305,6 +305,34 @@ for (const id of await run(`(async () => (await (await fetch('/api/state', { hea
   break
 }
 
+// What's said of a piece of work stands in blocks that are apart, and its headings are headings, at each one of them.
+out.said = { close: [], plain: [], underlined: [], cut: [], loud: [] }
+await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
+for (const id of await run(`(async () => (await (await fetch('/api/state', { headers: { 'X-AE-Key': sessionStorage.getItem('ae-key') } })).json()).tasks.map((t) => t.id))()`)) {
+  await go(`#work/${id}`)
+  if (!await run(`location.hash === '#work/${id}' && !!document.querySelector('#chat .talk .ae-look')`)) continue
+  const found = await run(`(() => {
+    const seen = (el) => getComputedStyle(el).display === 'contents' ? [...el.children].flatMap(seen) : el.getClientRects().length && el.getBoundingClientRect().height ? [el] : []
+    const blocks = [...document.querySelector('#chat .talk .ae-look').parentElement.children].flatMap(seen)
+    const inner = blocks.length === 1 && blocks[0].classList.contains('ae-look') ? [...blocks[0].children].flatMap(seen) : blocks
+    const close = inner.slice(1).map((el, i) => [el.tagName + '.' + el.className, Math.round(el.getBoundingClientRect().top - inner[i].getBoundingClientRect().bottom)]).filter(([, gap]) => gap < 8)
+    const underlined = [...document.querySelectorAll('#chat .btn')].filter((el) => getComputedStyle(el).textDecorationLine !== 'none').map((el) => el.textContent)
+    // A long stream's name is cut only once there's no room left before the buttons.
+    const name = document.querySelector('#chat header h1 > .sep.in'), tools = name && document.querySelector('#chat header .tools, #chat header .end-of-row > *')
+    const cut = name && tools && name.scrollWidth > name.clientWidth + 1 && tools.getBoundingClientRect().left - name.parentElement.getBoundingClientRect().right > 60 ? [name.textContent] : []
+    // What a card says in parts is headed as quietly as it's always been, and so are the steps not reached.
+    const loud = [...document.querySelectorAll('#chat .talk .covered h3')].filter((el) => Number(getComputedStyle(el).fontWeight) >= 600).map((el) => el.textContent)
+    const grey = getComputedStyle(document.querySelector('#chat .steps li')).color
+    loud.push(...[...document.querySelectorAll('#chat .steps li.waiting .label b')].filter((el) => getComputedStyle(el).color !== grey).map((el) => el.textContent))
+    return { close, underlined, cut, loud, plain: inner.filter((el) => el.tagName === 'H2' && Number(getComputedStyle(el).fontWeight) < 600).map((el) => el.textContent) }
+  })()`)
+  out.said.close.push(...found.close)
+  out.said.plain.push(...found.plain)
+  out.said.underlined.push(...found.underlined)
+  out.said.cut.push(...found.cut)
+  out.said.loud.push(...found.loud)
+}
+
 // The phone's page draws with the same script. With a phone that ae doesn't know, it asks for the code, and what's typed
 // after it has been drawn again is what's sent.
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.pathname.startsWith('/phone/')) {

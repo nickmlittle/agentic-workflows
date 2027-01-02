@@ -186,7 +186,7 @@ export function writeup(flow, ctx) {
   // Under Build: a ticket's line, with how far it is. Its title opens the builder's chat.
   const ticket = (one) => {
     const along = one.along != null && h('span', { class: 'along', 'aria-hidden': 'true' }, h('i', { style: { width: `${one.along}%` } }));
-    return h('li', { class: `tk${one.stuck ? ' stuck' : ''}` },
+    return h('li', { class: `tk${one.stuck ? ' stuck' : ''}`, 'data-row': String(one.number) },
       h('b', {}, one.chat ? h('a', { href: talk(one.chat), 'data-f': `tk:${one.number}` }, one.title) : one.title), h('p', {}, one.status), along);
   };
   const column = (one) => h('section', { class: 'col', 'aria-label': one.name },

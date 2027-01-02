@@ -71,7 +71,7 @@ export function fileList(key, told, draw) {
   if (told?.problem) return h('p', { class: 'muted' }, told.problem);
   if (!told?.files) return h('p', { class: 'muted' }, working(), ' Looking at what changed.');
   if (!told.files.length) return h('p', { class: 'muted' }, 'No file is different.');
-  return h('ul', { class: 'filelist' }, told.files.map((f) => h('li', {}, fold(`${key}${f.path}`,
+  return h('ul', { class: 'filelist' }, told.files.map((f) => h('li', { 'data-row': f.path }, fold(`${key}${f.path}`,
     [h('code', {}, f.path), ' ', h('span', { class: 'muted' }, f.how === 'deleted' ? `deleted, −${f.removed}` : f.binary ? '' : `+${f.added} −${f.removed}`)], 'Changes', draw,
     f.binary ? h('p', { class: 'muted' }, 'This isn\'t text, so its changes can\'t be shown.')
       : [h('pre', { class: 'diff' }, work.diffOf(f.text || '').map((each) => h('span', { class: each.k }, `${SIGNS[each.k] ?? ''}${each.text}\n`))), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')]))),
@@ -84,7 +84,7 @@ function findings(one, down, draw) {
     h('h2', {}, its.todo ? `What it has to fix: the builder says that ${its.done} of ${its.own.length} ${its.done === 1 ? 'is' : 'are'} done` : 'What came of each finding'),
     h('ul', { class: 'found2' }, list.map((f) => {
       const [head, rest] = work.halves(f.text), came = says.came(one, f, its.todo), [word, weight] = work.weightOf(f.weight);
-      return h('li', {}, h('span', { class: `weight ${weight}` }, word), mark(came.how), unseen(SAID[came.how]), h('div', {}, h('b', {}, head),
+      return h('li', { 'data-row': f.id }, h('span', { class: `weight ${weight}` }, word), mark(came.how), unseen(SAID[came.how]), h('div', {}, h('b', {}, head),
         came.words && h('p', { class: 'came2' }, came.words),
         rest || f.fix ? fold(`why:${f.id}`, h('code', {}, f.place), 'Why it matters', draw, rest && h('p', {}, rest), f.fix && h('p', {}, `What the reviewer would do: ${f.fix}`))
           : h('p', {}, h('code', {}, f.place))));
