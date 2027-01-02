@@ -168,6 +168,45 @@ for (const [width, height] of [[1280, 480], [390, 600]]) {
     }
   }
 }
+// What a chat has to press is on the window, and on a phone is big enough to press. Only on the busy day.
+const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+const chatWith = async (selector) => {
+  for (const view of few.filter((one) => one.startsWith('#chat/'))) { await go(view); if (await run(`!!document.querySelector(${JSON.stringify(selector)})`)) return view }
+  return null
+}
+const press = async (selector) => { await run(`document.querySelector(${JSON.stringify(selector)}).click()`); await sleep(600) }
+const inWindow = (selector) => run(`(() => { const all = [...document.querySelectorAll(${JSON.stringify(selector)})].filter((e) => e.getClientRects().length); return all.length > 0 && all.every((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 }) })()`)
+const small = (selector) => run(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter((e) => e.getClientRects().length).map((e) => [e.dataset.f, Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)]).filter(([, w, h]) => w < 44 || h < 44)`)
+out.fits = {}
+await size(1280, 800)
+if (await chatWith('#chat [data-f="slash"]')) {
+  await press('#chat [data-f="slash"]')
+  out.fits.commands = await inWindow('#chat .commands li') && await run(`document.querySelector('#chat .commands').getBoundingClientRect().bottom <= document.querySelector('#chat textarea').getBoundingClientRect().top`)
+  await press('#chat [data-f="slash"]')
+}
+for (const [width, height] of [[1280, 800], [390, 700]]) {
+  await size(width, height)
+  if (!await chatWith('#chat [data-f^="read:"]')) break
+  await press('#chat [data-f^="read:"]')
+  await sleep(600)
+  out.fits[`answers ${width}`] = await inWindow('#chat .pane .foot .acts button')
+}
+await size(390, 700)
+if (await chatWith('#chat [data-brief]')) out.fits.framed = await run(`parseFloat(getComputedStyle(document.querySelector('#chat [data-brief]')).borderTopWidth) >= 1`)
+if (await chatWith('#chat [data-f="plus"]')) {
+  out.fits.small = await small('#chat [data-f="plus"], #chat [data-f="planopen"], #chat [data-f="slash"], #chat [data-f="waiting"]')
+  out.fits.dot = await run(`document.querySelector('#chat [data-f="waiting"] .reddot')?.getBoundingClientRect().width === 8`)
+  for (let i = 0; i < 4; i += 1) { await press('#chat [data-f="plus"]'); await sleep(600) }
+  for (const [width, height] of [[390, 700], [1280, 800]]) {
+    await size(width, height)
+    await sleep(300)
+    out.fits[`header ${width}`] = await inWindow('#chat header.head [data-f]:not(.tabs *)')
+  }
+}
+await size(390, 700)
+await go('#chats')
+out.fits.bold = await run(`Number(getComputedStyle(document.querySelector('#screens li.needs .name') || document.body).fontWeight) >= 600`)
+
 // A phone's New project, from More, opens on Chats with the keyboard in its name.
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 600, deviceScaleFactor: 1, mobile: false })
 await go('#now')

@@ -611,7 +611,7 @@ function openList() {
 
 function drawCommands(some) {
   const at = marked(some.length);
-  redraw(parts.commands, some.length > 0 && h('ul', { class: 'menu commands', id: 'commandlist', role: 'listbox', 'aria-label': 'Commands', onmousedown: (e) => e.preventDefault() }, some.map((one, i) => h('li', { id: `command${i}`, role: 'option', 'aria-selected': String(i === at), onclick: () => run(one) }, h('b', {}, one[0]), h('span', {}, one[1])))));
+  redraw(parts.commands, some.length > 0 && h('ul', { class: 'commands', id: 'commandlist', role: 'listbox', 'aria-label': 'Commands', onmousedown: (e) => e.preventDefault() }, some.map((one, i) => h('li', { id: `command${i}`, role: 'option', 'aria-selected': String(i === at), onclick: () => run(one) }, h('b', {}, one[0]), h('span', {}, one[1])))));
   parts.box.setAttribute('aria-expanded', String(some.length > 0));
   parts.box.setAttribute('aria-autocomplete', 'list');
   if (some.length) { parts.box.setAttribute('aria-controls', 'commandlist'); parts.box.setAttribute('aria-activedescendant', `command${at}`); } else { parts.box.removeAttribute('aria-controls'); parts.box.removeAttribute('aria-activedescendant'); }
@@ -655,13 +655,13 @@ function foot() {
   const hint = reader?.hint || (role ? `Say something to the ${role}` : 'Say something');
   parts.box.placeholder = canSend(it) ? hint : ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
   const ref = about(id);
-  redraw(parts.about, ref && h('p', { class: 'aboutline' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
+  redraw(parts.about, ref && h('p', { class: 'about-line' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
     h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));
   const kept = ctx.down ? 'What you type is kept. It can be sent once ae is back.' : idle(it) && parts.box.value.trim() && !says.finished(it.attempt) ? `Kept here. It can be sent once the ${role || 'builder'} is at work.` : '';
   redraw(parts.kept, kept && h('p', { class: 'quiet-line', role: 'status' }, kept));
   const some = offered();
   drawCommands(some);
-  const slash = commanded(it) && h('button', { type: 'button', class: 'slash', 'data-f': 'slash', 'aria-label': 'Commands', 'aria-expanded': String(some.length > 0), onmousedown: (e) => e.preventDefault(), onclick: openList }, '/');
+  const slash = commanded(it) && h('button', { type: 'button', class: 'square-btn slash', 'data-f': 'slash', 'aria-label': 'Commands', 'aria-expanded': String(some.length > 0), onmousedown: (e) => e.preventDefault(), onclick: openList }, '/');
   redraw(parts.foot, h('div', { class: 'who' }, slash, h('span', {}, to)), press('send', send, 'send', h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')));
   // A command that's typed out can be pressed also while nothing else can be sent: it says why.
   parts.foot.querySelector('button.send').disabled = !parts.box.value.trim() || !(canSend(it) || (commanded(it) && parts.box.value.startsWith('/') && !ctx.down));
@@ -730,7 +730,9 @@ function answering(it, w, ask) {
   const shut = (words, run) => press('readshut', () => { run(); asking.stir(); draw(); }, 'underlined', words);
   const back = narrow.matches ? shut('‹ Talk', () => { onRead = false; })
     : says.hasPane(it) || it.flow ? shut('Close', () => { reading = ''; }) : h('a', { class: 'link underlined', href: '#now', 'data-f': 'readback' }, 'Back to Now');
-  return { shut: back, card: h('div', { class: 'ae-look' }, asking.card(w, ask({ panel: false, full: false }))) };
+  // As on Now: what's read scrolls, and what answers it stands at the pane's foot.
+  const [read, foot] = asking.card(w, ask({ panel: true, full: false }));
+  return { shut: back, read: h('div', { class: 'ae-look' }, read), foot };
 }
 
 /* ---- a builder's counts, under its steps ---- */

@@ -13,7 +13,7 @@ const held = (build, className = 'ae-look') => <Old className={className} build=
 export function Chat({ view }) {
   const { beside } = view;
   const pane = beside && (beside.answering
-    ? <Pane key="answering" title="To answer" actions={beside.answering.shut}>{beside.answering.card}</Pane>
+    ? <Pane key="answering" title="To answer" actions={beside.answering.shut} foot={beside.answering.foot}>{beside.answering.read}</Pane>
     : <aside key={beside.key} className="pane"><div className="ae-look hosted"><Old className={beside.className} build={() => beside.nodes} /></div></aside>);
   return (
     <TalkLayout name={view.name} side={SIDE} title={view.title} from={view.from} tabs={view.tabs} actions={view.actions} onBack={view.onBack}

@@ -7,7 +7,7 @@ import { Old } from './old.jsx';
 import { BAR, down, SIDE } from './shell.jsx';
 
 const row = ({ f, name, tail, needs, href, make }) => (
-  <Line key={f} f={f} href={href || undefined} onPress={make} mark={needs && <><NeedsDot /><span className="unseen">waits for you</span></>}
+  <Line key={f} f={f} href={href || undefined} onPress={make} needs={needs} mark={needs && <><NeedsDot /><span className="unseen">waits for you</span></>}
     name={name} why="" num={tail || undefined} />
 );
 

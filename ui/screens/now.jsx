@@ -49,9 +49,9 @@ function standsMark(stands) {
 const mark = (wait, stuck, stands) => (stuck || wait?.kind === 'held' ? <Bang /> : wait ? <NeedsDot /> : standsMark(stands));
 
 /** One line: its mark, name and why. With `href` it leads there, and otherwise `onPress` does something. */
-export function Line({ f, num, sub, current, href, onPress, ...more }) {
+export function Line({ f, num, sub, needs, current, href, onPress, ...more }) {
   return <Row data-f={f} href={href} onOpen={onPress} current={current} num={num || undefined}
-    className={[sub && 'sub', num !== undefined && 'timed'].filter(Boolean).join(' ') || undefined} {...more} />;
+    className={[sub && 'sub', needs && 'needs', num !== undefined && 'timed'].filter(Boolean).join(' ') || undefined} {...more} />;
 }
 
 /** One thing that waits, as a line that opens it. */

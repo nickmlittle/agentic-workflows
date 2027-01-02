@@ -12747,17 +12747,17 @@ function Iw(t) {
   ] }) : null;
 }
 var fo = (t, e, a) => e || t?.kind === "held" ? /* @__PURE__ */ (0, z.jsx)(ol, {}) : t ? /* @__PURE__ */ (0, z.jsx)(ye, {}) : Iw(a);
-function fl({ f: t, num: e, sub: a, current: l, href: n, onPress: u, ...i }) {
+function fl({ f: t, num: e, sub: a, needs: l, current: n, href: u, onPress: i, ...o }) {
   return /* @__PURE__ */ (0, z.jsx)(
     Ae,
     {
       "data-f": t,
-      href: n,
-      onOpen: u,
-      current: l,
+      href: u,
+      onOpen: i,
+      current: n,
       num: e || void 0,
-      className: [a && "sub", e !== void 0 && "timed"].filter(Boolean).join(" ") || void 0,
-      ...i
+      className: [a && "sub", l && "needs", e !== void 0 && "timed"].filter(Boolean).join(" ") || void 0,
+      ...o
     }
   );
 }
@@ -12950,7 +12950,7 @@ function W0({ context: t, view: e }) {
 // screens/chat.jsx
 var De = O(R(), 1), bm = (t, e = "ae-look") => /* @__PURE__ */ (0, De.jsx)(Wl, { className: e, build: () => t });
 function F0({ view: t }) {
-  let { beside: e } = t, a = e && (e.answering ? /* @__PURE__ */ (0, De.jsx)(ce, { title: "To answer", actions: e.answering.shut, children: e.answering.card }, "answering") : /* @__PURE__ */ (0, De.jsx)("aside", { className: "pane", children: /* @__PURE__ */ (0, De.jsx)("div", { className: "ae-look hosted", children: /* @__PURE__ */ (0, De.jsx)(Wl, { className: e.className, build: () => e.nodes }) }) }, e.key));
+  let { beside: e } = t, a = e && (e.answering ? /* @__PURE__ */ (0, De.jsx)(ce, { title: "To answer", actions: e.answering.shut, foot: e.answering.foot, children: e.answering.read }, "answering") : /* @__PURE__ */ (0, De.jsx)("aside", { className: "pane", children: /* @__PURE__ */ (0, De.jsx)("div", { className: "ae-look hosted", children: /* @__PURE__ */ (0, De.jsx)(Wl, { className: e.className, build: () => e.nodes }) }) }, e.key));
   return /* @__PURE__ */ (0, De.jsx)(
     oo,
     {
@@ -12986,6 +12986,7 @@ var Ot = O(R(), 1), I0 = ({ f: t, name: e, tail: a, needs: l, href: n, make: u }
     f: t,
     href: n || void 0,
     onPress: u,
+    needs: l,
     mark: l && /* @__PURE__ */ (0, Ot.jsxs)(Ot.Fragment, { children: [
       /* @__PURE__ */ (0, Ot.jsx)(ye, {}),
       /* @__PURE__ */ (0, Ot.jsx)("span", { className: "unseen", children: "waits for you" })
