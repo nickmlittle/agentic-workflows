@@ -46,7 +46,7 @@ globalThis.fetch = async (path, given = {}) => {
   const said = await (answers[name] || (() => ({ id: 'made', rev: 1, project: 'p' })))(path);
   return { ok: true, status: 200, json: async () => said };
 };
-const main = () => document.getElementById('main'), beside = () => document.getElementById('beside');
+const main = () => document.getElementById('screens'), beside = () => (document.getElementById('screens').querySelector('.pane') || document.createElement('div'));
 const more = () => document.getElementById('more'), side = () => document.getElementById('side'), tabs = () => document.getElementById('tabs');
 const byF = (box, f) => box.querySelector(`[data-f="${f}"]`);
 const tap = async (box, f) => { byF(box, f).onclick({ preventDefault() {} }); await settle(); };

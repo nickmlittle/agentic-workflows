@@ -66,7 +66,7 @@ def test_while_ae_asks_about_the_folder_the_question_says_it():
 
 @pytest.mark.parametrize("phone", [False, True])
 def test_a_list_of_projects_that_cant_be_read_is_said_on_now(phone):
-    said, = page("out.push(document.getElementById('main').textContent);", at="#now", phone=phone,
+    said, = page("out.push(document.getElementById('screens').textContent);", at="#now", phone=phone,
                  before="const plain = answers.state; answers.state = () => ({ ...plain(), problem: 'ae can\\'t read its list of projects.' });")
     assert "ae can't read its list of projects." in said
 
@@ -83,13 +83,13 @@ def test_when_ae_refuses_what_now_asks_it_says_why_and_not_that_ae_isnt_running(
 
 
 NONE = "answers.state = () => ({ ...none(), rev, problem: '', projects: [] });"
-SEEN = "const main = () => document.getElementById('main').textContent;"
+SEEN = "const main = () => document.getElementById('screens').textContent;"
 
 
 @pytest.mark.parametrize("phone", [False, True])
 def test_with_no_project_yet_now_offers_to_add_one(phone):
     said, named = page(SEEN + "out.push(main());"
-                       "await document.getElementById('main').querySelector('button[data-f=\"firstproject\"]').onclick(); await settle();"
+                       "await document.getElementById('screens').querySelector('button[data-f=\"firstproject\"]').onclick(); await settle();"
                        "out.push(Boolean(document.getElementById('side').querySelector('form.newproject')));",
                        at="#now", phone=phone, before=NONE)
     assert "A project is where work begins." in said and "New project" in said

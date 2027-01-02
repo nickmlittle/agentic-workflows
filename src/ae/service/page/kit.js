@@ -24,13 +24,21 @@ const looked = new Set(remembered(SEEN, []));
 export const hasSeen = (task) => looked.has(task);
 export function noteSeenWork(task) { if (!looked.has(task)) { looked.add(task); remember(SEEN, [...looked].slice(-200)); } }
 
-export function h(tag, props = {}, ...inside) {
+function element(tag, props = {}, ...inside) {
   const el = document.createElement(tag);
   for (const [name, value] of Object.entries(props)) {
-    if (name.startsWith('on')) el[name] = value; else if (value === true) el.setAttribute(name, ''); else if (value !== false && value != null) el.setAttribute(name, value);
+    if (name.startsWith('on') || (name === 'value' && tag === 'textarea')) el[name] = value; else if (value === true) el.setAttribute(name, ''); else if (value !== false && value != null) el.setAttribute(name, value);
   }
   el.append(...inside.flat(9).filter((one) => one || one === 0));
   return el;
+}
+/** What builds an element. A screen that's drawn with React hands in its own for as long as `draw` runs (`drawWith`), so
+ *  that what's on a card is said once for both. So a handler finds its element from the event, never by what was built. */
+export let h = element;
+export function drawWith(make, draw) {
+  const had = h;
+  h = make;
+  try { return draw(); } finally { h = had; }
 }
 export const button = (name, press, cls = 'plain', more = {}) => h('button', { type: 'button', class: cls, 'data-f': name, onclick: press, ...more }, name);
 /** What's going on in the line of steps. The turning line looks like "not needed" whenever it's level. */
@@ -56,7 +64,7 @@ const presses = new Map(); // the last press on each, as an earlier one may be d
 /** A text to use elsewhere. Until it's closed it has no button, so that nobody copies half of it. */
 function drawBlock({ block, closed }, key) {
   const can = Boolean(key && closed), lines = block.split('\n'), el = h('div', { class: 'block' }, h('pre', {}, isDiff(lines) ? changedLines(lines) : block), can && [button('Copy', () => copy(key, block), 'plain', { 'data-f': key }), h('p', { hidden: true }, COULDNT)]);
-  if (can) showCopied(key, el); // so it's built as the one on screen is, and an update leaves that alone
+  if (can && el.querySelector) showCopied(key, el); // so it's built as the one on screen is, and an update leaves that alone
   return el;
 }
 function showCopied(key, within = document) {
@@ -91,9 +99,8 @@ export const homeless = (path) => path.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/,
 export const after = { toggled() {} }; // what has to be done once something was opened or closed
 /** A line that opens for more, and stays open when it's drawn again. */
 export function opens(key, head, words, inside) {
-  const el = h('details', { open: ui.opened.has(key) }, h('summary', { 'data-f': key, onclick: () => { if (redraw.live(el).open) ui.opened.delete(key); else ui.opened.add(key); } }, h('span', {}, head), h('span', { class: 'more' }, h('span', { class: 'shut' }, words), h('span', { class: 'open' }, 'Close'))), inside);
-  el.ontoggle = () => { if (redraw.live(el).isConnected) after.toggled(); };
-  return el;
+  return h('details', { open: ui.opened.has(key), ontoggle: (e) => { if (e.currentTarget.isConnected) after.toggled(); } },
+    h('summary', { 'data-f': key, onclick: (e) => { if (e.currentTarget.parentElement.open) ui.opened.delete(key); else ui.opened.add(key); } }, h('span', {}, head), h('span', { class: 'more' }, h('span', { class: 'shut' }, words), h('span', { class: 'open' }, 'Close'))), inside);
 }
 
 /** A line of the talk: a dot that says how it stands, or none, and what's beside it. */

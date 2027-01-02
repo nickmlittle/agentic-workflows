@@ -40,7 +40,7 @@
 .ds .lp-phone pre { max-width: 100%; padding: var(--space-sm) var(--space-md); border-radius: var(--r); background: var(--mine); font-family: var(--mono); white-space: pre-wrap; }
 .ds .qr { width: 196px; max-width: 100%; height: auto; aspect-ratio: 1; border-radius: var(--r); }
 .ds .codebig { color: var(--ink-strong); font-family: var(--mono); font-size: var(--fs-headline); letter-spacing: .08em; }
-.ds .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-md); color: var(--quiet); font-size: var(--fs-small); }
+.ds .lp-form .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-md); color: var(--quiet); font-size: var(--fs-small); }
 .ds .edit { display: grid; gap: var(--space-xs); justify-items: start; }
 .ds .edit > input { justify-self: stretch; }
 .ds .pairs small.next { color: var(--ink); }
@@ -54,3 +54,12 @@
   /* ae's bar and + lie over the foot of the screen. What a row opens covers them, as does a menu's panel. */
   .ds > .app:has(.frame.opened), .ds > .app:has(> .pop) { z-index: 6; }
 }
+
+/* Now. A question's card is drawn as chats draw it, with ae's own look, so its parts don't stand in the pane twice. */
+.ds .ae-look .read { padding: 0; overflow: visible; }
+.ds .ae-look .asked { display: block; max-width: 720px; padding: 0; border: 0; }
+.ds .ae-look .asked > .what > h3 { color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); line-height: var(--lh-large); }
+.ds .foot .foot { padding: 0; border: 0; background: none; }
+/* For half a second after one is opened its answers show that they aren't ready, as a press then isn't taken. */
+.ds .settling .btn { opacity: .4; cursor: default; }
+.ds .foot .question .own textarea { min-height: 64px; }

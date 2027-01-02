@@ -2,7 +2,7 @@
 // owner's own press on its button, and never by one that was meant for what was there before.
 
 import * as api from '../api.js';
-import { draft, drafts, h, redraw } from '../kit.js';
+import { draft, drafts, h } from '../kit.js';
 import { many } from '../rules.js';
 import * as says from './now-rules.js';
 import { sheet } from './sheet.js';
@@ -129,7 +129,7 @@ export function card(w, ctx) {
   // Asked a second time, the card is as new, so a press on its way elsewhere doesn't end anything.
   since(w, [its.presses.map((one) => [one.id, one.label, Boolean(one.off)]), its.boxes.map((one) => one.id), Boolean(twice)]);
   const answer = (make) => async (e) => {
-    const it = born.get(w.decision), press = make();
+    const it = born.get(w.decision), press = make(e);
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
     if (ending === w.decision) ending = ''; // only now: a press that came too soon leaves the question open
     sending.add(w.decision);
@@ -178,14 +178,15 @@ export function card(w, ctx) {
     button('endit', 'btn', answer(() => twice), 'End it'));
   const toggle = (one) => h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:${one.id}`, 'aria-expanded': String(one.open), disabled: ctx.away && down, onkeydown: held, onclick: () => { one.turn(!one.open); draw(); document.querySelector(`[data-f="${w.decision}:box:${one.id}"]`)?.focus(); } }, one.toggle);
   const written = (one) => {
-    const area = h('textarea', { rows: '3', 'data-f': `${w.decision}:box:${one.id}`, oninput: () => {
-      const typed = redraw.live(area).value, had = Boolean(drafts[one.draftKey]?.trim()), has = Boolean(typed.trim());
+    const words = drafts[one.draftKey] || '';
+    const area = h('textarea', { rows: '3', 'data-f': `${w.decision}:box:${one.id}`, value: words, oninput: (e) => {
+      const typed = e.currentTarget.value, had = Boolean(drafts[one.draftKey]?.trim()), has = Boolean(typed.trim());
       draft(one.draftKey, typed);
-      redraw.live(go).disabled = down || !has;
+      e.currentTarget.closest('.own').querySelector('button').disabled = down || !has;
       if (had !== has) draw(); // its line says that there's a draft
     } });
-    area.value = drafts[one.draftKey] || '';
-    const go = h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:send:${one.id}`, disabled: down || !area.value.trim(), onkeydown: held, onclick: answer(() => one.press(redraw.live(area).value.trim())) }, one.go);
+    const go = h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:send:${one.id}`, disabled: down || !words.trim(), onkeydown: held,
+      onclick: answer((e) => one.press(e.currentTarget.closest('.own').querySelector('textarea').value.trim())) }, one.go);
     return h('div', { class: 'own' }, h('label', {}, one.label, area), go);
   };
   const talkTo = ctx.talkHref ? ctx.talkHref(w) : says.talk(w.conversation, '', w.decision);
@@ -205,17 +206,18 @@ export function card(w, ctx) {
   const boxes = its.boxes.filter((one) => one.open).map(written);
   const named = { 'data-ask': w.decision, role: 'group', 'aria-label': w.question };
   if (panel) {
+    // Now draws what's pinned with the design system's question card, and says how (`ctx.pinned`).
+    const over = [
+      ctx.hinted && h('p', { class: 'trouble', role: 'alert' }, ctx.hinted),
+      its.covers && h('p', { class: 'covers' }, its.covers),
+      its.note && h('p', {}, its.note),
+      advised && h('p', {}, advised),
+      !twice && rest, // it says the same, and a phone has no room for both
+      sure];
     return [
       h('div', { class: 'read', tabindex: '-1', 'data-f': `read:${w.decision}`, 'data-id': w.decision }, h('div', { class: 'asked whole', role: 'group', 'aria-label': w.question }, h('div', { class: 'what' }, read))),
       h('div', { class: 'foot asked whole', 'data-f': `foot:${w.decision}`, ...named },
-        ctx.hinted && h('p', { class: 'trouble', role: 'alert' }, ctx.hinted),
-        its.covers && h('p', { class: 'covers' }, its.covers),
-        its.note && h('p', {}, its.note),
-        advised && h('p', {}, advised),
-        !twice && rest, // it says the same, and a phone has no room for both
-        sure,
-        buttons,
-        boxes),
+        ctx.pinned ? ctx.pinned({ over, answers: [inOrder(), !here && h('a', { class: 'btn quiet', href: talkTo, 'data-f': `talk:${w.decision}` }, 'Talk about it')], boxes }) : [over, buttons, boxes]),
     ];
   }
   return h('div', { class: its.whole && !beside ? 'asked whole' : 'asked', tabindex: '-1', 'data-f': `card:${w.decision}`, ...named },

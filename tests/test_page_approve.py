@@ -49,9 +49,10 @@ answers.answer = () => {
   return { decision: { id: w.decision, pressed: press }, seconds: 8 };
 };
 const byF = (f) => document.querySelector(`[data-f="${f}"]`);
-const beside = () => document.getElementById('beside');
+const beside = () => (document.getElementById('screens').querySelector('.pane') || document.createElement('div'));
 const chat = () => document.getElementById('chat');
-const part = (cls) => beside().querySelector(`div.${cls}`)?.textContent || '';
+// What's read and what's pinned under it go by a name of their own, inside the pane's parts.
+const part = (cls) => beside().querySelectorAll(`div.${cls}`).find((one) => one.getAttribute('data-f'))?.textContent || '';
 const read = () => part('read'), foot = () => part('foot');
 const buttons = (within = beside()) => within.querySelectorAll('button.btn').map((one) => one.textContent);
 const off = (within = beside()) => within.querySelectorAll('button.btn').filter((one) => one.getAttribute('disabled') !== null).map((one) => one.textContent);
@@ -66,8 +67,8 @@ const type = async (f, words) => { const box = byF(f); box.value = words; box.on
 const tick = async (f) => { byF(f).onchange(); await settle(); };
 const goes = async (hash) => { const was = `http://ae/new/index.html${location.hash}`; location.hash = hash; heard.hashchange[0]({ oldURL: was }); await settle(); receipt?.(); await settle(); await settle(); };
 const opening = (id) => goes(`#now/${id}`);
-const lines = () => document.getElementById('main').querySelectorAll('a.line').map((one) => one.dataset.line);
-const line = (id) => document.getElementById('main').querySelector(`a[data-line="${id}"]`)?.textContent || '';
+const lines = () => document.getElementById('screens').querySelectorAll('a[data-line]').map((one) => one.dataset.line);
+const line = (id) => document.getElementById('screens').querySelector(`a[data-line="${id}"]`)?.textContent || '';
 const answersSent = () => posted.filter(([name]) => name === 'answer').map(([, body]) => body);
 const sent = (name) => posted.filter(([one]) => one === name).map(([, body]) => body);
 """
@@ -640,3 +641,16 @@ def test_checks_that_cant_be_tried_again_just_now_leave_the_line_saying_so():
     """, [failed])
     assert "Work can fail on this too." in said and "Your answer didn't get through." in at
 
+
+
+@pytest.mark.parametrize("at", ["#now/merge", "#chat/talk"])
+def test_a_merge_that_reviews_found_things_in_says_each_one(at):
+    """On Now they're drawn with the design system's list, and in a chat as before (ticket 420)."""
+    merge, merged = a_merge()
+    merged["work"]["findings"] = [{"id": "f1", "stage": "first review", "weight": "must fix", "state": "fixed", "text": "The date is a day out. It uses UTC.",
+                                   "place": "a.py:3", "fix": "Use the shop's own time.", "came": "", "tried": 1, "settled_by": None}]
+    opening_it = "await opening('merge'); out.push(beside().textContent);" if at == "#now/merge" else (
+        "await goes('#chat/talk'); await tap('read:merge'); out.push(chat().querySelector('section.writeup').textContent);")
+    words, = run((TALKED if at != "#now/merge" else "") + opening_it, [PLAN, merge], {"t": merged})
+    for part in ("The date is a day out", "It uses UTC.", "a.py:3", "Use the shop's own time."):
+        assert part in words

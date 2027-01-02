@@ -318,9 +318,13 @@ function screen(w, ctx, its) {
 
 const finding = (one, key) => (f) => {
   const [head, rest] = halves(f.text), came = cameOf(one, f), [word] = weightOf(f.weight);
-  return h('li', {}, h('b', {}, `${word}: ${head}`), ' ', came.head && h('b', {}, `${came.head}. `), came.text,
-    opens(`${key}${f.id}`, code(f.place), 'Why it matters', h('div', {}, rest && h('p', { class: 'muted' }, rest), f.fix && h('p', { class: 'muted' }, `What the reviewer would do: ${f.fix}`))));
+  const why = opens(`${key}${f.id}`, code(f.place), 'Why it matters', h('div', {}, rest && h('p', { class: 'muted' }, rest), f.fix && h('p', { class: 'muted' }, `What the reviewer would do: ${f.fix}`)));
+  const said = [came.head && h('b', {}, `${came.head}. `), came.text, why];
+  return { f, word, head, said };
 };
+
+/** What the reviews found. Now draws it with the design system's list, and says how (`ctx.found`). */
+const findingsList = (ctx, list) => (ctx.found ? ctx.found(list) : h('ul', { class: 'points' }, list.map(({ word, head, said }) => h('li', {}, h('b', {}, `${word}: ${head}`), ' ', said))));
 
 /** What several said about the same thing is one point. Their own words can be opened. */
 const nobodyChecked = (it, key) => fact('?', 'unsure', !it.said ? [it.head && h('b', {}, `${it.head} `), it.text, it.by && h('span', { class: 'muted' }, ` ${it.by.includes(' and ') ? 'Say' : 'Says'} ${it.by}.`)]
@@ -379,7 +383,7 @@ function merge(w, ctx) {
         return fact(c.mark, c.mark === '!' ? 'bad' : c.mark === '?' ? 'unsure' : '', c.out ? opens(`${w.decision}${c.text}`, h('span', {}, words), 'What it said', h('pre', {}, c.out)) : words);
       }))),
       section(reviews ? `The ${reviews === 1 ? 'review' : `${reviews} reviews`} found ${results.length ? many(results.length, 'thing') : 'nothing to fix'}` : 'There was no review',
-        results.length > 0 && opens(`${w.decision}found`, `${came}.`, 'Show each', h('ul', { class: 'points' }, results.map(finding(one, w.decision)))),
+        results.length > 0 && opens(`${w.decision}found`, `${came}.`, 'Show each', findingsList(ctx, results.map(finding(one, w.decision)))),
         its.leftOut && h('p', { class: 'muted' }, its.leftOut)),
       h('p', { class: 'muted' }, `A yes is for ${its.sha} only. If it changes, you're asked again.`),
     ],

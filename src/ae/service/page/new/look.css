@@ -2,7 +2,7 @@
    900px, a bar at the bottom under it. The one accent is for what needs the owner, and there is nothing green. */
 
 /* All of it stops at `.ds`, the screens that are on the design system's layouts, so that the two don't clash. */
-@scope (:root) to (.ds) {
+@scope (:root, .ae-look) to (.ds) {
 
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink); font-family: var(--sans); font-size: var(--fs); font-weight: var(--fw-read); line-height: 20px; -webkit-font-smoothing: antialiased; }
@@ -134,26 +134,12 @@ header h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight
 .inside { display: grid; gap: var(--space-xs); padding: var(--space-xs) 0 var(--space-md) 38px; overflow-wrap: anywhere; }
 .inside p { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xs); }
 
-/* What a line opens, beside Now. What's read scrolls, and the answers stay at its foot. */
-.beside { display: none; }
-body.opened .beside { display: flex; flex-direction: column; position: fixed; z-index: 7; inset: 0 0 0 auto; width: calc((100vw - 248px) * .55); background: var(--page); border-left: 1px solid var(--line); }
-.beside > header { flex: none; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: var(--space-md); min-height: 44px; padding: 0 var(--space-2xl); border-bottom: 1px solid var(--line); }
-.beside > header h2 { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--quiet); font-size: var(--fs-small); }
-.beside > .read { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-lg) var(--space-2xl); }
-.beside > .read:focus { outline: none; }
-.beside > .read > .asked { max-width: 720px; border: 0; padding: 0; }
-.beside > .read > .asked > .what > h3 { font-size: var(--fs-large); line-height: 25px; }
-.beside > .foot { flex: none; display: block; max-height: 52vh; overflow-y: auto; margin: 0; padding: var(--space-sm) var(--space-2xl) var(--space-md); border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 .foot.asked > p { margin-bottom: var(--space-xs); font-size: var(--fs-small); }
 .settling .foot .btn { opacity: .4; cursor: default; }
 @media (min-width: 900px) {
   /* Opening one moves no row: each keeps its one line. */
   .nl { height: 32px; }
   .nl > .nn, .nl > .nw { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  body.opened #main { margin-right: calc((100vw - 248px) * .55); padding-inline: var(--space-md); }
-  body.opened .more { display: none; }
-  body.opened .nl, body.opened .sub .nl { grid-template-columns: 14px minmax(0, 180px) minmax(0, 1fr); }
-  body.opened .nl > .nw { font-size: var(--fs-small); }
 }
 
 .strips { display: flex; gap: 2px; width: 100%; }
@@ -198,11 +184,7 @@ header.looked .back { display: inline-flex; }
 .did dt { color: var(--quiet); font-size: var(--fs-small); }
 .did dd { margin: 0 0 var(--space-sm); }
 .did .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
-.beside > .foot .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
-.beside > .foot > p { margin-bottom: var(--space-xs); font-size: var(--fs-small); }
 /* Where the yes doesn't fit beside the others it goes above, never to where "Start it" was. */
-.beside > .foot.asked .do { flex-wrap: wrap-reverse; }
-.beside > .foot .btn:disabled, .beside > .foot .btn.go:disabled { background: transparent; border-color: var(--line); color: var(--quiet); }
 .working::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: var(--space-sm); border: 1.6px solid var(--quiet); border-top-color: transparent; border-radius: 50%; }
 /* A card with all that its yes covers: the buttons come after it, and nothing in it scrolls by itself. */
 .asked.whole { grid-template-columns: minmax(0, 1fr); }
@@ -456,13 +438,6 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .more.gap { width: 0; }
   .thin { width: 48px; }
   .inside { padding-inline-start: 22px; }
-  body.opened .beside { inset: 0; width: auto; border: 0; }
-  body.opened .tabs { display: none; }
-  .beside > header { padding: 0 var(--space-lg); }
-  .beside > header .shut { display: none; }
-  .beside > .receipt { flex: none; padding: 0 var(--space-lg); }
-  .beside > .read { padding: var(--space-lg); }
-  .beside > .foot { padding: var(--space-sm) var(--space-lg) calc(var(--space-md) + env(safe-area-inset-bottom)); }
   .asked { grid-template-columns: minmax(0, 1fr); }
   .do { justify-content: flex-start; max-width: none; }
   .btn, a.block { min-height: 44px; }
@@ -765,7 +740,6 @@ body[data-view="backlog"] #main { display: flex; flex-direction: column; height:
 .banner2 p { min-width: 0; overflow-wrap: anywhere; }
 .banner2 b { color: var(--ink-strong); }
 .saidline { display: flex; flex-wrap: wrap; gap: var(--space-sm); padding: var(--space-sm) var(--space-sm) 0; color: var(--quiet); font-size: var(--fs-small); }
-body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inline: calc(var(--space-md) * -1); padding-inline: var(--space-md); }
 .ticket { display: grid; gap: var(--space-md); max-width: 640px; overflow-wrap: anywhere; }
 .ticket h3.tt { color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); line-height: 25px; }
 .ticket h4 { margin: var(--space-sm) 0 0; color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-read); }
@@ -787,11 +761,6 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
 .sixparts small { display: block; font-size: var(--fs-mini); line-height: 14px; }
 .chathead > .underlined { min-height: 32px; display: inline-flex; align-items: center; }
 .foot .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
-.beside > .foot > p { margin-bottom: var(--space-sm); color: var(--quiet); font-size: var(--fs-small); }
-.beside > .foot > p.bad { color: var(--bad); }
-.beside > .foot > * { max-width: 720px; }
-.beside > .foot .receipt { height: auto; margin-bottom: var(--space-sm); }
-.beside > .foot .receipt > button { margin-right: auto; }
 .aboutline { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: 0 var(--space-xs); color: var(--quiet); font-size: var(--fs-small); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .aboutline button { flex: none; min-width: 32px; min-height: 32px; text-align: center; color: var(--ink); }
 .sheet .needsdot { position: static; }
@@ -799,16 +768,7 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
 .frombacklog { display: none; }
 @media (min-width: 900px) {
   .chathead > .frombacklog { display: inline-flex; }
-  .beside > header .shut { min-height: 32px; display: inline-flex; align-items: center; }
-  body.opened .bl .nl { grid-template-columns: 14px minmax(0, 1fr) 40px; }
   /* Beside an open ticket a row that has a reason keeps it, under its name. */
-  body.opened .bl .nl > .nw { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  body.opened .bl .nl.why { height: auto; }
-  body.opened .bl .nl.why > .nw { position: static; width: auto; height: auto; clip-path: none; grid-area: 2 / 2; }
-  body.opened .bl .nl > .num { grid-area: 1 / 3; }
-  body.opened .backhead .find { width: 140px; }
-  body[data-view="chat"].opened .chat { margin-right: 420px; }
-  body[data-view="chat"].opened .beside { width: 420px; }
 }
 @media (min-width: 900px) and (max-width: 1199px) {
   .backhead .find { width: 140px; }
@@ -830,18 +790,14 @@ body.opened .backhead, body.opened .scrolls, body.opened .banner2 { margin-inlin
   .aboutline button { min-width: 44px; }
   .group.bl > h2 { top: 0; }
   .bl .nl { scroll-margin: 48px 0 100px; } /* clear of the group's name and the bar */
-  body.opened .backhead, body.opened .scrolls { margin: 0; padding-inline: 0; }
-  body.opened .banner2 { margin-inline: calc(var(--space-lg) * -1); padding-inline: var(--space-lg); }
   .gh { min-height: 44px; padding-inline: 0; }
-  .bl .nl, body.opened .bl .nl { grid-template-columns: 14px minmax(0, 1fr) 36px; }
+  .bl .nl { grid-template-columns: 14px minmax(0, 1fr) 36px; }
   .bl .nl > .nn { grid-area: 1 / 2; }
   .bl .nl > .nw { grid-area: 2 / 2; }
   .bl .nl > .num { grid-area: 1 / 3; }
   .showall { min-height: 44px; margin-left: 20px; }
   .ticket .links a { min-height: 44px; min-width: 44px; }
-  body[data-view="chat"].opened .beside { display: none; }
 }
-.beside > .read > .ticket + .asked { margin-top: var(--space-xl); }
 
 /* ---- A project's health: a screen of its own, in the groups that Settings uses. ---- */
 body[data-view="health"] #main { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding-bottom: 0; }

@@ -92,6 +92,6 @@ def test_a_merge_that_waits_on_now_has_a_way_to_its_steps():
             "question": "Merge it?", "about": {"title": "No plastic"}, "options": [{"id": "yes", "label": "Yes", "detail": ""}],
             "pick": [], "pick_why": "", "many": False, "stream": None, "ticket": "31", "plan": False}
     found, = page("""
-        out.push(document.getElementById('beside').querySelectorAll('a').map((one) => one.getAttribute('href')));
+        out.push(document.getElementById('screens').querySelector('.pane').querySelectorAll('a').map((one) => one.getAttribute('href')));
     """, merging(), at="#now/d1", waits=[wait])
     assert "#work/t/merge" in found

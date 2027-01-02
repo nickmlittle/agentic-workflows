@@ -135,7 +135,7 @@ for (const [width, height] of [[1280, 480], [390, 600]]) {
       window.fetch = async (path, given) => (String(path) === '/api/use' ? new Response(JSON.stringify({ error: 'Not that one.' }), { status: 400 }) : ask(path, given))
       const was = list.value
       list.value = [...list.options].find((o) => o.value !== was && !o.disabled).value
-      list.dispatchEvent(new Event('change'))
+      list.dispatchEvent(new Event('change', { bubbles: true })) // as a real choice does, which React listens by
       return [list.dataset.f, was]
     })()`)
     if (picked) {
