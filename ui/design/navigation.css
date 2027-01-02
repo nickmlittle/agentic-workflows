@@ -43,7 +43,7 @@
 .scrim.clear { z-index: var(--z-menu); background: transparent; touch-action: none; }
 .pop { position: absolute; z-index: var(--z-menu); display: flex; flex-direction: column; width: min(var(--w-pop), var(--w-pop-most)); padding: var(--space-sm) 0; overflow-y: auto; overscroll-behavior: contain; border: var(--stroke) solid var(--line-strong); border-radius: var(--r-pop); background: color-mix(in srgb, var(--overlay) var(--pop-tint), transparent); box-shadow: var(--shadow-float); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); }
 .pop > button { display: flex; flex: none; align-items: center; gap: var(--space-lg); min-height: var(--h-touch); padding: 0 var(--space-xl); color: var(--ink-strong); font-size: var(--fs-input); text-align: start; }
-.pop > button:active { background: var(--selected); }
+.pop > button:active, .pop > button[aria-current] { background: var(--selected); }
 .pop > button:focus-visible { outline-offset: calc(-1 * var(--stroke-focus)); }
 .pop > .danger { color: var(--bad); }
 .pop .ico { flex: none; }

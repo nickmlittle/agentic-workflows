@@ -1127,7 +1127,8 @@
     font-size: var(--fs-input);
     text-align: start;
   }
-  .pop > button:active {
+  .pop > button:active,
+  .pop > button[aria-current] {
     background: var(--selected);
   }
   .pop > button:focus-visible {

@@ -124,7 +124,7 @@ function Project({ project, name, needs }) {
   if (!phone()) return <h1>{name}</h1>;
   const items = [...ctx.kept.projects.values()].map((p) => ({
     label: p.name, href: address(p.id), 'data-f': `pick:${p.id}`, 'aria-current': p.id === project ? 'true' : undefined,
-    tail: needs(p.id) ? 'needs you' : undefined,
+    icon: needs(p.id) ? <NeedsDot label="needs you" /> : undefined,
   }));
   return <h1><Menu label={`Project: ${name}`} items={items} className="lp-pick" data-f="pick">{name}<Chevron /></Menu></h1>;
 }

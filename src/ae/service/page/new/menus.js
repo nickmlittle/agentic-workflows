@@ -106,7 +106,16 @@
     item.disabled = Boolean(from.disabled);
     const icon = from.querySelector('.ico');
     if (icon) item.append(icon.cloneNode(true));
-    item.append(make('span', 'name', name));
+    const label = make('span', 'name', name);
+    item.append(label);
+    /* A dot stays on the side of the name it was on. */
+    const own = from.querySelector('.name') ?? [...from.childNodes].find((node) => node.nodeType === 3 && node.textContent.trim());
+    for (const dot of from.querySelectorAll('.dot, .dot-ink, .dot-unsaved')) {
+      if (own && own.compareDocumentPosition(dot) & Node.DOCUMENT_POSITION_FOLLOWING) item.append(dot.cloneNode(true));
+      else label.before(dot.cloneNode(true));
+    }
+    const current = from.getAttribute('aria-current');
+    if (current && current !== 'false') item.setAttribute('aria-current', current);
     const tail = from.querySelector('.tail');
     if (tail) item.append(make('small', '', tail.textContent.trim()));
     const more = from.matches('[data-menu]') && menuFor(from);

@@ -17,7 +17,7 @@ export function Composer({ label = 'Message', placeholder, value, onChange, onSe
   const keys = (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.currentTarget.closest('.app')?.clientWidth < 900) return;
     e.preventDefault();
-    form.current.requestSubmit();
+    if (!e.repeat) form.current.requestSubmit(); /* held down it sends once, and starts no line */
   };
   return (
     <form ref={form} className={names('composer', className)} onSubmit={send}>
