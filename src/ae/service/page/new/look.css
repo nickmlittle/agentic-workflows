@@ -468,12 +468,17 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .chathead { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 0; padding: 0 var(--space-lg); }
   .chathead h1 { flex: 1; max-width: none; font-size: var(--fs-large); line-height: 24px; }
   .chathead .back { justify-content: flex-start; margin-left: 0; width: 44px; margin-right: -16px; font-size: 22px; }
-
+  
+  .nwait { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; min-width: 44px; min-height: 44px; color: var(--needs); font-weight: var(--fw-find); }
+  .nwait > :last-child { text-decoration: underline; text-underline-offset: 3px; }
   .reddot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
-
+  
+  .up { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; }
   .tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 var(--space-md); margin-left: auto; }
   .tools > button { min-width: 44px; min-height: 44px; text-align: right; }
 
+  .planopen[aria-current] { color: var(--ink-strong); font-weight: var(--fw-find); }
+  .planopen { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; margin-left: auto; padding-left: var(--space-md); border-left: 1px solid var(--line); white-space: nowrap; }
   .talk { font-size: var(--fs-title); line-height: 22px; }
   .box textarea { font-size: 16px; min-height: 44px; }
   body[data-view="new"] .start:not(:empty) { margin-left: 0; padding-bottom: 104px; }
@@ -506,6 +511,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 
 /* ---- A flow's chat: its steps along the top, the talk, and the step's write-up beside it. ---- */
 .writeup { display: none; }
+.chat .kind { color: var(--quiet); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .flowtop { min-width: 0; }
 .flowsteps { display: flex; gap: 4px; margin: 0; list-style: none; padding: 0 20px 8px; border-bottom: 1px solid var(--line); }
@@ -594,7 +600,8 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 }
 
 @media (max-width: 899px) {
-
+  .chat .kind { display: none; }
+  
   .flowsteps { padding: 0 12px 6px; }
   .flowsteps button { display: flex; flex-direction: column; min-height: 44px; }
   .flowsteps i { margin-top: 6px; }
@@ -826,8 +833,18 @@ body[data-view="health"] #main { display: flex; flex-direction: column; height: 
 }
 
 /* The lead's commands. */
-
+.commands { margin: 0 0 var(--space-sm); list-style: none; }
+.commands li { display: flex; gap: var(--space-md); align-items: center; min-height: 32px; padding: 0 var(--space-sm); border-radius: var(--r-chip); cursor: pointer; }
+.commands li b { min-width: 64px; color: var(--ink-strong); font-weight: var(--fw-press); }
+.commands li span { color: var(--quiet); }
+.commands li:hover, .commands li[aria-selected="true"] { background: var(--selected); }
 .to .who { display: inline-flex; align-items: center; gap: var(--space-sm); }
+.slash { width: 32px; height: 32px; margin-left: -4px; border: 1px solid var(--line-strong); border-radius: var(--r); text-align: center; color: var(--ink); }
+.slash:hover, .slash[aria-expanded="true"] { background: var(--selected); }
+@media (max-width: 899px) {
+  .slash { width: 44px; min-height: 44px; }
+  .commands li { min-height: 44px; }
+}
 
 .act > button > .chev { margin-left: 6px; }
 

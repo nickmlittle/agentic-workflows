@@ -15,7 +15,7 @@ import { talk } from './now-rules.js';
 import * as stands from './standing.js';
 
 let id = '', ctx = null, merge = false; // `merge`: it's the screen of its merge
-let host = null, topped = null; // what it's drawn into, new each time it's opened, and the one that's been put at its top
+let host = null; // what it's drawn into, new each time it's opened
 let sending = false; // what's typed to the lead about a merge is on its way
 const sent = new Map(); // task -> what was said of its merge from here, each with the chat and place it has there
 let changed = null; // what's different in the files of a merged one, once it has been asked for
@@ -166,26 +166,6 @@ export function draw() {
   if (made) { queueMicrotask(() => { if (id) location.replace(talk(made.id)); }); return; }
   screens.chat(hosted(), (pinned) => view(one, pinned));
   asking.drawn();
-  if (one) atTop();
-}
-
-/** It's read from its top, though the design system's talk starts at its foot: it goes there once it's too long for its
- *  window, which can be as it's drawn or only later, as its files arrive. These watch after the talk's own do, so they
- *  have the last word, that once. */
-function atTop() {
-  if (topped === host) return;
-  topped = host;
-  const talk = host.querySelector('.talk');
-  if (!talk || !globalThis.ResizeObserver) return;
-  const top = () => {
-    if (talk.scrollHeight <= talk.clientHeight) return;
-    talk.scrollTop = 0;
-    for (const each of watching) each.disconnect();
-  };
-  const watching = [new ResizeObserver(top), new MutationObserver(top)];
-  watching[0].observe(talk);
-  watching[1].observe(talk, { childList: true, subtree: true });
-  globalThis.requestAnimationFrame?.(top);
 }
 
 /** What the screen has, as a chat's has it. */
@@ -203,6 +183,7 @@ function view(one, pinned) {
   const tools = (one ? stands.tools(one, context()) : []).filter(Boolean);
   return {
     name: `work:${id}${merge ? ':merge' : ''}`,
+    start: 'top', // it's read from its top
     title: [stream && [h('span', { class: 'sep in' }, stream.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, '\u00a0›\u00a0')], h('span', {}, task ? task.title : one === null ? 'ae couldn\'t show this work' : '')],
     actions: tools.length ? tools : null, // none leaves no row for them on a phone
     onBack: () => { location.hash = '#now'; },

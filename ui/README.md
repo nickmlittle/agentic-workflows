@@ -14,7 +14,7 @@ filled in by `redraw.js` (`screens/words.jsx`), which keeps what's selected in t
 | Folder | What's in it |
 | --- | --- |
 | `screens` | ae's screens. `screens.css` is the little that's ae's own |
-| `design` | The design system's stylesheets and React parts, copied unchanged from its commit 5f9fc10 |
+| `design` | The design system's stylesheets and React parts, copied unchanged from its commit 0bd18f3 |
 
 `page/new/redraw.js` and `page/new/menus.js` are the design system's files from the same commit.
 

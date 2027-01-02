@@ -4,7 +4,7 @@ const FOOT = 'foot';
 const kept = new Map();
 
 /** For the `ref` of something that scrolls: it comes back where it was left, also after another screen or layout was
- *  in its place. `name` tells one from another. With `foot`, as a talk has, it starts at its end, and one left at its
+ *  in its place. `name` tells one from another. With `foot`, as a talk has unless told to start at its top, it starts at its end, and one left at its
  *  end comes back there. */
 export function useKept(name, foot) {
   return useCallback((el) => {

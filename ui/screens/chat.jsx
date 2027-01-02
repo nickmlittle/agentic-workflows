@@ -17,7 +17,7 @@ export function Chat({ view }) {
     <TalkLayout name={view.name} side={SIDE} title={view.title} from={view.from} tabs={view.tabs} actions={view.actions} onBack={view.onBack}
       banner={held(view.banner)} top={<>{held(view.top)}{view.pictured && held(view.pictured, 'ae-look pictured')}</>}
       below={<>{view.asks}{view.box && <div className="below-box">{view.box}</div>}</>}
-      pane={pane} size={beside?.size} onPane={view.onPane} answering={Boolean(beside?.answering)}>
+      start={view.start} pane={pane} size={beside?.size} onPane={view.onPane} answering={Boolean(beside?.answering)}>
       {view.talk}
     </TalkLayout>
   );
