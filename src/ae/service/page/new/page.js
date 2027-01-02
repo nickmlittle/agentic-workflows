@@ -739,7 +739,7 @@ const more = () => projectSheet() || sheet();
 
 /** What the screens need that only the page knows. */
 const arrow = (view, usual) => () => { wentBack(); location.hash = backFrom(view, usual); };
-const forScreens = { needs: (project) => Boolean(needsDot(project)), back: arrow('health', '#chats'), newBack: arrow('new', '#now') };
+const forScreens = { needs: (project) => Boolean(needsDot(project)), back: arrow('health', '#chats'), newBack: arrow('new', '#now'), settingsBack: arrow('settings', '#now') };
 
 function draw() {
   asking.fresh();
@@ -753,8 +753,10 @@ function draw() {
   focusPanel(had);
   chat.draw();
   piecework.draw();
-  screens.draw(context, now ? at : { view: '' }, forScreens);
-  settings.draw(context);
+  settings.draw(context); // before its screen, as it reads what that shows
+  // Settings says for itself that ae isn't running, also where nothing was ever heard from it.
+  screens.draw(context, now || at.view === 'settings' ? at : { view: '' }, forScreens);
+  settings.drawn();
   redraw($('tabs'), tabs());
   alerts.saw();
   redraw($('more'), more());
@@ -847,7 +849,6 @@ addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;
   if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
-  if (e.key === 'Escape' && !ui.more && route(location.hash).view === 'settings') { if (!settings.shutAsk()) location.hash = '#now'; return; }
   if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.open.has('since'))) return;
   ui.open.delete('since');
   shutSheet();

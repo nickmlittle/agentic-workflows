@@ -34,9 +34,6 @@ SHOP = {
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
 PAGE = r"""
-// The stand-in makes whatever is asked for by id. A browser doesn't, so what this screen makes itself must be made.
-const byId = document.getElementById.bind(document);
-document.getElementById = (id) => (['sethead', 'setscroll', 'setbar'].includes(id) ? document.querySelector(`#${id}`) : byId(id));
 let laptop = given.laptop, shops = given.shops; const reads = [];
 const asked = (path) => new URL(path, 'http://ae').searchParams.get('project');
 answers.state = () => ({ ...none(), rev, problem: '', ...given.state,
@@ -46,17 +43,25 @@ answers.project_settings = (path) => { reads.push(asked(path)); return shops[ask
 answers.save_settings = () => { const { changed } = posted.at(-1)[1]; laptop = { ...laptop, mark: 'm2', values: { ...laptop.values, ...changed } }; return { saved: true, now: laptop }; };
 answers.save_project = () => { const { project, changed } = posted.at(-1)[1]; const was = shops[project]; shops[project] = { ...was, mark: 'p2', answered: true, values: { ...was.values, ...changed } }; return { saved: true, now: shops[project] }; };
 const saves = () => posted.filter(([name]) => name.startsWith('save_'));
-const el = (id) => document.getElementById(id), view = () => el('setscroll'), bar = () => el('setbar'), head = () => el('sethead');
+const el = (id) => document.getElementById(id), screens = () => el('screens');
+// What's opened beside the list, and the list where nothing is.
+const view = () => screens().querySelector('.pane .read') || screens().querySelector('.screen .scroll');
+const bar = () => screens().querySelector('.savebar') || new El('div'), head = () => screens().querySelector('.pane .head');
+const rows = () => screens().querySelector('.screen .scroll');
 const field = (f) => view().querySelector(`[data-f="${f}"]`), byF = (f) => document.querySelector(`[data-f="${f}"]`);
 const types = async (f, words) => { const box = field(f); box.value = words; box.oninput(); await settle(); };
-const takes = async (f, value) => { const box = field(f); if (value !== undefined) box.value = value; box.onchange(); await settle(); };
+// As a browser does: a radio or a tick has changed by the time the page hears of it.
+const takes = async (f, value) => { const box = field(f); if (value !== undefined) box.value = value; else if (box.type === 'radio') box.checked = true; else box.checked = !box.checked; box.onchange(); await settle(); };
 const goes = async (hash) => { const was = `http://ae/new/index.html${location.hash}`; location.hash = hash; for (const run of heard.hashchange) run({ oldURL: was }); await settle(); receipt?.(); await settle(); };
 const hit = async (f) => { const one = byF(f); if (!one) throw new Error(`no ${f} in ${document.body.textContent}${view().textContent}${bar().textContent}`); await one.onclick({}); await settle(); };
 const save = () => hit('savesettings');
+const shut = async () => { screens().querySelector('.pane .head .back').onclick({}); await settle(); };
+const esc = async () => { for (const run of heard.keydown) run({ key: 'Escape', target: document.activeElement, preventDefault() {} }); await settle(); };
+const enter = async (f) => { field(f).happen('keydown', { key: 'Enter' }); await settle(); };
 """
 
 
-def shows(scenario, at="#settings", laptop=LAPTOP, shops=None, state=None, phone=False, before=""):
+def shows(scenario, at="#settings/general", laptop=LAPTOP, shops=None, state=None, phone=False, before=""):
     given = {"laptop": laptop, "shops": shops if shops is not None else {"p": SHOP}, "state": state or {}}
     names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
                     {"stored": {}, "at": at, "phone": phone, "given": given}.items())
@@ -81,7 +86,7 @@ def test_on_a_laptop_or_phone_you_can_change_any_setting_shown_without_going_to_
         out.push(view().querySelectorAll('a').concat(bar().querySelectorAll('a')).map((one) => one.getAttribute('href')));
         // One on each tab, saved from here.
         await takes('pticketsgithub'); await goes('#settings/tools'); await takes('laptopclaude.everyday.effort', 'high');
-        await goes('#settings'); await types('laptopagents_at_once', '5'); await save(); out.push(saves().map(([name, body]) => [name, body.changed]));
+        await goes('#settings/general'); await types('laptopagents_at_once', '5'); await save(); out.push(saves().map(([name, body]) => [name, body.changed]));
     """, phone=phone)
     general, tools, project = (set(one) for one in got[:3])
     assert general == {"modedark", "modelight", "modesystem", "laptopagents_at_once", "laptopprojects_folder"}
@@ -101,7 +106,7 @@ def test_you_change_who_reviews_save_and_reload_and_its_still_changed():
     assert got[0] == [["save_settings", {"mark": "m1", "changed": {"reviewers": "claude,codex"}}]]
     assert got[1].startswith("Saved.") and "It counts from the next review." in got[1] and "Reviews by: Codex → Claude Code" in got[1]
     # A reload is a new page over what ae kept.
-    got = shows("out.push('checked' in field('laptopreviewersclaude,codex').attrs, 'checked' in field('laptopreviewerscodex,claude').attrs, bar().textContent);",
+    got = shows("out.push(Boolean(field('laptopreviewersclaude,codex').checked), Boolean(field('laptopreviewerscodex,claude').checked), bar().textContent);",
                 at="#settings/tools", laptop=got[2])
     assert got == [True, False, ""]
 
@@ -110,10 +115,10 @@ def test_you_change_who_reviews_save_and_reload_and_its_still_changed():
 def test_an_unsaved_change_shows_as_unsaved_on_a_phone_too_and_doesnt_count(phone):
     got = shows("""
         out.push(bar().textContent);
-        await types('laptopagents_at_once', '5'); out.push(bar().textContent, head().textContent, view().textContent, el('side').textContent, el('tabs').textContent, saves());
+        await types('laptopagents_at_once', '5'); out.push(bar().textContent, rows().textContent, view().textContent, el('side').textContent, el('tabs').textContent, saves());
         await goes('#now'); out.push(el('side').textContent, el('tabs').textContent);
         await hit('tab:more'); out.push(el('more').textContent);
-        await goes('#settings'); out.push(String(field('laptopagents_at_once').value));
+        await goes('#settings/general'); out.push(String(field('laptopagents_at_once').value));
         await hit('putback'); out.push(String(field('laptopagents_at_once').value), bar().textContent, el('side').textContent, el('tabs').textContent, saves());
     """, phone=phone)
     empty, said, tabs, form, side, phone_bar, sent, side_away, bar_away, more, kept, back, after, side_after, bar_after, sent_after = got
@@ -160,7 +165,7 @@ def test_without_codex_claude_code_reviews_and_codex_cannot_be_chosen():
     tools = [LAPTOP["tools"][0], {**LAPTOP["tools"][1], "there": False, "install": "See its site."}]
     got = shows("""
         const off = (f) => 'disabled' in field(f).attrs;
-        out.push(off('laptopreviewerscodex,claude'), 'checked' in field('laptopreviewersclaude,codex').attrs, off('laptopreview_outnext'), off('laptoptoolcodex'), view().textContent);
+        out.push(off('laptopreviewerscodex,claude'), field('laptopreviewersclaude,codex').checked, off('laptopreview_outnext'), off('laptoptoolcodex'), view().textContent);
     """, at="#settings/tools", laptop={**LAPTOP, "tools": tools})
     assert got[:4] == [True, True, True, True] and "there is no one to wait for" in got[4]
 
@@ -170,11 +175,11 @@ def test_the_projects_say_how_each_stands_by_what_is_saved():
           "asked": "2026-03-01T10:00:00Z", "outcome": {}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "github", "into": "main"}}
     shops = {"p": SHOP, "off": SHOP, "new": {**SHOP, "answered": False}, "bare": {"why_not": "It has no folder."}}
     got = shows("""
-        const lines = () => view().querySelectorAll('small').map((one) => one.textContent);
+        const lines = () => rows().querySelectorAll('span.why').slice(3).map((one) => one.textContent);
         out.push(lines(), view().textContent); await takes('pstaysno'); out.push(lines()[0]);
     """, at="#settings/projects/p", shops=shops, state={"switches": [on]})
     assert got[0] == ["work on, goes to GitHub", "work off, stays on this laptop", "no answers yet", "no folder"]
-    assert "goes by what you said yes to" in got[1] and got[2] == "work on, goes to GitHub"
+    assert "goes by what you said yes to" in got[1] and got[2] == "work on, goes to GitHub · not saved"
 
 
 def test_saving_a_project_sends_only_what_was_changed_so_what_is_off_the_page_is_kept():
@@ -219,7 +224,7 @@ def test_without_ae_nothing_is_lost_and_nothing_can_be_saved():
 
 def test_no_projects_yet():
     got = shows("out.push(view().textContent);", at="#settings/projects", shops={})
-    assert got[0] == "There are no projects yet."
+    assert "There are no projects yet." in got[0]
 
 
 def test_an_open_lead_is_named_once_the_leads_tool_is_changed():
@@ -255,8 +260,8 @@ def test_work_that_was_switched_on_before_the_page_was_opened_shows_as_on():
     """ae tells of those in `switches`: `decisions` has only what's still open."""
     on = {"id": "sw", "rev": 1, "conversation": "talk", "project": "p", "kind": "switch", "state": "answered", "choices": ["yes"],
           "asked": "2026-03-01T10:00:00Z", "outcome": {"try": {"state": "passed"}}, "about": {"repo": "shop", "checks": "make", "setup": "", "lands": "laptop", "into": "main"}}
-    got = shows("out.push(view().textContent);", at="#settings/projects/p", state={"switches": [on], "decisions": []})
-    assert "work on, stays on this laptop" in got[0] and "goes by what you said yes to" in got[0]
+    got = shows("out.push(rows().textContent, view().textContent);", at="#settings/projects/p", state={"switches": [on], "decisions": []})
+    assert "work on, stays on this laptop" in got[0] and "goes by what you said yes to" in got[1]
 
 
 def test_a_save_that_also_changes_what_isnt_on_the_screen_still_says_saved():
@@ -272,7 +277,7 @@ def test_a_read_that_comes_back_late_does_not_move_what_a_change_was_made_on():
     got = shows("""
         let then; const usual = answers.settings;
         answers.settings = async () => { await new Promise((done) => { then = done; }); return { ...laptop, mark: 'late' }; };
-        await goes('#settings/tools'); await goes('#settings'); await types('laptopagents_at_once', '5');
+        await goes('#settings/tools'); await goes('#settings/general'); await types('laptopagents_at_once', '5');
         answers.settings = usual; then(); await settle(); await save(); out.push(saves()[0][1].mark);
     """)
     assert got == ["m1"]
@@ -287,11 +292,11 @@ def test_saving_the_laptop_from_a_project_reads_the_project_again():
 
 def test_what_was_saved_stays_on_screen_when_the_page_goes_to_a_wrong_field():
     got = shows("""
-        await takes('pticketsgithub'); await goes('#settings'); await types('laptopagents_at_once', '0'); await goes('#settings/projects/p');
+        await takes('pticketsgithub'); await goes('#settings/general'); await types('laptopagents_at_once', '0'); await goes('#settings/projects/p');
         answers.save_settings = () => ({ wrong: { agents_at_once: 'Give a whole number, 1 or more.' } });
         await save(); await goes(location.hash); out.push(location.hash, bar().textContent);
     """, at="#settings/projects/p")
-    assert got[0] == "#settings" and "Saved." in got[1] and "files on this laptop → GitHub Issues" in got[1] and "Not saved. Put right" in got[1]
+    assert got[0] == "#settings/general" and "Saved." in got[1] and "files on this laptop → GitHub Issues" in got[1] and "Not saved. Put right" in got[1]
 
 
 def test_opened_while_ae_is_not_running_it_says_so():
@@ -399,15 +404,13 @@ def test_a_folder_taken_back_can_no_longer_be_read_by_the_lead(phone):
     assert "None. When the lead asks to read a folder outside the project" in got[4] and "folderhead" in got[5]
 
 
-@pytest.mark.parametrize("phone", [True])
-def test_on_a_phone_settings_can_change_project(phone):
+def test_on_a_phone_settings_can_change_project():
     got = shows("""
-        out.push(head().textContent, view().querySelectorAll('.picks button').map((one) => [one.textContent, one.attrs['aria-pressed']]));
-        await hit('setq'); await goes(location.hash);
-        out.push(head().textContent, view().querySelectorAll('.picks button').map((one) => one.attrs['aria-pressed']), location.hash);
-    """, at="#settings/projects", phone=phone, shops={"p": SHOP, "q": SHOP})
-    assert got[0].startswith("‹shop") and got[1] == [["shopwork off", "true"], ["qwork off", "false"]]
-    assert got[2].startswith("‹q") and "General" in got[2] and got[3] == ["false", "true"] and got[4] == "#settings/projects/q"
+        await hit('setp'); out.push(location.hash, head().textContent);
+        await shut(); await hit('setq'); out.push(location.hash, head().textContent);
+    """, at="#settings", phone=True, shops={"p": SHOP, "q": SHOP})
+    assert got[0] == "#settings/projects/p" and "shop" in got[1]
+    assert got[2] == "#settings/projects/q" and "q" in got[3]
 
 
 def test_on_a_phone_the_back_arrow_leaves_settings_after_the_project_was_changed():
@@ -470,7 +473,6 @@ APPON = {**ON, "about": {**ON["about"], "checks": "make", "setup": "npm ci", "pa
 CHANGES = r"""
 const has = (f) => Boolean(field(f));
 const opens = async (f) => { if (!has(f)) await hit(`changep|${f}`); };
-const esc = async () => { for (const run of heard.keydown) run({ key: 'Escape', target: document.activeElement, preventDefault() {} }); await settle(); };
 """
 
 
@@ -583,7 +585,7 @@ def test_escape_puts_an_opened_line_back_and_enter_saves():
     got = project("""
         await hit('changep|check_command'); await types('pcheck_command', 'x'); field('pcheck_command').focus(); await esc();
         out.push(has('pcheck_command'), location.hash, bar().textContent, document.activeElement === byF('changep|check_command'));
-        await hit('changep|check_command'); await types('pcheck_command', 'y'); field('pcheck_command').onkeydown({ key: 'Enter' }); await settle(); out.push(saves().at(-1)[1].changed);
+        await hit('changep|check_command'); await types('pcheck_command', 'y'); await enter('pcheck_command'); out.push(saves().at(-1)[1].changed);
     """, switches=[APPON])
     assert got[:4] == [False, AT, "", True] and got[4] == {"check_command": "y"}
 
@@ -636,7 +638,51 @@ def test_why_the_app_cannot_be_changed_is_said_also_while_it_is_tried_or_could_n
 def test_enter_leaves_the_keyboard_on_the_box_and_the_main_branch_has_its_help():
     got = project("""
         await hit('pmore'); await types('ppage_data', 'data'); document.activeElement = document.body;
-        field('ppage_data').onkeydown({ key: 'Enter' }); await settle(); out.push(document.activeElement === field('ppage_data'));
+        await enter('ppage_data'); out.push(document.activeElement === field('ppage_data'));
         await hit('changep|main'); out.push(field('pmain').attrs['aria-describedby']);
     """, switches=[APPON])
     assert got == [True, "hint-main"]
+
+
+# The list, and what's opened beside it (ticket 419).
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_settings_is_a_list_of_this_laptops_and_each_projects_with_nothing_opened(phone):
+    got = shows("""
+        out.push(screens().querySelectorAll('.group h2').map((one) => one.textContent));
+        out.push(rows().querySelectorAll('span.name').map((one) => one.textContent), rows().querySelectorAll('span.why').map((one) => one.textContent));
+        out.push(Boolean(screens().querySelector('.pane')), bar().textContent);
+    """, at="#settings", phone=phone, shops={"p": SHOP, "q": SHOP})
+    assert got[0] == ["This laptop", "Projects"]
+    assert got[1] == ["General", "AI tools", "Phone", "shop", "q"]
+    assert got[2] == ["Light or dark, alerts, this laptop", "Claude Code builds, Codex reviews", "Use ae from your phone",
+                      "work off, stays on this laptop", "work off, stays on this laptop"]
+    assert got[3:] == [False, ""]
+
+
+@pytest.mark.parametrize("phone", [False, True])
+@pytest.mark.parametrize("row, address, words", [("sec:general", "#settings/general", "How ae looks"), ("sec:tools", "#settings/tools", "Reviews by"),
+                                                 ("setp", "#settings/projects/p", "Its tickets")])
+def test_a_row_opens_beside_the_list_and_back_returns_to_it(phone, row, address, words):
+    got = shows(f"""
+        await hit('{row}'); out.push(location.hash, view().textContent, Boolean(rows()), byF('{row}').getAttribute('aria-current'));
+        await shut(); out.push(location.hash, Boolean(screens().querySelector('.pane')));
+        await hit('{row}'); await esc(); out.push(location.hash); await esc(); out.push(location.hash);
+    """, at="#settings", phone=phone)
+    assert got[0] == address and words in got[1] and got[2:] == [True, "true", "#settings", False, "#settings", "#now"]
+
+
+def test_what_isnt_saved_is_saved_from_what_is_opened_and_from_the_list():
+    got = shows("""
+        await types('laptopagents_at_once', '5'); const foot = () => Boolean(screens().querySelector('.pane .foot .savebar'));
+        out.push(foot()); await shut(); out.push(foot(), bar().textContent, rows().textContent);
+        await save(); out.push(saves().map(([name, body]) => body.changed), bar().textContent);
+    """)
+    assert got[0] is True and got[1] is False and "Agents at once: 3 → 5" in got[2] and "not saved" in got[3]
+    assert got[4] == [{"agents_at_once": "5"}] and got[5].startswith("Saved.")
+
+
+def test_a_project_that_isnt_there_says_so():
+    got = shows("out.push(view().textContent);", at="#settings/projects/gone")
+    assert got == ["This project isn't here."]

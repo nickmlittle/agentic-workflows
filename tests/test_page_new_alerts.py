@@ -35,7 +35,7 @@ globalThis.Notification = class { constructor(title, more) { Object.assign(this,
 if (given.state.none) delete globalThis.Notification;
 if (given.state.on) kept['ae-alerts'] = JSON.stringify({ on: true, kinds: {} });
 Object.defineProperty(document, 'hidden', { get: () => hidden }); document.hasFocus = () => focused;
-globalThis.window = { focus() { focused = true; hidden = false; } };
+globalThis.focus = () => { focused = true; hidden = false; };
 const later = () => new Date(Date.now() + 5000).toISOString();
 let works_ = [], sessions_ = [], decisions_ = [], entries_ = [];
 const conversations = [{ id: 'lead', rev: 1, project: 'p', seen: 99 }];
@@ -53,11 +53,11 @@ const away = () => { hidden = true; focused = false; };
 const told = () => notes.splice(0).map((one) => [one.title, one.body]);
 const text = () => view().textContent + el('side').textContent;
 const hits = async (words) => { const one = view().querySelectorAll('button').find((each) => each.textContent === words); if (!one) throw new Error(`no ${words} in ${view().textContent}`); await one.onclick({}); await settle(); };
-const tick = async (id) => { view().querySelector(`[data-f="alert${id}"]`).onchange(); await settle(); };
+const tick = async (id) => takes(`alert${id}`);
 """
 
 
-def alerts(scenario, at="#settings", **state):
+def alerts(scenario, at="#settings/general", **state):
     return shows(scenario, at=at, state=state, before=NOTES)
 
 

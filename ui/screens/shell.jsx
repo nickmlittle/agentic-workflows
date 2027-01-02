@@ -1,4 +1,4 @@
-// What the four screens share: the sidebar's place, the "ae isn't running" banner, and what's open, which is in the
+// What these screens share: the sidebar's place, the "ae isn't running" banner, and what's open, which is in the
 // address so that a phone's own back gesture shuts it.
 
 import { Banner } from '../design/react/index.js';

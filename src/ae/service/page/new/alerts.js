@@ -3,7 +3,7 @@
 
 import * as api from '../api.js';
 import * as rules from '../alert-rules.js';
-import { button, h, remember, remembered, say } from '../kit.js';
+import { remember, remembered, say } from '../kit.js';
 import { flat, keyOf } from '../work-rules.js';
 import { route } from './chat-rules.js';
 import * as says from './now-rules.js';
@@ -183,29 +183,21 @@ function check() {
 
 /** The mark beside "Settings" in the list. */
 export const trouble = () => (blocked() ? 'alerts blocked' : '');
-/** What the settings screen goes by, to know when to draw again. */
-export const sig = () => [chosen, allowed(), failed, sent, still];
 
 const WHY_NOT = {
   none: 'This browser can\'t show alerts for a page.',
   denied: 'This browser keeps them from this page. Allow notifications for it, in the settings beside its address, and turn them on again.',
 };
 
-/** The group on the General tab. */
-export function section(group, hint) {
+/** What `ui/screens/settings` shows of them on General. */
+export function shownNow() {
   const how = failed ? 'none' : allowed(), on = isOn() && !failed, shut = blocked();
-  const press = (f, words, run, cls = 'btn') => h('button', { type: 'button', class: cls, 'data-f': f, onclick: run }, words);
-  return group('Alerts',
-    h('div', { class: 'set' },
-      h('p', { class: 'name' }, on ? 'Alerts are on' : shut ? [h('span', { class: 'bang' }, '! '), 'Alerts are blocked'] : 'Alerts are off'),
-      hint(WHY_NOT[how] || (on ? 'They come from this page, so keep it open. It can be behind other windows. What you\'re looking at gives none.' : 'Your browser asks you to allow them. Then ae tells you what changed while you were elsewhere.')),
-      shut && how === 'denied'
-        ? [press('alertscheck', 'Check again', check), still && h('p', { class: 'quietline', role: 'status' }, 'Checked just now: this browser still blocks them.')]
-        : how !== 'none' && (on ? press('alertsoff', 'Turn them off', () => { sent = false; choose({ on: false }); }) : press('alertson', 'Turn them on', turnOn, 'btn go')),
-      on && sent && h('div', { class: 'example', role: 'status' }, h('small', {}, 'How one looks, from your computer:'), h('b', {}, 'Alerts are on'), h('span', {}, 'This is how one looks.'))),
-    on && h('fieldset', { class: 'set' }, h('legend', { class: 'name' }, 'Tell me when'), rules.KINDS.map(({ id, name, about }) => {
-      const checked = rules.isOn(chosen.kinds, id);
-      return h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked, 'data-f': `alert${id}`, onchange: () => choose({ kinds: { ...chosen.kinds, [id]: !checked } }) }), h('span', {}, name, about && h('small', {}, about)));
-    }), hint('Press one to open the chat, work or question it\'s about. An alert has the project\'s name, the title of the work and what happened. None just now? Look at the notifications of this browser in your computer\'s settings, and at do not disturb.')),
-    hint('Saved at once, for this browser only.'));
+  return {
+    on, shut, how, still, example: on && sent,
+    why: WHY_NOT[how] || (on ? 'They come from this page, so keep it open. It can be behind other windows. What you\'re looking at gives none.' : 'Your browser asks you to allow them. Then ae tells you what changed while you were elsewhere.'),
+    kinds: on ? rules.KINDS.map((one) => ({ ...one, checked: rules.isOn(chosen.kinds, one.id) })) : [],
+  };
 }
+export function turnOff() { sent = false; choose({ on: false }); }
+export const flip = (id) => choose({ kinds: { ...chosen.kinds, [id]: !rules.isOn(chosen.kinds, id) } });
+export { turnOn, check };

@@ -16,8 +16,11 @@ export function route(hash) {
     if (view === 'decided' && id) return { view, id: decodeURIComponent(id) };
     if (view === 'work' && id) return { view, id: decodeURIComponent(id), ...(plan && { step: decodeURIComponent(plan) }) };
     if (view === 'now' && id) return { view, id: decodeURIComponent(id) };
-    // `#settings`, `#settings/tools`, `#settings/projects/<id>`, `#settings/phone`.
-    if (view === 'settings') return { view, id: ['tools', 'projects', 'phone'].includes(id) ? id : 'general', project: plan ? decodeURIComponent(plan) : '' };
+    // `#settings` is the list. `#settings/general`, `/tools`, `/phone` and `/projects/<id>` are what's opened beside it.
+    if (view === 'settings') {
+      const project = id === 'projects' && plan ? decodeURIComponent(plan) : '';
+      return { view, id: ['general', 'tools', 'phone'].includes(id) || project ? id : '', project };
+    }
   } catch { return { view: 'now', id: '' }; }
   return { view: view === 'chats' || view === 'decided' || view === 'new' ? view : 'now', id: '' };
 }

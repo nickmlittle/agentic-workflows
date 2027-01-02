@@ -40,16 +40,19 @@ export const changed = (about) => h('dl', { class: 'found' },
   about.was.page_files !== about.page_files && fact('The browser got', code(about.was.page_files)));
 
 const seen = new Map(); // task and picture -> its address, '' if it's gone, null while it's fetched
-/** How many pictures have come, so that what shows one is drawn again. */
-export const fetched = () => [...seen.values()].filter((url) => url !== null).length;
-export function picture(see, draw, small = false) {
+/** The picture's address: '' if it's gone, and null while it's fetched. */
+export function pictureUrl(see, draw) {
   const key = `${see.task}/${see.picture}`;
   if (!seen.has(key)) {
     seen.set(key, null);
     api.get('picture', { task: see.task, name: see.picture }).then(({ url }) => { seen.set(key, url || ''); draw(); }, () => { seen.delete(key); });
   }
-  const url = seen.get(key);
-  return url ? h('figure', { class: `shot${small ? ' small' : ''}` }, h('img', { src: url, width: see.width, height: see.height, alt: 'Picture of the app' })) : h('p', { class: 'muted' }, url === '' ? 'The picture is gone.' : 'Fetching the picture.');
+  return seen.get(key);
+}
+export const noPicture = (url) => (url === '' ? 'The picture is gone.' : 'Fetching the picture.');
+export function picture(see, draw, small = false) {
+  const url = pictureUrl(see, draw);
+  return url ? h('figure', { class: `shot${small ? ' small' : ''}` }, h('img', { src: url, width: see.width, height: see.height, alt: 'Picture of the app' })) : h('p', { class: 'muted' }, noPicture(url));
 }
 
 /** How far ae is: its steps, and which it's at. */
@@ -76,10 +79,17 @@ export function fails(see, about) {
   }[see.kind] || ['', ['Have the lead look, and press Try again.']];
 }
 
-/** The warning on a laptop that can't take pictures at all. `again` is the button, where there's something to check. */
+/** Said on a laptop that can't take pictures at all. */
+export const CANT = {
+  title: 'Agents can\'t look at screens on this laptop. ',
+  what: 'ae needs Docker on a Mac for that. Planning and building go on. Each merge that changes a screen says that no agent has seen it, so try those yourself.',
+  how: 'How to set it up',
+  steps: ['On a Mac, install and start Docker Desktop.', 'On Windows there is no way yet. Nothing for you to do.'],
+};
+/** The warning with it. `again` is the button, where there's something to check. */
 export const warning = (again) => h('div', { class: 'banner' },
-  h('p', {}, h('b', {}, 'Agents can\'t look at screens on this laptop. '), 'ae needs Docker on a Mac for that. Planning and building go on. Each merge that changes a screen says that no agent has seen it, so try those yourself.'),
-  h('details', {}, h('summary', {}, 'How to set it up'), h('ol', { class: 'how' }, h('li', {}, 'On a Mac, install and start Docker Desktop.'), h('li', {}, 'On Windows there is no way yet. Nothing for you to do.'), again && h('li', {}, 'Then press Check again. ae does the rest.'))),
+  h('p', {}, h('b', {}, CANT.title), CANT.what),
+  h('details', {}, h('summary', {}, CANT.how), h('ol', { class: 'how' }, CANT.steps.map((one) => h('li', {}, one)), again && h('li', {}, 'Then press Check again. ae does the rest.'))),
   again);
 
 /** Why there's no picture: what it said, what to do, and the two ways on. `talk` is the chat that hears of it. */
