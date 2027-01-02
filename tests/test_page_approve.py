@@ -654,3 +654,22 @@ def test_a_merge_that_reviews_found_things_in_says_each_one(at):
     words, = run((TALKED if at != "#now/merge" else "") + opening_it, [PLAN, merge], {"t": merged})
     for part in ("The date is a day out", "It uses UTC.", "a.py:3", "Use the shop's own time."):
         assert part in words
+
+
+def test_a_press_on_a_tried_screen_is_sent_as_where_it_was():
+    """An event as React hands it on has where it is on the page, and not where it is on the picture (ticket 420)."""
+    sent, = run(f"""
+        const trying = await import({(NEW.parent / 'trying.js').as_uri()!r});
+        const told = [], real_ = globalThis.fetch;
+        globalThis.fetch = async (path, given) => {{
+            if (!String(path).includes('screen_')) return real_(path, given);
+            if (String(path).includes('screen_do')) told.push(JSON.parse(given.body).act);
+            return {{ ok: true, status: 200, json: async () => ({{ screen: 'x', url: '/x.png', width: 800 }}) }};
+        }};
+        trying.start('a', {{}}, () => {{}}); await settle();
+        const picture = trying.view('a', 'Screen', () => {{}}).querySelector('img');
+        picture.clientWidth = 400; picture.getBoundingClientRect = () => ({{ left: 10, top: 20 }});
+        picture.onclick({{ target: picture, currentTarget: {{ parentElement: {{ focus() {{}} }} }}, clientX: 60, clientY: 45 }});
+        await settle(); out.push(told);
+    """)
+    assert sent == [{"click": "100,50"}]

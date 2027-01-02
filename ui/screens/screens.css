@@ -55,7 +55,12 @@
   .ds > .app:has(.frame.opened), .ds > .app:has(> .pop) { z-index: 6; }
 }
 
-/* Now. A question's card is drawn as chats draw it, with ae's own look, so its parts don't stand in the pane twice. */
+/* Now. An agent at work has two lines, with how long it's been at it at the end of the first, so neither is cut off. */
+.ds .line-item.timed > .line { grid-template-columns: 14px minmax(0, 1fr) auto; height: auto; padding-block: var(--space-xs); }
+.ds .line-item.timed > .line > .why { grid-area: 2 / 2 / auto / -1; white-space: normal; overflow-wrap: anywhere; font-size: var(--fs-small); }
+.ds .line-item.timed > .line > .num { grid-area: 1 / 3; }
+
+/* A question's card is drawn as chats draw it, with ae's own look, so its parts don't stand in the pane twice. */
 .ds .ae-look .read { padding: 0; overflow: visible; }
 .ds .ae-look .asked { display: block; max-width: 720px; padding: 0; border: 0; }
 .ds .ae-look .asked > .what > h3 { color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); line-height: var(--lh-large); }

@@ -203,13 +203,13 @@ def test_the_chat_of_a_stream_still_in_planning_says_how_its_work_goes():
 
 
 def test_on_a_phone_the_keyboard_cant_reach_what_the_panel_covers():
-    """The list under it is hidden by the design system's layout, and the one on the left is held."""
+    """The list under it is hidden by the design system's layout. The one on the left and the bar at the foot are held."""
     for phone, covered in ((True, True), (False, False)):
         seen = screen("""
-            const held = () => Boolean(document.getElementById('side').inert);
+            const held = () => ['side', 'tabs'].map((id) => Boolean(document.getElementById(id).inert));
             await opened('d1'); out.push(held()); await opened(''); location.replace('#now'); await settle(); out.push(held());
         """, phone=phone)
-        assert seen == [covered, False]
+        assert seen == [[covered] * 2, [False] * 2]
 
 
 @pytest.mark.parametrize("tidied, where", [("yes", "#chat/c"), ("An agent is still in it.", "#work/t")])
@@ -230,3 +230,26 @@ def test_the_heading_leads_to_the_first_that_waits():
     before, after = screen("const jump = () => main().querySelector('.jump').getAttribute('href'); out.push(jump());"
                            "await opened('d1'); await answer('Do it'); out.push(jump());")
     assert (before, after) == ("#now/d1", "#now/d2")
+
+
+def test_how_long_an_agent_has_been_at_it_is_kept_apart_from_what_it_does():
+    """So that it isn't cut off with it, and changes without it (ticket 420)."""
+    times, says = screen("""
+        const real_ = answers.now;
+        answers.now = () => { const a = real_(); a.projects[0].streams[0].flight = [{ task: 'f1', ticket: '1', title: 'Round them', state: 'working',
+          step: 1, of: 3, name: 'Build', why: '', paused: false, who: 'Developer', stands: 'running', worked: 120 }]; return a; };
+        await says();
+        const rows = main().querySelectorAll('.timed');
+        out.push(rows.map((one) => one.querySelector('.num')?.textContent), rows.map((one) => one.querySelector('.why').textContent));
+    """)
+    assert times == ["2 min"] and "2 min" not in says[0] and "Build" in says[0]
+
+
+def test_one_thats_opened_again_shows_again_that_its_answers_arent_ready():
+    """They aren't taken for half a second, so they say so (ticket 420)."""
+    first, later, again = screen("""
+        const held = () => Boolean(beside().querySelector('.settling'));
+        await opened('d1'); out.push(held()); clock += 600; await passes(600); out.push(held());
+        await opened(''); location.replace('#now'); await settle(); await opened('d1'); out.push(held());
+    """)
+    assert (first, later, again) == (True, False, True)

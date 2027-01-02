@@ -50,12 +50,12 @@ function standsMark(stands) {
 const mark = (wait, stuck, stands) => (stuck || wait?.kind === 'held' ? <Bang /> : wait ? <NeedsDot /> : standsMark(stands));
 
 /** One line: its mark, name and why. With `href` it leads there, and otherwise `onPress` does something. */
-function Line({ f, mark: its, name, why, tone, current, href, onPress, sub, children, end, ...more }) {
+function Line({ f, mark: its, name, why, num, tone, current, href, onPress, sub, children, end, ...more }) {
   const Tag = href ? 'a' : 'button';
   return (
-    <li className={sub ? 'line-item sub' : 'line-item'}>
+    <li className={['line-item', sub && 'sub', num !== undefined && 'timed'].filter(Boolean).join(' ')}>
       <Tag className="line" data-f={f} {...(href ? { href } : { type: 'button', onClick: onPress })} aria-current={current ? 'true' : undefined} {...more}>
-        <span className="mark">{its}</span><span className="name">{name}</span><span className={tone ? `why ${tone}` : 'why'}>{why}</span>{children}
+        <span className="mark">{its}</span><span className="name">{name}</span><span className={tone ? `why ${tone}` : 'why'}>{why}</span>{num && <span className="num">{num}</span>}{children}
       </Tag>
       {end}
     </li>
@@ -77,7 +77,7 @@ function WaitLine({ view, row: { wait: w, name, projectName } }) {
 function AgentLine({ context, row }) {
   return (
     <Line sub={row.sub} f={`t:${row.flight.task}`} href={agentAt(context, row.flight)} mark={mark(null, row.stuck, row.stands)} name={row.name}
-      tone={row.stuck ? 'bad' : 'muted'} why={[row.projectName, row.says, row.time].filter(Boolean).join(' · ')} />
+      tone={row.stuck ? 'bad' : 'muted'} why={[row.projectName, row.says].filter(Boolean).join(' · ')} num={row.time || ''} />
   );
 }
 
@@ -231,6 +231,7 @@ function opening(context, view, w) {
 export function Now({ context, view }) {
   const { now, kept, down } = context, { ui } = view;
   const projects = [...kept.projects.values()], top = says.needs(now, projects), w = shownWait(context, view);
+  if (!w) opened = { id: '', at: 0 }; // the same one opened again is new again
   // A project with no small fixes yet is told of too, so that its first one is new.
   for (const p of now.projects) if (!p.fixes) arrivals(`next:fixes:${p.project}`, []);
   const held = says.held(now);

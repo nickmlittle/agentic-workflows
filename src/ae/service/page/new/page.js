@@ -550,7 +550,8 @@ const nowView = {
 function opened() {
   const had = ui.shown, at = route(location.hash);
   ui.shown = at.view === 'now' ? at.id : '';
-  $('side').inert = Boolean(ui.shown) && matchMedia('(max-width: 899px)').matches;
+  // A phone's pane covers the whole screen, and the keyboard is kept from what's under it.
+  for (const under of ['side', 'tabs']) $(under).inert = Boolean(ui.shown) && matchMedia('(max-width: 899px)').matches;
   return had;
 }
 

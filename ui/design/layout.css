@@ -369,7 +369,7 @@
 .two.lean { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 .two > div { display: grid; align-content: start; gap: var(--space-md); }
 @container pane (max-width: 759px) { .two, .two.lean { grid-template-columns: minmax(0, 1fr); gap: var(--space-xl); } }
-.sub { margin-bottom: var(--space-xs); color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-press); }
+.sub:where(h2, h3, h4) { margin-bottom: var(--space-xs); color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-press); }
 .rowlist > li { padding: var(--space-sm) 0; border-top: var(--stroke) solid var(--line); }
 .rowlist p { color: var(--quiet); font-size: var(--fs-small); }
 .rowlist .with-facts { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: var(--space-lg); }
