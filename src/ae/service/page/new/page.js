@@ -738,7 +738,8 @@ const sheet = () => ui.more && [
 const more = () => projectSheet() || sheet();
 
 /** What the screens need that only the page knows. */
-const forScreens = { needs: (project) => Boolean(needsDot(project)), back: () => { wentBack(); location.hash = backFrom('health', '#chats'); } };
+const arrow = (view, usual) => () => { wentBack(); location.hash = backFrom(view, usual); };
+const forScreens = { needs: (project) => Boolean(needsDot(project)), back: arrow('health', '#chats'), newBack: arrow('new', '#now') };
 
 function draw() {
   asking.fresh();

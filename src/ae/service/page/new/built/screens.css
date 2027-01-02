@@ -4811,10 +4811,4 @@
   .ds > .app:has(> .pop) {
     z-index: 6;
   }
-  .ds .chat > .below {
-    padding-bottom: 96px;
-  }
-  .ds .chat.on-pane .pane > .read {
-    padding-bottom: 104px;
-  }
 }

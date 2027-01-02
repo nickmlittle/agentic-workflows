@@ -110,7 +110,7 @@ function Setup({ context, kind, told }) {
   );
 }
 
-export function New({ context }) {
+export function New({ context, back }) {
   const projects = [...context.kept.projects.values()];
   const told = context.hinted || (context.down ? 'ae isn\'t running. What you wrote is kept.' : '');
   const inSetup = Boolean(open) && pressed === open;
@@ -133,9 +133,12 @@ export function New({ context }) {
     </Pane>
   );
   return (
-    <TalkLayout name="new" side={SIDE} title="New" size="half" banner={down(context)} pane={flows}
+    <TalkLayout name="new" side={SIDE} title="New" kind="writeup" onBack={back} banner={down(context)} pane={flows}
       paneNames={['Say it', 'Pick a flow']} onPane={onFlows} onTurn={(on) => { onFlows = on; context.draw(); }}
-      below={context.now && (projects.length > 0 ? (
+      below={({ size }) => <>
+        {/* At Full the flows take the talk's place, so what's wrong is said over the box. */}
+        {size === 'full' && (context.now ? wrong : told) && <p className="trouble" role="alert">{context.now ? wrong : told}</p>}
+        {context.now && (projects.length > 0 ? (
         // The box says nothing of an empty send, so that's heard here.
         <div onSubmit={() => { if (!String(drafts[WORDS] || '').trim()) send(context); }}>
           <Composer label="Or say it in your own words" placeholder="the app loses my timer when i go to the next step" value={drafts[WORDS] || ''} disabled={busy}
@@ -144,7 +147,8 @@ export function New({ context }) {
         </div>
       ) : (
         <div className="empty"><p>A chat needs a project. Add one first.</p><Button onClick={() => context.newProject()}>New project</Button></div>
-      ))}>
+      ))}
+      </>}>
       <h1 className="headline">What do you want done?</h1>
       {!context.now && <p className="trouble">{told}</p>}
       <p className="muted">Say it in your own words below, or pick a flow.</p>

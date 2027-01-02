@@ -192,3 +192,51 @@ def test_shutting_the_worktrees_takes_back_the_first_yes_and_they_are_asked_once
         await settle(); out.push(treelooks);
     """, at="#health/p/trees")
     assert got == [None, ["p"]]
+
+
+# A laptop's width, which the stand-ins don't have, and what the layout calls the size it draws.
+WIDE = "Object.defineProperty(El.prototype, 'clientWidth', { get: () => 1280, configurable: true });\n"
+SIZE = "document.getElementById('screens').querySelector('[data-f=\"size-name\"]')?.textContent"
+
+
+@needs_node
+@pytest.mark.parametrize("kept_for", ["ticket", "decided", "health", "writeup"])
+def test_each_screen_remembers_its_own_panel_width(kept_for):
+    """A width kept for one screen is that screen's alone, and the others open at Half."""
+    set_ = f"{WIDE}kept['design-size:{kept_for}'] = 'full';\n"
+    (plan,) = planned(f"{set_}await tap('t:2'); out.push({SIZE});")
+    (listed,) = shows(f"{set_}await hit('decided:d1'); out.push({SIZE});", at="#decided")
+    (well,) = health(f"{set_}await goes('#health/p'); await goes('#health/p/tests'); out.push({SIZE});")
+    (new,) = page(f"{set_}location.hash = '#chats'; location.hash = '#new'; heard.hashchange[0]({{ oldURL: 'http://ae/new/index.html#chats' }}); await settle(); out.push({SIZE});")
+    full = {"ticket": 0, "decided": 1, "health": 2, "writeup": 3}[kept_for]
+    assert [plan, listed, well, new] == ["Full" if one == full else "Half" for one in range(4)]
+
+
+@needs_node
+@pytest.mark.parametrize("width, said", [("full", True), ("half", False)])
+def test_what_new_says_is_wrong_is_seen_also_where_the_flows_take_the_talks_place(width, said):
+    got = page(f"""{WIDE}kept['design-size:writeup'] = '{width}';
+        location.hash = '#chats'; location.hash = '#new'; heard.hashchange[0]({{ oldURL: 'http://ae/new/index.html#chats' }}); await settle();
+        write(''); await submit();
+        const under = start().querySelector('.below');
+        out.push(Boolean(under.querySelector('.trouble')), under.textContent.includes("There's nothing in it yet."));
+    """)
+    assert got == [said, said]
+
+
+@needs_node
+@pytest.mark.parametrize("came_from, back_to", [("#chats", "#chats"), ("#decided", "#decided"), ("", "#now")])
+def test_new_on_a_phone_has_a_way_back_to_where_it_was_opened_from(came_from, back_to):
+    move = "" if not came_from else f"""
+        location.hash = '#new'; heard.hashchange[0]({{ oldURL: 'http://ae/new/index.html{came_from}' }}); await settle();"""
+    got = page(f"""{move}
+        start().querySelector('.chat .head .back').onclick({{}}); await settle();
+        out.push(location.hash);
+    """, at=came_from or "#new", phone=True)
+    assert got == [back_to]
+
+
+def test_new_on_a_phone_has_the_whole_screen_without_the_bar():
+    css = re.sub(r"/\*.*?\*/", "", (NEW / "look.css").read_text("utf-8"), flags=re.S)
+    phone = css[css.index("@media (max-width: 899px)"):]
+    assert re.search(r'body\[data-view="new"\] \.tabs[^{]*\{ display: none; \}', phone)

@@ -533,6 +533,8 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .talk { font-size: var(--fs-title); line-height: 22px; }
   .box textarea { font-size: 16px; min-height: 44px; }
   body[data-view="new"] .start:not(:empty) { margin-left: 0; padding-bottom: 104px; }
+  /* New has the whole screen, as a talk does. Its header has the way back. */
+  body[data-view="new"] .tabs { display: none; }
   .start-here { display: none; }
   .start > div { padding: var(--space-lg); }
   .start-foot select, .setup select { min-height: 44px; font-size: 16px; }

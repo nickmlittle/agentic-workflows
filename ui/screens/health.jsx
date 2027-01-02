@@ -6,7 +6,7 @@ import * as its from 'ae:health';
 import { say } from 'ae:kit';
 import { many } from 'ae:plain';
 import { Bang, Button, Chevron, Confirm, Group, Link, ListLayout, Pane, Row, Spinner, Tick } from '../design/react/index.js';
-import { BAR, down, openRow, SIDE, shutRow } from './shell.jsx';
+import { BAR, down, openRow, ownSize, SIDE, shutRow } from './shell.jsx';
 
 const NAMES = { tests: 'Tests', time: 'Where the time goes', trees: 'Worktrees' };
 const address = (project, part) => `#health/${encodeURIComponent(project)}${part ? `/${part}` : ''}`;
@@ -201,7 +201,7 @@ export function Health({ context, at, back }) {
     beside = <Pane key={`${at.project}/${part}`} title={NAMES[part]} aside={named.name} onClose={shut}>{context.hinted && <p className="trouble" role="alert">{context.hinted}</p>}{body}</Pane>;
   }
   return (
-    <ListLayout name="health" side={SIDE} bar={BAR} kind="ticket" banner={down(context)} opened={beside}
+    <ListLayout name="health" side={SIDE} bar={BAR} kind={ownSize('health')} banner={down(context)} opened={beside}
       head={<><button type="button" className="back narrow-only" data-f="hback" aria-label="Back" onClick={back}>‹</button><h1 tabIndex={-1}>Health</h1></>}>
       {!named && context.ready && muted('This project isn\'t here.')}
       {!part && context.hinted && <p className="trouble" role="alert">{context.hinted}</p>}

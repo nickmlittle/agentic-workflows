@@ -35,7 +35,7 @@ export function draw(context, at, extra) {
       {view === 'plan' ? <Plan project={at.project} needs={extra.needs} />
         : view === 'health' ? <Health context={context} at={at} back={extra.back} />
           : view === 'decided' ? <decided.Decided context={context} at={at} />
-            : <starter.New context={context} />}
+            : <starter.New context={context} back={extra.newBack} />}
     </div>
   );
   // React changes the screen itself, so `redraw.js` is told when, to keep the reader's place as it does elsewhere.

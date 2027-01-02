@@ -32,6 +32,4 @@
 @media (max-width: 899px) {
   /* ae's bar and + lie over the foot of the screen. What a row opens covers them, as does a menu's panel. */
   .ds > .app:has(.frame.opened), .ds > .app:has(> .pop) { z-index: 6; }
-  .ds .chat > .below { padding-bottom: 96px; }
-  .ds .chat.on-pane .pane > .read { padding-bottom: 104px; }
 }
