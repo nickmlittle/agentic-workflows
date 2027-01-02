@@ -40,47 +40,12 @@ button:disabled { cursor: default; opacity: .6; }
 .ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .told-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-/* the list on the left */
-.side { position: fixed; inset: 0 auto 0 0; width: 248px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-sm); background: var(--ground); border-right: 1px solid var(--line); }
-.first { display: none; }
-.side h2, .side h3 { padding: 0 var(--space-sm); color: var(--quiet); font-size: var(--fs-small); line-height: 28px; overflow-wrap: anywhere; }
-/* A project's name opens its backlog, and takes the whole line up to its "…". */
-.side h3 { padding: 0; }
-.pname { display: flex; align-items: center; width: 100%; min-height: 28px; padding: 0 var(--space-sm); border-radius: var(--r); }
-.pname:hover { background: var(--ground-hover); color: var(--ink-strong); }
-.headed { display: flex; align-items: center; }
-.headed > :first-child { flex: 1; min-width: 0; }
-.dots { display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--r); color: var(--quiet); }
-.dots:hover, .dots[aria-expanded="true"] { background: var(--ground-hover); color: var(--ink-strong); }
-.dots .ico { stroke-width: 3; }
-/* A menu opens where its button stands and moves what's below, so the list never cuts it off. */
-.menu { margin: 2px 0 var(--space-xs); padding: 4px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-panel); box-shadow: var(--shadow-2); }
-.menu .row { padding-left: var(--space-sm); }
-.newproject { display: grid; gap: var(--space-sm); padding: 0 var(--space-sm); font-size: var(--fs-small); }
-.newproject label { display: grid; gap: 2px; color: var(--quiet); }
-.newproject input { width: 100%; min-width: 0; min-height: 32px; padding: 0 var(--space-sm); background: var(--page); color: var(--ink); border: 1px solid var(--edge); border-radius: var(--r); font: inherit; }
-.newproject > div { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .row { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 6px 0 26px; border-radius: var(--r); position: relative; }
-/* The plus stands where the other rows have their dot, and its word starts where their names do. */
-.row.new { gap: 6px; padding-left: var(--space-sm); }
 a.row:hover, button.row:hover { background: var(--ground-hover); }
-.row.on { background: var(--ground-selected); color: var(--ink-strong); }
 .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .row .tail { color: var(--quiet); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
-.row.needs { color: var(--ink-strong); font-weight: var(--fw-find); }
-.row.needs .tail { font-weight: var(--fw-read); }
 .dot { position: absolute; left: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
-.new .ico { width: 12px; height: 12px; }
 .foot { margin-top: auto; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-sm); padding: var(--space-md) var(--space-sm) var(--space-xs); border-top: 1px solid var(--line); }
-.foot ul, .foot .menubox, .foot .newproject { align-self: stretch; }
-.foot .newproject { padding: 0; }
-.foot .menu { margin-inline: -4px; }
-.foot .menu .row { padding-inline: 4px; }
-.allwork { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-lg); }
-/* Whether ae can be closed, while all work is held. On Now it's said above the work, so the foot leaves it out. */
-.held { padding: var(--space-sm) 0; color: var(--ink); }
-.foot .held { padding: 0; }
-body[data-view="now"] .side .held { display: none; }
 
 /* Now */
 #main { margin-left: 248px; padding: 0 var(--space-2xl) var(--space-3xl); min-width: 0; }
@@ -123,8 +88,6 @@ header h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight
 .ag .nl > .nw.bad { color: var(--bad); }
 .ag .nl > .nw.you { color: var(--needs); }
 .ag .nl > .tm { grid-area: 1 / 3; color: var(--quiet); font-size: var(--fs-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.side .agent .row > .nm { position: absolute; left: 8px; display: flex; width: 12px; justify-content: center; }
-.side .agent .row.bad .name, .side .agent .row.bad .tail { color: var(--bad); }
 .more { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--space-sm); width: 168px; padding: 0 var(--space-sm); border-radius: var(--r); color: var(--quiet); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .more .chev { margin-left: 0; }
 .thin { width: 96px; height: 3px; background: var(--line); }
@@ -386,7 +349,6 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .pinned:empty { display: none; }
 .pinned { flex: none; max-height: 55%; overflow-y: auto; display: grid; gap: var(--space-sm); padding: var(--space-md); border-top: 1px solid var(--line); }
 
-.tabs, .sheet, .scrim, .fab { display: none; }
 
 @media (min-width: 900px) and (max-width: 1199px) {
   
@@ -400,7 +362,6 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 }
 
 @media (max-width: 899px) {
-  .side { display: none; }
   #main { margin-left: 0; padding: 0 var(--space-lg) 104px; }
   header { flex-direction: column; align-items: flex-start; padding: var(--space-md) 0 var(--space-lg); }
   header h1 { font-size: var(--fs-headline); line-height: 30px; }
@@ -409,7 +370,6 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .receipt button { min-width: 44px; min-height: 44px; }
   .asides > * { min-height: 44px; }
   .group > h2 { padding-inline: 0; }
-  .side .agent { display: none; } /* the agents in the list are the laptop's */
   .nl { grid-template-columns: 14px minmax(0, 1fr); min-height: 44px; padding-inline: 0 var(--space-xs); }
   .sub .nl { grid-template-columns: 14px minmax(0, 1fr); padding-inline-start: 20px; }
   .nl > .nw { grid-area: auto / 2; font-size: var(--fs-small); }
@@ -428,36 +388,13 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .covered .tick + p, .covered .tick + dl { margin-top: 0; }
   .sets label { min-height: 44px; }
 
-  .tabs { display: block; }
-  .bar { position: fixed; z-index: 4; left: 14px; right: 80px; bottom: calc(14px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-float); }
-  .bar > * { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 48px; border-radius: var(--r); color: var(--quiet); font-size: var(--fs-mini); line-height: 16px; }
-  .bar > .on { background: var(--selected); color: var(--ink-strong); }
-  .fab { position: fixed; z-index: 4; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: center; width: 58px; height: 58px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-float); color: var(--ink-strong); }
-  .scrim { display: block; position: fixed; z-index: 5; inset: 0; width: 100%; background: var(--scrim); }
-  .sheet { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: stretch; padding: var(--space-sm) var(--space-lg) calc(var(--space-lg) + env(safe-area-inset-bottom)); background: var(--overlay); border-radius: var(--r-card) var(--r-card) 0 0; box-shadow: var(--shadow-float); }
-  .sheet > * { display: flex; align-items: center; min-height: 48px; font-size: var(--fs-title); }
-  .sheet > .underlined { text-decoration: none; }
   .answered button, .do > .why, .column > button.underlined { min-height: 44px; min-width: 44px; }
   .plan summary { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
   .do > .why { padding: 0 var(--space-sm); color: var(--quiet); }
 
-  /* "Chats" is the list, on the whole screen. */
   body[data-view="chats"] #main { display: none; }
-  body[data-view="chats"] .side { display: flex; position: static; width: auto; min-height: 100vh; border: 0; background: var(--page); padding: var(--space-md) var(--space-lg) 104px; }
-  body[data-view="chats"] .first { display: block; font-size: var(--fs-headline); line-height: 30px; font-weight: var(--fw-find); color: var(--ink-strong); }
-  body[data-view="chats"] .top, body[data-view="chats"] .foot button.underlined, body[data-view="chats"] .foot .held { display: none; }
-  body[data-view="chats"] .row, body[data-view="chats"] .foot > * { min-height: 44px; display: flex; align-items: center; }
-  body[data-view="chats"] .foot ul { display: block; }
-  /* The drawing has no Projects menu here: what was in it is under More. */
-  body[data-view="chats"] .foot > .menubox { display: none; }
-  body[data-view="chats"] .foot:not(:has(> button, > ul, > .newproject)) { border-top: 0; }
-  .dots { width: 44px; height: 44px; }
-  .pname { min-height: 44px; }
-  .menu .row { min-height: 44px; }
-  .newproject input { min-height: 44px; font-size: 16px; }
 
-  /* A chat has the whole screen, without the bar. The plan takes the talk's place, under the header and its tabs. */
-  body[data-view="chat"] .tabs { display: none; }
+  /* A chat's plan takes the talk's place, under the header and its tabs. */
   body[data-view="chat"] .chat { margin: 0; }
   body[data-view="chat"].planned .plan { display: none; }
   body[data-view="chat"].planned .plan.open { display: flex; z-index: 5; inset: var(--under, 0px) 0 0 0; width: auto; border: 0; padding-bottom: env(safe-area-inset-bottom); }
@@ -482,8 +419,6 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .talk { font-size: var(--fs-title); line-height: 22px; }
   .box textarea { font-size: 16px; min-height: 44px; }
   body[data-view="new"] .start:not(:empty) { margin-left: 0; padding-bottom: 104px; }
-  /* New has the whole screen, as a talk does. Its header has the way back. */
-  body[data-view="new"] .tabs { display: none; }
   
   .start > div { padding: var(--space-lg); }
   .setup select { min-height: 44px; font-size: 16px; }
@@ -621,15 +556,6 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 
 }
 
-.side .foot .row { padding-left: var(--space-sm); }
-/* Something not saved: a small ink dot and the words. Indigo stays for what waits on the owner. */
-.mine { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--quiet); font-size: var(--fs-mini); font-weight: var(--fw-read); white-space: nowrap; }
-.mine i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-strong); }
-.bar > * { position: relative; }
-.undot { position: absolute; top: 7px; left: calc(50% + 9px); width: 6px; height: 6px; border-radius: 50%; background: var(--ink-strong); }
-@media (max-width: 899px) {
-  body[data-view="settings"] .tabs { display: none; }
-}
 
 /* ---- setting a project up ---- */
 .found { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: var(--space-xs) var(--space-md); margin: var(--space-xs) 0; padding: var(--space-xs) 0; border-block: 1px solid var(--line); }
@@ -656,8 +582,6 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 }
 
 /* ---- The Backlog. A project's tickets as one list, and one of them open beside it. ---- */
-.side .foot .row { padding-left: var(--space-sm); }
-.side .pname { gap: 6px; }
 body[data-view="backlog"] #main { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding-bottom: 0; }
 
 .since { margin-left: var(--space-sm); color: var(--ink-strong); }
@@ -685,7 +609,6 @@ body[data-view="backlog"] #main { display: flex; flex-direction: column; height:
 
 .foot .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 
-.sheet .needsdot { position: static; }
 .projects .row { min-height: 48px; }
 
 @media (max-width: 899px) {
@@ -736,9 +659,7 @@ body[data-view="health"] #main { display: flex; flex-direction: column; height: 
 .came { font-weight: var(--fw-press); }
 .sure2 { display: grid; gap: var(--space-sm); justify-items: start; padding: 10px 14px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); }
 .sure2 .acts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
-.sheet .ico { flex: none; margin-right: var(--space-md); }
-.sheet small { margin-left: auto; color: var(--quiet); font-size: var(--fs-small); }
-.tail, .sheet small { white-space: nowrap; }
+.tail { white-space: nowrap; }
 @media (max-width: 899px) {
   body[data-view="health"] #main { display: block; height: auto; padding: 0 var(--space-lg) 104px; }
 

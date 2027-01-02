@@ -1,9 +1,19 @@
 /* What's ae's own on the screens that are on the design system's layouts. The design system's files aren't changed.
-   ae's sidebar, and on a phone its bar, lie over these screens until they are on the shared parts too. */
+   ae's sidebar, and on a phone its bar, have a root of their own (`frame.jsx`) that lies over these screens. */
 .ds { color: var(--ink); font-family: var(--sans); font-size: var(--fs); font-weight: var(--fw-read); line-height: var(--lh); }
 .ds[hidden] { display: none; }
 .ds > .app { position: fixed; z-index: 1; inset: 0; height: auto; }
-#side { z-index: 2; }
+/* The sidebar's and the bar's own app covers the page, and takes only what's pressed on them. */
+.ds#frame > .app { position: fixed; z-index: 4; inset: 0; height: auto; background: none; pointer-events: none; }
+.ds#frame .side, .ds#frame .tabbar, .ds#frame .fab, .ds#frame .scrim, .ds#frame .pop, .ds#frame .menu { pointer-events: auto; }
+.ds#frame > .app:has(> .pop) { z-index: 6; }
+.ds .side .agent-mark { position: absolute; inset-inline-start: var(--space-sm); display: flex; justify-content: center; width: var(--space-md); }
+.ds .side .nav.agent.bad { color: var(--bad); }
+.ds .side .work-stops { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-lg); }
+.ds .side .all-work, .ds .side .side-add { align-self: stretch; }
+.ds .side .side-add > .side-form { padding: 0; }
+.ds .side .held { color: var(--ink); }
+.ds .tail > .dot-ink { display: inline-block; margin-inline-end: var(--space-xs); }
 
 .ds .trouble { padding: var(--space-sm) 0; color: var(--bad); }
 .ds .head h1 > .lp-pick { display: inline-flex; align-items: center; min-height: var(--h-control); font: inherit; color: inherit; }
@@ -76,14 +86,12 @@
 .ds .pane > .ae-look .writeup.counting { display: block; overflow-y: auto; }
 .ds .pane > .ae-look .writeup:not(.counting) { display: grid; flex: 1; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 .ds .chat-top > .ae-look.pictured { display: flex; flex-direction: column; align-items: center; gap: var(--space-sm); min-height: 0; max-height: 70vh; overflow-y: auto; padding: var(--space-md) var(--space-lg); }
-#side[hidden] { display: none; }
 /* Names that both sets of styles have. */
 .ds .ae-look .steps { display: block; }
 .ds .ae-look.pictured img { flex: none; max-width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: var(--r); }
 @media (max-width: 899px) {
   .ds .pane > .ae-look .writeup:not(.counting) { grid-template-rows: minmax(0, 1fr) auto; }
   .ds .pane > .ae-look .writeup:not(.counting) > header { display: none; }
-  #side:is(body[data-view="chats"] *) { display: none; }
 }
 .ds .pane > .ae-look .writeup > .read { padding: 16px 24px 24px; }
 /* What `look.css` gave a chat's header and its rows, which it doesn't reach here. */

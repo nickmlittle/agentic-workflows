@@ -24,10 +24,10 @@ const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessio
 const wasOn = new Map(); // project -> the last yes to work there, where it was off as the page was opened
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
-// `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
+// `adding` is the form for a new project.
 // `project` is the one whose chat was open last, until they go to Now.
 // `shown` is the line that's open beside Now. `lost` are those whose answer didn't get through.
-const ui = { down: '', problem: '', open: new Set(), more: false, hint: '', menu: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set() };
+const ui = { down: '', problem: '', open: new Set(), hint: '', adding: null, toBox: false, project: '', shown: '', answering: '', lost: new Set() };
 const scrolled = new Map(); // how far each opened one was read
 const came = new Map(); // view -> where it was opened from, and the address it was opened at
 let goingBack = false; // an arrow of a screen was pressed
@@ -129,8 +129,6 @@ const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? ap
 
 /** A new chat of a project: a stream's, or a quick one that's tied to nothing. `words` are put in its box, not sent. */
 async function start(project, stream, { title, words } = {}) {
-  ui.more = false;
-  ui.menu = '';
   draw(); // before the wait, so that what was pressed is gone and can't be pressed again
   let made;
   if (!await tell(async () => { made = await api.post('new_chat', { project, once: crypto.randomUUID(), ...(stream && { stream }), ...(title && { title }) }); merge({ conversations: [made] }); })) return;
@@ -150,9 +148,10 @@ function firstChat(project, stream) {
 
 async function openAdd() {
   const form = ui.adding = { name: '', folder: '', wrong: '', busy: false, found: [], once: crypto.randomUUID() };
-  ui.menu = '';
   draw();
-  listBox().querySelector('[data-f="project:name"]')?.focus();
+  const name = () => listBox().querySelector('[data-f="project:name"]')?.focus();
+  name();
+  setTimeout(name); // a laptop's menu takes the keyboard back to its button once this was pressed in it
   try { form.found = (await api.get('folders')).folders; } catch { return; } // the folder can be typed all the same
   if (ui.adding === form) draw();
 }
@@ -160,7 +159,7 @@ async function openAdd() {
 function shutAdd() {
   ui.adding = null;
   draw();
-  toDots('projects');
+  toDots();
 }
 
 async function addProject(e) {
@@ -187,65 +186,33 @@ async function addProject(e) {
 function addForm() {
   const form = ui.adding;
   const field = (name, label, more) => {
-    const box = h('input', { type: 'text', autocomplete: 'off', 'data-f': `project:${name}`, ...more, value: form[name], oninput: (e) => { form[name] = e.currentTarget.value; } });
+    const box = h('input', { type: 'text', class: 'field', autocomplete: 'off', 'data-f': `project:${name}`, ...more, value: form[name], oninput: (e) => { form[name] = e.currentTarget.value; } });
     return h('label', {}, label, box);
   };
-  return h('form', { class: 'newproject', 'aria-label': 'New project', onsubmit: addProject },
+  return h('form', { class: 'side-form newproject', 'aria-label': 'New project', onsubmit: addProject },
     field('name', 'Name'),
     field('folder', 'Folder, if it has one', { list: 'folders-found', placeholder: '~/Projects/my-app' }),
     h('datalist', { id: 'folders-found' }, form.found.map((one) => h('option', { value: one.path }, one.name))),
     form.wrong && h('p', { class: 'trouble', role: 'alert' }, form.wrong),
-    h('div', {},
+    h('div', { class: 'acts' },
       h('button', { type: 'submit', class: 'btn', 'data-f': 'project:add' }, 'Add project'),
       press('project:cancel', shutAdd, 'btn quiet', 'Cancel')));
 }
 
 /* ---- the "…" menus ---- */
 
-const toDots = (key) => listBox().querySelector(`[data-f="${CSS.escape(`menu:${key}`)}"]`)?.focus();
+const toDots = () => listBox().querySelector('[data-f="menu:projects"]')?.focus();
 
-/** On a phone a project's menu comes up from the foot of the screen, and the others open in place. */
-const asSheet = (key) => key !== 'projects' && matchMedia('(max-width: 899px)').matches;
-
-/** A heading of the list with its "…" button, and what that opens beneath it. */
-function headed(key, heading, label, items) {
-  const open = ui.menu === key;
-  return h('div', { class: 'menubox' },
-    h('div', { class: 'headed' }, heading,
-      h('button', { type: 'button', class: 'dots', 'data-f': `menu:${key}`, title: label, 'aria-expanded': String(open), onclick: () => { ui.menu = open ? '' : key; draw(); if (ui.menu && asSheet(key)) $('more').querySelector('.sheet')?.firstElementChild?.focus(); } },
-        icon('more'), h('span', { class: 'unseen' }, label))),
-    open && !asSheet(key) && h('ul', { class: 'menu' }, items.map((one) => h('li', {}, one))));
-}
-
-function shutMenu() {
-  ui.menu = '';
-  redraw($('side'), chatsScreen() ? [] : side());
-  redraw($('more'), more());
-  if (chatsScreen()) draw();
-}
-
-function projectItems(p, sheet = false) {
-  const words = (name, mark, tail) => [sheet && icon(mark), h('span', { class: sheet ? null : 'name' }, name), tail && h(sheet ? 'small' : 'span', { class: sheet ? null : 'tail' }, tail)];
-  return [
-    link(says.settingsOf(p.id), `settings:${p.id}`, 'row', words('Settings', 'gear')),
-    link(health.address(p.id), `health:${p.id}`, 'row', words('Health', 'pulse', health.slow(p.id) && 'slow tests')),
-    link(planAt(p.id), `plan:${p.id}`, 'row', words('Plan and backlog', 'backlog')),
-  ];
-}
-
-/** The menu of a project, as a phone has it. */
-function projectSheet() {
-  const p = ui.menu && asSheet(ui.menu) && kept.projects.get(ui.menu);
-  if (!p) return null;
-  return [
-    press('scrim', () => { const key = ui.menu; shutMenu(); toDots(key); }, 'scrim', h('span', { class: 'unseen' }, 'Close')),
-    h('div', { class: 'sheet', role: 'dialog', 'aria-label': `${p.name} menu` }, projectItems(p, true)),
-  ];
-}
+/** What a project's "…" has, in the sidebar and on a phone's Chats. */
+const projectItems = (p) => [
+  { f: `settings:${p.id}`, label: 'Settings', icon: 'gear', href: says.settingsOf(p.id) },
+  { f: `health:${p.id}`, label: 'Health', icon: 'pulse', href: health.address(p.id), tail: health.slow(p.id) ? 'slow tests' : '' },
+  { f: `plan:${p.id}`, label: 'Plan and backlog', icon: 'backlog', href: planAt(p.id) },
+];
 
 /** A phone has no list beside the screen, so the form for a new project is on its Chats. */
 function newProject() {
-  if (matchMedia('(max-width: 899px)').matches) go('chats');
+  if (matchMedia('(max-width: 899px)').matches) location.hash = '#chats';
   openAdd();
 }
 
@@ -323,19 +290,6 @@ function open() {
 
 /* ---- small parts ---- */
 
-const SHAPES = {
-  gear: 'M12 9a3 3 0 1 0 .01 0zM12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2', pulse: 'M3 12h4l3-7 4 14 3-7h4',
-  plus: 'M12 5v14M5 12h14', now: 'M4 11l8-7 8 7v9H4z', chats: 'M5 5h14v10H10l-5 4z', backlog: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
-  more: 'M5 12h.01M12 12h.01M19 12h.01',
-};
-function icon(name) {
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
-  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'ico'); svg.setAttribute('aria-hidden', 'true');
-  path.setAttribute('d', SHAPES[name]);
-  svg.append(path);
-  return svg;
-}
-const link = (href, f, cls, ...inside) => h('a', { href, 'data-f': f, class: cls }, ...inside);
 const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
 const turned = new Map(); // by key, when it was last opened or shut, for its chevron
 const toggle = (key) => () => { if (!ui.open.delete(key)) ui.open.add(key); turned.set(key, Date.now()); draw(); };
@@ -352,8 +306,6 @@ function queued(list, next) {
 }
 
 /* ---- the list on the left ---- */
-
-const notSaved = () => h('span', { class: 'mine' }, h('i', { 'aria-hidden': 'true' }), 'not saved');
 
 /** Whether a stream is what runs a build of Plan and backlog. */
 const isBuild = (stream) => Boolean(now?.builds?.includes(stream));
@@ -404,50 +356,44 @@ function chatsList() {
   };
 }
 
+/** What ae's sidebar has, which `ui/screens/frame.jsx` draws. */
 function side() {
   const at = route(location.hash), view = document.body.dataset.view;
   const quiet = view === 'now'; // Now says what waits, so beside it the list only names things
   const { projects, finished } = chatsList();
-  const row = ({ id, f, name, tail, needs, current, href, make }) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs && !quiet ? ' needs' : ''}${current ? ' on' : ''}`, 'data-f': f, href, onclick: id ? null : make, title: name },
-    needs && !quiet && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && !quiet && h('span', { class: 'tail' }, tail)));
-  return [
-    h('h1', { class: 'first' }, 'Chats'),
-    h('ul', { class: 'top' },
-      h('li', {}, link('#new', 'new', `row new${view === 'new' ? ' on' : ''}`, icon('plus'), h('span', { class: 'name' }, 'New'))),
-      h('li', {}, h('a', { class: `row gonow${quiet ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now'), quiet && now && says.waiting(now) > 0 && h('span', { class: 'tail' }, String(says.waiting(now)))))),
-    projects.map(({ p, rows }) => {
+  const row = (one) => (quiet ? { ...one, needs: false, tail: '' } : one);
+  return {
+    isNew: view === 'new', isNow: quiet,
+    waiting: quiet && now && says.waiting(now) > 0 ? String(says.waiting(now)) : '',
+    projects: projects.map(({ p, rows }) => {
       const inside = [...rows.map(row), ...sideAgents(p.id)];
       const onHealth = view === 'health' && at.project === p.id;
-      if (onHealth || health.slow(p.id)) inside.push(h('li', {}, h('a', { class: `row${onHealth ? ' on' : ''}`, href: health.address(p.id), 'data-f': `sidehealth:${p.id}`, 'aria-current': onHealth ? 'page' : null }, h('span', { class: 'name' }, 'Health'), !onHealth && h('span', { class: 'tail' }, 'slow tests'))));
-      if (view === 'plan' && at.project === p.id) inside.unshift(h('li', {}, h('a', { class: 'row on', href: planAt(p.id), 'data-f': 'sideplan', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Plan and backlog'))));
+      if (onHealth || health.slow(p.id)) inside.push({ f: `sidehealth:${p.id}`, name: 'Health', href: health.address(p.id), current: onHealth, tail: onHealth ? '' : 'slow tests' });
+      if (view === 'plan' && at.project === p.id) inside.unshift({ f: 'sideplan', name: 'Plan and backlog', href: planAt(p.id), current: true });
       // Listed also with nothing in it, as its name and menu are the way to it.
-      return h('section', {}, headed(p.id, h('h3', {}, link(planAt(p.id), `name:${p.id}`, 'pname', p.name, !quiet && needsDot(p.id))), `${p.name} menu`, projectItems(p)), inside.length > 0 && h('ul', {}, inside));
+      return { id: p.id, name: p.name, href: planAt(p.id), menu: projectItems(p), rows: inside };
     }),
-    h('div', { class: 'foot' },
-      ui.adding && addForm(),
-      finished.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length}`), ui.open.has('finished') && h('ul', {}, finished.map(row))],
-      // The Projects menu has no heading of its own: its "…" stands at the foot, beside Stop all work.
-      held('side'),
-      h('ul', {}, h('li', {}, link('#settings', 'settings', `row${view === 'settings' ? ' on' : ''}`, h('span', { class: 'name' }, 'Settings'), settings.unsaved() ? h('span', { class: 'tail' }, notSaved()) : alerts.trouble() && h('span', { class: 'tail' }, alerts.trouble())))),
-      headed('projects', h('div', { class: 'allwork' }, stopControls('side')), 'Projects menu',
-        [press('addproject', openAdd, 'row', 'New project')])),
-  ];
+    foot: {
+      form: ui.adding && addForm, finished: finished.map(row), open: ui.open.has('finished'), toggle: toggle('finished'),
+      // On Now it's said above the work.
+      held: quiet ? '' : held(),
+      decided: view === 'decided', health: view === 'health' && !at.project,
+      settings: { current: view === 'settings', unsaved: settings.unsaved(), trouble: alerts.trouble() },
+      stops: stopControls('side'), newProject: openAdd,
+    },
+  };
 }
 
 /** A phone has no sidebar to show as its Chats, so they're a screen of their own. */
 const chatsScreen = () => document.body.dataset.view === 'chats' && matchMedia('(max-width: 899px)').matches;
 /** Where the list of chats is on screen. */
-const listBox = () => $(chatsScreen() ? 'screens' : 'side');
+const listBox = () => $(chatsScreen() ? 'screens' : 'frame');
 
 const chatsView = {
   list: chatsList, planAt,
   needs: (project) => Boolean(needsDot(project)),
   healthAt: (project) => health.slow(project) && health.address(project),
-  menu(project) {
-    ui.menu = ui.menu === project ? '' : project;
-    draw();
-    if (ui.menu) $('more').querySelector('.sheet')?.firstElementChild?.focus();
-  },
+  menu: projectItems,
   form: () => ui.adding && addForm(),
   isOpen: () => ui.open.has('finished'),
   toggle: () => toggle('finished')(),
@@ -461,8 +407,8 @@ function sideAgents(project) {
   const asked = new Set(says.answerable(now).map((w) => w.task).filter(Boolean));
   return says.flightsOf(its).map((f) => {
     const row = says.agent(f), needs = asked.has(f.task);
-    return h('li', { class: 'agent' }, h('a', { class: `row${row.stuck ? ' bad' : ''}`, href: agentAt(f), 'data-f': `side:${f.task}`, title: `${f.title}: ${row.says}` },
-      needs ? mark({}) : mark(null, row.stuck, row.stands), h('span', { class: 'name' }, f.title), !needs && row.time && h('span', { class: 'tail' }, row.time)));
+    return { f: `side:${f.task}`, name: f.title, href: agentAt(f), title: `${f.title}: ${row.says}`, tail: !needs && row.time ? row.time : '',
+      agent: { needs, stuck: !needs && row.stuck, stands: !needs && MARKS[row.stands] } };
   });
 }
 
@@ -476,15 +422,12 @@ function stopControls(where) {
   if (!now || ui.down) return [];
   return says.allWork(now).map((which) => {
     const [words, run] = ALL_WORK[which];
-    return press(`${which}:${where}`, () => { ui.more = false; tell(run); }, 'underlined', words);
+    return { f: `${which}:${where}`, words, run: () => tell(run) };
   });
 }
 
 /** Whether ae can be closed yet, while all work is held. */
-function held(where) {
-  const words = now && !ui.down && says.held(now);
-  return words && h('p', { class: `held in-${where}`, role: 'status' }, words);
-}
+const held = () => (now && !ui.down && says.held(now)) || '';
 
 /* ---- how a stream's items are getting on, beside its chat ---- */
 
@@ -585,7 +528,7 @@ function opened() {
   const had = ui.shown, at = route(location.hash);
   ui.shown = at.view === 'now' ? at.id : '';
   // A phone's pane covers the whole screen, and the keyboard is kept from what's under it.
-  for (const under of ['side', 'tabs']) $(under).inert = Boolean(ui.shown) && matchMedia('(max-width: 899px)').matches;
+  $('frame').inert = Boolean(ui.shown) && matchMedia('(max-width: 899px)').matches;
   return had;
 }
 
@@ -613,37 +556,30 @@ function main() {
   return []; // the screens are drawn by `screens`, in an element of their own
 }
 
-/* ---- the phone's bar and its sheet ---- */
+/* ---- the phone's bar ---- */
 
-function tabs() {
+/** A chat, New and Settings have the whole screen, with a way back of their own. */
+const NO_BAR = ['chat', 'new', 'settings'];
+
+function bar() {
   const view = document.body.dataset.view;
-  const tab = (name, label, on, run, mark) => press(`tab:${name}`, run, on ? 'on' : '', icon(name), h('span', {}, label),
-    mark && h('i', { class: 'undot', 'aria-hidden': 'true' }), mark && h('span', { class: 'unseen' }, ', Settings not saved'));
+  if (NO_BAR.includes(view)) return null;
   const its = says.currentProject(ui.project, [...kept.projects.keys()]);
-  return [
-    h('div', { class: 'bar' },
-      tab('now', 'Now', view === 'now' && !ui.more, () => go('now')),
-      tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
-      // With no project there's no backlog, and New says that one comes first.
-      link(its ? planAt(its) : '#new', 'tab:backlog', view === 'plan' && !ui.more ? 'on' : '', icon('backlog'), h('span', {}, 'Backlog')),
-      tab('more', 'More', ui.more, () => { ui.more = !ui.more; ui.menu = ''; asking.stir(); draw(); }, settings.unsaved())),
-    press('fab', () => go('new'), 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
-  ];
+  return {
+    view: view === 'plan' ? 'backlog' : view,
+    // With no project there's no backlog, and New says that one comes first.
+    backlog: its ? planAt(its) : '#new',
+    more: [
+      { f: 'moredecided', label: 'Decided without you', icon: 'check', href: '#decided' },
+      { f: 'morehealth', label: 'Health', icon: 'pulse', href: '#health' },
+      held() && { f: 'moreheld', label: held(), disabled: true },
+      ...stopControls('more').map(({ f, words, run }) => ({ f, label: words, run })),
+      // A phone's Chats has no Projects menu, so what was in it is here.
+      { f: 'moreproject', label: 'New project', run: newProject },
+      { f: 'moresettings', label: 'Settings', icon: 'gear', href: '#settings', tail: settings.unsaved() ? 'not saved' : '' },
+    ],
+  };
 }
-
-const shutSheet = () => { ui.more = false; asking.stir(); draw(); };
-const sheet = () => ui.more && [
-  press('scrim', shutSheet, 'scrim', h('span', { class: 'unseen' }, 'Close')),
-  h('div', { class: 'sheet', role: 'dialog', 'aria-label': 'More' },
-    press('moredecided', () => go('decided'), '', 'Decided without you'),
-    held('more'),
-    stopControls('more'),
-    // A phone's Chats has no Projects menu, so what was in it is here.
-    press('moreproject', () => { go('chats'); openAdd(); }, '', 'New project'),
-    link('#settings', 'moresettings', '', 'Settings', settings.unsaved() && notSaved())),
-];
-
-const more = () => projectSheet() || sheet();
 
 /** What the screens need that only the page knows. */
 const arrow = (view, usual) => () => { wentBack(); location.hash = backFrom(view, usual); };
@@ -655,8 +591,6 @@ function draw() {
   document.body.dataset.view = at.view === 'work' ? 'chat' : at.view;
   ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : at.project, ui.project);
   health.need(Boolean(ui.down));
-  $('side').hidden = chatsScreen();
-  redraw($('side'), chatsScreen() ? [] : side());
   const had = opened(), read = readTo(); // before the screen, which shows which line is open
   redraw($('main'), ['chat', 'settings', 'work'].includes(route(location.hash).view) ? [] : main());
   chat.draw();
@@ -666,9 +600,8 @@ function draw() {
   screens.draw(context, (now || at.view === 'settings') && (at.view !== 'chats' || chatsScreen()) ? at : { view: '' }, forScreens);
   settings.drawn();
   focusPanel(had, read);
-  redraw($('tabs'), tabs());
+  screens.frame({ side: chatsScreen() ? null : side(), bar: bar() });
   alerts.saw();
-  redraw($('more'), more());
   asking.drawn();
   document.title = now && says.waiting(now) ? `(${says.waiting(now)}) ae` : 'ae';
 }
@@ -677,9 +610,7 @@ function draw() {
 
 // The backlog is read again now and then while it's looked at.
 setInterval(() => { if (route(location.hash).view === 'plan' && !document.hidden && !ui.down) draw(); }, 30000);
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && screens.VIEWS.includes(route(location.hash).view) && route(location.hash).view !== 'now' && !ui.menu && !ui.more) screens.escape(context, route(location.hash)); });
-
-const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && screens.VIEWS.includes(route(location.hash).view) && route(location.hash).view !== 'now') screens.escape(context, route(location.hash)); });
 
 // What's covered goes by the width of the window.
 matchMedia('(max-width: 899px)').addEventListener?.('change', () => draw());
@@ -689,8 +620,7 @@ addEventListener('hashchange', async (e) => {
   if (moved()) return; // and this comes again, for where it went
   const before = new URL(e.oldURL).hash, from = route(before).view, to = route(location.hash).view;
   remember(before, location.hash);
-  ui.more = false;
-  ui.menu = ui.hint = '';
+  ui.hint = '';
   // "End this work?" is asked anew of whoever comes back to it.
   never();
   asking.never();
@@ -707,7 +637,7 @@ addEventListener('hashchange', async (e) => {
     if (to !== 'new') await told;
   }
   if (to === 'now' && now && !ui.down) try { now = await askNow() || now; } catch { /* the loop says so */ }
-  if (to === 'health' && (from !== 'health' || route(before).project !== route(location.hash).project)) health.open(route(location.hash).project);
+  if (to === 'health' && route(location.hash).project && (from !== 'health' || route(before).project !== route(location.hash).project)) health.open(route(location.hash).project);
   draw();
   open();
   if (ui.toBox && to === 'chat') {
@@ -726,14 +656,6 @@ addEventListener('click', (e) => {
   e.preventDefault();
   Promise.race([seen(), new Promise((then) => { setTimeout(then, 800); })]).then(() => location.assign(to.href));
 });
-// A press anywhere else shuts an open menu. Drawn a moment later, as a link that's taken out of the page isn't followed.
-addEventListener('click', (e) => {
-  if (ui.menu && !e.composedPath().some((el) => el.classList?.contains('menu') || el.classList?.contains('dots') || el.classList?.contains('sheet'))) setTimeout(shutMenu);
-});
-// And so does leaving it with Tab.
-addEventListener('keyup', (e) => {
-  if (e.key === 'Tab' && ui.menu && !document.activeElement?.closest('.menubox')?.querySelector('.menu') && !document.activeElement?.closest('.sheet')) shutMenu();
-});
 // Esc takes back "End this work?" first, so this stands before what closes a card with it.
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.key !== 'Escape' || ![never(), asking.never()].includes(true)) return;
@@ -743,7 +665,7 @@ addEventListener('keydown', (e) => {
 // Up and down, or J and K, go from line to line, and Esc from what's opened back to its line.
 addEventListener('keydown', (e) => {
   // What has the focus may have taken the key already, as a screen that's being tried does.
-  if (e.defaultPrevented || route(location.hash).view !== 'now' || ui.menu || ui.more || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.defaultPrevented || route(location.hash).view !== 'now' || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape' && ui.shown) { location.replace('#now'); return; }
   const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
   if (!step || /^(TEXTAREA|SELECT|INPUT)$/.test(e.target.tagName)) return;
@@ -756,17 +678,16 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;
-  if (e.key === 'Escape' && ui.menu) { const key = ui.menu; shutMenu(); toDots(key); return; }
   if (e.key === 'Escape' && ui.adding && e.target.closest?.('.newproject')) { shutAdd(); return; }
-  if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.open.has('since'))) return;
+  if (e.key !== 'Escape' || chat.shutPlan() || !ui.open.has('since')) return;
   ui.open.delete('since');
-  shutSheet();
+  draw();
 });
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { seen(); return; }
   if (now && !ui.down) try { now = await askNow() || now; draw(); } catch { /* the loop says so */ }
 });
-addEventListener('pageshow', (e) => { if (e.persisted) { ui.menu = ''; listen(); } });
+addEventListener('pageshow', (e) => { if (e.persisted) listen(); });
 
 font('inter.css').catch(() => { /* the system's font does */ });
 

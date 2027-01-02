@@ -177,7 +177,8 @@ export function Health({ context, at, back }) {
   const part = named && NAMES[at.open] ? at.open : '';
   // Looked for at each drawing, as it may have gone stale: the worktrees only for the project that's looked at.
   if (named) queueMicrotask(() => its.wanted(at.project, true));
-  const shut = () => shutRow(context, address(at.project));
+  const list = at.project ? address(at.project) : '#health';
+  const shut = () => shutRow(context, list);
   // Leaving the worktrees takes back a first yes to clearing them.
   if (part !== 'trees') its.ui.sure = '';
   // Opened for one project, from its menu, say: its rows are brought into view. Not when something is shut, as the
@@ -203,7 +204,7 @@ export function Health({ context, at, back }) {
   return (
     <ListLayout name="health" side={SIDE} bar={BAR} kind="health" usual="half" banner={down(context)} opened={beside}
       head={<><button type="button" className="back narrow-only" data-f="hback" aria-label="Back" onClick={back}>‹</button><h1 tabIndex={-1}>Health</h1></>}>
-      {!named && context.ready && muted('This project isn\'t here.')}
+      {!named && at.project && context.ready && muted('This project isn\'t here.')}
       {!part && context.hinted && <p className="trouble" role="alert">{context.hinted}</p>}
       {projects.map((project) => {
         const what = its.of(project.id);
@@ -212,7 +213,7 @@ export function Health({ context, at, back }) {
             {Object.entries(NAMES).map(([key, name]) => {
               const row = ROWS[key](what, context.down);
               return <Row key={key} id={`${project.id}/${key}`} name={name} why={row.why} tone={row.tone || 'muted'} mark={row.mark} data-f={`health:${project.id}:${key}`}
-                current={project.id === at.project && key === part} onOpen={() => openRow(context, address(at.project), address(project.id, key))} />;
+                current={project.id === at.project && key === part} onOpen={() => openRow(context, list, address(project.id, key))} />;
             })}
           </Group>
         );

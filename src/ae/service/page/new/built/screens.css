@@ -4736,8 +4736,53 @@
   inset: 0;
   height: auto;
 }
-#side {
-  z-index: 2;
+.ds#frame > .app {
+  position: fixed;
+  z-index: 4;
+  inset: 0;
+  height: auto;
+  background: none;
+  pointer-events: none;
+}
+.ds#frame .side,
+.ds#frame .tabbar,
+.ds#frame .fab,
+.ds#frame .scrim,
+.ds#frame .pop,
+.ds#frame .menu {
+  pointer-events: auto;
+}
+.ds#frame > .app:has(> .pop) {
+  z-index: 6;
+}
+.ds .side .agent-mark {
+  position: absolute;
+  inset-inline-start: var(--space-sm);
+  display: flex;
+  justify-content: center;
+  width: var(--space-md);
+}
+.ds .side .nav.agent.bad {
+  color: var(--bad);
+}
+.ds .side .work-stops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+}
+.ds .side .all-work,
+.ds .side .side-add {
+  align-self: stretch;
+}
+.ds .side .side-add > .side-form {
+  padding: 0;
+}
+.ds .side .held {
+  color: var(--ink);
+}
+.ds .tail > .dot-ink {
+  display: inline-block;
+  margin-inline-end: var(--space-xs);
 }
 .ds .trouble {
   padding: var(--space-sm) 0;
@@ -5031,9 +5076,6 @@
   overflow-y: auto;
   padding: var(--space-md) var(--space-lg);
 }
-#side[hidden] {
-  display: none;
-}
 .ds .ae-look .steps {
   display: block;
 }
@@ -5049,9 +5091,6 @@
     grid-template-rows: minmax(0, 1fr) auto;
   }
   .ds .pane > .ae-look .writeup:not(.counting) > header {
-    display: none;
-  }
-  #side:is(body[data-view=chats] *) {
     display: none;
   }
 }

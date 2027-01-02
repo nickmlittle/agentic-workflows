@@ -90,14 +90,14 @@ SEEN = "const main = () => document.getElementById('screens').textContent;"
 def test_with_no_project_yet_now_offers_to_add_one(phone):
     said, named = page(SEEN + "out.push(main());"
                        "await document.getElementById('screens').querySelector('button[data-f=\"firstproject\"]').onclick(); await settle();"
-                       "out.push(Boolean(document.getElementById('side').querySelector('form.newproject')));",
+                       "out.push(Boolean(document.querySelector('form.newproject')));",
                        at="#now", phone=phone, before=NONE)
     assert "A project is where work begins." in said and "New project" in said
     assert named is True
 
 
 def test_with_no_project_the_phones_backlog_tab_opens_new():
-    href, = page("out.push(document.getElementById('tabs').querySelector('a[data-f=\"tab:backlog\"]').getAttribute('href'));",
+    href, = page("out.push(document.querySelector('nav.tabbar a[href=\"#new\"]').getAttribute('href'));",
                  at="#now", phone=True, before=NONE)
     assert href == "#new"
 

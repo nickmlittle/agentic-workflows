@@ -51,7 +51,7 @@ const change = async (more) => { rev++; hears.then({ ...none(), rev, ...more });
 const has = async (one) => { works_ = [...works_.filter((had) => had.task.id !== one.task.id), one]; await change({ tasks: [bare(one)], decisions: one.decisions.map((each) => ({ ...each, rev: rev + 1 })), attempts: one.attempts }); };
 const away = () => { hidden = true; focused = false; };
 const told = () => notes.splice(0).map((one) => [one.title, one.body]);
-const text = () => view().textContent + el('side').textContent;
+const text = () => view().textContent + document.querySelector('nav.side').textContent;
 const hits = async (words) => { const one = view().querySelectorAll('button').find((each) => each.textContent === words); if (!one) throw new Error(`no ${words} in ${view().textContent}`); await one.onclick({}); await settle(); };
 const tick = async (id) => takes(`alert${id}`);
 """

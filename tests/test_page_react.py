@@ -255,17 +255,16 @@ def test_new_on_a_phone_has_a_way_back_to_where_it_was_opened_from(came_from, ba
     assert got == [back_to]
 
 
-def test_new_on_a_phone_has_the_whole_screen_without_the_bar():
-    css = re.sub(r"/\*.*?\*/", "", (NEW / "look.css").read_text("utf-8"), flags=re.S)
-    phone = css[css.index("@media (max-width: 899px)"):]
-    assert re.search(r'body\[data-view="new"\] \.tabs[^{]*\{ display: none; \}', phone)
-
-
 @needs_node
+@pytest.mark.parametrize("at, bar", [("#new", False), ("#settings", False), ("#chat/talk", False), ("#now", True), ("#plan/p", True)])
+def test_a_chat_new_and_settings_have_the_whole_phone_without_the_bar(at, bar):
+    assert shows("out.push(Boolean(document.querySelector('nav.tabbar')), Boolean(document.querySelector('a.fab')));", at=at, phone=True) == [bar, bar]
+
+
 def test_chats_on_a_phone_are_on_the_design_systems_list_and_on_a_laptop_they_are_the_sidebar():
     look = """
-        const side = document.getElementById('side');
-        out.push([screens().querySelector('a[data-f="settings"]')?.parentNode.getAttribute('class'), Boolean(screens().querySelector('a[data-f="settings"]')), side.textContent === '']);
+        const side = document.querySelector('nav.side');
+        out.push([screens().querySelector('a[data-f="settings"]')?.parentNode.getAttribute('class'), Boolean(screens().querySelector('a[data-f="settings"]')), !side]);
     """
     assert shows(look, at="#chats", phone=True) == [['line-item', True, True]]
     assert shows(look, at="#chats") == [[None, False, False]]

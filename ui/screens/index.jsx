@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { asReact } from './card.jsx';
 import { Chat, pinned } from './chat.jsx';
 import { Chats } from './chats.jsx';
+import { Frame } from './frame.jsx';
 import * as decided from './decided.jsx';
 import { Health } from './health.jsx';
 import * as starter from './new.jsx';
@@ -43,6 +44,15 @@ export function again(bind, name) {
   globalThis.redraw.around(talk.host, () => flushSync(bind[name]));
   moved(talk.host);
   return true;
+}
+
+let bars = null; // the sidebar's root, and a phone's bar's
+
+/** Draws ae's sidebar, and on a phone its bar and +. */
+export function frame(props) {
+  const host = document.getElementById('frame');
+  bars ||= createRoot(host);
+  globalThis.redraw.around(host, () => flushSync(() => bars.render(<Frame {...props} />)));
 }
 
 let el = null, root = null, last = '';

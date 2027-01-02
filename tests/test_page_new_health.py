@@ -50,7 +50,7 @@ globalThis.fetch = async (path, more) => {
   return said?.refused ? { ok: false, status: 400, json: async () => ({ error: said.refused }) } : got;
 };
 const part = async (name, project = 'p') => { await tap(main(), name === 'time' ? 'Where the time goes' : name === 'trees' ? 'Worktrees' : 'Tests'); };
-const el = (id) => document.getElementById(id), main = () => el('screens'), side = () => el('side'), sheet = () => el('more');
+const el = (id) => document.getElementById(id), main = () => el('screens'), side = () => document.querySelector('nav.side');
 const goes = async (hash) => { const was = `http://ae/new/index.html${location.hash}`; location.hash = hash; for (const run of heard.hashchange) run({ oldURL: was }); await settle(); receipt?.(); await settle(); };
 const buttons = (box) => box.querySelectorAll('button');
 const named = (box, words) => buttons(box).find((one) => one.textContent.startsWith(words));
@@ -59,7 +59,6 @@ const sent = (name) => posted.filter(([one]) => one === name).map(([, body]) => 
 const boxes = () => main().querySelectorAll('input').filter((one) => one.attrs.type === 'checkbox');
 const limitbox = () => main().querySelector('input[data-f="testlimit"]');
 const gives = async (words) => { const box = limitbox(); box.value = words; box.oninput(); main().querySelector('form').onsubmit({ preventDefault() {} }); await settle(); };
-const dots = async (name) => { const one = buttons(phone ? document.getElementById('screens') : side()).find((b) => b.getAttribute('data-f') === `menu:${name}`); await one.onclick({}); await settle(); };
 """
 
 
@@ -78,18 +77,14 @@ def shows(scenario, at="#health/p/tests", health=None, trees=None, phone=False):
 @pytest.mark.parametrize("phone", [False, True])
 def test_a_projects_menu_opens_its_health_on_laptop_and_phone_with_its_name(phone):
     got = shows("""
-        await dots('p');
-        const menu = phone ? sheet().querySelector('.sheet') : side().querySelector('.menu');
-        out.push(Boolean(side().querySelector('.menu')), Boolean(sheet().querySelector('.sheet')), menu.textContent);
-        const item = menu.querySelectorAll('button').concat(menu.querySelectorAll('a')).find((one) => one.textContent.startsWith('Health'));
-        if (item.onclick) item.onclick({}); else await goes(item.getAttribute('href'));
-        const was = 'http://ae/new/index.html#now'; if (item.onclick) for (const run of heard.hashchange) run({ oldURL: was }); await settle();
-        out.push(location.hash, main().querySelector('h1').textContent, sheet().querySelector('.sheet') === null, side().querySelector('.menu') === null);
+        const box = phone ? main() : side();
+        const button = box.querySelectorAll('button').find((one) => one.getAttribute('aria-label') === 'harbor-shop menu'), menu = box.querySelector('ul.menu');
+        out.push(Boolean(button), menu.textContent);
+        await goes(menu.querySelector('a[data-f="health:p"]').getAttribute('href'));
+        out.push(location.hash, main().querySelector('h1').textContent);
     """, at="#chats" if phone else "#now", phone=phone)
-    assert got[:2] == ([False, True] if phone else [True, False])
-    assert all(one in got[2] for one in ("Settings", "Health", "Plan and backlog"))
-    assert got[3] == "#health/p" and got[4] == "Health"
-    assert got[5:] == [True, True]
+    assert got[0] is True and all(one in got[1] for one in ("Settings", "Health", "Plan and backlog"))
+    assert got[2:] == ["#health/p", "Health"]
 
 
 def test_a_run_limit_can_be_set_before_the_first_run():
@@ -209,14 +204,6 @@ def test_a_chat_goes_back_to_where_it_was_opened_from():
         await goes('#chat/talk'); el('chat').querySelector('.back').onclick({}); out.push(location.hash);
     """, at="#now", phone=True)
     assert got == ["#now"]
-
-
-def test_an_outside_press_shuts_the_phones_sheet():
-    got = shows("""
-        await dots('p'); const scrim = sheet().querySelector('.scrim'); scrim.onclick({}); await settle();
-        out.push(sheet().querySelector('.sheet'));
-    """, at="#chats", phone=True)
-    assert got == [None]
 
 
 def test_a_new_visit_is_not_taken_for_going_back():

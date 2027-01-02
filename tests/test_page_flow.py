@@ -396,7 +396,7 @@ def test_what_a_review_found_is_said_beside_the_link_and_the_press_says_that_it_
 
 @needs_node
 def test_a_chat_whose_design_waits_for_you_has_the_dot_in_the_list():
-    waiting = "out.push(document.getElementById('side').querySelectorAll('a').some((one) => one.className.split(' ').includes('needs')));"
+    waiting = "out.push(document.querySelector('nav.side').querySelectorAll('a').some((one) => one.className.split(' ').includes('waiting')));"
     assert page(waiting, designed()) == [True]
     assert page(waiting, designed(signed={"name": "The map", "version": 2, "key": "A"})) == [False]
 

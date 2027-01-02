@@ -57,7 +57,7 @@ const update = async () => {
 /* Something that's said is news: ae writes it down, and the page hears of it and draws again. */
 const news = async () => {
   const had = await run(`(async () => {
-    const chat = (location.hash.startsWith('#chat/') ? location.hash : document.querySelector('#side a[href^="#chat/"]').getAttribute('href')).slice(6).split(/[/?]/)[0]
+    const chat = (location.hash.startsWith('#chat/') ? location.hash : document.querySelector('nav.side a[href^="#chat/"]').getAttribute('href')).slice(6).split(/[/?]/)[0]
     const had = window.__changes
     const said = await fetch('/api/say', { method: 'POST', headers: { 'X-AE-Key': sessionStorage.getItem('ae-key'), 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: chat, text: 'Noted.', once: crypto.randomUUID() }) })
     return said.ok ? had : null
@@ -77,9 +77,9 @@ await send('Page.enable')
 await send('Page.addScriptToEvaluateOnNewDocument', { source: COUNTING })
 await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 480, deviceScaleFactor: 1, mobile: false })
 await send('Page.navigate', { url: address })
-await until(`!!document.querySelector('#side a[href^="#chat"]')`, 'the page')
+await until(`!!document.querySelector('nav.side a[href^="#chat"]')`, 'the page')
 const views = await run(`[...new Set([...document.querySelectorAll('a[href^="#"]')].map((a) => a.getAttribute('href')))]`)
-for (const href of await run(`[...document.querySelectorAll('a[data-f^="name:"]')].map((a) => a.getAttribute('href'))`)) {
+for (const href of await run(`[...document.querySelectorAll('a.side-name')].map((a) => a.getAttribute('href'))`)) {
   views.push(href.replace('#plan', '#health'), href.replace('#plan', '#settings/projects'))
 }
 views.push('#now', '#settings')
@@ -210,9 +210,9 @@ out.fits.bold = await run(`Number(getComputedStyle(document.querySelector('#scre
 // A phone's New project, from More, opens on Chats with the keyboard in its name.
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 600, deviceScaleFactor: 1, mobile: false })
 await go('#now')
-await run(`[...document.querySelectorAll('#tabs button')].find((b) => b.textContent.includes('More')).click()`)
+await run(`document.querySelector('nav.tabbar button[data-menu]').click()`)
 await sleep(200)
-await run(`document.querySelector('#more [data-f="moreproject"]').click()`)
+await run(`document.querySelector('#frame .pop [data-f="menu:New project"]').click()`)
 await sleep(600)
 out.added = await run(`[location.hash, !!document.querySelector('#screens form.newproject'), document.activeElement?.dataset.f]`)
 
@@ -295,7 +295,7 @@ for (const id of await run(`(async () => (await (await fetch('/api/state', { hea
   await go('#now')
   await send('Page.reload')
   await sleep(300)
-  await until(`!!document.querySelector('#side a[href^="#chat"]')`, 'the page again')
+  await until(`!!document.querySelector('nav.side a[href^="#chat"]')`, 'the page again')
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 3000, deviceScaleFactor: 1, mobile: false })
   await go(`#work/${id}`)
   await sleep(500)

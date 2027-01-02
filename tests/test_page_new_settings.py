@@ -115,16 +115,16 @@ def test_you_change_who_reviews_save_and_reload_and_its_still_changed():
 def test_an_unsaved_change_shows_as_unsaved_on_a_phone_too_and_doesnt_count(phone):
     got = shows("""
         out.push(bar().textContent);
-        await types('laptopagents_at_once', '5'); out.push(bar().textContent, rows().textContent, view().textContent, el('side').textContent, el('tabs').textContent, saves());
-        await goes('#now'); out.push(el('side').textContent, el('tabs').textContent);
-        await hit('tab:more'); out.push(el('more').textContent);
+        await types('laptopagents_at_once', '5'); out.push(bar().textContent, rows().textContent, view().textContent, document.querySelector('nav.side').textContent, (document.querySelector('nav.tabbar')?.textContent ?? ''), saves());
+        await goes('#now'); out.push(document.querySelector('nav.side').textContent, (document.querySelector('nav.tabbar')?.textContent ?? ''));
+        out.push(document.querySelector('nav.tabbar ul.menu').textContent);
         await goes('#settings/general'); out.push(String(field('laptopagents_at_once').value));
-        await hit('putback'); out.push(String(field('laptopagents_at_once').value), bar().textContent, el('side').textContent, el('tabs').textContent, saves());
+        await hit('putback'); out.push(String(field('laptopagents_at_once').value), bar().textContent, document.querySelector('nav.side').textContent, (document.querySelector('nav.tabbar')?.textContent ?? ''), saves());
     """, phone=phone)
     empty, said, tabs, form, side, phone_bar, sent, side_away, bar_away, more, kept, back, after, side_after, bar_after, sent_after = got
     assert empty == "" and "Not saved yet" in said and "Agents at once: 3 → 5" in said
-    assert "not saved" in tabs and "not saved" in form and "Settingsnot saved" in side and "Settings not saved" in phone_bar and sent == []
-    assert "Settingsnot saved" in side_away and "Settings not saved" in bar_away and "Settingsnot saved" in more
+    assert "not saved" in tabs and "not saved" in form and "Settingsnot saved" in side and phone_bar == "" and sent == []  # no bar on Settings
+    assert "Settingsnot saved" in side_away and "Settingsnot saved" in bar_away and "Settingsnot saved" in more
     assert kept == "5" and back == "3" and after == "" and "not saved" not in side_after + bar_after and sent_after == []
 
 
@@ -246,8 +246,8 @@ def test_settings_are_reached_from_the_new_screens():
         const href = (f) => byF(f)?.getAttribute('href') || '';
         out.push(href('settings'));
         await hit('menu:projects'); out.push(Boolean(byF('today')));
-        await hit('menu:p'); out.push(href('settings:p'));
-        await hit('tab:more'); out.push(href('moresettings'));
+        out.push(href('settings:p'));
+        out.push(href('moresettings'));
     """, at="#now", phone=True)
     assert got[:2] == ["#settings", False]
     assert got[2:] == ["#settings/projects/p", "#settings"]

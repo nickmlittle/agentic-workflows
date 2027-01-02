@@ -47,7 +47,7 @@ globalThis.fetch = async (path, given = {}) => {
   return { ok: true, status: 200, json: async () => said };
 };
 const main = () => document.getElementById('screens'), beside = () => (document.getElementById('screens').querySelector('.pane') || document.createElement('div'));
-const more = () => document.getElementById('more'), side = () => document.getElementById('side'), tabs = () => document.getElementById('tabs');
+const side = () => document.querySelector('nav.side'), tabs = () => document.querySelector('nav.tabbar');
 const byF = (box, f) => box.querySelector(`[data-f="${f}"]`);
 const tap = async (box, f) => { byF(box, f).onclick({ preventDefault() {} }); await settle(); };
 const go = async (hash) => { const old = `http://x/${location.hash}`; location.hash = hash; for (const run of heard.hashchange) await run({ oldURL: old }); await settle(); };
@@ -87,17 +87,16 @@ BOTH = {"streams": [stream("old", "Returns"), stream("new", "Gift cards")], "cha
 @pytest.mark.parametrize("phone", [False, True])
 def test_a_project_has_plan_and_backlog_in_place_of_the_backlog_and_new_stream(phone):
     name, menu = page("""
-        out.push(byF(side(), 'name:p').attrs.href);
-        await tap(side(), 'menu:p');
-        out.push((phone ? more() : side()).querySelectorAll('button').concat((phone ? more() : side()).querySelectorAll('a'))
-            .map((one) => one.attrs['data-f']).filter((f) => /^(newstream|backlog|plan|settings|health):p$/.test(f || '')));
-    """, phone=phone)
+        const box = phone ? main() : side();
+        out.push((phone ? box.querySelector('a[data-f="name:p"]') : box.querySelector('a.side-name')).attrs.href);
+        out.push(box.querySelector('ul.menu').querySelectorAll('a').map((one) => one.attrs['data-f']));
+    """, at="#chats" if phone else "#now", phone=phone)
     assert name == "#plan/p"
     assert sorted(menu) == ["health:p", "plan:p", "settings:p"]
 
 
 def test_the_phones_tab_goes_to_the_current_projects_plan_and_backlog():
-    got = page("out.push(byF(tabs(), 'tab:backlog').attrs.href);", phone=True)
+    got = page("out.push(tabs().querySelectorAll('a').find((one) => one.textContent === 'Backlog').getAttribute('href'));", phone=True)
     assert got == ["#plan/p"]
 
 

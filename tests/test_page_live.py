@@ -64,9 +64,7 @@ def page(scenario, view=VIEW, phone=False, refused="", at="#plan/p", after=None)
 
 def test_the_projects_menu_leads_to_it_and_it_lists_builds_above_the_backlog():
     href, heads, text = page("""
-        out.push(document.getElementById('side').querySelector('[data-f="plan:p"]') ? '' : 'shut');
-        await (async () => { document.getElementById('side').querySelector('[data-f="menu:p"]').onclick(); await settle(); })();
-        out[0] = document.getElementById('side').querySelector('[data-f="plan:p"]').attrs.href;
+        out.push(document.querySelector('nav.side').querySelector('[data-f="plan:p"]').attrs.href);
         out.push(heads(), main().textContent);
     """)
     assert href == "#plan/p" and heads == ["New look", "Backlog"]

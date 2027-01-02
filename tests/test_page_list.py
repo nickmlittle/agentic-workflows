@@ -138,7 +138,7 @@ def test_on_a_phone_the_panel_has_the_way_back_and_the_receipt():
 
 
 def test_the_list_on_the_left_is_quiet_on_now():
-    dots, count = screen("const side = document.getElementById('side'); out.push(side.querySelectorAll('span.dot').length, said(side.querySelector('a.gonow')));")
+    dots, count = screen("const side = document.querySelector('nav.side'); out.push(side.querySelectorAll('span.dot').length, said(side.querySelector('a.gonow')));")
     assert dots == 0 and count == "Now3"
 
 
@@ -186,7 +186,7 @@ def test_work_in_a_stream_still_in_planning_shows_in_the_list_and_on_now():
         main().querySelectorAll('button').find((b) => b.getAttribute('data-f') === 'in:s').onclick(); await settle();
         out.push(main().querySelectorAll('a').map((a) => a.getAttribute('data-f')), main().querySelectorAll('button').map((b) => b.textContent), said(main()));
         location.hash = '#chat/c'; heard.hashchange[0]({ oldURL: 'http://ae/new/index.html#now' });
-        await settle(); receipt?.(); await settle(); out.push(said(document.getElementById('side').querySelector('[data-f="s:s"]')));
+        await settle(); receipt?.(); await settle(); out.push(said(document.querySelector('nav.side').querySelector('[data-f="s:s"]')));
     """, waits=[])
     assert tail == "Tide tables1/4"  # not "planning"
     assert "1 not started" in now_ and "lined up" not in now_  # nothing starts by itself before the plan is agreed
@@ -203,13 +203,13 @@ def test_the_chat_of_a_stream_still_in_planning_says_how_its_work_goes():
 
 
 def test_on_a_phone_the_keyboard_cant_reach_what_the_panel_covers():
-    """The list under it is hidden by the design system's layout. The one on the left and the bar at the foot are held."""
+    """The list under it is hidden by the design system's layout. The one on the left and the bar at the foot are held, in their one element."""
     for phone, covered in ((True, True), (False, False)):
         seen = screen("""
-            const held = () => ['side', 'tabs'].map((id) => Boolean(document.getElementById(id).inert));
+            const held = () => Boolean(document.getElementById('frame').inert);
             await opened('d1'); out.push(held()); await opened(''); location.replace('#now'); await settle(); out.push(held());
         """, phone=phone)
-        assert seen == [[covered] * 2, [False] * 2]
+        assert seen == [covered, False]
 
 
 @pytest.mark.parametrize("tidied, where", [("yes", "#chat/c"), ("An agent is still in it.", "#work/t")])
