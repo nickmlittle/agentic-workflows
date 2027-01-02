@@ -116,7 +116,7 @@ def test_work_with_no_builder_chat_opens_on_the_new_screens():
 
 DRAWS = r"""
 const running = {task: 't1', ticket: '7', title: 'Gift notes', step: 1, of: 6, name: 'Build', state: 'working', why: '', chat: null, paused: false, stands: 'running'};
-const said = () => document.getElementById('main').textContent;
+const said = () => document.getElementById('screens').textContent;
 answers.now = () => ({ at: 'then', waits: [], planned: [], pressed: [], settled: [], done: [], decided: [], opens: {}, running: 1, stopped: false,
   projects: [{ project: 'p', name: 'p', streams: [], fixes: { flight: [running, { ...running, task: 't2', title: 'Refunds', state: 'stopped', stands: 'stopped' }], next: [], done_since: 0 } }] });
 """

@@ -6,12 +6,13 @@ import { createRoot } from 'react-dom/client';
 import * as decided from './decided.jsx';
 import { Health } from './health.jsx';
 import * as starter from './new.jsx';
+import { Now } from './now.jsx';
 import { Screen as Plan } from './plan/screen.jsx';
 import * as plan from './plan/store.js';
 import { Settings } from './settings/screen.jsx';
 import * as settings from 'ae:settings';
 
-export const VIEWS = ['decided', 'health', 'new', 'plan', 'settings'];
+export const VIEWS = ['now', 'decided', 'health', 'new', 'plan', 'settings'];
 export const focusNew = starter.focus;
 export const stale = plan.stale;
 
@@ -34,7 +35,8 @@ export function draw(context, at, extra) {
   if (view === 'plan') plan.show(context, at.project, at.open);
   const screen = view && (
     <div className="app">
-      {view === 'plan' ? <Plan project={at.project} needs={extra.needs} />
+      {view === 'now' ? <Now context={context} view={extra.now} />
+        : view === 'plan' ? <Plan project={at.project} needs={extra.needs} />
         : view === 'health' ? <Health context={context} at={at} back={extra.back} />
           : view === 'decided' ? <decided.Decided context={context} at={at} />
             : view === 'settings' ? <Settings context={context} at={at} back={extra.settingsBack} />

@@ -15,7 +15,6 @@ import { arrivals, chevron, moving, working } from './moves.js';
 import * as oneline from './oneline.js';
 import * as says from './now-rules.js';
 import * as settings from './settings.js';
-import { hasDraft } from './sheet.js';
 import * as stopping from './stop.js';
 import * as piecework from './work.js';
 import * as screens from './built/screens.js';
@@ -32,7 +31,6 @@ const ui = { down: '', problem: '', open: new Set(), more: false, hint: '', menu
 const scrolled = new Map(); // how far each opened one was read
 const came = new Map(); // view -> where it was opened from, and the address it was opened at
 let goingBack = false; // an arrow of a screen was pressed
-let settling = null; // the timer of the newest opened line's half second
 let now = null, rev = 0, round = 0, loaded = false;
 let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
 
@@ -294,7 +292,7 @@ const forPanel = () => context.forCards('', {
   /** The lines as they stand before an answer of `w` is sent, to know what comes after it. */
   sending(w) {
     ui.answering = w.decision;
-    return [...$('main').querySelectorAll('a.line')].map((one) => one.dataset.line);
+    return lines().map((one) => one.dataset.line);
   },
   answered(w, order) {
     ui.answering = '';
@@ -503,7 +501,8 @@ function block(f) {
 
 const flights = (list) => h('ul', { class: 'blocks' }, list.map(block));
 
-/* The whole of Now is one list: each project once, a row for each of its streams, and each thing that waits in it once. */
+/* Now itself is drawn with React (`ui/screens/now.jsx`). What's here is what it needs of the page, and what a chat
+   shows the same way. */
 
 const byBuilder = (w) => Boolean(kept.conversations.get(w.conversation)?.attempt);
 const needs = (w) => says.need(w, { builder: byBuilder(w), tools });
@@ -526,16 +525,6 @@ const mark = (wait, stuck, stands) => h('span', { class: 'nm' },
   stuck || wait?.kind === 'held' ? h('span', { class: 'bang', role: 'img', 'aria-label': 'stuck' }, '!')
     : wait ? h('span', { class: 'needsdot', role: 'img', 'aria-label': 'waits for you' }) : standsMark(stands));
 
-/** One thing that waits, as a line that opens it. */
-function waitLine({ wait: w, name, projectName }) {
-  const on = ui.shown === w.decision, lost = ui.lost.has(w.decision);
-  return h('li', { class: 'nr ag waits' },
-    h('a', { class: `nl line${on ? ' on' : ''}`, href: `#now/${w.decision}`, 'data-line': w.decision, 'data-f': `line:${w.decision}`, 'aria-current': on ? 'true' : null },
-      mark(w), h('span', { class: 'nn' }, name || projectName),
-      h('span', { class: lost ? 'nw bad' : 'nw you' }, lost ? 'Your answer didn\'t get through. ' : '', [name && projectName, says.waitSays(w, needs(w))].filter(Boolean).join(' · ')),
-      hasDraft(w) && h('span', { class: 'draft' }, ' · draft')));
-}
-
 /** An agent at work, as a row that opens its chat. `project` names its project, where the row isn't under it. */
 function agentLine(row) {
   return h('li', { class: `nr ag${row.sub ? ' sub' : ''}` },
@@ -545,164 +534,49 @@ function agentLine(row) {
       h('span', { class: 'tm' }, row.time)));
 }
 
-/** The small bar and count at a row's right. Pressed, it shows what's lined up and done there, and Pause. */
-function count(key, label, done, total) {
-  const open = ui.open.has(key), bar = total > 0 && h('i');
-  if (bar) bar.style.width = `${(done / total) * 100}%`;
-  return h('button', { type: 'button', class: 'more', 'data-f': key, 'aria-expanded': String(open), 'aria-label': `${label}: ${total ? `${done} of ${total} done` : 'what\'s lined up'}`, onclick: toggle(key) },
-    h('span', { class: total ? 'thin' : 'thin none', 'aria-hidden': 'true' }, bar), h('span', { class: 'n' }, total ? `${done}/${total}` : ''), chevron(open, turned.get(key)));
-}
+/** The lines of what waits, as they stand on Now. */
+const lines = () => [...$('screens').querySelectorAll('[data-line]')];
 
-/** A name, which opens the stream's chat. */
-function named(project, row, cls, ...inside) {
-  const id = row.stream.id, { chat, plan } = now.opens[id] || {};
-  if (isBuild(id)) return h('a', { class: cls, href: planAt(project), 'data-f': `open:${id}` }, ...inside);
-  if (chat) return h('a', { class: cls, href: says.talk(chat, plan), 'data-f': `open:${id}` }, ...inside);
-  return press(`open:${id}`, () => firstChat(project, id), cls, ...inside);
-}
+/** What the screen of Now is drawn with, besides what every screen has. */
+const nowView = {
+  ui, isBuild, planAt, firstChat, forPanel, lineWords,
+  needs,
+  toggle: (key) => toggle(key)(),
+  undone: (id) => location.replace(`#now/${id}`),
+};
 
-/** What a stream's count opens. */
-function inside(s, next) {
-  // What was done since they left also has the chat that asked for it, for a piece that has no builder's chat.
-  const since = new Map((now.done || []).map((one) => [one.task, one]));
-  const done = (s.finished || []).map((one) => ({ ...since.get(one.task), ...one }));
-  const paused = s.state === 'paused';
-  return h('li', { class: 'inside' },
-    s.next.length > 0 && [h('h3', {}, `${s.next.length} ${s.state === 'planned' ? 'not started' : 'lined up'}`), h('ul', {}, next)],
-    done.length > 0 && [h('h3', {}, 'Done'), h('ul', {}, done.map((one) => h('li', {}, doneLink(one, `was:${one.ticket}`))))],
-    !ui.down && s.state !== 'planned' && h('p', {},
-      press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'btn', paused ? 'Continue' : 'Pause'),
-      says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'btn', 'Stop now')));
-}
-
-/** What's being built, or a stream or the small fixes, as a row. */
-function listRow(group, row) {
-  const cls = `nr${row.sub ? ' sub' : ''}`, says_ = (words) => h('span', { class: 'nw' }, words);
-  if (row.type === 'agent') return agentLine(row);
-  if (row.type === 'planning') {
-    return h('li', { class: `${cls} making` }, h('a', { class: 'nl', href: says.talk(row.conversation), 'data-f': `planning:${group.project}` },
-      mark(null, row.stuck), h('span', { class: 'nn' }, row.name), says_(row.says)), h('span', { class: 'more gap', 'aria-hidden': 'true' }));
-  }
-  if (row.type === 'fixes') {
-    const its = row.fixes, key = `next:fixes:${group.project}`, open = ui.open.has(`in:fixes:${group.project}`);
-    const next = queued(`fixes:${group.project}`, its.next); // also while it's shut, so that nothing is new later
-    return [
-      h('li', { class: `${cls}${row.says ? ' making' : ''}` },
-        h('button', { type: 'button', class: 'nl', 'data-f': key, 'aria-expanded': String(open), onclick: toggle(`in:fixes:${group.project}`) }, mark(null, row.stuck, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)),
-        count(`in:fixes:${group.project}`, row.name, 0, 0)),
-      open && h('li', { class: 'inside' }, its.next.length > 0 && [h('h3', {}, `${its.next.length} lined up`), h('ul', {}, next)],
-        its.done_since > 0 && h('p', {}, `${its.done_since} done since you left`)),
-    ];
-  }
-  const s = row.stream, key = `in:${s.id}`;
-  const next = s.planned ? [] : queued(s.id, s.next);
-  const tail = s.planned ? h('span', { class: 'more gap', 'aria-hidden': 'true' }) : count(key, s.title, s.done, s.total);
-  const top = h('li', { class: `${cls}${row.says ? ' making' : ''}` }, named(group.project, row, 'nl', mark(null, false, row.stands), h('span', { class: 'nn' }, row.name), says_(row.says)), tail);
-  return [top, !s.planned && ui.open.has(key) && inside(s, next)];
-}
-
-function header() {
-  const words = says.heading(now);
-  // To the first question, or to the chat of the first that's stuck where there's no question.
-  const jump = () => {
-    const id = $('main').querySelector('a.line')?.dataset.line;
-    const stuck = says.stuckAgents(now)[0];
-    if (id) location.hash = `#now/${id}`; else if (stuck) location.hash = agentAt(stuck.flight);
-  };
-  return h('header', { class: 'nowhead' },
-    h('h1', {}, says.waiting(now) ? press('jump', jump, 'jump', h('span', { class: 'needsdot', 'aria-hidden': 'true' }), words) : words),
-    receiptNow(),
-    h('p', { class: 'asides' },
-      now.done.length > 0 && opener('since', 'quiet', `${now.done.length} done since you left`),
-      now.decided.length > 0 && link('#decided', 'decided', 'quiet', `${now.decided.length} decided without you`)));
-}
-
-const receiptNow = () => asking.receipt({ now, tell, draw, down: Boolean(ui.down), words: lineWords, undone: (id) => location.replace(`#now/${id}`) });
-
-/** What waits for them, and then the whole list by project. */
-function list() {
-  // A project with no small fixes yet is told of too, so that its first one is new.
-  for (const p of now.projects) if (!p.fixes) arrivals(`next:fixes:${p.project}`, []);
-  const projects = [...kept.projects.values()], top = says.needs(now, projects);
-  return [
-    top.length > 0 && h('section', { class: 'group need' }, h('h2', {}, 'Waits for you'),
-      h('ul', { class: 'rowlist' }, top.map((row) => (row.type === 'wait' ? waitLine(row) : agentLine(row))))),
-    ...says.rows(now, projects).map((group) => h('section', { class: 'group' },
-      h('h2', {}, group.name), h('ul', { class: 'rowlist' }, group.rows.map((row) => listRow(group, row))))),
-  ];
-}
-
-/** What a line opens, beside Now, or over all of a phone's screen. */
-function panel() {
-  if (!ui.shown || !now) return [];
-  const w = now.waits.find((one) => one.decision === ui.shown);
-  // When who does a piece of work changes, its question is asked anew: that one takes its place.
-  const anew = !w && ui.work?.shown === ui.shown && now.waits.find((one) => one.kind === 'work' && one.task === ui.work.task);
-  if (anew) queueMicrotask(() => { if (ui.shown === ui.work.shown) location.replace(`#now/${anew.decision}`); });
-  ui.work = w?.kind === 'work' ? { shown: ui.shown, task: w.task } : ui.work;
-  if (anew) return [];
-  // One that was answered elsewhere, or that's gone, has no panel. One whose answer is on its way is left to `answered`.
-  if (!w && ui.answering === ui.shown) return [];
-  if (!w) { queueMicrotask(() => { if (ui.shown && !now.waits.some((one) => one.decision === ui.shown) && route(location.hash).view === 'now') location.replace('#now'); }); return []; }
-  const name = kept.projects.get(w.project)?.name || '';
-  // A phone's panel is the whole screen, so what was just answered is told here too. Nothing is kept free for it.
-  const told = matchMedia('(max-width: 899px)').matches && receiptNow();
-  return [
-    h('header', {}, h('a', { class: 'back', href: '#now', 'data-f': 'panelback', 'aria-label': 'Back to Now' }, '‹'),
-      h('h2', {}, [name, w.title].filter(Boolean).join(', ')), h('a', { class: 'underlined shut', href: '#now', 'data-f': 'panelshut' }, 'Close')),
-    told && told.childNodes.length > 0 && told,
-    asking.card(w, forPanel()),
-    // A phone has no list beside the screen, so the way to a merge's steps is here.
-    w.kind === 'merge' && w.task && link(says.merging(w.task), 'mergesteps', 'underlined', 'Read its steps'),
-  ];
-}
-
-/** Draws the panel, with what was read where it was, and moves the keyboard to what was just opened or back to its line. */
-function drawPanel() {
-  const box = $('beside'), read = box.querySelector('.read');
-  if (read) scrolled.set(read.dataset.id, read.scrollTop);
+/** Which line is open, as the address says. A phone's pane is the whole screen, so the keyboard mustn't get to the list
+ *  beside it. Gives the one that was open. */
+function opened() {
   const had = ui.shown, at = route(location.hash);
   ui.shown = at.view === 'now' ? at.id : '';
-  const open = Boolean(ui.shown);
-  document.body.classList.toggle('opened', open);
-  // A phone's panel is the whole screen, so the keyboard mustn't get to what's under it.
-  const covered = open && matchMedia('(max-width: 899px)').matches;
-  for (const id of ['main', 'side']) $(id).inert = covered;
-  redraw(box, ui.shown ? panel() : []);
-  const now_ = box.querySelector('.read');
-  // One that was shut and is opened again is where it was read to. One that stayed on screen hasn't moved.
-  if (now_ && now_ !== read) now_.scrollTop = scrolled.get(now_.dataset.id) || 0;
+  // A phone's pane covers the whole screen, and the keyboard is kept from what's under it.
+  for (const under of ['side', 'tabs']) $(under).inert = Boolean(ui.shown) && matchMedia('(max-width: 899px)').matches;
   return had;
 }
 
-/** After the list is drawn, as the line it goes back to has to be there. */
-function focusPanel(had) {
+const pane = () => $('screens').querySelector('.pane .read');
+/** How far the opened one is read, to come back to. */
+function readTo() {
+  const read = pane(), id = read?.querySelector('[data-id]')?.dataset.id;
+  if (id) scrolled.set(id, read.scrollTop);
+  return read;
+}
+
+/** After the screen is drawn: one that's opened again is where it was read to, and the keyboard goes to what was just
+ *  opened or back to its line. */
+function focusPanel(had, before) {
+  const read = pane();
+  if (read && read !== before) read.scrollTop = scrolled.get(read.querySelector('[data-id]')?.dataset.id) || 0;
   if (had === ui.shown) return;
-  if (ui.shown) {
-    // For half a second the answers show that they aren't ready, as a press then isn't taken.
-    $('beside').classList.toggle('settling', true);
-    clearTimeout(settling);
-    settling = setTimeout(() => $('beside').classList.toggle('settling', false), 500);
-    $('beside').querySelector('.read')?.focus({ preventScroll: true });
-  } else if (had) $('main').querySelector(`a[data-line="${had}"]`)?.focus({ preventScroll: true });
+  if (ui.shown) $('screens').querySelector(`[data-f="read:${CSS.escape(ui.shown)}"]`)?.focus({ preventScroll: true });
+  else if (had) lines().find((one) => one.dataset.line === had)?.focus({ preventScroll: true });
 }
 
 function main() {
   if (ui.down === 'locked') return h('p', { class: 'trouble' }, 'This page has no key. Open ae again with `ae`, or from a page of it that works.');
   if (!now) return h('p', { class: 'trouble' }, ui.refused || (ui.down ? 'ae isn\'t running.' : ''));
-  if (screens.VIEWS.includes(route(location.hash).view)) return []; // those are drawn by `screens`, in an element of their own
-  return [
-    ui.down && h('p', { class: 'trouble' }, ui.refused || 'ae isn\'t running. This is how it was.'),
-    header(),
-    held('main'),
-    ui.problem && ui.problem !== ui.refused && h('p', { class: 'trouble' }, ui.problem),
-    ui.hint && !ui.shown && h('p', { class: 'trouble' }, ui.hint),
-    ui.open.has('since') && h('div', { class: 'since-list' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.done.map((one) => h('li', {}, doneLink(one, `pop:${one.task}`))))))),
-    list(),
-    !kept.projects.size
-      ? h('div', { class: 'first-one' }, h('p', { class: 'muted' }, 'A project is where work begins.'), press('firstproject', newProject, 'btn', 'New project'))
-      : !now.projects.length && !now.waits.length && !now.planned.length && h('p', { class: 'muted' }, 'Nothing is under way.'),
-  ];
+  return []; // the screens are drawn by `screens`, in an element of their own
 }
 
 /* ---- the phone's bar and its sheet ---- */
@@ -739,7 +613,7 @@ const more = () => projectSheet() || sheet();
 
 /** What the screens need that only the page knows. */
 const arrow = (view, usual) => () => { wentBack(); location.hash = backFrom(view, usual); };
-const forScreens = { needs: (project) => Boolean(needsDot(project)), back: arrow('health', '#chats'), newBack: arrow('new', '#now'), settingsBack: arrow('settings', '#now') };
+const forScreens = { now: nowView, needs: (project) => Boolean(needsDot(project)), back: arrow('health', '#chats'), newBack: arrow('new', '#now'), settingsBack: arrow('settings', '#now') };
 
 function draw() {
   asking.fresh();
@@ -748,15 +622,15 @@ function draw() {
   ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : at.project, ui.project);
   health.need(Boolean(ui.down));
   redraw($('side'), side());
-  const had = drawPanel(); // before the list, which shows which line is open
+  const had = opened(), read = readTo(); // before the screen, which shows which line is open
   redraw($('main'), ['chat', 'settings', 'work'].includes(route(location.hash).view) ? [] : main());
-  focusPanel(had);
   chat.draw();
   piecework.draw();
   settings.draw(context); // before its screen, as it reads what that shows
   // Settings says for itself that ae isn't running, also where nothing was ever heard from it.
   screens.draw(context, now || at.view === 'settings' ? at : { view: '' }, forScreens);
   settings.drawn();
+  focusPanel(had, read);
   redraw($('tabs'), tabs());
   alerts.saw();
   redraw($('more'), more());
@@ -768,7 +642,7 @@ function draw() {
 
 // The backlog is read again now and then while it's looked at.
 setInterval(() => { if (route(location.hash).view === 'plan' && !document.hidden && !ui.down) draw(); }, 30000);
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && screens.VIEWS.includes(route(location.hash).view) && !ui.menu && !ui.more) screens.escape(context, route(location.hash)); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && screens.VIEWS.includes(route(location.hash).view) && route(location.hash).view !== 'now' && !ui.menu && !ui.more) screens.escape(context, route(location.hash)); });
 
 const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
 
@@ -838,9 +712,9 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ui.shown) { location.replace('#now'); return; }
   const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
   if (!step || /^(TEXTAREA|SELECT|INPUT)$/.test(e.target.tagName)) return;
-  const lines = [...$('main').querySelectorAll('a.line')], here = ui.shown || document.activeElement?.dataset?.line;
-  const i = lines.findIndex((one) => one.dataset.line === here);
-  const next = lines[i < 0 ? 0 : (i + step + lines.length) % lines.length];
+  const all = lines(), here = ui.shown || document.activeElement?.dataset?.line;
+  const i = all.findIndex((one) => one.dataset.line === here);
+  const next = all[i < 0 ? 0 : (i + step + all.length) % all.length];
   if (!next) return;
   e.preventDefault();
   if (ui.shown) location.replace(`#now/${next.dataset.line}`); else next.focus();

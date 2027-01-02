@@ -55,8 +55,8 @@ globalThis.fetch = async (path, given = {}) => {
   } else pressed = pressed.filter((one) => one.decision !== body.decision);
   return { ok: true, status: 200, json: async () => ({ decision: { state: 'open', pressed: `press-${body.decision}` }, seconds: 6 }) };
 };
-const main = () => document.getElementById('main'), beside = () => document.getElementById('beside');
-const lines = () => main().querySelectorAll('a.line').map((one) => one.getAttribute('data-line'));
+const main = () => document.getElementById('screens'), beside = () => (document.getElementById('screens').querySelector('.pane') || document.createElement('div'));
+const lines = () => main().querySelectorAll('a[data-line]').map((one) => one.getAttribute('data-line'));
 const opened = async (id) => { location.replace(`#now/${id}`); await settle(); };
 let clock = Date.now(); Date.now = () => clock;
 const answer = async (words) => { clock += 600; await passes(600); under = beside().querySelectorAll('button').find((one) => one.textContent === words); under.onclick({ currentTarget: under }); await settle(); };
@@ -104,7 +104,7 @@ def test_answering_the_last_one_closes_the_panel():
 # If an answer doesn't get through, the line stays and says so.
 def test_an_answer_that_doesnt_get_through_leaves_the_line_and_says_so():
     seen, at, panel, line, others, after = screen("""
-        const row = (id) => said(main().querySelectorAll('a.line').find((one) => one.getAttribute('data-line') === id));
+        const row = (id) => said(main().querySelectorAll('a[data-line]').find((one) => one.getAttribute('data-line') === id));
         await opened('d1'); down = true; await answer('Do it'); out.push(lines(), location.hash, said(beside()), row('d1'), row('d2'));
         down = false; await answer('Do it'); await undo(); out.push(row('d1'));
     """)
@@ -131,10 +131,10 @@ def test_up_down_go_between_lines_and_esc_goes_back_to_the_line():
 
 def test_on_a_phone_the_panel_has_the_way_back_and_the_receipt():
     back, receipt = screen("""
-        await opened('d1'); out.push(beside().querySelectorAll('a').map((a) => a.getAttribute('aria-label')));
+        await opened('d1'); out.push(beside().querySelectorAll('button').map((a) => a.getAttribute('aria-label')));
         await answer('Do it'); out.push(said(beside().querySelector('p.receipt')));
     """, phone=True)
-    assert "Back to Now" in back and "Undo" in receipt
+    assert "Back" in back and "Undo" in receipt
 
 
 def test_the_list_on_the_left_is_quiet_on_now():
@@ -203,12 +203,13 @@ def test_the_chat_of_a_stream_still_in_planning_says_how_its_work_goes():
 
 
 def test_on_a_phone_the_keyboard_cant_reach_what_the_panel_covers():
+    """The list under it is hidden by the design system's layout. The one on the left and the bar at the foot are held."""
     for phone, covered in ((True, True), (False, False)):
         seen = screen("""
-            const held = () => [main(), document.getElementById('side')].map((el) => Boolean(el.inert));
+            const held = () => ['side', 'tabs'].map((id) => Boolean(document.getElementById(id).inert));
             await opened('d1'); out.push(held()); await opened(''); location.replace('#now'); await settle(); out.push(held());
         """, phone=phone)
-        assert seen == [[covered, covered], [False, False]]
+        assert seen == [[covered] * 2, [False] * 2]
 
 
 @pytest.mark.parametrize("tidied, where", [("yes", "#chat/c"), ("An agent is still in it.", "#work/t")])
@@ -222,3 +223,33 @@ def test_a_finished_piece_with_no_chat_of_a_builder_goes_where_there_is_somethin
         out.push(main().querySelector('a[data-f="was:5"]').getAttribute('href'));
     """)
     assert href == where
+
+
+def test_the_heading_leads_to_the_first_that_waits():
+    """It's a link, so that it can be opened and read like any other (ticket 420)."""
+    before, after = screen("const jump = () => main().querySelector('.jump').getAttribute('href'); out.push(jump());"
+                           "await opened('d1'); await answer('Do it'); out.push(jump());")
+    assert (before, after) == ("#now/d1", "#now/d2")
+
+
+def test_how_long_an_agent_has_been_at_it_is_kept_apart_from_what_it_does():
+    """So that it isn't cut off with it, and changes without it (ticket 420)."""
+    times, says = screen("""
+        const real_ = answers.now;
+        answers.now = () => { const a = real_(); a.projects[0].streams[0].flight = [{ task: 'f1', ticket: '1', title: 'Round them', state: 'working',
+          step: 1, of: 3, name: 'Build', why: '', paused: false, who: 'Developer', stands: 'running', worked: 120 }]; return a; };
+        await says();
+        const rows = main().querySelectorAll('.timed');
+        out.push(rows.map((one) => one.querySelector('.num')?.textContent), rows.map((one) => one.querySelector('.why').textContent));
+    """)
+    assert times == ["2 min"] and "2 min" not in says[0] and "Build" in says[0]
+
+
+def test_one_thats_opened_again_shows_again_that_its_answers_arent_ready():
+    """They aren't taken for half a second, so they say so (ticket 420)."""
+    first, later, again = screen("""
+        const held = () => Boolean(beside().querySelector('.settling'));
+        await opened('d1'); out.push(held()); clock += 600; await passes(600); out.push(held());
+        await opened(''); location.replace('#now'); await settle(); await opened('d1'); out.push(held());
+    """)
+    assert (first, later, again) == (True, False, True)

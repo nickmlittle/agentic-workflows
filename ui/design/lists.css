@@ -167,4 +167,8 @@ a.block:hover b { text-decoration: underline; text-underline-offset: var(--space
   /* Each row keeps to one line, so that opening one moves no other. */
   .line { height: var(--h-control); }
   .line > .name, .line > .why { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  /* "· draft" after words too long for the line: the words are cut short, not the tag. */
+  .drafted { display: flex; }
+  .drafted > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .drafted > :last-child { flex: none; white-space: pre; }
 }

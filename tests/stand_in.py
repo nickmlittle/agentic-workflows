@@ -87,6 +87,7 @@ class El {
   // `:scope > x`, as the design system's layouts ask for their own pane.
   querySelector(what) { const own = what.match(/^:scope > ([^ ]+)/); if (own) return what === own[0] ? this.children.find((el) => el.matches(own[1])) || null : null; return this.querySelectorAll(what)[0] || null; }
   getBoundingClientRect() { return { top: 0, bottom: 0 }; }
+  getClientRects() { return []; }
   addEventListener(name, run, how) { this[`hears_${name}`] = run; ((this.heard ||= {})[name] ||= []).push({ run, capture: how === true || Boolean(how?.capture) }); }
   removeEventListener() {} setSelectionRange(from, to) { this.selectionStart = from; this.selectionEnd = to; } scrollIntoView() {}
   focus() { document.activeElement = this; }

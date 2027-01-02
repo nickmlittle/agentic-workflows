@@ -2085,6 +2085,18 @@
       white-space: nowrap;
       text-overflow: ellipsis;
     }
+    .drafted {
+      display: flex;
+    }
+    .drafted > :first-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .drafted > :last-child {
+      flex: none;
+      white-space: pre;
+    }
   }
   .question {
     display: flex;
@@ -4469,7 +4481,7 @@
       gap: var(--space-xl);
     }
   }
-  .sub {
+  .sub:where(h2, h3, h4) {
     margin-bottom: var(--space-xs);
     color: var(--quiet);
     font-size: var(--fs-small);
@@ -4865,7 +4877,7 @@
   font-size: var(--fs-headline);
   letter-spacing: .08em;
 }
-.ds .jump {
+.ds .lp-form .jump {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4906,4 +4918,46 @@
   .ds > .app:has(> .pop) {
     z-index: 6;
   }
+}
+.ds .line-item.timed > .line {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  height: auto;
+  padding-block: var(--space-xs);
+}
+.ds .line-item.timed > .line > .why {
+  grid-area: 2 / 2 / auto / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-small);
+}
+.ds .line-item.timed > .line > .num {
+  grid-area: 1 / 3;
+}
+.ds .ae-look .read {
+  padding: 0;
+  overflow: visible;
+}
+.ds .ae-look .asked {
+  display: block;
+  max-width: 720px;
+  padding: 0;
+  border: 0;
+}
+.ds .ae-look .asked > .what > h3 {
+  color: var(--ink-strong);
+  font-size: var(--fs-large);
+  font-weight: var(--fw-find);
+  line-height: var(--lh-large);
+}
+.ds .foot .foot {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.ds .settling .btn {
+  opacity: .4;
+  cursor: default;
+}
+.ds .foot .question .own textarea {
+  min-height: 64px;
 }

@@ -17,6 +17,7 @@ const out = at > 0 ? resolve(process.argv[at + 1]) : join(here, '../src/ae/servi
 // follows them from the built file.
 const AE = {
   'ae:api': '../../api.js', 'ae:kit': '../../kit.js', 'ae:plain': '../../rules.js', 'ae:design': '../design.js',
+  'ae:ask': '../ask.js', 'ae:sheet': '../sheet.js', 'ae:moves': '../moves.js', 'ae:work': '../work.js',
   'ae:rules': '../live-rules.js', 'ae:lead': '../lead-chat.js', 'ae:now': '../now-rules.js', 'ae:chat-rules': '../chat-rules.js',
   'ae:health': '../health.js', 'ae:health-rules': '../../health-rules.js',
   'ae:settings': '../settings.js', 'ae:work-settings': '../work-settings.js', 'ae:phone-settings': '../phone-settings.js',

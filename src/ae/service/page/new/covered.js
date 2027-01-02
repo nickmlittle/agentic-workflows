@@ -5,7 +5,7 @@ import * as api from '../api.js';
 import { bullets, h, prose } from '../kit.js';
 import { many } from '../rules.js';
 import { labelOf, reviewsOf, takesUp, toolName, whoLine } from '../work-rules.js';
-import { arrivals, moving, there } from './moves.js';
+import { arrivals, there } from './moves.js';
 import * as says from './now-rules.js';
 
 const rowsOf = (content) => [...content.agreed, ...content.tickets, ...content.open].map((one) => one.id);
@@ -27,7 +27,12 @@ export function plan(it, ctx) {
   };
   const id = it.id || about.plan; // the plan's row has the one, and a question about it the other
   const since = arrivals(`plan:${id}`, rowsOf(about), Date.now(), true);
-  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => moving(h('li', { 'data-row': `${id}:${one.id}`, 'data-f': `row:${id}:${one.id}` }, words(one, note(one, more(one)))), 'just', since(one.id))))];
+  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => row(one, words(one, note(one, more(one))))))];
+  // A row that was just added is lit up, from as far along as it is (`moves.js`).
+  const row = (one, inside) => {
+    const added = since(one.id), lit = added !== null;
+    return h('li', { 'data-row': `${id}:${one.id}`, 'data-f': `row:${id}:${one.id}`, class: lit ? 'just' : null, 'data-since': lit ? Date.now() - added : null }, inside);
+  };
   const waits = (one) => (one.waits || []).filter((id) => open.has(id)).map((id) => `waits for: ${open.get(id)}`);
   return [
     about.outcome && [h('h3', {}, 'Outcome'), h('p', { class: 'outcome' }, about.outcome)],

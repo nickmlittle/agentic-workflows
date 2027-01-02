@@ -51,9 +51,10 @@ export function view(id, title, redraw) {
   if (it.problem) return h('div', {}, h('p', { class: 'prose' }, it.problem), again);
   if (!it.url) return h('p', { class: 'muted' }, 'Starting it. That can take a minute.');
   const click = (e) => {
-    const shown = e.target, scale = live.get(id).width / shown.clientWidth;
+    // Where it is on the picture is worked out here, as an event that React hands on only says where it is on the page.
+    const shown = e.target, scale = live.get(id).width / shown.clientWidth, at = shown.getBoundingClientRect();
     e.currentTarget.parentElement.focus();
-    act(id, { click: `${Math.round(e.offsetX * scale)},${Math.round(e.offsetY * scale)}` }, redraw);
+    act(id, { click: `${Math.round((e.clientX - at.left) * scale)},${Math.round((e.clientY - at.top) * scale)}` }, redraw);
   };
   const key = (e) => {
     const what = e.key.length === 1 ? { type: e.key } : KEYS.includes(e.key) ? { press: e.key } : null;

@@ -119,10 +119,10 @@ def top_rules(file):
 
 
 def test_the_two_sets_of_styles_dont_reach_each_other():
-    """ae's own stop at these screens, and the design system's hold only inside them, but for its names for colours
-    and sizes, which are ae's own too."""
+    """ae's own stop at these screens, but for a card that one of them draws as the other screens do (`.ae-look`), and the
+    design system's hold only inside them, but for its names for colours and sizes, which are ae's own too."""
     ours = top_rules(NEW / "look.css")
-    assert ours[0] == "@scope (:root) to (.ds)" and all(one.startswith("@keyframes") for one in ours[1:])
+    assert ours[0] == "@scope (:root, .ae-look) to (.ds)" and all(one.startswith("@keyframes") for one in ours[1:])
     for one in top_rules(BUILT / "screens.css"):
         if not one.startswith((":root", "@keyframes ds-", ":where(.ds)", "#side")):
             assert all(re.match(r"\.ds\b|body\.selecting", part.strip()) for part in one.split(",")), one
