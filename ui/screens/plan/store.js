@@ -91,8 +91,8 @@ export async function send(name, body) {
 }
 
 export async function move(tickets, to, where = {}) {
-  // One that was moved is shut, as the list is where it's seen to have gone.
-  if (await send('live_move', { tickets, to, ...where })) { ui.picked.clear(); if (ui.open) shut(); else draw(); }
+  // One that was moved is shut, as the list is where it's seen to have gone. Another that was opened meanwhile stays.
+  if (await send('live_move', { tickets, to, ...where })) { ui.picked.clear(); if (tickets.includes(ui.open)) shut(); else draw(); }
 }
 
 export const pause = async (body, paused) => {

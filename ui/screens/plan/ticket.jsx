@@ -7,6 +7,8 @@ import { answer, draw, listOf, move, pause, pick, send, shut, step, targets, tog
 
 const drag = (id) => (e) => { e.dataTransfer.setData('text/plain', `ticket:${id}`); e.dataTransfer.effectAllowed = 'move'; };
 export const dragged = (e) => { const [what, id] = String(e.dataTransfer.getData('text/plain')).split(':'); return what === 'ticket' ? id : ''; };
+/** The grips can be dragged too. */
+export const gripped = (list) => list?.querySelectorAll('.grip').forEach((one) => one.setAttribute('draggable', 'true'));
 const over = (e, on) => e.currentTarget.parentNode.classList[on ? 'add' : 'remove']('drop-here');
 
 const picking = (t) => ({ picked: ui.picked.has(t.id), onPick: (yes) => pick(t.id, yes), pickLabel: `Select ${t.title}` });

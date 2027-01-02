@@ -109,9 +109,10 @@ def test_an_old_address_of_the_backlog_leads_to_plan_and_backlog(old):
 def test_a_phone_picks_the_project_on_plan_and_backlog():
     got = page("""
         const screen = () => document.getElementById('screens'), of = (id) => byF(screen(), `pick:${id}`);
-        out.push([of('p').getAttribute('href'), of('q').getAttribute('href')]);
+        const name = byF(screen(), 'pick');
+        out.push(name.getAttribute('data-menu'), name.nextSibling.querySelectorAll('a').map((one) => one.getAttribute('href')));
     """, at="#plan/p", phone=True)
-    assert got == [["#plan/p", "#plan/q"]]
+    assert got == ["", ["#plan/p", "#plan/q"]]  # the name opens a menu, which holds every project
 
 
 def test_a_build_is_not_listed_as_a_stream_and_one_agreed_before_still_is():

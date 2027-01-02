@@ -1,6 +1,6 @@
 // Health: each project's tests, where its time goes and its worktrees, as rows, with what's opened beside them.
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { about, facts, hundredths, limitOf, PARTS, roughly, SAYS, sizeOf, WRONG_LIMIT } from 'ae:health-rules';
 import * as its from 'ae:health';
 import { say } from 'ae:kit';
@@ -178,8 +178,17 @@ export function Health({ context, at, back }) {
   // Looked for at each drawing, as it may have gone stale: the worktrees only for the project that's looked at.
   if (named) queueMicrotask(() => its.wanted(at.project, true));
   const shut = () => shutRow(context, address(at.project));
-  // Opened for one project, from its menu, say: its rows are brought into view.
-  useEffect(() => { if (!part) document.querySelector(`#screens [data-row="${at.project}/trees"]`)?.scrollIntoView?.({ block: 'nearest' }); }, [at.project, Boolean(named)]);
+  // Leaving the worktrees takes back a first yes to clearing them.
+  if (part !== 'trees') its.ui.sure = '';
+  // Opened for one project, from its menu, say: its rows are brought into view. Not when something is shut, as the
+  // reader stays where they were.
+  const had = useRef(null);
+  useEffect(() => {
+    if (!named) return;
+    const before = had.current;
+    had.current = { project: at.project, part };
+    if (!part && !before?.part && before?.project !== at.project) document.querySelector(`#screens [data-row="${at.project}/trees"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [at.project, part, Boolean(named)]);
   const open = part && its.of(at.project);
   let beside = null;
   if (part) {

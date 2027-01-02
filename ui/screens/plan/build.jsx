@@ -8,12 +8,25 @@ import * as says from 'ae:rules';
 import { Button, Confirm, Link, NeedsDot, Tick } from '../../design/react/index.js';
 import { byFocus, Field, menu } from './parts.jsx';
 import { answer, ctx, draw, move, on, pause, send, targets, ui } from './store.js';
-import { dragged, RunningRow, TicketRow } from './ticket.jsx';
+import { dragged, gripped, RunningRow, TicketRow } from './ticket.jsx';
 
 export function TicketList({ tickets, list, none }) {
   return (
-    <ul className="lp-rows" aria-label="Tickets" onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => { e.preventDefault(); const from = dragged(e); if (from) move([from], list); }}>
+    <ul className="lp-rows" aria-label="Tickets" ref={gripped} onDragOver={(e) => e.preventDefault()}
+      onDragStart={(e) => {
+        // A drag by the grip, which is beside the row's button.
+        if (!e.target.classList?.contains('grip')) return;
+        const row = e.target.closest('[data-row]');
+        e.dataTransfer.setData('text/plain', `ticket:${row.dataset.row}`);
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setDragImage?.(row, 0, 0);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        // On a row's grip it goes before that row, and beside the rows to the end.
+        const from = dragged(e), before = e.target.closest?.('[data-row]')?.dataset.row;
+        if (from && from !== before) move([from], list, before ? { before } : {});
+      }}>
       {tickets.length ? tickets.map((t) => <TicketRow key={t.id} t={t} list={list} />) : <li className="muted">{none}</li>}
     </ul>
   );

@@ -7,7 +7,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from test_page_live import page as planned
 from test_page_new import page
+from test_page_new_health import shows as health
 from test_page_rules import NODE, NODE_MAY_TAKE
 
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -123,3 +125,70 @@ def test_the_two_sets_of_styles_dont_reach_each_other():
     for one in top_rules(BUILT / "screens.css"):
         if not one.startswith((":root", "@keyframes ds-", ":where(.ds)", "#side")):
             assert all(re.match(r"\.ds\b|body\.selecting", part.strip()) for part in one.split(",")), one
+
+
+@needs_node
+def test_taking_back_the_one_before_leaves_it_open():
+    got = shows("""
+        answers.look_over = () => ({});
+        const now_ = answers.now; let back = null;
+        answers.now = () => { if (back) left = [back, ...left]; back = null; return now_(); };
+        const first = left[0];
+        await hit('keep:d1'); const sends = globalThis.fetch;
+        globalThis.fetch = async (path, given = {}) => { if (path.startsWith('/api/look_over') && JSON.parse(given.body).how === 'again') { back = first; rev += 1; return plain(path, given); } return sends(path, given); };
+        await hit('oneBack'); out.push(location.hash, beside().includes('Why One column'));
+    """, at="#decided/d1")
+    assert got == ["#decided/d1", True]
+
+
+@needs_node
+def test_a_move_that_is_answered_late_leaves_what_was_opened_meanwhile():
+    (got,) = planned("""
+        const sends = globalThis.fetch; let answer;
+        globalThis.fetch = async (path, given = {}) => { if (given.body) await new Promise((then) => { answer = then; }); return sends(path, given); };
+        await tap('t:4'); await tap('add:4:b1'); await tap('t:2'); await tap('editw:2'); type('edit:text', 'Half said');
+        answer(); await settle();
+        out.push([location.hash, byF('edit:text').value]);
+    """)
+    assert got == ["#plan/p/2", "Half said"]
+
+
+@needs_node
+def test_a_drop_on_a_rows_grip_goes_before_that_row():
+    (got,) = planned("""
+        const grip = (id) => main().querySelector(`[data-row="${id}"]`).querySelector('.grip');
+        const held = {}, dataTransfer = { setData: (kind, words) => { held[kind] = words; }, getData: (kind) => held[kind] };
+        grip('3').happen('dragstart', { dataTransfer });
+        grip('3').happen('drop', { dataTransfer }); await settle();
+        const itself = posted.length;
+        grip('1').happen('drop', { dataTransfer }); await settle();
+        out.push([grip('3').getAttribute('draggable'), itself, posted.map(([, { tickets, before }]) => [tickets, before])]);
+    """)
+    assert got == ["true", 0, [[["3"], "1"]]]
+
+
+@needs_node
+def test_a_held_enter_doesnt_send_again_what_didnt_get_through():
+    (got,) = page("""
+        lost = 1; write('Fix the till');
+        const box = () => parts().box, enter = async (repeat) => { box().happen('keydown', { key: 'Enter', repeat }); await settle(); };
+        parts().form.requestSubmit = () => parts().form.onsubmit();
+        await enter(false); await enter(true);
+        out.push(tries().length);
+    """)
+    assert got == 1
+
+
+@needs_node
+def test_shutting_the_worktrees_takes_back_the_first_yes_and_they_are_asked_once():
+    got = health("""
+        await tap(main(), 'Clear the 1 ticked'); main().querySelector('.pane .head .back').onclick({}); await settle();
+        await goes('#health/p'); await tap(main(), 'Worktrees'); out.push(main().querySelector('.confirm'));
+        await goes('#health/q'); treelooks.length = 0;
+        // As in a browser: drawn at the press, and told of the new address before ae has answered.
+        main().querySelector('[data-f="health:p:trees"]').onclick({});
+        await Promise.resolve();
+        for (const run of heard.hashchange) run({ oldURL: 'http://ae/new/index.html#health/q' });
+        await settle(); out.push(treelooks);
+    """, at="#health/p/trees")
+    assert got == [None, ["p"]]

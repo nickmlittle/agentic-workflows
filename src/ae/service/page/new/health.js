@@ -68,8 +68,9 @@ export function open(project) {
   ui.sure = ui.limitWrong = ui.shownRuns = '';
   if (clearing.has(project)) return;
   came.delete(project);
-  look(project);
-  lookTrees(project);
+  // The drawing that came before may have asked already.
+  if (!asking.has(project)) look(project);
+  if (!looking.has(project)) lookTrees(project);
 }
 export const slow = (project) => Boolean(told.get(project)?.says?.length);
 

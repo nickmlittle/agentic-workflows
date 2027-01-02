@@ -11,19 +11,21 @@ import { BAR, down, openRow, phone, SIDE, shutRow } from './shell.jsx';
 const looked = { kept: 0, undone: 0 };
 const trail = []; // the ids that were kept, the latest last
 let shown = null; // the one on the screen, and since when
+let coming = ''; // the one that's taken back, until ae's list has it again
 
 const LIST = '#decided';
 const address = (id) => `${LIST}/${encodeURIComponent(id)}`;
 
 /** Call when the screen is left. */
-export function leave() { looked.kept = looked.undone = trail.length = 0; shown = null; }
+export function leave() { looked.kept = looked.undone = trail.length = 0; shown = null; coming = ''; }
 
 export function Decided({ context, at }) {
   const { now, kept } = context, isDown = context.down;
   const left = now?.decided || [], one = left.find((d) => d.id === at.id);
+  if (one?.id === coming) coming = '';
   if (one && shown?.id !== one.id) shown = { id: one.id, since: Date.now() };
   // One that was looked over elsewhere, or that's gone, has nothing to show.
-  if (at.id && now && !one) queueMicrotask(() => { if (context.now && !context.now.decided.some((d) => d.id === at.id) && location.hash === address(at.id)) shutRow(context, LIST); });
+  if (at.id && at.id !== coming && now && !one) queueMicrotask(() => { if (context.now && !context.now.decided.some((d) => d.id === at.id) && location.hash === address(at.id)) shutRow(context, LIST); });
 
   // A second press of the last one's button mustn't count for this one, and neither must a held key.
   const meant = () => !isDown && (!shown || says.settled(shown.since, Date.now()));
@@ -52,6 +54,7 @@ export function Decided({ context, at }) {
     await api.post('look_over', { decided: id, how: 'again' });
     trail.pop();
     looked.kept -= 1;
+    coming = id;
     open(id);
   });
   const button = (f, variant, words, run) => <Button data-f={f} variant={variant} disabled={isDown} onKeyDown={again} onClick={run}>{words}</Button>;

@@ -136,8 +136,10 @@ export function New({ context }) {
     <TalkLayout name="new" side={SIDE} title="New" size="half" banner={down(context)} pane={flows}
       paneNames={['Say it', 'Pick a flow']} onPane={onFlows} onTurn={(on) => { onFlows = on; context.draw(); }}
       below={context.now && (projects.length > 0 ? (
-        // The box says nothing of an empty send, so that's heard here.
-        <div onSubmit={() => { if (!String(drafts[WORDS] || '').trim()) send(context); }}>
+        // The box says nothing of an empty send, so that's heard here. Nor does it know a held Enter, which would send
+        // again what didn't get through.
+        <div onSubmit={() => { if (!String(drafts[WORDS] || '').trim()) send(context); }}
+          onKeyDownCapture={(e) => { if (e.key === 'Enter' && e.repeat && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); } }}>
           <Composer label="Or say it in your own words" placeholder="the app loses my timer when i go to the next step" value={drafts[WORDS] || ''} disabled={busy}
             onChange={(words) => { if (busy) return; draft(WORDS, words); empty = false; context.draw(); }} onSend={() => send(context)}
             to={<select className="field bare" aria-label="Where it goes" id="start-where" value={where(context)} disabled={busy} onChange={(e) => { draft(WHERE, e.target.value); context.draw(); }}>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>} />
