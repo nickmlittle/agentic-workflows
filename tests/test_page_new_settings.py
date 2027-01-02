@@ -686,3 +686,13 @@ def test_what_isnt_saved_is_saved_from_what_is_opened_and_from_the_list():
 def test_a_project_that_isnt_there_says_so():
     got = shows("out.push(view().textContent);", at="#settings/projects/gone")
     assert got == ["This project isn't here."]
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_put_it_back_and_close_keep_you_in_what_is_opened(phone):
+    got = shows("""
+        const here = () => document.activeElement.getAttribute('data-f');
+        await types('laptopagents_at_once', '5'); await hit('putback'); out.push(here());
+        await types('laptopagents_at_once', '5'); await save(); byF('closesaved').focus(); await hit('closesaved'); out.push(here());
+    """, phone=phone)
+    assert got == ["setitle", "setitle"]

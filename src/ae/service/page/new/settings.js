@@ -135,14 +135,16 @@ export function cancel(scope, field) {
   page.draw();
   marked(`change${scope}|${field}`)?.focus();
 }
+// The top of what you're in: what's opened, and the list's own heading only with nothing opened.
+const toTop = () => (marked('setitle') || heading())?.focus({ preventScroll: true });
 export function putBack() {
   ui.editing = '';
   edits.clear(); ui.elsewhere.clear(); ui.wrong = {}; ui.asking = null; ui.saved = null; ui.trouble = ui.failed = '';
   shown = ''; // read again
   page.draw();
-  heading()?.focus({ preventScroll: true }); // the button is gone
+  toTop(); // the button is gone
 }
-export function closeSaved() { ui.saved = null; page.draw(); heading()?.focus({ preventScroll: true }); }
+export function closeSaved() { ui.saved = null; page.draw(); toTop(); }
 export const readAgain = read;
 
 /* ---- in words, for what's to be saved and what was ---- */
