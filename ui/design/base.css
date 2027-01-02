@@ -1,0 +1,79 @@
+/* The page itself, text, marks and movement. Load after tokens.css and before the other stylesheets. */
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font-family: var(--sans); font-size: var(--fs); font-weight: var(--fw-read); line-height: var(--lh); -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+h1, h2, h3, h4, p, ul, ol, pre, figure, dl, dd { margin: 0; padding: 0; }
+h1, h2, h3, h4 { font: inherit; }
+ul { list-style: none; }
+a { color: inherit; text-decoration: none; }
+b { font-weight: var(--fw-find); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { padding: 0; border: 0; background: none; cursor: pointer; text-align: start; }
+button:disabled { cursor: default; opacity: var(--o-off); }
+code, kbd { font-family: var(--mono); font-size: var(--fs-code); }
+:focus-visible { outline: var(--stroke-focus) solid var(--ink-strong); outline-offset: var(--stroke-focus); }
+[hidden] { display: none !important; }
+
+/* An app, or any stretch of page that should turn into its phone form when it's under 900 wide. */
+.app, .surface { container: app / inline-size; }
+
+/* ---- Text ---- */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.muted { color: var(--quiet); }
+.strong { color: var(--ink-strong); font-weight: var(--fw-find); }
+.small { font-size: var(--fs-small); }
+.bad { color: var(--bad); }
+.hint { max-width: 58ch; color: var(--quiet); font-size: var(--fs-small); line-height: var(--lh-small); overflow-wrap: anywhere; text-wrap: pretty; }
+.headline { color: var(--ink-strong); font-size: var(--fs-headline); font-weight: var(--fw-find); line-height: var(--lh-headline); }
+.lead { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+/* A word in brackets beside a name: "(Later)". */
+.later { margin-inline-start: var(--space-xs); color: var(--quiet); font-size: var(--fs-small); font-style: normal; font-weight: var(--fw-read); }
+.later::before { content: "("; }
+.later::after { content: ")"; }
+/* What was said about a thing, and what stops it. */
+.trouble { display: grid; gap: var(--space-xs); padding: var(--space-sm) 0; color: var(--bad); }
+.trouble a { color: var(--ink); text-decoration: underline; }
+
+/* ---- Marks. Each comes with a word, for who can't see it. ---- */
+.dot, .dot-ink, .dot-unsaved { display: inline-block; flex: none; width: var(--space-sm); height: var(--space-sm); border-radius: var(--r-round); background: var(--needs); }
+.dot-ink { width: var(--space-6); height: var(--space-6); background: var(--ink-strong); }
+.dot-unsaved { width: var(--space-5); height: var(--space-5); background: var(--ink-strong); }
+/* Something changed and not saved: an ink dot and the words. The accent stays for what waits. */
+.unsaved { display: inline-flex; align-items: center; gap: var(--space-xs); margin-inline-start: var(--space-6); color: var(--quiet); font-size: var(--fs-mini); font-weight: var(--fw-read); white-space: nowrap; }
+.bang { color: var(--bad); font-weight: var(--fw-find); }
+.ico { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ico-small { width: 12px; height: 12px; }
+/* Done, not begun and paused: a 12 px drawing. */
+.state-mark { display: inline-block; flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; color: var(--ink); }
+.state-mark.todo { color: var(--quiet); stroke-width: 1.4; }
+.state-mark.bad { color: var(--bad); }
+.tick-done { color: var(--done); }
+.tick-done.old { color: var(--edge); }
+.chev { display: inline-block; flex: none; width: 10px; height: 10px; margin-inline-start: var(--space-6); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--quiet); }
+[aria-expanded="true"] > .chev, details[open] > summary > .chev { rotate: 180deg; }
+/* At work. */
+.spinner { display: inline-block; flex: none; width: 10px; height: 10px; margin-inline-end: var(--space-sm); border: var(--stroke-spin) solid var(--quiet); border-top-color: transparent; border-radius: var(--r-round); }
+
+/* ---- Movement. None of it when the computer asks for less. ---- */
+@media (prefers-reduced-motion: no-preference) {
+  .spinner { animation: turn var(--t-spin) linear infinite; }
+  .just { animation: arrive var(--t-arrive) var(--ease-out); } /* something has just been added */
+  .chev { transition: rotate var(--t-fade) var(--ease-move); }
+  .slides-in { animation: slide-in var(--t-slide) var(--ease-out); } /* a pane, when it first comes */
+  /* On a phone, into a screen and back out of it. */
+  .pushes-in { animation: push-in var(--t-push) var(--ease-sheet); }
+  .pops-out { animation: push-out var(--t-push) var(--ease-sheet) forwards; }
+  /* A menu going. menus.js moves a phone's menu panel itself. */
+  .menu.leaving { animation: fade-out var(--t-quick) var(--ease-in) forwards; }
+}
+.leaving { pointer-events: none; }
+@keyframes push-in { from { translate: 100% 0; } }
+@keyframes push-out { to { translate: 100% 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes turn { to { rotate: 1turn; } }
+@keyframes arrive {
+  from { opacity: 0; translate: 0 calc(-1 * var(--space-sm)); background: var(--selected); box-shadow: var(--shadow-arrive); }
+  30% { opacity: 1; translate: 0 0; background: var(--selected); box-shadow: var(--shadow-arrive); }
+  to { background: transparent; box-shadow: calc(-1 * var(--space-sm)) 0 transparent, var(--space-sm) 0 transparent; }
+}
+@keyframes slide-in { from { opacity: 0; translate: var(--space-xl) 0; } }

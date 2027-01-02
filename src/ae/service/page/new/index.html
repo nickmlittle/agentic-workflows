@@ -9,20 +9,21 @@
   <script src="../mode.js"></script>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="look.css">
-  <link rel="stylesheet" href="live.css">
+  <link rel="stylesheet" href="built/screens.css">
   <script src="redraw.js"></script>
+  <script src="menus.js"></script>
   <script type="module" src="page.js"></script>
 </head>
 <body data-view="now">
   <nav id="side" class="side" aria-label="All work"></nav>
   <main id="main" tabindex="-1"></main>
   <section id="chat" class="chat" aria-label="Chat"></section>
-  <section id="start" class="start" aria-label="New"></section>
   <section id="settings" class="settings" aria-label="Settings"></section>
   <section id="beside" class="beside" aria-label="What was opened"></section>
   <aside id="plan" class="plan" aria-label="The plan"></aside>
   <nav id="tabs" class="tabs" aria-label="Places"></nav>
   <div id="more"></div>
+  <div id="screens" class="ds" hidden></div>
   <div id="tryview" class="tryview" role="dialog" aria-modal="true" hidden></div>
   <p id="tell" class="told-hint" role="status"></p>
 </body>

@@ -1,0 +1,424 @@
+/* The frames of the screens, on a laptop (900 wide and up) and a phone. Load last.
+   <div class="app"><div class="frame …">…</div></div>. The app's own width decides which form it takes. */
+
+.app { position: relative; height: 100vh; height: 100dvh; overflow: hidden; background: var(--page); }
+
+/* ---- Sidebar and content ---- */
+.frame { display: grid; grid-template-columns: var(--w-side) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
+.frame > .side { grid-column: 1; }
+.main, .screen { min-width: 0; min-height: 0; background: var(--page); }
+.main { overflow-y: auto; padding: 0 var(--space-2xl) var(--space-3xl); }
+/* A screen with a line across its top, and only what's below it scrolling. */
+.screen { display: flex; flex-direction: column; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-xs) var(--space-2xl) var(--space-3xl); }
+
+/* ---- What a row opens, beside the list ---- */
+.frame.opened { grid-template-columns: var(--w-side) minmax(0, 45fr) minmax(0, var(--w-beside)); }
+.frame:not(.opened) > .pane { display: none; }
+
+/* ---- One pane: a header, what's read, which scrolls, and a foot. Beside a list or beside a talk. ---- */
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-start: var(--stroke) solid var(--line); background: var(--page); }
+.pane > .read { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: var(--space-lg) var(--space-2xl); overflow-wrap: anywhere; }
+/* The parts in it keep apart. A part that wants more room says so with more than one class. */
+.pane > :where(.read) > * + * { margin-top: var(--space-lg); }
+.pane > .read > .reading + .question { margin-top: var(--space-2xl); }
+/* What's read scrolls, and the answers stay at the foot. */
+.foot { flex: none; max-height: 52vh; overflow-y: auto; padding: var(--space-sm) var(--space-2xl) var(--space-md); border-top: var(--stroke) solid var(--line); }
+.foot > * { max-width: var(--w-card); }
+.foot > p { margin-bottom: var(--space-sm); color: var(--quiet); font-size: var(--fs-small); }
+.foot > p.bad { color: var(--bad); }
+.foot > .acts { flex-wrap: wrap-reverse; }
+/* A question that stays at the foot is always stacked: the foot is no place for a wide one. */
+.foot > .question + .question { margin-top: var(--space-sm); }
+.foot > .question > * { flex-basis: 100%; }
+.foot > .question > .acts { justify-content: flex-start; max-width: none; }
+@container app (min-width: 900px) {
+  .frame.opened > .main, .frame.opened > .screen > .scroll, .frame.opened > .screen > .head { padding-inline: var(--space-md); }
+  .frame.opened .count-end { display: none; }
+  .frame.opened .head input.field { width: 140px; }
+  .frame.opened .line { grid-template-columns: 14px minmax(0, 180px) minmax(0, 1fr); }
+  .frame.opened .line > .why { font-size: var(--fs-small); }
+  .frame.opened .numbered .line { grid-template-columns: 14px minmax(0, 1fr) 56px; }
+  .frame.opened .numbered .line > .num { grid-area: 1 / 3; }
+  .frame.opened .numbered .line > .why { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* A row with a reason to stay keeps it, under its name. */
+  .frame.opened .numbered .line.explained { height: auto; }
+  .frame.opened .numbered .line.explained > .why { position: static; width: auto; height: auto; clip-path: none; grid-area: 2 / 2; }
+}
+
+/* ---- A talk ---- */
+.chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--page); }
+
+/* ---- Beside a talk: a plan or a step's write-up (the pane), or a count's panel ---- */
+.chat.with-pane { display: grid; grid-template: "head head" auto "top top" auto "talk pane" minmax(0, 1fr) "below pane" auto / minmax(0, 1fr) minmax(0, 1.35fr); }
+.chat.with-pane.narrow-pane { grid-template-columns: minmax(0, 1fr) var(--w-pane); }
+.with-pane > .head { grid-area: head; }
+.with-pane > .chat-top { grid-area: top; min-width: 0; }
+.with-pane > .talk { grid-area: talk; }
+.with-pane > .below { grid-area: below; }
+.with-pane > .pane { grid-area: pane; }
+/* A talk with a plan and a count's panel: the panel stands in the plan's place while it's open. */
+.with-pane:has(> .panel:not([hidden])) > .pane { display: none; }
+.with-pane > .pane > :where(.read) > * + * { margin-top: var(--space-md); }
+.with-pane > .pane > .read { padding-bottom: var(--space-2xl); }
+/* A plan's narrower pane keeps closer to its edges. */
+.with-pane.narrow-pane > .pane > :is(.head, .read, .foot) { padding-inline: var(--space-lg); }
+/* Headings straight in what's read: small and grey, close to what they head. */
+.pane > .read > h3, .board h3 { color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-press); }
+.pane > .read > h3 + * { margin-top: var(--space-xs); }
+.pane > .read > h3:not(:first-child) { margin-top: var(--space-lg); }
+.pane > .read > details > summary { color: var(--quiet); }
+.pane .outcome { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); line-height: var(--lh-talk); }
+.pane .ends { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: var(--stroke) solid var(--line); }
+.pane .ends > p { max-width: 60ch; }
+.panel { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-sm); min-width: 0; padding: var(--space-md) var(--space-lg) var(--space-lg); overflow-y: auto; overflow-wrap: anywhere; }
+.panel h2 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.panel-shut { position: relative; z-index: 1; justify-self: end; margin-bottom: calc(-1 * var(--h-control)); min-height: var(--h-control); }
+.with-pane > .panel { grid-area: pane; min-height: 0; border-inline-start: var(--stroke) solid var(--line); }
+/* Columns for how far each thing is, over the whole width with the talk under them. */
+.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.board > section { min-width: 0; padding: 0 var(--space-md); }
+.board > section:first-child { padding-inline-start: 0; }
+.board > section + section { border-inline-start: var(--stroke) solid var(--line); }
+.board h3 { display: flex; justify-content: space-between; margin-bottom: var(--space-sm); }
+.board li, .board section > p { padding: var(--space-sm) 0 var(--space-10); border-top: var(--stroke) solid var(--line); }
+.board li > b { font-weight: var(--fw-press); }
+.board p { color: var(--quiet); font-size: var(--fs-small); }
+.board .meter { margin-top: var(--space-6); }
+.board li.stuck > b { color: var(--bad); }
+.board li.stuck p { color: var(--ink); }
+/* Things to try, each with what you say of it. */
+.try-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-md); padding: var(--space-10) 0; border-top: var(--stroke) solid var(--line); }
+.try-row > p { flex: 1 1 240px; }
+/* A picture with what was said about it. */
+.spots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-md) var(--space-xl); }
+.spots > .shot { flex: 0 1 260px; }
+.spots > div { flex: 1 1 220px; min-width: 0; }
+@container app (min-width: 900px) {
+  .chat.with-pane.wide { grid-template: "head" auto "top" auto "pane" minmax(0, 1fr) "talk" minmax(0, auto) "below" auto / minmax(0, 1fr); }
+  .wide > .pane { border: 0; border-bottom: var(--stroke) solid var(--line); }
+  .wide > .talk { max-height: 26vh; }
+}
+/* The two tabs that pick talk or pane, on a phone. */
+.chat-top > .tabs { padding: var(--space-xs) var(--space-md); border-bottom: var(--stroke) solid var(--line); }
+@container app (min-width: 900px) and (max-width: 1199px) {
+  .frame.opened .head input.field { width: 120px; }
+  .chat.with-pane.narrow-pane { grid-template-columns: minmax(0, 1fr) var(--w-pane-narrow); }
+}
+
+/* ---- Settings, and a screen of grouped sections ---- */
+.sections { max-width: var(--w-column); overflow-wrap: anywhere; }
+.sections.wide-sections { max-width: var(--w-list); }
+.section { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--space-xl); padding: var(--space-xl) 0 var(--space-2xl); border-top: var(--stroke) solid var(--line); }
+.section:first-child { border-top: 0; }
+.section > * { justify-self: stretch; }
+.section > .btn, .section > .link { justify-self: start; }
+.section > h2 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.section > h3 { color: var(--quiet); font-size: var(--fs-small); }
+.section-title { padding-top: var(--space-xl); color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); }
+.section-title + .section { border-top: 0; }
+.on-this-page { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-md); padding-top: var(--space-md); color: var(--quiet); font-size: var(--fs-small); }
+.fold-head { display: inline-flex; justify-self: start; align-items: center; gap: var(--space-6); min-height: var(--h-row); color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.folded { display: grid; gap: var(--space-xl); }
+.folded > h3 { margin-bottom: calc(-1 * var(--space-md)); padding-top: var(--space-md); border-top: var(--stroke) solid var(--line); color: var(--ink-strong); font-weight: var(--fw-find); }
+.folded > h3:first-child { padding-top: 0; border-top: 0; }
+.two-up { display: grid; grid-template-columns: var(--w-sub-nav) minmax(0, 1fr); align-items: start; gap: var(--space-2xl); }
+.two-up > nav { position: sticky; top: 0; padding-top: var(--space-xl); }
+.two-up > nav .nav { padding: var(--space-xs) var(--space-sm); }
+.two-up > nav .nav:hover { background: var(--hover); }
+.two-up > nav .nav[aria-current] { background: var(--selected); }
+.two-up > nav small { display: block; overflow: hidden; color: var(--quiet); font-size: var(--fs-mini); font-weight: var(--fw-read); line-height: var(--lh-mini); text-overflow: ellipsis; }
+.two-up > .picks { display: none; }
+.two-up > nav .unsaved { display: flex; margin: 0; }
+/* A table of choices: a name, then two columns. */
+/* The names keep their whole words, and the two choices give way where the column is narrow. */
+.matrix { display: grid; grid-template-columns: minmax(min-content, 1fr) minmax(0, 168px) minmax(0, 168px); align-items: center; gap: var(--space-xs) var(--space-sm); }
+.matrix > .label { overflow-wrap: break-word; }
+.matrix .col-head { color: var(--quiet); font-size: var(--fs-mini); }
+.matrix .under { grid-column: 1 / -1; }
+/* What isn't saved, and the buttons for it, at the foot. */
+.savebar { flex: none; max-height: 45vh; overflow-y: auto; padding: var(--space-md) var(--space-2xl); border-top: var(--stroke) solid var(--line); background: var(--page); }
+.savebar .in { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-lg); max-width: var(--w-list); }
+.savebar .said { min-width: 0; font-size: var(--fs-small); line-height: var(--lh-small); overflow-wrap: anywhere; }
+@container app (min-width: 900px) {
+  .savebar.beside-list .in { max-width: 620px; margin-inline-start: calc(var(--w-sub-nav) + var(--space-2xl)); }
+}
+/* The bar for several picked tickets is the same foot, on one line: how many, and what to do with them. */
+.savebar.picked .in { flex-wrap: wrap; align-items: center; }
+/* A one-line form to add something: a field and its button. */
+.add-line { display: flex; align-items: center; gap: var(--space-sm); max-width: var(--w-list); padding: var(--space-sm) 0; }
+.add-line > .field { flex: 1; min-width: 0; }
+.add-line > .btn { flex: none; white-space: nowrap; }
+/* Figures over time, shares of a whole, and what takes up room. */
+.runs { display: grid; gap: var(--space-hair); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.runs li { display: grid; grid-template-columns: 104px auto; }
+.spark { width: 100%; max-width: 480px; height: auto; overflow: visible; }
+.spark polyline { fill: none; stroke: var(--ink-strong); stroke-width: 2; stroke-linejoin: round; }
+.spark circle { fill: var(--ink-strong); }
+.spark .floor { stroke: var(--line-strong); }
+.spark .limit { stroke: var(--edge); stroke-dasharray: 4 3; }
+.spark .hit { fill: transparent; }
+.spark .hit:hover { fill: var(--ink-strong); fill-opacity: var(--o-hit); }
+.inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-sm); }
+.inline-form label, .inline-form p { flex-basis: 100%; }
+.shares { display: grid; gap: var(--space-xs); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.shares li { display: grid; grid-template-columns: 116px minmax(0, 1fr) 40px 52px; align-items: center; gap: var(--space-sm); }
+.shares li > span:nth-child(n+3) { text-align: end; }
+.removable { display: grid; gap: var(--space-md); }
+.removable small { display: block; color: var(--quiet); font-size: var(--fs-small); line-height: var(--lh-small); overflow-wrap: anywhere; }
+.removable li > small, .removable li > b { display: block; padding-inline-start: var(--space-2xl); }
+.holdings { display: grid; gap: var(--space-sm); }
+.holdings li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); padding-bottom: var(--space-sm); border-bottom: var(--stroke) solid var(--line); overflow-wrap: anywhere; }
+
+/* A picture of the page being worked on, in the talk's place on a phone. */
+.picture-view { display: flex; flex: 1; flex-direction: column; align-items: center; gap: var(--space-sm); min-height: 0; overflow-y: auto; padding: var(--space-md) var(--space-lg) var(--space-lg); overflow-wrap: anywhere; }
+
+/* ---- The start of something new ---- */
+.start-page { display: grid; gap: var(--space-lg); min-width: 0; max-width: 748px; margin-inline: auto; padding: var(--space-3xl) var(--space-2xl); }
+.kind-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 var(--space-lg); padding: var(--space-sm) 0; border-top: var(--stroke) solid var(--line); }
+.kind-row h2 { padding-top: var(--space-sm); color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.setup { display: grid; gap: var(--space-md); padding: var(--space-md) var(--space-10) var(--space-14); }
+@container app (max-width: 1199px) {
+  .kind-row { grid-template-columns: minmax(0, 1fr); }
+  .kind-row h2 { color: var(--quiet); font-size: var(--fs-small); }
+}
+@container app (min-width: 1600px) {
+  .frame { font-size: var(--fs-title); }
+}
+
+/* ---- The phone ----
+   One column. A frame's children lie over one another: .show-side, .opened and .on-pane say which is seen. */
+@container app (max-width: 899px) {
+  .frame, .frame.opened { display: block; position: relative; }
+  .frame > .side { display: none; }
+  .frame > .main, .frame > .screen, .frame > .chat { position: absolute; inset: 0; }
+  .frame > .main { padding: 0 var(--space-lg) var(--clear-bar); }
+  .scroll { padding: var(--space-xs) var(--space-lg) var(--space-2xl); }
+  .screen.with-bar > .scroll { padding-bottom: var(--clear-bar); }
+
+  /* The list of places, on the whole screen. */
+  .frame.show-side > .side { display: flex; position: absolute; inset: 0; padding: var(--space-md) var(--space-lg) var(--clear-bar); border: 0; background: var(--page); }
+
+  /* What a row opens takes the whole screen. */
+  .frame > .pane { position: absolute; z-index: var(--z-beside); inset: 0; border: 0; }
+  .frame:not(.opened) > .pane.pops-out { display: flex; } /* the copy React's layout moves out */
+  /* What is covered can't be pressed or tabbed to. It goes once the screen over it has arrived,
+     and .going keeps it in sight while that screen moves. */
+  .frame.show-side:not(.going) > :is(.main, .screen, .chat),
+  .frame.opened:not(.going) > :is(.main, .screen, .chat, .tabbar, .fab) { visibility: hidden; transition: visibility 0s var(--t-push); }
+  .pane > .read { padding: var(--space-lg); }
+  .foot { padding: var(--space-sm) var(--space-lg) calc(var(--space-md) + env(safe-area-inset-bottom)); }
+  .foot .link { min-height: var(--h-touch); }
+
+  /* Talk or pane, one at a time. */
+  .chat.with-pane { display: flex; }
+  .with-pane > .chat-top { flex: none; }
+  .with-pane > .pane { display: none; }
+  .with-pane.on-pane > .pane { display: flex; flex: 1; border: 0; }
+  /* A foot keeps clear of the phone's home bar itself; without one, what's read does. */
+  .with-pane > .pane > .read:last-child { padding-bottom: calc(var(--space-2xl) + env(safe-area-inset-bottom)); }
+  .with-pane.on-pane > .talk, .with-pane.on-pane > .below { display: none; }
+  .with-pane > .panel { display: none; }
+  .with-pane.on-pane > .panel { display: grid; flex: 1; border: 0; }
+  /* A long question open beside the talk: on a phone the bar of steps gives way to it, and its header stays. */
+  .with-pane.answering.on-pane > .chat-top > .steps.band { display: none; }
+  .with-pane.answering.on-pane > .head:has(+ .chat-top > .steps.band:only-child) { border-bottom: var(--stroke) solid var(--line); }
+  .with-pane > .pane > :is(.head, .read, .foot) { padding-inline: var(--space-lg); }
+  .board { display: block; }
+  .board > section, .board > section:first-child { padding: 0 0 var(--space-md); }
+  .board > section + section { border: 0; }
+
+  .two-up { display: block; }
+  .two-up > nav { display: none; }
+  .two-up > .picks { display: flex; }
+  .matrix { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .matrix .col-head, .matrix .none { display: none; }
+  .matrix .label { grid-column: 1 / -1; margin-top: var(--space-sm); }
+  .savebar { max-height: 40vh; padding: var(--space-sm) var(--space-lg) calc(var(--space-md) + env(safe-area-inset-bottom)); }
+  .savebar .in { flex-direction: column; align-items: stretch; gap: var(--space-sm); }
+  .savebar .in > .acts { justify-content: flex-end; }
+  .savebar.picked .in { flex-direction: row; align-items: center; }
+  .savebar.picked .in > .acts { flex: 1 1 100%; }
+  /* Under a screen with the bar of places, it's the foot that keeps clear of it. */
+  .screen.with-bar > .scroll:has(+ .savebar:not([hidden])) { padding-bottom: var(--space-md); }
+  .screen.with-bar > .savebar { padding-bottom: var(--clear-bar); }
+  .shares li { grid-template-columns: 104px minmax(0, 1fr) 36px 48px; }
+  .on-this-page { row-gap: var(--space-xs); }
+  .fold-head { min-height: var(--h-touch); }
+  .panel-shut { min-height: var(--h-touch); margin-bottom: calc(-1 * var(--h-touch)); }
+
+  .start-page { padding: var(--space-lg) var(--space-lg) var(--clear-bar); }
+}
+
+/* ---- Standard sizes, on a laptop: a pane beside (Narrow, Half, Full) and a build over its talk (Contracted,
+   Standard, Expanded). React's layouts put the classes on; `.dragging` is while the edge is held. ---- */
+
+/* The control: smaller, the size's name, bigger. */
+.sizer { display: inline-flex; flex: none; align-items: center; gap: var(--space-hair); }
+.sizer > span { min-width: 68px; color: var(--quiet); font-size: var(--fs-small); text-align: center; white-space: nowrap; }
+.sizer .icon-btn[aria-disabled="true"] { background: none; opacity: .3; cursor: default; }
+.sizer .ico, .pane > .head > .icon-btn > .ico { width: 16px; height: 16px; }
+.sizer .ico { stroke-width: 2; }
+
+/* The handle lies on the line between the two parts. */
+.grab { position: absolute; z-index: var(--z-sticky); touch-action: none; }
+.grab::before, .grab::after { content: ""; position: absolute; }
+.grab::after { border-radius: var(--r-tiny); background: var(--edge); }
+.grab.x { inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; }
+.grab.x::before { inset: 0 4px; }
+.grab.x::after { top: calc(50% - 16px); left: 3px; width: 4px; height: 32px; }
+.grab.y { inset: auto 0 -5px; height: 10px; cursor: row-resize; }
+.grab.y::before { inset: 4px 0; }
+.grab.y::after { left: calc(50% - 16px); top: 3px; width: 32px; height: 4px; }
+.grab:focus-visible { outline: none; }
+.grab:hover::before, .grab:hover::after, .grab:focus-visible::before, .grab:focus-visible::after, .dragging .grab::before, .dragging .grab::after { background: var(--ink-strong); }
+
+/* While dragging: where it will land, each stop named. */
+.stops { position: absolute; z-index: var(--z-beside); inset: 0; pointer-events: none; }
+.stop { position: absolute; border: 0 dashed var(--edge); }
+.stop > span { position: absolute; padding: 0 var(--space-sm); border: var(--stroke) solid var(--line-strong); border-radius: var(--r-chip); background: var(--overlay); color: var(--quiet); font-size: var(--fs-mini); line-height: var(--lh); white-space: nowrap; }
+.stop.x { top: 0; bottom: 0; border-left-width: 1px; }
+.stop.x > span { top: 52px; left: var(--space-xs); }
+.stop.y { left: 0; right: 0; border-top-width: 1px; }
+.stop.y > span { right: var(--space-xl); bottom: var(--space-xs); }
+.stop.near { border-style: solid; border-color: var(--ink-strong); }
+.stop.near > span { border-color: var(--ink-strong); background: var(--ink-strong); color: var(--page); }
+.dragging { user-select: none; cursor: grabbing; }
+
+/* ---- A build over its talk ---- */
+.chat.build > .chat-top { flex: none; }
+.chat.build > .zone { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.buildpart { container: strip / inline-size; position: relative; display: flex; flex: none; flex-direction: column; min-height: 0; border-bottom: var(--stroke) solid var(--line-strong); }
+.buildpart > .head { flex: none; gap: var(--space-md); padding: 0 var(--space-lg) 0 var(--space-xl); }
+.buildpart .head h2.title { flex: none; }
+.buildpart > .body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-md) var(--space-xl) var(--space-lg); }
+.size-standard > .zone > .buildpart { height: max(264px, 50%); }
+.size-expanded > .zone > .buildpart { flex: 1; }
+.size-expanded > .zone > .talk { display: none; }
+.chat.build.dragging > .zone > .buildpart { flex: none; height: var(--drag); }
+.chat.build > .zone > .below { padding-top: var(--space-sm); }
+.size-contracted .buildpart > .head { flex-wrap: nowrap; border: 0; }
+
+/* Contracted is a strip: the counts, and what needs you. */
+.counts-line { display: flex; flex: none; align-items: center; gap: var(--space-md); color: var(--quiet); font-size: var(--fs-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.counts-line b { color: var(--ink-strong); }
+.counts-line .bad, .counts-line .bad b { color: var(--bad); }
+.waits { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: var(--space-sm); min-width: 0; }
+.waits > p { min-width: 0; overflow: hidden; color: var(--ink-strong); font-weight: var(--fw-find); white-space: nowrap; text-overflow: ellipsis; }
+.waits > .btn { flex: none; min-height: var(--h-row); }
+.waits.calm > p { color: var(--quiet); font-weight: var(--fw-read); }
+.waits-count { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: var(--space-sm); min-height: var(--h-row); color: var(--ink-strong); font-size: var(--fs-small); white-space: nowrap; }
+.waits-count + .waits { display: none; }
+.q-away .waits-count { display: none; }
+.q-away .waits-count + .waits { display: flex; }
+/* Two lines where one won't hold them. */
+@container strip (max-width: 899px) {
+  .size-contracted .time { display: none; }
+  .size-contracted .counts-line { flex: 1; gap: var(--space-sm); }
+  .size-contracted .waits-count { flex: none; }
+  .size-contracted .q-away > .head, .size-contracted .buildpart.q-away > .head { flex-wrap: wrap; align-content: center; row-gap: var(--space-xs); }
+  .size-contracted .q-away .waits { order: 9; flex-basis: 100%; justify-content: flex-start; }
+  .size-contracted .q-away .waits > .btn { margin-inline-start: auto; }
+}
+
+/* Where the talk is put away: the last thing said, or a question in one line. */
+.last { display: flex; align-items: center; gap: var(--space-sm); width: 100%; min-height: var(--h-control); padding: 0 var(--space-xs); color: var(--quiet); font-size: var(--fs-small); }
+.last > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.last > b { flex: none; color: var(--ink); font-weight: var(--fw-press); }
+.last > em { flex: none; margin-inline-start: auto; font-style: normal; text-decoration: underline; text-underline-offset: var(--space-3); }
+.ask-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); padding: var(--space-xs) var(--space-xs) var(--space-sm); }
+.ask-line > p { flex: 1 1 220px; min-width: 0; color: var(--ink-strong); font-weight: var(--fw-find); }
+.ask-line small { display: block; color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-read); line-height: var(--lh-small); }
+.chat.build .below > .answered { padding-inline: var(--space-xs); }
+
+/* Tickets: short in Standard, full in Expanded. */
+.board li > p.state { display: flex; align-items: center; gap: var(--space-xs); }
+.board li.needs > b::before { content: ""; display: inline-block; width: var(--space-sm); height: var(--space-sm); margin-inline-end: var(--space-6); border-radius: var(--r-round); background: var(--needs); }
+.board li .note { margin-top: var(--space-6); color: var(--ink); font-size: var(--fs-small); line-height: var(--lh-small); }
+.facts-line { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-sm); margin-top: var(--space-sm); color: var(--quiet); font-size: var(--fs-small); line-height: var(--lh-small); font-variant-numeric: tabular-nums; }
+.facts-line dd { color: var(--ink); }
+.facts-line dd.bad { color: var(--bad); }
+/* Where columns would be too thin for the detail, the same in rows, grouped as the columns were. */
+.rich { container: rich / inline-size; }
+@container rich (max-width: 879px) {
+  .rich .board { display: block; }
+  .rich .board > section { padding: 0 0 var(--space-lg); border: 0; }
+  .rich .board li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--space-lg); }
+  .rich .board li > b, .rich .board li > p.state, .rich .board li > .note { grid-column: 1; }
+  .rich .board li > .facts-line { grid-column: 2; grid-row: 1 / span 3; align-content: start; margin: 0; }
+}
+
+/* ---- What a side pane shows at each size ---- */
+.pane { container: pane / inline-size; }
+.sized > .pane { position: relative; }
+.pane > .head > h2.title { flex: 0 1 auto; }
+.pane > .head > .aside { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.full-plan { width: 100%; border-collapse: collapse; text-align: start; }
+.full-plan th, .full-plan td { padding: var(--space-sm) var(--space-md) var(--space-sm) 0; border-bottom: var(--stroke) solid var(--line); text-align: start; vertical-align: top; }
+.full-plan thead th { color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-press); }
+.full-plan tbody th { color: var(--ink-strong); font-weight: var(--fw-find); }
+.full-plan td { color: var(--ink); font-size: var(--fs-small); }
+.full-plan tr.stuck th, .full-plan td.bad { color: var(--bad); }
+.full-plan td:nth-child(3) { width: 40%; }
+@container pane (max-width: 819px) {
+  .full-plan thead { display: none; }
+  .full-plan tr { display: grid; padding: var(--space-sm) 0; border-bottom: var(--stroke) solid var(--line); }
+  .full-plan th, .full-plan td { width: auto !important; padding: 0; border: 0; }
+}
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: var(--space-3xl); }
+.two.lean { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.two > div { display: grid; align-content: start; gap: var(--space-md); }
+@container pane (max-width: 759px) { .two, .two.lean { grid-template-columns: minmax(0, 1fr); gap: var(--space-xl); } }
+.sub { margin-bottom: var(--space-xs); color: var(--quiet); font-size: var(--fs-small); font-weight: var(--fw-press); }
+.rowlist > li { padding: var(--space-sm) 0; border-top: var(--stroke) solid var(--line); }
+.rowlist p { color: var(--quiet); font-size: var(--fs-small); }
+.rowlist .with-facts { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: var(--space-lg); }
+.rowlist .facts-line { align-content: start; margin: 0; }
+.rowlist li.stuck b { color: var(--bad); }
+.log > li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: var(--space-md); padding: var(--space-xs) 0; }
+.log time { color: var(--quiet); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+/* Designs to pick from: side by side, or one under another. */
+.labels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-xl); }
+.labels.stack { grid-template-columns: minmax(0, 1fr); }
+.labels.stack .shot { max-width: min(100%, 360px); }
+.thumbs > li { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: var(--space-md); padding: var(--space-sm) 0; border-top: var(--stroke) solid var(--line); }
+
+@container app (min-width: 900px) {
+  .chat.with-pane.sized.size-narrow { grid-template-columns: minmax(0, 1fr) var(--w-pane); }
+  .chat.with-pane.sized.size-half { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .chat.with-pane.sized.size-full { grid-template: "head head" auto "top top" auto "pane pane" minmax(0, 1fr) "below below" auto / 0 100%; }
+  .chat.sized.size-full > .talk { display: none; }
+  .chat.sized.size-full > .pane { border: 0; }
+  .chat.sized.size-full > .below { max-width: none; padding-top: var(--space-sm); border-top: var(--stroke) solid var(--line); }
+  .chat.sized.size-full > .below > * { max-width: var(--w-read); margin-inline: auto; }
+  .chat.with-pane.sized.dragging { grid-template-columns: minmax(0, 1fr) var(--drag); }
+
+  .frame.opened.sized.size-narrow { grid-template-columns: var(--w-side) minmax(0, 1fr) var(--w-pane); }
+  .frame.opened.sized.size-half { grid-template-columns: var(--w-side) minmax(0, 1fr) minmax(0, 1fr); }
+  .frame.opened.sized.size-full { grid-template-columns: var(--w-side) 0 minmax(0, 1fr); }
+  .frame.sized.size-full > .screen { overflow: hidden; visibility: hidden; }
+  .frame.opened.sized.dragging { grid-template-columns: var(--w-side) minmax(0, 1fr) var(--drag); }
+  .frame.sized, .chat.sized { position: relative; }
+
+  .size-narrow > .pane > .head .sizer > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* A narrow pane's title takes a second line before it is cut. */
+  .size-narrow > .pane > .head h2.title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; line-height: var(--lh-small); }
+  .with-pane.sized.size-narrow > .pane > :is(.head, .read, .foot) { padding-inline: var(--space-lg); }
+  .sized.size-half > .pane > .read > * { max-width: var(--w-read); }
+  .sized.size-full > .pane > .read > * { max-width: 1040px; margin-inline: auto; }
+  .sized.size-full > .pane > .foot { padding-inline: max(var(--space-2xl), calc((100% - 1040px) / 2)); }
+}
+@container app (min-width: 900px) and (max-width: 1199px) {
+  .chat.with-pane.sized.size-narrow { grid-template-columns: minmax(0, 1fr) var(--w-pane-narrow); }
+  .frame.opened.sized.size-narrow { grid-template-columns: var(--w-side) minmax(0, 1fr) var(--w-pane-narrow); }
+}
+/* A narrow pane leaves the list room to say how each ticket is. */
+@container app (min-width: 1200px) {
+  .frame.opened.size-narrow .numbered .line { grid-template-columns: 14px minmax(0, 300px) minmax(0, 1fr) 56px; }
+  .frame.opened.size-narrow .numbered .line > .why { position: static; width: auto; height: auto; clip-path: none; grid-area: 1 / 3; }
+  .frame.opened.size-narrow .numbered .line > .num { grid-area: 1 / 4; }
+}
+@container app (max-width: 899px) {
+  .sizer, .grab { display: none; }
+  .labels, .rowlist .with-facts { grid-template-columns: minmax(0, 1fr); }
+}

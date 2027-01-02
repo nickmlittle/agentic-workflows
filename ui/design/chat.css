@@ -1,0 +1,140 @@
+/* A talk, the box it's written in, and the steps of the work above it. Needs tokens.css, base.css and controls.css. */
+
+/* ---- The talk ---- */
+.talk { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-18) var(--space-xl) var(--space-22); line-height: var(--lh-talk); }
+.column { display: flex; flex-direction: column; gap: var(--space-lg); width: 100%; max-width: var(--w-read); margin: 0 auto; overflow-wrap: anywhere; }
+.column > h2 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+/* Yours: a bubble on the right, only as wide as its words. */
+.me { align-self: flex-end; width: fit-content; max-width: min(85%, 62ch); padding: var(--space-sm) var(--space-md); border-radius: var(--r-card); background: var(--mine); color: var(--ink-strong); white-space: pre-wrap; }
+.me.queued { border: var(--stroke) dashed var(--line-strong); background: none; }
+.me .quiet-line { display: block; white-space: normal; }
+/* The reply: plain text on the page. */
+.reply > .who { color: var(--quiet); font-size: var(--fs-small); }
+.prose > * + * { margin-top: var(--space-sm); }
+.prose ul, .prose ol { padding-inline-start: var(--space-xl); }
+.prose ul { list-style: disc; }
+.prose pre { max-height: none; }
+.prose table { display: block; overflow-x: auto; border-collapse: collapse; }
+.prose td, .prose th { padding: var(--space-hair) var(--space-sm); border: var(--stroke) solid var(--line); text-align: start; }
+.prose a:not(.btn) { text-decoration: underline; }
+/* A command or text to take, with its Copy button. */
+.snippet { display: flex; flex-direction: column; align-items: flex-end; }
+.snippet > pre { align-self: stretch; }
+.snippet > .link { min-height: var(--h-control); color: var(--quiet); font-size: var(--fs-small); }
+/* What happened, in one grey line. One with steps opens. */
+.quiet-line, .steps-line { color: var(--quiet); font-size: var(--fs-small); line-height: var(--lh); }
+.quiet-line b, .steps-line b { color: var(--ink); font-weight: var(--fw-press); }
+.quiet-line a { text-decoration: underline; }
+.steps-line ol { padding: var(--space-xs) 0 0 var(--space-md); list-style: none; }
+
+/* ---- The box you write in ---- */
+.below { flex: none; width: 100%; max-width: 820px; margin: 0 auto; padding: 0 var(--space-xl) var(--space-14); }
+/* Questions and commands that wait over the box. */
+.over-box { display: grid; gap: var(--space-sm); max-height: 40vh; overflow-y: auto; padding-bottom: var(--space-sm); }
+.over-box:empty { display: none; }
+.over-box .question > * { flex-basis: 100%; }
+.over-box .question > .acts { justify-content: flex-start; max-width: none; }
+.composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); padding: var(--space-sm); border: var(--stroke) solid var(--line-strong); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--shadow-1); }
+.composer:focus-within { border-color: var(--edge); }
+.composer textarea { width: 100%; min-height: 48px; max-height: 160px; padding: var(--space-xs); border: 0; background: none; color: var(--ink); line-height: var(--lh-talk); resize: none; field-sizing: content; }
+.composer textarea:focus { outline: none; }
+.composer .to { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); padding: 0 var(--space-xs); color: var(--quiet); font-size: var(--fs-small); }
+.composer .to > :first-child { display: inline-flex; align-items: center; gap: var(--space-sm); }
+.composer .send { margin-inline-end: calc(-1 * var(--space-xs)); }
+.composer .square-btn { margin-inline-start: calc(-1 * var(--space-xs)); }
+/* What the next message is about, over the box. */
+.about-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: 0 var(--space-xs); border-bottom: var(--stroke) solid var(--line); color: var(--quiet); font-size: var(--fs-small); overflow-wrap: anywhere; }
+.about-line button { flex: none; min-width: var(--h-control); min-height: var(--h-control); color: var(--ink); text-align: center; }
+/* Commands to pick from. */
+.commands { margin: 0 0 var(--space-sm); padding: var(--space-xs); border: var(--stroke) solid var(--line-strong); border-radius: var(--r-panel); background: var(--overlay); box-shadow: var(--shadow-2); }
+.commands li { display: flex; align-items: center; gap: var(--space-md); min-height: var(--h-control); padding: 0 var(--space-sm); border-radius: var(--r-chip); cursor: pointer; }
+.commands li b { min-width: 64px; color: var(--ink-strong); font-weight: var(--fw-press); }
+.commands li span { color: var(--quiet); }
+.commands li:hover, .commands li[aria-selected="true"] { background: var(--selected); }
+
+/* ---- Steps of the work: a bar in parts, each with its name ----
+   A step is done, current, stuck or skipped; one with none of these is still to come. */
+.steps { display: flex; gap: var(--space-xs); min-width: 0; color: var(--quiet); font-size: var(--fs-small); }
+.steps > li { display: flex; flex: 1; flex-direction: column; gap: var(--space-hair); min-width: 0; overflow-wrap: anywhere; }
+.steps i { display: block; height: var(--space-10); border: var(--stroke) solid var(--edge); background: var(--raised); }
+.steps .done i { border-color: var(--done); background: var(--done); }
+.steps .current i { border-color: var(--line-strong); background: linear-gradient(90deg, var(--done) 50%, var(--raised) 50%); }
+.steps .stuck i { border-color: var(--line-strong); background: linear-gradient(90deg, var(--bad) 50%, var(--raised) 50%); }
+.steps .skipped i { border-style: dashed; background: none; }
+.steps .current b { color: var(--ink-strong); font-weight: var(--fw-find); }
+.steps b { font-weight: var(--fw-read); }
+.steps .stuck b { color: var(--bad); font-weight: var(--fw-find); }
+.steps .you { color: var(--needs); }
+.steps .words-bad { color: var(--bad); }
+/* Under a header. */
+.steps.band { flex: none; padding: 0 var(--space-lg) var(--space-sm); border-bottom: var(--stroke) solid var(--line); }
+/* Where a step can be pressed to see it, the button holds its bar and name. The one shown is underlined. */
+.steps.band button { display: flex; flex-direction: column; gap: var(--space-hair); width: 100%; }
+.steps.band button[aria-pressed="true"] b { text-decoration: underline; text-decoration-thickness: var(--stroke-focus); text-underline-offset: var(--space-5); }
+.head:has(+ .steps.band) { border-bottom: 0; }
+/* Small, inside something being read. */
+.steps.small-steps { gap: var(--space-hair); font-size: var(--fs-mini); }
+.steps.small-steps i { height: var(--space-sm); margin-bottom: var(--space-hair); }
+.steps small { display: block; font-size: var(--fs-mini); line-height: var(--lh-tight); }
+/* Each step can be pressed to see it. Its name is on one line. */
+.steps.pressed { padding: 0 var(--space-xl) var(--space-sm); border-bottom: var(--stroke) solid var(--line); }
+.steps.pressed button { display: flex; flex-direction: column; width: 100%; gap: var(--space-xs); }
+.steps.pressed button[aria-disabled="true"] { cursor: default; }
+/* These are ringed rather than bordered, on a filled ground. */
+.steps.pressed i { border: 0; background: var(--selected); box-shadow: var(--ring-edge); }
+.steps.pressed .done i { background: var(--done); box-shadow: none; }
+.steps.pressed .current i { background: linear-gradient(90deg, var(--done) 50%, var(--selected) 50%); box-shadow: none; }
+.steps.pressed .stuck i { background: linear-gradient(90deg, var(--bad) 50%, var(--selected) 50%); box-shadow: none; }
+.steps.pressed .skipped i { border: var(--stroke) dashed var(--edge); background: none; box-shadow: none; }
+.steps.pressed span { overflow: hidden; color: var(--quiet); line-height: var(--lh-small); white-space: nowrap; text-overflow: ellipsis; }
+.steps.pressed button:hover > span { color: var(--ink-strong); }
+.steps.pressed .current span, .steps.pressed .shown span { color: var(--ink-strong); font-weight: var(--fw-find); }
+.steps.pressed .stuck span { color: var(--bad); }
+.steps.pressed .shown span { text-decoration: underline; text-decoration-thickness: var(--stroke-focus); text-underline-offset: var(--space-5); }
+/* A line about the step that's shown. */
+.step-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-6) var(--space-lg); padding: var(--space-sm) var(--space-xl); border-bottom: var(--stroke) solid var(--line); color: var(--quiet); font-size: var(--fs-small); }
+.step-note b { color: var(--ink-strong); }
+.step-note .end { display: flex; gap: var(--space-lg); margin-inline-start: auto; color: var(--ink); }
+.step-note.looking { background: var(--mine); color: var(--ink); }
+
+/* ---- Counts that open beside the talk ---- */
+.counts { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); padding: var(--space-xs) var(--space-xl); border-bottom: var(--stroke) solid var(--line); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.count { display: inline-flex; align-items: center; gap: var(--space-6); min-height: var(--h-control); margin-inline-start: calc(-1 * var(--space-sm)); padding: 0 var(--space-sm); border-radius: var(--r); color: var(--ink); }
+.count:hover, .count[aria-expanded="true"] { background: var(--selected); }
+.count > .chev { margin-inline-start: 0; }
+
+@container app (max-width: 899px) {
+  .talk { font-size: var(--fs-title); line-height: var(--lh-talk-phone); }
+  .below { padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom)); }
+  .composer textarea { min-height: var(--h-touch); font-size: var(--fs-input); }
+  .snippet > .link, .about-line button { min-width: var(--h-touch); min-height: var(--h-touch); }
+  .commands li { min-height: var(--h-touch); }
+  .quiet-line > .link, .quiet-line > a, .steps-line > button { display: inline-flex; align-items: center; min-width: var(--h-touch); min-height: var(--h-touch); }
+  /* Only the current step's name fits under the bar. It starts at the left, whichever step it is. */
+  .steps.band:not(.still) { position: relative; padding-bottom: calc(var(--space-2xl) + var(--space-xs)); }
+  .steps.band:not(.still) .step-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .steps.band:not(.still) .current .step-label { left: var(--space-lg); bottom: var(--space-sm); width: auto; height: auto; overflow: visible; clip-path: none; white-space: nowrap; }
+  /* A button is tall enough for a finger, with its bar at the top and the shown name over its foot. */
+  .steps.band button { min-height: var(--h-touch); padding-top: var(--space-sm); }
+  .steps.band:not(.still):has(button) { padding-bottom: var(--space-sm); }
+  .steps.band:not(.still):has(button) .step-label { pointer-events: none; }
+  /* The one pressed is named in place of the current one. */
+  .steps.band:not(.still):has([aria-pressed="true"]) .current .step-label { width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .steps.band:not(.still) [aria-pressed="true"] > .step-label { position: absolute; left: var(--space-lg); bottom: var(--space-sm); width: auto; height: auto; overflow: visible; clip-path: none; white-space: nowrap; }
+  /* The current one, pressed, is the one shown: its name stays. */
+  .steps.band:not(.still):has([aria-pressed="true"]) .current [aria-pressed="true"] > .step-label { width: auto; height: auto; overflow: visible; clip-path: none; }
+  .steps.pressed { padding: 0 var(--space-md) var(--space-6); }
+  .steps.pressed button { min-height: var(--h-touch); padding-top: var(--space-6); }
+  /* The other names are out of sight but still there, so that each button keeps its name. */
+  .steps.pressed button { position: relative; }
+  .steps.pressed span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .steps.pressed .shown span { position: static; width: auto; height: auto; clip-path: none; overflow: visible; text-decoration: none; }
+  .steps.pressed li:nth-last-child(-n+2).shown span { direction: rtl; }
+  .step-note { gap: 0 var(--space-14); padding: var(--space-xs) var(--space-lg); }
+  .step-note .end { width: 100%; margin-inline-start: 0; }
+  .counts { gap: 0 var(--space-sm); padding-inline: var(--space-lg); }
+  .count { flex: none; gap: var(--space-xs); min-height: var(--h-touch); margin: 0; padding: 0 var(--space-6); white-space: nowrap; }
+}
+@container app (min-width: 900px) and (max-width: 1199px) {
+  .steps.pressed span { white-space: normal; }
+}

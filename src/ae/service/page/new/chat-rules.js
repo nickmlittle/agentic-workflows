@@ -9,9 +9,11 @@ export function route(hash) {
   const [view, id, plan, at] = hash.slice(1).split('/');
   try {
     if (view === 'chat' && id) return { view, id: decodeURIComponent(id), ...(plan && { plan: decodeURIComponent(plan) }), ...(at && { at: decodeURIComponent(at) }) };
-    // `#plan/<project>`: Plan and backlog.
-    if (view === 'plan' && id) return { view, project: decodeURIComponent(id) };
-    if (view === 'health' && id) return { view, project: decodeURIComponent(id) };
+    // `#plan/<project>/<ticket>`: Plan and backlog, and the ticket that's opened beside it.
+    if (view === 'plan' && id) return { view, project: decodeURIComponent(id), ...(plan && { open: decodeURIComponent(plan) }) };
+    // `#health/<project>/<tests, time or trees>`, and `#decided/<id>`: with what's opened beside the list.
+    if (view === 'health' && id) return { view, project: decodeURIComponent(id), ...(plan && { open: decodeURIComponent(plan) }) };
+    if (view === 'decided' && id) return { view, id: decodeURIComponent(id) };
     if (view === 'work' && id) return { view, id: decodeURIComponent(id), ...(plan && { step: decodeURIComponent(plan) }) };
     if (view === 'now' && id) return { view, id: decodeURIComponent(id) };
     // `#settings`, `#settings/tools`, `#settings/projects/<id>`, `#settings/phone`.

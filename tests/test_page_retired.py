@@ -108,8 +108,8 @@ def test_an_old_address_of_the_backlog_leads_to_plan_and_backlog(old):
 
 def test_a_phone_picks_the_project_on_plan_and_backlog():
     got = page("""
-        await tap(main(), 'pick');
-        out.push(more().querySelectorAll('a').map((one) => one.attrs.href));
+        const screen = () => document.getElementById('screens'), of = (id) => byF(screen(), `pick:${id}`);
+        out.push([of('p').getAttribute('href'), of('q').getAttribute('href')]);
     """, at="#plan/p", phone=True)
     assert got == [["#plan/p", "#plan/q"]]
 

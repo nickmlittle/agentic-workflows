@@ -1,0 +1,118 @@
+/* What's pressed and typed into. Needs tokens.css and base.css. */
+
+/* ---- Buttons ---- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-6); min-height: var(--h-control); padding: var(--space-xs) var(--space-md); border: var(--stroke) solid var(--line-strong); border-radius: var(--r); background: var(--raised); color: var(--ink-strong); font-weight: var(--fw-press); text-align: center; white-space: nowrap; }
+.btn:hover:not(:disabled) { background: var(--hover); }
+.btn.go, .btn.go:hover:not(:disabled) { border-color: var(--ink-strong); background: var(--ink-strong); color: var(--page); }
+.btn.needs, .btn.needs:hover:not(:disabled) { border-color: var(--needs); background: var(--needs); color: var(--on-needs); }
+.btn.needs:hover:not(:disabled) { background: var(--needs-hover); }
+.btn.quiet { border-color: transparent; background: none; color: var(--quiet); }
+.btn.quiet:hover:not(:disabled) { background: var(--hover); color: var(--ink-strong); }
+.btn[aria-pressed="true"] { background: var(--selected); }
+.btn:disabled { opacity: var(--o-off); }
+/* Where something outside stops it, as when a server is down: no fill at all. */
+.btn.off:disabled { border-color: var(--line); background: none; color: var(--quiet); opacity: 1; }
+.settling .btn { opacity: var(--o-settling); cursor: default; }
+.btn small { color: var(--quiet); font-weight: var(--fw-plain); } /* a count inside a button */
+/* The buttons that belong together. */
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+.acts.end { justify-content: flex-end; }
+
+/* ---- Links and text buttons ---- */
+.link { display: inline-flex; align-items: center; justify-content: center; min-height: var(--h-mini); color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: var(--space-3); }
+.link:hover { color: var(--ink-strong); text-decoration-color: currentColor; }
+.link.muted { color: var(--quiet); }
+.link.needs { color: var(--needs); text-decoration-color: currentColor; }
+/* A quiet button in a line of text, without an underline: "Finished, 3". */
+.text-btn { color: var(--quiet); }
+.text-btn:hover { color: var(--ink-strong); }
+/* A headline that leads to what it counts. */
+.jump { display: inline-flex; align-items: center; gap: var(--space-sm); color: var(--ink-strong); }
+
+/* ---- Small square buttons ---- */
+.icon-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--h-row); height: var(--h-row); border-radius: var(--r); color: var(--quiet); }
+.icon-btn:hover, .icon-btn[aria-expanded="true"] { background: var(--ground-hover); color: var(--ink-strong); }
+.icon-btn .ico { stroke-width: 3; }
+.send, .square-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--h-control); height: var(--h-control); border-radius: var(--r); color: var(--ink-strong); }
+.send { background: var(--selected); font-size: var(--fs-large); }
+.send:hover:not(:disabled) { background: var(--ink-strong); color: var(--page); }
+.square-btn { border: var(--stroke) solid var(--line-strong); color: var(--ink); }
+.square-btn:hover, .square-btn[aria-expanded="true"] { background: var(--selected); }
+/* The arrow back, on a phone. */
+.back { display: none; flex: none; align-items: center; justify-content: flex-start; width: var(--h-touch); min-height: var(--h-touch); color: var(--ink); font-size: var(--fs-back); }
+
+/* ---- Chips, keys, tabs and filters ---- */
+.chip { display: inline-flex; align-items: center; min-height: var(--h-row); padding: 0 var(--space-sm); border: var(--stroke) solid var(--line-strong); border-radius: var(--r-chip); font-size: var(--fs-small); font-weight: var(--fw-press); }
+.chip[aria-pressed="true"] { border-color: transparent; background: var(--selected); color: var(--ink-strong); }
+.kbd { display: inline-block; padding: 0 var(--space-5); border: var(--stroke) solid var(--line-strong); border-radius: var(--r-chip); color: var(--quiet); font-family: var(--sans); font-size: var(--fs-mini); line-height: var(--lh-mini); }
+.tabs { display: flex; flex-shrink: .1; gap: var(--space-xs); min-width: 0; overflow-x: auto; }
+.tabs > * { flex: none; max-width: 180px; overflow: hidden; padding: var(--space-6) var(--space-10); border-radius: var(--r); color: var(--quiet); white-space: nowrap; text-overflow: ellipsis; }
+.tabs > [aria-current], .tabs > [aria-pressed="true"] { background: var(--selected); color: var(--ink-strong); font-weight: var(--fw-find); }
+.tabs > :focus-visible { outline-offset: calc(-1 * var(--stroke-focus)); }
+/* Which one of several things is shown, each with a second line on a phone. */
+.picks { display: flex; flex-wrap: wrap; gap: var(--space-sm); padding-top: var(--space-md); }
+.picks button { display: inline-flex; align-items: center; gap: var(--space-sm); min-height: var(--h-touch); padding: 0 var(--space-md); border-radius: var(--r); color: var(--ink); }
+.picks [aria-pressed="true"] { background: var(--selected); color: var(--ink-strong); font-weight: var(--fw-find); }
+.picks small { display: none; }
+
+/* ---- Fields ---- */
+.field { max-width: 100%; min-height: var(--h-control); padding: 0 var(--space-sm); border: var(--stroke) solid var(--edge); border-radius: var(--r); background: var(--raised); color: var(--ink-strong); }
+input.field { width: 100%; }
+input.field.short { width: 96px; }
+textarea.field { width: 100%; min-height: 64px; padding: var(--space-sm); resize: vertical; }
+.field::placeholder { color: var(--quiet); }
+.field:focus { border-color: var(--ink-strong); }
+.field.edited { border-color: var(--ink-strong); }
+.field[aria-invalid="true"] { border-color: var(--bad); }
+.field:disabled { border-color: var(--line); color: var(--quiet); }
+/* A choice that sits inside the message box, with no frame. */
+.field.bare { border: 0; color: var(--quiet); }
+/* A label over its field, with help or what's wrong under it. */
+.set { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--space-6); min-width: 0; margin: 0; padding: 0; border: 0; }
+.set > label:not(.tick) { display: grid; gap: var(--space-6); justify-self: stretch; }
+.set > input.field { justify-self: stretch; }
+.set > input.field.short { justify-self: start; }
+.label { color: var(--ink-strong); font-weight: var(--fw-press); }
+legend.label { margin-bottom: var(--space-6); padding: 0; }
+.wrong { color: var(--bad); font-size: var(--fs-small); }
+
+/* ---- Tick boxes and radio buttons ---- */
+.tick { display: flex; align-items: flex-start; gap: var(--space-sm); min-height: var(--h-row); padding-block: var(--space-xs); cursor: pointer; }
+.tick input { flex: none; width: 16px; height: 16px; margin: var(--space-hair) 0 0; accent-color: var(--ink-strong); }
+/* A tick that is part of the answer being waited for takes the accent. */
+.tick.answer input { accent-color: var(--needs); }
+.tick small { display: block; color: var(--quiet); font-size: var(--fs-small); line-height: var(--lh-small); overflow-wrap: anywhere; }
+.tick.off { color: var(--quiet); cursor: default; }
+
+/* ---- One of a few, side by side ---- */
+.segmented { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.segmented label { position: relative; }
+.segmented input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.segmented span { display: flex; align-items: center; min-height: var(--h-control); padding: 0 var(--space-md); border: var(--stroke) solid var(--line-strong); border-radius: var(--r); color: var(--quiet); pointer-events: none; }
+.segmented input:checked + span { border-color: var(--edge); background: var(--selected); color: var(--ink-strong); font-weight: var(--fw-find); }
+.segmented input:focus-visible + span { outline: var(--stroke-focus) solid var(--ink-strong); outline-offset: var(--stroke-focus); }
+.segmented input:disabled + span { border-style: dashed; color: var(--faint); }
+
+/* ---- A choice with its explanation under it ---- */
+.choice { display: block; width: 100%; padding: var(--space-sm) var(--space-10); border-radius: var(--r); }
+.choice:hover:not(:disabled) { background: var(--hover); }
+.choice[aria-expanded="true"] { background: var(--selected); }
+.choice:disabled { opacity: 1; }
+.choice b { display: block; color: var(--ink-strong); font-weight: var(--fw-press); }
+.choice span { display: block; color: var(--quiet); font-size: var(--fs-small); }
+
+@container app (max-width: 899px) {
+  .btn, .chip, .link, .text-btn { min-height: var(--h-touch); min-width: var(--h-touch); }
+  .btn { white-space: normal; }
+  .chip { padding: 0 var(--space-md); }
+  .icon-btn, .send, .square-btn { width: var(--h-touch); height: var(--h-touch); }
+  .back { display: flex; }
+  .tabs > * { display: block; min-width: var(--h-touch); min-height: var(--h-touch); padding: 0 var(--space-10); border-block: var(--space-6) solid transparent; border-radius: var(--r-card); background-clip: padding-box; line-height: var(--lh-control); text-align: center; }
+  .picks { flex-wrap: nowrap; gap: var(--space-xs); overflow-x: auto; }
+  .picks button { flex: 1 0 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; padding: var(--space-xs) var(--space-sm); }
+  .picks small { display: block; color: var(--quiet); font-size: var(--fs-mini); line-height: var(--lh-mini); font-weight: var(--fw-read); }
+  input.field, select.field, textarea.field { min-height: var(--h-touch); font-size: var(--fs-input); }
+  .tick { min-height: var(--h-touch); }
+  .segmented span { min-height: var(--h-touch); }
+  .choice { min-height: var(--h-touch); }
+}
