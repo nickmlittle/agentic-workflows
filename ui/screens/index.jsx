@@ -3,6 +3,9 @@
 
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { asReact } from './card.jsx';
+import { Chat, pinned } from './chat.jsx';
+import { Chats } from './chats.jsx';
 import * as decided from './decided.jsx';
 import { Health } from './health.jsx';
 import * as starter from './new.jsx';
@@ -12,9 +15,21 @@ import * as plan from './plan/store.js';
 import { Settings } from './settings/screen.jsx';
 import * as settings from 'ae:settings';
 
-export const VIEWS = ['now', 'decided', 'health', 'new', 'plan', 'settings'];
+export const VIEWS = ['now', 'chats', 'decided', 'health', 'new', 'plan', 'settings'];
 export const focusNew = starter.focus;
 export const stale = plan.stale;
+
+let talk = null; // the open chat's root, and the element it's in
+
+/** A chat, drawn into `host`, which is new for each chat. `build` gives what to draw and is run so that what it builds
+ *  with `h` is React's. Nothing given takes it away. */
+export function chat(host, build) {
+  if (talk && talk.host !== host) { talk.root.unmount(); talk = null; }
+  if (!host) return;
+  talk ||= { host, root: createRoot(host) };
+  const view = asReact(() => build(pinned));
+  globalThis.redraw.around(host, () => flushSync(() => talk.root.render(<div className="app"><Chat view={view} /></div>)));
+}
 
 let el = null, root = null, last = '';
 
@@ -36,6 +51,7 @@ export function draw(context, at, extra) {
   const screen = view && (
     <div className="app">
       {view === 'now' ? <Now context={context} view={extra.now} />
+        : view === 'chats' ? <Chats context={context} view={extra.chats} />
         : view === 'plan' ? <Plan project={at.project} needs={extra.needs} />
         : view === 'health' ? <Health context={context} at={at} back={extra.back} />
           : view === 'decided' ? <decided.Decided context={context} at={at} />

@@ -2,8 +2,10 @@
 // the screens of work and the phone draw too. Here the same description is drawn with React: this stands in for the
 // page's `h` while it's built.
 
-import { createElement } from 'react';
+import { createElement, Fragment } from 'react';
 import { drawWith } from 'ae:kit';
+import { Reply } from '../design/react/index.js';
+import { Old } from './old.jsx';
 
 const NAMES = { class: 'className', tabindex: 'tabIndex', autocomplete: 'autoComplete', onclick: 'onClick', onchange: 'onChange', oninput: 'onInput',
   onkeydown: 'onKeyDown', onsubmit: 'onSubmit', ontoggle: 'onToggle' };
@@ -16,6 +18,10 @@ const said = (name, value) => (el) => {
 };
 
 function element(tag, props = {}, ...inside) {
+  // What the page draws itself, such as a turning mark or an agent's words (`old.jsx`).
+  if (tag === 'ae-host') return <Old key={props.name} className={props.class} build={props.build} />;
+  if (tag === 'ae-reply') return <Reply key={props.name} who={props.who}>{inside}</Reply>;
+  if (tag === 'ae-block') return <Fragment key={props.name}>{inside}</Fragment>;
   const given = { key: props['data-f'] || props['data-row'] || undefined };
   for (const [name, value] of Object.entries(props)) {
     if (value === false || value == null) continue;

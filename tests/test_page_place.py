@@ -78,6 +78,9 @@ def test_an_update_leaves_everyone_where_they_were(tmp_path, state, panes):
     assert saw["threw"] == []
     assert saw["lost"] == []
     assert saw["news"], "nothing was told as news while it was scrolled"
+    if state == "busy":
+        assert saw["added"] == ["#chats", True, "project:name"]
+        assert saw["arriving"] == {"grew": True, "selected": True}
     assert saw["phone"] == "CDCD", "the phone didn't send what was typed"
     assert saw["drawn"] == {"row": True, "code": True, "above": True, "moved": True}
     assert panes <= set(saw["kept"]), "a pane that was meant to be looked at never had anything to scroll"

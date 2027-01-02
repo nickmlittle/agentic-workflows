@@ -152,7 +152,7 @@ async function openAdd() {
   const form = ui.adding = { name: '', folder: '', wrong: '', busy: false, found: [], once: crypto.randomUUID() };
   ui.menu = '';
   draw();
-  $('side').querySelector('[data-f="project:name"]')?.focus();
+  listBox().querySelector('[data-f="project:name"]')?.focus();
   try { form.found = (await api.get('folders')).folders; } catch { return; } // the folder can be typed all the same
   if (ui.adding === form) draw();
 }
@@ -203,7 +203,7 @@ function addForm() {
 
 /* ---- the "…" menus ---- */
 
-const toDots = (key) => $('side').querySelector(`[data-f="${CSS.escape(`menu:${key}`)}"]`)?.focus();
+const toDots = (key) => listBox().querySelector(`[data-f="${CSS.escape(`menu:${key}`)}"]`)?.focus();
 
 /** On a phone a project's menu comes up from the foot of the screen, and the others open in place. */
 const asSheet = (key) => key !== 'projects' && matchMedia('(max-width: 899px)').matches;
@@ -220,8 +220,9 @@ function headed(key, heading, label, items) {
 
 function shutMenu() {
   ui.menu = '';
-  redraw($('side'), side());
+  redraw($('side'), chatsScreen() ? [] : side());
   redraw($('more'), more());
+  if (chatsScreen()) draw();
 }
 
 function projectItems(p, sheet = false) {
@@ -358,15 +359,15 @@ const isBuild = (stream) => Boolean(now?.builds?.includes(stream));
 /** On a project's name where something there needs the owner. */
 const needsDot = (project) => Boolean(now) && [...says.answerable(now), ...says.stuckAgents(now)].some((w) => w.project === project) && h('span', { class: 'needsdot', role: 'img', 'aria-label': 'needs you' });
 
-function side() {
-  const at = route(location.hash), view = document.body.dataset.view;
-  const quiet = view === 'now'; // Now says what waits, so beside it the list only names things
+/** What the list of chats has, which the sidebar and a phone's Chats both draw: each project with its rows, and what's
+ *  finished or put away. */
+function chatsList() {
+  const at = route(location.hash);
   const projects = [...kept.projects.values()];
   const rows = new Map((now?.projects || []).flatMap((p) => p.streams.map((s) => [s.id, s])));
   const waiting = new Set([...(now?.waits || []), ...(now?.flows || []).filter(waitsToSign)].map((w) => w.conversation)), waits = new Set((now?.waits || []).map((w) => w.stream).filter(Boolean));
   const talks = [...kept.conversations.values()].filter((c) => !c.attempt);
-  const row = (id, f, name, tail, needs, current = id === at.id, make, plan) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs && !quiet ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id, plan) : null, onclick: id ? null : make, title: name },
-    needs && !quiet && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && !quiet && h('span', { class: 'tail' }, tail)));
+  const row = (id, f, name, tail, needs, current = id === at.id, make, plan) => ({ id, f, name, tail, needs, current: Boolean(id) && current, href: id ? says.talk(id, plan) : null, make });
   const names = namesApart(talks, [...kept.streams.values()]);
   const chatName = (c) => names.get(c.id) || c.title || 'New chat';
   const chatRow = (c, name = chatName(c), tail = '') => row(c.id, `c:${c.id}`, name, tail, waiting.has(c.id));
@@ -381,23 +382,39 @@ function side() {
   // A build is on Plan and backlog, so it isn't listed as a stream while it runs.
   const listedStreams = [...kept.streams.values()].filter((s) => now && s.id in now.opens && (s.state === 'done' || !isBuild(s.id)));
   const finished = listedStreams.filter((s) => s.state === 'done');
+  return {
+    projects: projects.map((p) => {
+      const streams = listedStreams.filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
+      return {
+        p,
+        rows: [
+          ...streams.map((s) => {
+            const its = rows.get(s.id);
+            return streamRow(s, `s:${s.id}`, its ? `${its.done}/${its.total}` : s.state === 'planned' ? 'planning' : '', waits.has(s.id));
+          }),
+          // One with no plan's outcome to go by is named as any chat is.
+          ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name === (one.chat.title || 'New chat') ? chatName(one.chat) : one.name, 'planning')),
+          ...quick.filter((c) => c.project === p.id).map((c) => chatRow(c)),
+        ],
+      };
+    }),
+    finished: [...finished.map((s) => streamRow(s, `f:${s.id}`, '', false)), ...away.map((c) => chatRow(c))],
+  };
+}
+
+function side() {
+  const at = route(location.hash), view = document.body.dataset.view;
+  const quiet = view === 'now'; // Now says what waits, so beside it the list only names things
+  const { projects, finished } = chatsList();
+  const row = ({ id, f, name, tail, needs, current, href, make }) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs && !quiet ? ' needs' : ''}${current ? ' on' : ''}`, 'data-f': f, href, onclick: id ? null : make, title: name },
+    needs && !quiet && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && !quiet && h('span', { class: 'tail' }, tail)));
   return [
     h('h1', { class: 'first' }, 'Chats'),
     h('ul', { class: 'top' },
       h('li', {}, link('#new', 'new', `row new${view === 'new' ? ' on' : ''}`, icon('plus'), h('span', { class: 'name' }, 'New'))),
       h('li', {}, h('a', { class: `row gonow${quiet ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now'), quiet && now && says.waiting(now) > 0 && h('span', { class: 'tail' }, String(says.waiting(now)))))),
-    projects.map((p) => {
-      const streams = listedStreams.filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
-      const inside = [
-        ...streams.map((s) => {
-          const its = rows.get(s.id);
-          return streamRow(s, `s:${s.id}`, its ? `${its.done}/${its.total}` : s.state === 'planned' ? 'planning' : '', waits.has(s.id));
-        }),
-        // One with no plan's outcome to go by is named as any chat is.
-        ...planning.filter((one) => one.chat.project === p.id).map((one) => chatRow(one.chat, one.name === (one.chat.title || 'New chat') ? chatName(one.chat) : one.name, 'planning')),
-        ...quick.filter((c) => c.project === p.id).map((c) => chatRow(c)),
-        ...sideAgents(p.id),
-      ];
+    projects.map(({ p, rows }) => {
+      const inside = [...rows.map(row), ...sideAgents(p.id)];
       const onHealth = view === 'health' && at.project === p.id;
       if (onHealth || health.slow(p.id)) inside.push(h('li', {}, h('a', { class: `row${onHealth ? ' on' : ''}`, href: health.address(p.id), 'data-f': `sidehealth:${p.id}`, 'aria-current': onHealth ? 'page' : null }, h('span', { class: 'name' }, 'Health'), !onHealth && h('span', { class: 'tail' }, 'slow tests'))));
       if (view === 'plan' && at.project === p.id) inside.unshift(h('li', {}, h('a', { class: 'row on', href: planAt(p.id), 'data-f': 'sideplan', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Plan and backlog'))));
@@ -406,9 +423,7 @@ function side() {
     }),
     h('div', { class: 'foot' },
       ui.adding && addForm(),
-      finished.length + away.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length + away.length}`), ui.open.has('finished') && h('ul', {},
-        finished.map((s) => streamRow(s, `f:${s.id}`, '', false)),
-        away.map((c) => chatRow(c)))],
+      finished.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length}`), ui.open.has('finished') && h('ul', {}, finished.map(row))],
       // The Projects menu has no heading of its own: its "…" stands at the foot, beside Stop all work.
       held('side'),
       h('ul', {}, h('li', {}, link('#settings', 'settings', `row${view === 'settings' ? ' on' : ''}`, h('span', { class: 'name' }, 'Settings'), settings.unsaved() ? h('span', { class: 'tail' }, notSaved()) : alerts.trouble() && h('span', { class: 'tail' }, alerts.trouble())))),
@@ -416,6 +431,26 @@ function side() {
         [press('addproject', openAdd, 'row', 'New project')])),
   ];
 }
+
+/** A phone has no sidebar to show as its Chats, so they're a screen of their own. */
+const chatsScreen = () => document.body.dataset.view === 'chats' && matchMedia('(max-width: 899px)').matches;
+/** Where the list of chats is on screen. */
+const listBox = () => $(chatsScreen() ? 'screens' : 'side');
+
+const chatsView = {
+  list: chatsList, planAt,
+  needs: (project) => Boolean(needsDot(project)),
+  healthAt: (project) => health.slow(project) && health.address(project),
+  menu(project) {
+    ui.menu = ui.menu === project ? '' : project;
+    draw();
+    if (ui.menu) $('more').querySelector('.sheet')?.firstElementChild?.focus();
+  },
+  form: () => ui.adding && addForm(),
+  isOpen: () => ui.open.has('finished'),
+  toggle: () => toggle('finished')(),
+  trouble: () => (settings.unsaved() ? 'not saved' : alerts.trouble()),
+};
 
 /** On a laptop, each agent of a project under its other rows. Whoever waits for them has the dot that a question has. */
 function sideAgents(project) {
@@ -613,7 +648,7 @@ const more = () => projectSheet() || sheet();
 
 /** What the screens need that only the page knows. */
 const arrow = (view, usual) => () => { wentBack(); location.hash = backFrom(view, usual); };
-const forScreens = { now: nowView, needs: (project) => Boolean(needsDot(project)), back: arrow('health', '#chats'), newBack: arrow('new', '#now'), settingsBack: arrow('settings', '#now') };
+const forScreens = { now: nowView, chats: chatsView, needs: (project) => Boolean(needsDot(project)), back: arrow('health', '#chats'), newBack: arrow('new', '#now'), settingsBack: arrow('settings', '#now') };
 
 function draw() {
   asking.fresh();
@@ -621,14 +656,15 @@ function draw() {
   document.body.dataset.view = at.view === 'work' ? 'chat' : at.view;
   ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : at.project, ui.project);
   health.need(Boolean(ui.down));
-  redraw($('side'), side());
+  $('side').hidden = chatsScreen();
+  redraw($('side'), chatsScreen() ? [] : side());
   const had = opened(), read = readTo(); // before the screen, which shows which line is open
   redraw($('main'), ['chat', 'settings', 'work'].includes(route(location.hash).view) ? [] : main());
   chat.draw();
   piecework.draw();
   settings.draw(context); // before its screen, as it reads what that shows
   // Settings says for itself that ae isn't running, also where nothing was ever heard from it.
-  screens.draw(context, now || at.view === 'settings' ? at : { view: '' }, forScreens);
+  screens.draw(context, (now || at.view === 'settings') && (at.view !== 'chats' || chatsScreen()) ? at : { view: '' }, forScreens);
   settings.drawn();
   focusPanel(had, read);
   redraw($('tabs'), tabs());

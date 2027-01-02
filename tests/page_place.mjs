@@ -168,6 +168,48 @@ for (const [width, height] of [[1280, 480], [390, 600]]) {
     }
   }
 }
+// A phone's New project, from More, opens on Chats with the keyboard in its name.
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 600, deviceScaleFactor: 1, mobile: false })
+await go('#now')
+await run(`[...document.querySelectorAll('#tabs button')].find((b) => b.textContent.includes('More')).click()`)
+await sleep(200)
+await run(`document.querySelector('#more [data-f="moreproject"]').click()`)
+await sleep(600)
+out.added = await run(`[location.hash, !!document.querySelector('#screens form.newproject'), document.activeElement?.dataset.f]`)
+
+// Words that are still arriving are added to, and what's selected in them stays selected.
+await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 480, deviceScaleFactor: 1, mobile: false })
+out.arriving = null
+for (const view of few.filter((one) => one.startsWith('#chat/'))) {
+  await go(view)
+  const found = await run(`(async () => {
+    const part = await (await fetch('/api/conversation?id=${view.slice(6).split(/[/?]/)[0]}&most=100', { headers: { 'X-AE-Key': sessionStorage.getItem('ae-key') } })).json()
+    const bare = (one) => one.text.replace(/[*_\`#]/g, '').trim().slice(0, 4)
+    const shown = [...document.querySelectorAll('#chat .talk *')].filter((el) => el.firstChild?.nodeType === 3)
+    const entry = part.entries.findLast((one) => one.kind === 'message' && one.by !== 'user' && one.by !== 'owner' && shown.some((el) => el.firstChild.textContent.startsWith(bare(one))))
+    if (!entry) return false
+    const start = bare(entry)
+    const words = shown.findLast((el) => el.firstChild.textContent.startsWith(start))
+    window.__words = words.firstChild
+    const range = document.createRange()
+    range.setStart(window.__words, 0); range.setEnd(window.__words, 4)
+    getSelection().removeAllRanges(); getSelection().addRange(range)
+    const ask = window.fetch
+    window.fetch = async (path, given) => {
+      const said = await ask(path, given)
+      if (!String(path).startsWith('/api/changes')) return said
+      const body = await said.json()
+      body.entries = [...(body.entries || []), { ...entry, text: entry.text + ' And one more thing.' }]
+      window.fetch = ask
+      return new Response(JSON.stringify(body), { status: 200 })
+    }
+    return start
+  })()`)
+  if (!found) continue
+  await news()
+  out.arriving = { grew: await run(`document.querySelector('#chat .talk').textContent.includes('And one more thing.')`), selected: await run('String(getSelection())') === found }
+  break
+}
 // A row that's added above another doesn't take its place on screen, and a code block stays where it was scrolled.
 out.drawn = await run(`(async () => {
   const { h, prose, redraw } = await import('/kit.js')

@@ -1,15 +1,17 @@
 # The screens that are built with React
 
-Now, Decided, Health, New, Plan and backlog, and Settings, on the design system's two layouts. The rest of ae's page is plain
-JavaScript in `src/ae/service/page`.
+Now, Decided, Health, New, Plan and backlog, Settings, a chat, and a phone's list of chats, on the design system's layouts.
+A laptop's list is ae's own sidebar. The rest of ae's page is plain JavaScript in `src/ae/service/page`, and so are a
+chat's steps, flow write-up, build panel and plan pane, until the work screens move. The page for a paired phone isn't
+touched.
 
     npm ci --ignore-scripts   # once
     npm run build             # after any change here. Commit what it builds, in `page/new/built`
 
 | Folder | What's in it |
 | --- | --- |
-| `screens` | ae's six screens. `screens.css` is the little that's ae's own |
-| `design` | The design system's stylesheets and React parts, copied unchanged from its commit 0d5e6d3 |
+| `screens` | ae's screens. `screens.css` is the little that's ae's own |
+| `design` | The design system's stylesheets and React parts, copied unchanged from its commit 5db9ae8 |
 
 `page/new/redraw.js` and `page/new/menus.js` are the design system's files from the same commit.
 

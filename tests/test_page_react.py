@@ -259,3 +259,13 @@ def test_new_on_a_phone_has_the_whole_screen_without_the_bar():
     css = re.sub(r"/\*.*?\*/", "", (NEW / "look.css").read_text("utf-8"), flags=re.S)
     phone = css[css.index("@media (max-width: 899px)"):]
     assert re.search(r'body\[data-view="new"\] \.tabs[^{]*\{ display: none; \}', phone)
+
+
+@needs_node
+def test_chats_on_a_phone_are_on_the_design_systems_list_and_on_a_laptop_they_are_the_sidebar():
+    look = """
+        const side = document.getElementById('side');
+        out.push([screens().querySelector('a[data-f="settings"]')?.parentNode.getAttribute('class'), Boolean(screens().querySelector('a[data-f="settings"]')), side.textContent === '']);
+    """
+    assert shows(look, at="#chats", phone=True) == [['line-item', True, True]]
+    assert shows(look, at="#chats") == [[None, False, False]]

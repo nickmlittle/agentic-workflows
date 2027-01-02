@@ -229,7 +229,7 @@ def test_talk_about_it_opens_that_chat_at_that_question():
         const link = beside().querySelector('a[data-f="talk:merge"]');
         out.push(link.getAttribute('href'));
         await goes(link.getAttribute('href'));
-        out.push(chat().querySelector('section.writeup').textContent);
+        out.push(chat().querySelector('aside.pane').textContent);
     """, [merge], {"t": merged})
     assert href == "#chat/talk//merge"
     assert "No plastic" in asked and "a41c0de" in asked and "Merge a41c0de" in asked
@@ -480,11 +480,19 @@ def test_every_kind_of_question_can_be_answered_in_the_leads_chat():
     merge, merged = a_merge()
     writeup, sent = run("""
         out.push(buttons(chat()).concat(chat().querySelectorAll('button.btn').map((one) => one.dataset.f)));
-        out.push(chat().querySelector('section.writeup').textContent);
+        out.push(chat().querySelector('aside.pane').textContent);
         await tap('merge:yes'); await tap('question:a'); out.push(answersSent());
     """, [QUESTION, merge], {"t": merged}, at="#chat/talk")[1:]
     assert "Merge a41c0de" in writeup and "Nobody checked" in writeup
     assert [(one["decision"], one["choices"]) for one in sent] == [("merge", ["yes"]), ("question", ["a"])]
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_a_question_in_a_chat_is_the_design_systems_card_as_on_now(phone):
+    got, = run("""
+        out.push(chat().querySelectorAll('div.question').map((one) => one.querySelector('h3').textContent));
+    """, [QUESTION], at="#chat/talk", phone=phone)
+    assert got == [QUESTION["question"]]
 
 
 def test_a_builders_chat_has_the_merge_of_its_work():
@@ -593,7 +601,7 @@ TALKED = """answers.conversation = () => ({ entries: given.waits.filter((w) => w
 def test_in_a_chat_with_a_plan_beside_it_a_long_question_has_a_way_to_open_it():
     merge, merged = a_merge()
     got, = run(TALKED + """
-        await goes('#chat/talk'); await tap('read:merge'); out.push(chat().querySelector('section.writeup').textContent);
+        await goes('#chat/talk'); await tap('read:merge'); out.push(chat().querySelector('aside.pane').textContent);
     """, [PLAN, merge], {"t": merged})
     assert "Merge a41c0de" in got
 
@@ -602,7 +610,7 @@ def test_checks_that_didnt_pass_can_be_opened_from_the_chat_too():
     """The talk already has that question, as an answered one."""
     failed = wait("switch", about={**SWITCH["about"]}, options=SWITCH["options"], failed={"state": "failed", "why": "2 tests failed.", "said": ""})
     got, = run(TALKED + """
-        await goes('#chat/talk'); await tap('read:switch'); out.push(chat().querySelector('section.writeup').textContent);
+        await goes('#chat/talk'); await tap('read:switch'); out.push(chat().querySelector('aside.pane').textContent);
     """, [PLAN, failed])
     assert "Try it again" in got
 
@@ -650,7 +658,7 @@ def test_a_merge_that_reviews_found_things_in_says_each_one(at):
     merged["work"]["findings"] = [{"id": "f1", "stage": "first review", "weight": "must fix", "state": "fixed", "text": "The date is a day out. It uses UTC.",
                                    "place": "a.py:3", "fix": "Use the shop's own time.", "came": "", "tried": 1, "settled_by": None}]
     opening_it = "await opening('merge'); out.push(beside().textContent);" if at == "#now/merge" else (
-        "await goes('#chat/talk'); await tap('read:merge'); out.push(chat().querySelector('section.writeup').textContent);")
+        "await goes('#chat/talk'); await tap('read:merge'); out.push(chat().querySelector('aside.pane').textContent);")
     words, = run((TALKED if at != "#now/merge" else "") + opening_it, [PLAN, merge], {"t": merged})
     for part in ("The date is a day out", "It uses UTC.", "a.py:3", "Use the shop's own time."):
         assert part in words

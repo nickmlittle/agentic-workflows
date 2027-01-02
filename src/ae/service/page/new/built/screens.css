@@ -2055,8 +2055,8 @@
     .inside {
       padding-inline-start: var(--space-22);
     }
-    .inside li a,
-    .since-list li a {
+    .inside li a:not(:where(.line)),
+    .since-list li a:not(:where(.line)) {
       display: inline-flex;
       align-items: center;
       min-height: var(--h-touch);
@@ -4960,4 +4960,84 @@
 }
 .ds .foot .question .own textarea {
   min-height: 64px;
+}
+.ds .ae-look.inline,
+.ds .ae-look .plan-host,
+.ds .ae-look .writeup-host,
+.ds .pane > .ae-look.hosted > div,
+.ds .ae-look.hosted:empty,
+.ds .below-box {
+  display: contents;
+}
+.ds .pane > .ae-look.hosted {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.ds .pane > .ae-look .plan {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--page);
+}
+.ds .pane > .ae-look .writeup.counting {
+  display: block;
+  overflow-y: auto;
+}
+.ds .pane > .ae-look .writeup:not(.counting) {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+.ds .chat-top > .ae-look.pictured {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 0;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: var(--space-md) var(--space-lg);
+}
+#side[hidden] {
+  display: none;
+}
+.ds .ae-look .steps {
+  display: block;
+}
+.ds .ae-look.pictured img {
+  flex: none;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+}
+@media (max-width: 899px) {
+  .ds .pane > .ae-look .writeup:not(.counting) {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .ds .pane > .ae-look .writeup:not(.counting) > header {
+    display: none;
+  }
+  #side:is(body[data-view=chats] *) {
+    display: none;
+  }
+}
+.ds .pane > .read .ae-look .asked {
+  max-width: 720px;
+  padding: 0;
+  border: 0;
+}
+.ds .pane > .read .ae-look .asked > .what > h3 {
+  color: var(--ink-strong);
+  font-size: var(--fs-large);
+  font-weight: var(--fw-find);
+  line-height: var(--lh-large);
+}
+.ds .pane > .ae-look .writeup > .read {
+  padding: 16px 24px 24px;
 }

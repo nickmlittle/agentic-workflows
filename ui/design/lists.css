@@ -157,7 +157,7 @@ a.block:hover b { text-decoration: underline; text-underline-offset: var(--space
   .count-end.gap { width: 0; }
   .meter.short { width: 48px; }
   .inside { padding-inline-start: var(--space-22); }
-  .inside li a, .since-list li a { display: inline-flex; align-items: center; min-height: var(--h-touch); }
+  .inside li a:not(:where(.line)), .since-list li a:not(:where(.line)) { display: inline-flex; align-items: center; min-height: var(--h-touch); }
   .group-head { min-height: var(--h-touch); padding-inline: 0; }
   .group.folding > h2 { top: 0; }
   .show-all { min-height: var(--h-touch); }
