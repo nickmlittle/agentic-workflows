@@ -2,7 +2,7 @@
 // owner's own press on its button, and never by one that was meant for what was there before.
 
 import * as api from '../api.js';
-import { draft, drafts, h } from '../kit.js';
+import { draft, drafts, h, redraw } from '../kit.js';
 import { many } from '../rules.js';
 import * as says from './now-rules.js';
 import { sheet } from './sheet.js';
@@ -179,13 +179,13 @@ export function card(w, ctx) {
   const toggle = (one) => h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:${one.id}`, 'aria-expanded': String(one.open), disabled: ctx.away && down, onkeydown: held, onclick: () => { one.turn(!one.open); draw(); document.querySelector(`[data-f="${w.decision}:box:${one.id}"]`)?.focus(); } }, one.toggle);
   const written = (one) => {
     const area = h('textarea', { rows: '3', 'data-f': `${w.decision}:box:${one.id}`, oninput: () => {
-      const had = Boolean(drafts[one.draftKey]?.trim()), has = Boolean(area.value.trim());
-      draft(one.draftKey, area.value);
-      go.disabled = down || !has;
+      const typed = redraw.live(area).value, had = Boolean(drafts[one.draftKey]?.trim()), has = Boolean(typed.trim());
+      draft(one.draftKey, typed);
+      redraw.live(go).disabled = down || !has;
       if (had !== has) draw(); // its line says that there's a draft
     } });
     area.value = drafts[one.draftKey] || '';
-    const go = h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:send:${one.id}`, disabled: down || !area.value.trim(), onkeydown: held, onclick: answer(() => one.press(area.value.trim())) }, one.go);
+    const go = h('button', { type: 'button', class: 'btn', 'data-f': `${w.decision}:send:${one.id}`, disabled: down || !area.value.trim(), onkeydown: held, onclick: answer(() => one.press(redraw.live(area).value.trim())) }, one.go);
     return h('div', { class: 'own' }, h('label', {}, one.label, area), go);
   };
   const talkTo = ctx.talkHref ? ctx.talkHref(w) : says.talk(w.conversation, '', w.decision);
@@ -207,7 +207,7 @@ export function card(w, ctx) {
   if (panel) {
     return [
       h('div', { class: 'read', tabindex: '-1', 'data-f': `read:${w.decision}`, 'data-id': w.decision }, h('div', { class: 'asked whole', role: 'group', 'aria-label': w.question }, h('div', { class: 'what' }, read))),
-      h('div', { class: 'foot asked whole', ...named },
+      h('div', { class: 'foot asked whole', 'data-f': `foot:${w.decision}`, ...named },
         ctx.hinted && h('p', { class: 'trouble', role: 'alert' }, ctx.hinted),
         its.covers && h('p', { class: 'covers' }, its.covers),
         its.note && h('p', {}, its.note),

@@ -61,7 +61,7 @@ def merging(**more):
 def test_the_box_of_a_merge_keeps_the_keyboard_while_it_is_typed_in():
     focused, typed = page("""
         box().focus();
-        for (const words of ['W', 'Wa', 'Wait']) { box().value = words; box().hears_input(); await settle(); out.push(document.activeElement === box()); }
+        for (const words of ['W', 'Wa', 'Wait']) { box().value = words; box().oninput(); await settle(); out.push(document.activeElement === box()); }
         out.push(box().value);
     """, merging())[-2:]
     assert focused is True and typed == "Wait"

@@ -3,7 +3,7 @@
 
 import * as api from '../api.js';
 import { about, ask, facts, hundredths, limitOf, PARTS, roughly, SAYS, sizeOf, WRONG_LIMIT } from '../health-rules.js';
-import { h, say } from '../kit.js';
+import { h, redraw, say } from '../kit.js';
 import { many } from '../rules.js';
 import { long } from '../work-rules.js';
 import { leadChat } from './chat-rules.js';
@@ -106,11 +106,11 @@ async function setLimit(project, seconds) {
   say(seconds ? `The limit is ${took(seconds)}.` : 'There\'s no limit any more.');
 }
 function limitForm(project, limit) {
-  const box = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', id: 'testlimit', 'data-f': 'testlimit', oninput: () => { typed.set(project, box.value); } });
+  const box = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', id: 'testlimit', 'data-f': 'testlimit', oninput: () => { typed.set(project, redraw.live(box).value); } });
   box.value = typed.get(project) ?? (limit || '');
   const set = (e) => {
     e.preventDefault();
-    const seconds = limitOf(box.value.trim());
+    const seconds = limitOf(redraw.live(box).value.trim());
     if (seconds) setLimit(project, seconds); else { limitWrong = project; say(WRONG_LIMIT); page.draw(); }
   };
   return h('form', { class: 'limitform', onsubmit: set }, h('label', { for: 'testlimit' }, 'Your limit for a run, in seconds'), box,
@@ -176,7 +176,7 @@ function row(one, on, project) {
   if (one.why) return h('li', {}, h('b', {}, one.name), small);
   const box = h('input', { type: 'checkbox', checked: on.has(one.id), disabled: page.down || sure === project || looking.has(project), 'data-f': `tree${one.id}`, 'aria-describedby': `about-${one.id}`, onchange: () => {
     if (!left.has(project)) left.set(project, new Set());
-    if (box.checked) { on.add(one.id); left.get(project).delete(one.name); } else { on.delete(one.id); left.get(project).add(one.name); }
+    if (redraw.live(box).checked) { on.add(one.id); left.get(project).delete(one.name); } else { on.delete(one.id); left.get(project).add(one.name); }
     page.draw();
   } });
   return h('li', {}, h('label', { class: 'tick' }, box, h('b', {}, one.name)), small);
@@ -233,6 +233,6 @@ export function screen(project, back) {
       h('button', { type: 'button', class: 'back', 'data-f': 'hback', 'aria-label': 'Back', onclick: back }, '‹'),
       h('h1', { tabindex: '-1' }, h('span', { class: 'of wideonly' }, `${name} › `), 'Health', h('span', { class: 'of narrowonly' }, name))),
     page.down && all && h('div', { class: 'banner2', role: 'status' }, h('p', {}, h('b', {}, 'ae isn\'t running. '), 'This is how it was. It comes back by itself once ae is started again.')),
-    h('div', { class: 'scrolls' }, page.hinted && h('p', { class: 'trouble', role: 'alert' }, page.hinted), h('div', { class: 'health' }, body)),
+    h('div', { class: 'scrolls', 'data-f': `health:${project}` }, page.hinted && h('p', { class: 'trouble', role: 'alert' }, page.hinted), h('div', { class: 'health' }, body)),
   ];
 }

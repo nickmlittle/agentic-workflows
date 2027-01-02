@@ -289,11 +289,14 @@ def test_only_what_was_just_added_is_new_and_only_once():
 
 @needs_node
 def test_what_is_drawn_again_goes_on_from_where_it_was():
+    """It says when it began, and the page tells one that's new how far along that is (`test_page_place`)."""
     assert js("""['', 'just'].map((_, n) => {
-        const el = { classes: [], style: {}, classList: { add(c) { el.classes.push(c); } } };
+        const el = { classes: [], said: {}, classList: { add(c) { el.classes.push(c); } }, setAttribute(name, value) { el.said[name] = value; } };
+        const before = Date.now();
         r.moving(el, 'just', n ? 400 : null);
-        return [el.classes, el.style.animationDelay ?? null];
-    })""", rules=NEW / "moves.js") == [[[], None], [["just"], "-400ms"]]
+        const ago = before - el.said['data-since'];
+        return [el.classes, n ? ago > 300 && ago <= 400 : 'data-since' in el.said];
+    })""", rules=NEW / "moves.js") == [[[], False], [["just"], True]]
 
 
 def test_nothing_moves_when_less_movement_is_asked_for():

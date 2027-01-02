@@ -3,7 +3,7 @@
 // the whole list anew. Text from tickets only ever goes in as text.
 
 import * as api from '../api.js';
-import { clock, h, say } from '../kit.js';
+import { clock, h, redraw, say } from '../kit.js';
 import * as says from './live-rules.js';
 import { talk } from './lead-chat.js';
 import { talk as talkOf } from './now-rules.js';
@@ -134,7 +134,7 @@ function mark(state) {
 }
 
 function field(into, name, more = {}) {
-  const box = h(more.rows ? 'textarea' : 'input', { class: 'lp-field', 'data-f': `edit:${name}`, ...(!more.rows && { type: 'text', autocomplete: 'off' }), ...more, oninput: () => { into[name] = box.value; } });
+  const box = h(more.rows ? 'textarea' : 'input', { class: 'lp-field', 'data-f': `edit:${name}`, ...(!more.rows && { type: 'text', autocomplete: 'off' }), ...more, oninput: () => { into[name] = redraw.live(box).value; } });
   box.value = into[name];
   return box;
 }
@@ -153,7 +153,7 @@ function row(t, key) {
   const picked = (yes) => { if (yes) ui.picked.add(t.id); else ui.picked.delete(t.id); draw(); };
   const el = h('li', { class: `lp-row${open ? ' open' : ''}`, 'data-ticket': t.id },
     h('div', { class: 'lp-line', draggable: 'true', ondragstart: drag(t.id),
-      ondragover: (e) => { e.preventDefault(); el.classList.add('drop-here'); }, ondragleave: () => el.classList.remove('drop-here'),
+      ondragover: (e) => { e.preventDefault(); redraw.live(el).classList.add('drop-here'); }, ondragleave: () => redraw.live(el).classList.remove('drop-here'),
       ondrop: (e) => { e.preventDefault(); e.stopPropagation(); const from = dragged(e); if (from && from !== t.id) move([from], key, { before: t.id }); } },
       h('span', { class: 'lp-grip', 'aria-hidden': 'true' }, '⠿'),
       ui.selecting && h('label', { class: 'lp-pick' }, selectBox(t)),
@@ -247,7 +247,7 @@ function renaming(b) {
 
 /** The tick that selects a ticket. */
 function selectBox(t) {
-  const box = h('input', { type: 'checkbox', 'aria-label': `Select ${t.title}`, 'data-f': `sel:${t.id}`, onchange: () => { if (box.checked) ui.picked.add(t.id); else ui.picked.delete(t.id); draw(); } });
+  const box = h('input', { type: 'checkbox', 'aria-label': `Select ${t.title}`, 'data-f': `sel:${t.id}`, onchange: () => { if (redraw.live(box).checked) ui.picked.add(t.id); else ui.picked.delete(t.id); draw(); } });
   box.checked = ui.picked.has(t.id);
   return box;
 }
@@ -261,7 +261,7 @@ function picker(b) {
   const ids = ui.picking.ids;
   return h('div', { class: 'lp-picker' },
     h('ul', {}, backlog.map((t) => {
-      const box = h('input', { type: 'checkbox', 'data-f': `p:${t.id}`, onchange: () => { if (box.checked) ids.add(t.id); else ids.delete(t.id); draw(); } });
+      const box = h('input', { type: 'checkbox', 'data-f': `p:${t.id}`, onchange: () => { if (redraw.live(box).checked) ids.add(t.id); else ids.delete(t.id); draw(); } });
       box.checked = ids.has(t.id);
       return h('li', {}, h('label', {}, box, h('span', {}, t.title), t.type && h('span', { class: 'lp-hint' }, says.LABELS[t.type])));
     })),
@@ -288,12 +288,12 @@ const byFocus = (f) => document.getElementById('main')?.querySelector(`[data-f="
 
 function answerBox(b) {
   if (b.look !== 'question' || ui.answering !== b.id) return null;
-  const box = h('input', { type: 'text', class: 'lp-field', 'aria-label': 'Your answer', placeholder: 'Your answer', 'data-f': `reply:${b.id}`, autocomplete: 'off', oninput: () => { ui.words = box.value; } });
+  const box = h('input', { type: 'text', class: 'lp-field', 'aria-label': 'Your answer', placeholder: 'Your answer', 'data-f': `reply:${b.id}`, autocomplete: 'off', oninput: () => { ui.words = redraw.live(box).value; } });
   box.value = ui.words;
   return h('form', { class: 'lp-jot lp-reply', onsubmit: async (e) => {
     e.preventDefault();
     const words = ui.words.trim();
-    if (!words) { box.focus(); return; }
+    if (!words) { redraw.live(box).focus(); return; }
     if (await send('live_answer', { build: b.id, words })) { ui.answering = null; ui.words = ''; draw(); }
   } }, box, h('button', { type: 'submit', class: 'btn', 'data-f': `send:${b.id}` }, 'Send'));
 }
@@ -491,14 +491,14 @@ function waits() {
 function adder(project) {
   if (!jots.has(project)) jots.set(project, { title: '', label: '' });
   const jot = jots.get(project);
-  const box = h('input', { type: 'text', class: 'lp-field', placeholder: 'Jot an idea', 'aria-label': 'New ticket', 'data-f': 'newticket', autocomplete: 'off', oninput: () => { jot.title = box.value; labels.hidden = !box.value; } });
+  const box = h('input', { type: 'text', class: 'lp-field', placeholder: 'Jot an idea', 'aria-label': 'New ticket', 'data-f': 'newticket', autocomplete: 'off', oninput: () => { const had = Boolean(jot.title); jot.title = redraw.live(box).value; if (had !== Boolean(jot.title)) draw(); } });
   box.value = jot.title;
   const labels = h('div', { class: 'lp-labels', role: 'group', 'aria-label': 'Label, if you like', hidden: !jot.title }, Object.entries(says.LABELS).map(([type, name]) =>
     btn(name, `new:${type}`, () => { jot.label = jot.label === type ? '' : type; draw(); }, '', { 'aria-pressed': String(jot.label === type) })));
   return h('form', { class: 'lp-adder', onsubmit: async (e) => {
     e.preventDefault();
     const title = jot.title.trim();
-    if (!title) { box.focus(); return; }
+    if (!title) { redraw.live(box).focus(); return; }
     if (!await send('live_add', { title, ...(jot.label && { label: jot.label }) })) return;
     jots.set(project, { title: '', label: '' });
     draw();

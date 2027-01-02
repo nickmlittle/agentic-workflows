@@ -27,7 +27,7 @@ export function plan(it, ctx) {
   };
   const id = it.id || about.plan; // the plan's row has the one, and a question about it the other
   const since = arrivals(`plan:${id}`, rowsOf(about), Date.now(), true);
-  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => moving(h('li', { 'data-row': `${id}:${one.id}` }, words(one, note(one, more(one)))), 'just', since(one.id))))];
+  const part = (title, list, words, more = () => [], kind = 'agreed') => list.length > 0 && [h('h3', {}, title), h('ul', { class: `points ${kind}` }, list.map((one) => moving(h('li', { 'data-row': `${id}:${one.id}`, 'data-f': `row:${id}:${one.id}` }, words(one, note(one, more(one)))), 'just', since(one.id))))];
   const waits = (one) => (one.waits || []).filter((id) => open.has(id)).map((id) => `waits for: ${open.get(id)}`);
   return [
     about.outcome && [h('h3', {}, 'Outcome'), h('p', { class: 'outcome' }, about.outcome)],
@@ -52,7 +52,8 @@ function who(w, rows, ctx) {
     const own = value(row.tool, row.model), all = new Map([[own, row]]);
     for (const tool of tools) for (const model of tool.models?.length ? tool.models : ['auto']) if (!all.has(value(tool.name, model))) all.set(value(tool.name, model), { tool: tool.name, model });
     const at = (key) => tools.findIndex((one) => one.name === key.split('|')[0]);
-    const use = (e) => { const [tool, model] = e.target.value.split('|'); return ctx.tell(() => api.post('use', { task: w.task, role: row.role, tool, model })); };
+    // A list keeps what was picked until ae says otherwise, so one that ae wouldn't take is put back.
+    const use = async (e) => { const list = e.target, [tool, model] = list.value.split('|'); if (!await ctx.tell(() => api.post('use', { task: w.task, role: row.role, tool, model }))) list.value = own; };
     const missing = tools.length > 0 && gone(row.tool);
     return h('li', {}, h('b', {}, row.label),
       // A phone (`away`) reads who does it. It's changed on the Mac.

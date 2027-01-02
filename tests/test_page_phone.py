@@ -389,3 +389,12 @@ def test_example_3_the_mac_removes_the_phone():
 def test_a_phone_can_be_removed_while_tailscale_is_off():
     [said] = mac("out.push(view().textContent);", state(ready=False, phones=[IPHONE]))
     assert "iPhone" in said and "Remove" in said and "Set it up" in said
+
+
+def test_every_page_has_redraw_before_the_script_that_draws_with_it():
+    """`kit.js` takes `redraw` from the page it's on. Without it nothing is drawn at all."""
+    pages = [one for one in NEW.parent.rglob("*.html") if 'type="module"' in one.read_text("utf-8")]
+    assert len(pages) >= 2
+    for one in pages:
+        text = one.read_text("utf-8")
+        assert "redraw.js" in text and text.index("redraw.js") < text.index('type="module"'), one.name

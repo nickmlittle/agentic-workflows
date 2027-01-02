@@ -265,7 +265,7 @@ const group = (title, ...inside) => h('section', { class: 'group2' }, title && h
 function input(scope, field, more = {}) {
   const described = [HINTS[field] && `hint-${field}`, wrong[scope]?.[field] && `why-${field}`].filter(Boolean).join(' ');
   const box = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'data-f': `${scope}${field}`, placeholder: HINTS[field]?.[1] ?? null, ...faulty(scope, field), ...more,
-    'aria-describedby': described || null, oninput: () => change(scope, field, box.value),
+    'aria-describedby': described || null, oninput: () => change(scope, field, redraw.live(box).value),
     onkeydown: (e) => { if (e.key === 'Enter' && !page.down) { e.preventDefault?.(); back = { scope, field }; save(); } } });
   box.value = valueOf(scope, field) ?? '';
   return box;
@@ -282,7 +282,7 @@ function choose(scope, field, options, about, { label = NAMES[field], now = valu
     why(scope, field), [about].flat().filter(Boolean).map((one) => hint(one)));
 }
 function select(scope, field, options, more = {}) {
-  const box = h('select', { 'data-f': `${scope}${field}`, ...faulty(scope, field), ...more, onchange: () => change(scope, field, box.value) },
+  const box = h('select', { 'data-f': `${scope}${field}`, ...faulty(scope, field), ...more, onchange: () => change(scope, field, redraw.live(box).value) },
     options.map(([value, words]) => h('option', { value, selected: value === valueOf(scope, field) }, words)));
   box.value = valueOf(scope, field);
   return box;
@@ -613,7 +613,7 @@ export function draw(given) {
   if (!fresher('settings:form', sig)) { allowed.settle(); return; }
   const none = tab !== 'phone' && page.down && !told.has(tab === 'projects' ? project : LAPTOP) && (page.kept.projects.size || tab !== 'projects');
   const body = none ? h('p', { class: 'muted' }, 'ae isn\'t running.') : tab === 'phone' ? phone.screen(page) : tab === 'projects' ? projects(project) : !told.get(LAPTOP) ? h('p', { class: 'muted' }, trouble || 'Looking at what\'s on this laptop.') : tab === 'tools' ? aiTools() : general();
-  redraw(scroll, h('div', { class: `column2${tab === 'projects' && !narrow() ? ' wide' : ''}` }, body));
+  redraw(scroll, h('div', { class: `column2${tab === 'projects' && !narrow() ? ' wide' : ''}`, 'data-f': `settings:${tab}/${project}` }, body));
   allowed.settle();
 }
 

@@ -64,6 +64,14 @@ globalThis.BroadcastChannel = class { postMessage() {} };
 globalThis.location = { hash: '#talk', pathname: '/' };
 globalThis.history = { replaceState() {}, pushState() {} };
 globalThis.addEventListener = () => {};
+// The page's `redraw.js` has its own test, in a real browser. Here a box is filled anew, and what was built is what's on screen.
+globalThis.redraw = (box, ...parts) => {
+  const held = box.contains(document.activeElement) && document.activeElement, name = held && held.getAttribute('data-f'), from = held && held.selectionStart, to = held && held.selectionEnd;
+  box.replaceChildren(...parts.flat(9).filter((one) => one || one === 0));
+  const again = name && box.querySelector(`[data-f="${name}"]`);
+  if (again) { again.focus(); if (again.tagName === 'TEXTAREA' || again.getAttribute('type') === 'text') again.setSelectionRange(from, to); }
+};
+globalThis.redraw.live = (el) => el;
 const clips = [], clipboard = { writeText: async (text) => { clips.push(text); } };
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard } });
 
