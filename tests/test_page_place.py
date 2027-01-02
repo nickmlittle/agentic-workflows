@@ -71,7 +71,7 @@ def browsed(tmp_path: Path, state: str) -> dict:
     # An opened question, the plan pane, the talk, Health and settings, on a busy day.
     ("busy", {"read", "planned", "side", "scroll"}),
     # A builder's chat, with its counts and what they open.
-    ("found", {"talk", "writeup", "scrolls"}),
+    ("found", {"talk", "writeup", "scroll"}),
 ])
 def test_an_update_leaves_everyone_where_they_were(tmp_path, state, panes):
     saw = browsed(tmp_path, state)
@@ -79,7 +79,7 @@ def test_an_update_leaves_everyone_where_they_were(tmp_path, state, panes):
     assert saw["lost"] == []
     assert saw["news"], "nothing was told as news while it was scrolled"
     assert saw["phone"] == "CDCD", "the phone didn't send what was typed"
-    assert saw["drawn"] == {"row": True, "code": True}
+    assert saw["drawn"] == {"row": True, "code": True, "above": True, "moved": True}
     assert panes <= set(saw["kept"]), "a pane that was meant to be looked at never had anything to scroll"
     assert set(saw["typed"]) == {"kept"}
     assert set(saw["panels"]) <= {"open"} and (state != "found" or saw["panels"])

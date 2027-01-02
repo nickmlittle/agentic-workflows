@@ -1,0 +1,123 @@
+/* Getting about: the sidebar, headers, menus, and a phone's bar. Needs tokens.css, base.css and controls.css. */
+
+/* ---- The sidebar ---- */
+.side { display: flex; flex-direction: column; gap: var(--space-md); min-height: 0; overflow-y: auto; padding: var(--space-sm); border-inline-end: var(--stroke) solid var(--line); background: var(--ground); }
+.side h2, .side h3 { padding: 0 var(--space-sm); color: var(--quiet); font-size: var(--fs-small); line-height: var(--h-row); overflow-wrap: anywhere; }
+.side .side-title { display: none; } /* the list's own title, when it fills a phone */
+.side-group { display: flex; align-items: center; }
+.side-group > :first-child { flex: 1; min-width: 0; }
+.side-group h3 { padding: 0; }
+.side-name { display: flex; align-items: center; gap: var(--space-6); width: 100%; min-height: var(--h-row); padding: 0 var(--space-sm); border-radius: var(--r); }
+.side-name:hover { background: var(--ground-hover); color: var(--ink-strong); }
+.nav { display: flex; align-items: center; gap: var(--space-6); position: relative; width: 100%; min-height: var(--h-row); padding: 0 var(--space-6) 0 calc(var(--space-2xl) + var(--space-hair)); border-radius: var(--r); }
+.nav:hover { background: var(--ground-hover); }
+.nav.plain, .nav.with-ico { padding-inline-start: var(--space-sm); }
+.nav[aria-current] { background: var(--ground-selected); color: var(--ink-strong); }
+.nav .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nav .tail { color: var(--quiet); font-size: var(--fs-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nav.waiting { color: var(--ink-strong); font-weight: var(--fw-find); }
+.nav.waiting .tail { font-weight: var(--fw-read); }
+.nav > .dot { position: absolute; inset-inline-start: var(--space-10); }
+.side-foot { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-sm); margin-top: auto; padding: var(--space-md) var(--space-sm) var(--space-xs); border-top: var(--stroke) solid var(--line); }
+.side-foot > ul { align-self: stretch; }
+.side-foot .nav { padding-inline-start: var(--space-sm); }
+
+/* ---- Menus ---- */
+/* A small panel just under what opened it, left edges lined up; it moves nothing and dims nothing. menus.js
+   fixes it to the window, so a scrolling list never cuts it off, and flips it where there is no room. One that
+   is written open lies where it is written. */
+.menu { position: absolute; z-index: var(--z-menu); width: max-content; min-width: var(--w-menu); max-width: var(--w-menu-most); padding: var(--space-xs) 0; overflow-y: auto; border: var(--stroke) solid var(--line-strong); border-radius: var(--r-card); background: var(--overlay); box-shadow: var(--shadow-float); }
+.menu > li { padding: 0 var(--space-xs); }
+.menu > [role="separator"] { margin: var(--space-xs) 0; padding: 0; border-top: var(--stroke) solid var(--line-strong); }
+.menu .nav { gap: var(--space-sm); min-height: var(--h-control); padding: 0 var(--space-sm); font-size: var(--fs-small); text-align: start; }
+.menu .nav:hover, .menu .nav:focus-visible { background: var(--menu-hover); }
+.menu .ico { width: 18px; height: 18px; color: var(--quiet); } /* the drawing inside is about 13 */
+.menu .nav .name { flex: 1 0 auto; max-width: 100%; }
+.menu .nav .tail { flex: 0 1 auto; min-width: 0; overflow: hidden; padding-inline-start: var(--space-md); text-overflow: ellipsis; }
+.menu .danger, .menu .danger .ico { color: var(--bad); }
+.side section { position: relative; }
+.side section > .menu { right: 0; } /* for one written open: under its button, which ends the line */
+.nav[data-menu][aria-expanded="true"] { background: var(--ground-hover); color: var(--ink-strong); }
+
+/* ---- A phone's menus: a see-through panel growing out of its button, on a page that isn't dimmed ---- */
+.scrim.clear { z-index: var(--z-menu); background: transparent; touch-action: none; }
+.pop { position: absolute; z-index: var(--z-menu); display: flex; flex-direction: column; width: min(var(--w-pop), var(--w-pop-most)); padding: var(--space-sm) 0; overflow-y: auto; overscroll-behavior: contain; border: var(--stroke) solid var(--line-strong); border-radius: var(--r-pop); background: color-mix(in srgb, var(--overlay) var(--pop-tint), transparent); box-shadow: var(--shadow-float); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); }
+.pop > button { display: flex; flex: none; align-items: center; gap: var(--space-lg); min-height: var(--h-touch); padding: 0 var(--space-xl); color: var(--ink-strong); font-size: var(--fs-input); text-align: start; }
+.pop > button:active, .pop > button[aria-current] { background: var(--selected); }
+.pop > button:focus-visible { outline-offset: calc(-1 * var(--stroke-focus)); }
+.pop > .danger { color: var(--bad); }
+.pop .ico { flex: none; }
+.pop .name { flex: 1 0 auto; max-width: 100%; overflow-wrap: anywhere; } /* the label stays; a long note is cut */
+.pop small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pop > .back-row { font-weight: var(--fw-find); }
+.pop.moving { overflow: hidden; }
+.pop small, .pop .fwd { color: var(--quiet); font-size: var(--fs-small); white-space: nowrap; }
+.pop .fwd { font-size: var(--fs-large); }
+.pop > hr { flex: none; margin: var(--space-sm) var(--space-xl); border: 0; border-top: var(--stroke) solid var(--line-strong); }
+
+/* ---- A sheet from the foot, with the page dimmed behind ---- */
+.scrim { position: absolute; z-index: var(--z-scrim); inset: 0; width: 100%; background: var(--scrim); }
+.sheet { position: absolute; z-index: var(--z-sheet); inset: auto 0 0; display: flex; flex-direction: column; align-items: stretch; padding: var(--space-sm) var(--space-lg) calc(var(--space-lg) + env(safe-area-inset-bottom)); border-radius: var(--r-card) var(--r-card) 0 0; background: var(--overlay); box-shadow: var(--shadow-float); }
+.sheet > * { display: flex; align-items: center; min-height: var(--h-sheet-row); font-size: var(--fs-title); }
+.sheet .ico { margin-inline-end: var(--space-md); }
+.sheet small { margin-inline-start: auto; color: var(--quiet); font-size: var(--fs-small); white-space: nowrap; }
+
+/* ---- A phone's bar of places, and the square + beside it ---- */
+.tabbar { position: absolute; z-index: var(--z-bar); inset: auto calc(var(--space-14) + var(--h-fab) + var(--space-sm)) calc(var(--space-14) + env(safe-area-inset-bottom)) var(--space-14); display: none; grid-auto-flow: column; grid-auto-columns: 1fr; padding: var(--space-xs); border: var(--stroke) solid var(--line-strong); border-radius: var(--r-card); background: var(--overlay); box-shadow: var(--shadow-float); }
+.tabbar > * { display: flex; position: relative; flex-direction: column; align-items: center; justify-content: center; min-height: var(--h-sheet-row); border-radius: var(--r); color: var(--quiet); font-size: var(--fs-mini); line-height: var(--lh-mini); }
+.tabbar > [aria-current] { background: var(--selected); color: var(--ink-strong); }
+.tabbar .dot-ink { position: absolute; top: var(--space-7); left: calc(50% + var(--space-sm) + var(--space-1)); }
+.fab { position: absolute; z-index: var(--z-bar); right: var(--space-14); bottom: calc(var(--space-14) + env(safe-area-inset-bottom)); display: none; align-items: center; justify-content: center; width: var(--h-fab); height: var(--h-fab); border: var(--stroke) solid var(--line-strong); border-radius: var(--r-card); background: var(--overlay); box-shadow: var(--shadow-float); color: var(--ink-strong); }
+
+/* ---- The line across the top of a screen or pane ---- */
+.head { display: flex; flex: none; align-items: center; gap: var(--space-md); min-height: var(--h-touch); min-width: 0; padding: 0 var(--space-2xl); border-bottom: var(--stroke) solid var(--line); }
+.head h1 { min-width: 0; overflow: hidden; color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); white-space: nowrap; text-overflow: ellipsis; }
+.head h2 { flex: 1; min-width: 0; overflow: hidden; color: var(--quiet); font-size: var(--fs-small); white-space: nowrap; text-overflow: ellipsis; }
+.head h2.strong { color: var(--ink-strong); font-size: var(--fs); }
+.head h2.title { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.head .spacer { flex: 1; }
+.head .crumb { color: var(--quiet); font-weight: var(--fw-read); }
+a.crumb { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: var(--space-3); }
+.head .sep { color: var(--quiet); font-weight: var(--fw-read); }
+.head .aside { color: var(--quiet); font-size: var(--fs-small); white-space: nowrap; }
+.head .link { min-height: var(--h-control); white-space: nowrap; }
+.head.tight { gap: var(--space-6) var(--space-14); padding: 0 var(--space-xl); }
+.head.tight h1 { max-width: 45%; }
+/* Rows that are one line on a laptop, and a row each on a phone: the name, where it's from, and its tabs. */
+.head-row { display: contents; }
+.end-of-row { display: inline-flex; flex: none; align-items: center; gap: var(--space-md); }
+.head h1 { flex: none; max-width: 100%; }
+.head input.field { width: 220px; min-width: 0; }
+.head:has(+ .chat-top) { border-bottom: 0; }
+
+/* ---- A short form in the sidebar ---- */
+.side-form { display: grid; align-self: stretch; gap: var(--space-sm); padding: 0 var(--space-sm); font-size: var(--fs-small); }
+.side-form label { display: grid; gap: var(--space-hair); color: var(--quiet); }
+.side-form .field { min-width: 0; background: var(--page); color: var(--ink); }
+
+@container app (max-width: 899px) {
+  .nav, .side-name, .side-foot .text-btn { min-height: var(--h-touch); }
+  .side-foot > * { display: flex; align-items: center; min-height: var(--h-touch); }
+  .side-foot > ul { display: block; }
+  .side .icon-btn { width: var(--h-touch); height: var(--h-touch); }
+  .side .menu .nav { min-height: var(--h-touch); }
+  .icon-btn[data-menu] { border: var(--stroke) solid var(--line-strong); border-radius: var(--r-round); background: var(--raised); color: var(--ink-strong); }
+  .side .side-title { display: block; color: var(--ink-strong); font-size: var(--fs-headline); font-weight: var(--fw-find); line-height: var(--lh-headline); }
+  .tabbar { display: grid; }
+  .fab { display: flex; }
+  .head, .head.tight { padding: 0 var(--space-lg); }
+  .head h1, .head.tight h1 { max-width: none; font-size: var(--fs-large); line-height: var(--lh-title-2); }
+  .head .link { min-height: var(--h-touch); }
+  .head.stacks { flex-wrap: wrap; gap: 0; }
+  .head-row { display: flex; flex: 1 0 100%; align-items: center; gap: var(--space-md); min-width: 0; min-height: var(--h-touch); }
+  .head-row h1 { flex: 1; }
+  .head-row + .head-row:last-child { border-top: var(--stroke) solid var(--line); }
+  .head-row > .end-of-row { justify-content: flex-end; margin-inline-start: auto; }
+  .head input.field { width: 100%; }
+  .head-row:has(input) { padding-bottom: var(--space-sm); }
+  .side-form .field { min-height: var(--h-touch); font-size: var(--fs-input); }
+  .wide-only { display: none !important; }
+}
+@container app (min-width: 900px) {
+  .narrow-only { display: none !important; }
+}

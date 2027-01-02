@@ -49,7 +49,8 @@ globalThis.fetch = async (path, more) => {
   const got = await plain(path, more), said = await got.json();
   return said?.refused ? { ok: false, status: 400, json: async () => ({ error: said.refused }) } : got;
 };
-const el = (id) => document.getElementById(id), main = () => el('main'), side = () => el('side'), sheet = () => el('more');
+const part = async (name, project = 'p') => { await tap(main(), name === 'time' ? 'Where the time goes' : name === 'trees' ? 'Worktrees' : 'Tests'); };
+const el = (id) => document.getElementById(id), main = () => el('screens'), side = () => el('side'), sheet = () => el('more');
 const goes = async (hash) => { const was = `http://ae/new/index.html${location.hash}`; location.hash = hash; for (const run of heard.hashchange) run({ oldURL: was }); await settle(); receipt?.(); await settle(); };
 const buttons = (box) => box.querySelectorAll('button');
 const named = (box, words) => buttons(box).find((one) => one.textContent.startsWith(words));
@@ -62,7 +63,7 @@ const dots = async (name) => { const one = buttons(side()).find((b) => b.getAttr
 """
 
 
-def shows(scenario, at="#health/p", health=None, trees=None, phone=False):
+def shows(scenario, at="#health/p/tests", health=None, trees=None, phone=False):
     given = {"health": health if health is not None else told(), "trees": trees if trees is not None else TREES}
     names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in
                     {"stored": {}, "at": at, "phone": phone, "given": given}.items())
@@ -87,7 +88,7 @@ def test_a_projects_menu_opens_its_health_on_laptop_and_phone_with_its_name(phon
     """, at="#chats" if phone else "#now", phone=phone)
     assert got[:2] == ([False, True] if phone else [True, False])
     assert all(one in got[2] for one in ("Settings", "Health", "Plan and backlog"))
-    assert got[3] == "#health/p" and "harbor-shop" in got[4] and "Health" in got[4]
+    assert got[3] == "#health/p" and got[4] == "Health"
     assert got[5:] == [True, True]
 
 
@@ -100,20 +101,20 @@ def test_a_run_limit_can_be_set_before_the_first_run():
         health = { ...health, limit: 60 }; await gives('60'); out.push(sent('test_limit'), String(limitbox().value), el('tell').textContent);
         health = { ...health, limit: null }; await tap(main(), 'No limit'); out.push(sent('test_limit').at(-1).seconds, limitbox().value);
     """, health=nothing)
-    assert "hasn't run them to the end here yet" in got[0] and "Nothing was merged here yet" in got[0] and got[1] is True
+    assert "hasn't run them to the end here yet" in got[0] and "Nothing merged here yet" in got[0] and got[1] is True
     assert got[2:4] == [[], True]
     assert got[4:] == [[{"project": "p", "seconds": 60}], "60", "The limit is 60 s.", 0, ""]
 
 
 def test_clearing_worktrees_asks_twice_and_never_removes_one_with_unmerged_work():
     got = shows("""
-        out.push(boxes().map((one) => 'checked' in one.attrs));
+        out.push(boxes().map((one) => Boolean(one.checked)));
         await tap(main(), 'Clear the 1 ticked');
-        out.push(sent('clear'), main().querySelector('.sure2').textContent, boxes().every((one) => 'disabled' in one.attrs), document.activeElement.textContent);
-        await tap(main(), 'Never mind'); out.push(sent('clear'), main().querySelector('.sure2'));
+        out.push(sent('clear'), main().querySelector('.confirm').textContent, boxes().every((one) => 'disabled' in one.attrs), document.activeElement.textContent);
+        await tap(main(), 'Never mind'); out.push(sent('clear'), main().querySelector('.confirm'));
         await tap(main(), 'Clear the 1 ticked'); cleared = { gone: [{ name: 'shop-fix' }], stuck: [], notes: [] };
         await tap(main(), 'Delete it'); out.push(sent('clear'), main().textContent);
-    """)
+    """, at="#health/p/trees")
     assert got[0] == [True, False]  # the unmerged one has no box at all
     assert got[1] == []
     assert "Delete this folder for good?" in got[2] and "shop-fix" in got[2] and "also what git ignores" in got[2]
@@ -134,7 +135,7 @@ def test_if_health_cannot_be_read_it_says_so_and_can_be_tried_again():
 
 def test_a_request_that_never_arrives_is_not_tried_over_and_over():
     got = shows("""
-        lost_ = 'health'; await goes('#health/q'); out.push(looks.filter((one) => one === 'lost').length, main().textContent);
+        lost_ = 'health'; await goes('#health/q/tests'); out.push(looks.filter((one) => one === 'lost').length, main().textContent);
         lost_ = 'worktrees'; await tap(main(), 'Try again'); out.push(treelooks.filter((one) => one === 'lost').length <= 1, main().textContent.includes('is the middle of'));
     """, at="#now")
     assert got[0] == 1 and "It couldn't be worked out." in got[1] and "Try again" in got[1]
@@ -146,13 +147,17 @@ def test_looking_again_takes_back_the_first_yes():
         await tap(main(), 'Clear the 1 ticked');
         const plain_ = answers.worktrees; answers.worktrees = () => new Promise(() => {});
         named(main(), 'Look again').onclick({}); await settle();
-        out.push(main().querySelector('.sure2'), sent('clear'));
-    """)
+        out.push(main().querySelector('.confirm'), sent('clear'));
+    """, at="#health/p/trees")
     assert got == [None, []]
 
 
 def test_the_numbers_the_chart_in_words_and_where_the_time_goes():
-    got = shows("out.push(main().textContent, main().querySelectorAll('polyline').length);", health=told(limit=60))
+    got = shows("""
+        const lines = main().querySelectorAll('polyline').length; let all = main().textContent;
+        await part('time'); all += main().textContent; await part('trees'); all += main().textContent;
+        out.push(all, lines);
+    """, health=told(limit=60))
     for words in ("50 s is the middle of the last 3 runs, and the average is 60 s.",
                   "First 40 s, last 1 min 30 s, fastest 40 s, slowest 1 min 30 s. The dashed line is your limit, 60 s.",
                   "Building3%20 min", "Waiting for you91%9 h 5 min", "Each run",
@@ -163,7 +168,7 @@ def test_the_numbers_the_chart_in_words_and_where_the_time_goes():
 
 def test_slow_tests_show_on_the_project_and_the_lead_can_be_asked_without_touching_a_draft():
     got = shows("""
-        await goes('#now'); out.push(side().textContent.includes('slow tests')); await goes('#health/p'); out.push(main().textContent);
+        await goes('#now'); out.push(side().textContent.includes('slow tests')); await goes('#health/p/tests'); out.push(main().textContent);
         await tap(main(), 'Have the lead look into it'); out.push(sent('say'), location.hash);
     """, health=told(says=[{"what": "slower", "was": 40, "now": 90, "busy": False}]))
     assert got[0] is True
@@ -174,7 +179,7 @@ def test_slow_tests_show_on_the_project_and_the_lead_can_be_asked_without_touchi
 
 def test_health_is_asked_for_each_project_with_a_repo_and_again_when_opened():
     got = shows("""
-        out.push([...looks]); await goes('#health/q'); out.push(looks.slice(-1), main().querySelector('h1').textContent);
+        out.push([...looks]); await goes('#health/q/tests'); out.push(looks.slice(-1), main().textContent);
     """, at="#now")
     assert got[0] == ["p"] and got[1] == ["q"] and "tide-tables" in got[2]
 

@@ -5,7 +5,8 @@
    Only what the build changed since the last time is written, so what you or another script did is left alone.
    Handlers set as properties (el.onclick = ...) move to the element that stays: they find it in the event, or
    with redraw.live(built), never by holding on to what was built. README.md says the rest.
-   An element marked data-kept that a script added by itself is left where it is. */
+   An element marked data-kept that a script added by itself is left where it is.
+   Where something else draws, such as React, redraw.around(box, change) only holds your place. */
 (() => {
   'use strict';
   const built = new WeakMap(); /* element on screen → what was built for it the last time */
@@ -308,24 +309,46 @@
     }
   }
 
-  function redraw(box, ...parts) {
+  /* Where you are in `box`, and who in it has the keyboard. Called before it changes, and gives what puts that back
+     afterwards; that is told which elements changed their order. */
+  function hold(box) {
     const showed = shows(box);
     const held = box.contains(document.activeElement) && document.activeElement !== box ? document.activeElement : null;
     const name = held?.getAttribute('data-f'), from = held?.selectionStart, to = held?.selectionEnd;
-    const were = places(box), moved = new Set();
-    place(box, listed(parts), moved);
-    goBack(were, moved);
-    if (showed && shows(box) && shows(box) !== showed) startAtTop(box);
-    if (held && document.activeElement !== held) {
-      /* It was moved, or built anew: the keyboard goes back to it, or to the one with its name. */
-      const again = held.isConnected ? held : name && box.querySelector(`[data-f="${CSS.escape(name)}"]`);
-      if (again) {
-        again.focus({ preventScroll: true });
-        if (from != null && again.selectionStart != null) again.setSelectionRange(from, to);
+    const were = places(box);
+    return (moved) => {
+      goBack(were, moved);
+      if (showed && shows(box) && shows(box) !== showed) startAtTop(box);
+      if (held && document.activeElement !== held) {
+        /* It was moved, or built anew: the keyboard goes back to it, or to the one with its name. */
+        const again = held.isConnected ? held : name && box.querySelector(`[data-f="${CSS.escape(name)}"]`);
+        if (again) {
+          again.focus({ preventScroll: true });
+          if (from != null && again.selectionStart != null) again.setSelectionRange(from, to);
+        }
       }
-    }
-    box.dispatchEvent(new CustomEvent('redraw:done', { bubbles: true }));
+      box.dispatchEvent(new CustomEvent('redraw:done', { bubbles: true }));
+    };
   }
+
+  function redraw(box, ...parts) {
+    const restore = hold(box), moved = new Set();
+    place(box, listed(parts), moved);
+    restore(moved);
+  }
+
+  /* The same holding of your place where something else does the drawing, such as React: `change` draws in `box`,
+     and must have done so when it returns. */
+  redraw.around = (box, change) => {
+    const had = [box, ...box.querySelectorAll('*')].map((el) => [el, [...el.children]]);
+    const restore = hold(box), result = change(), moved = new Set();
+    for (const [el, old] of had) {
+      const now = [...el.children], at = now.map((node) => old.indexOf(node)), stay = staying(at, at.map(() => 1));
+      now.forEach((node, i) => { if (at[i] >= 0 && !stay.has(i)) moved.add(node); });
+    }
+    restore(moved);
+    return result;
+  };
   /* The element on screen that stands for one that was built. */
   redraw.live = (el) => lives.get(el) ?? el;
   window.redraw = redraw;

@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 SETUP = r"""
 Object.assign(kept, stored);
 location.hash = at;
-const heard = {};
+const heard = globalThis.heard = {};
 globalThis.addEventListener = (name, run) => { (heard[name] ||= []).push(run); };
 globalThis.matchMedia = (what) => ({ matches: phone && what.includes('899'), addEventListener() {} });
 globalThis.scrollTo = () => {};
@@ -33,21 +33,22 @@ globalThis.fetch = async (path, given = {}) => {
   const said = await (answers[name] || (() => ({ id: 'made', rev: 1, project: 'p' })))(path);
   return { ok: true, status: 200, json: async () => said };
 };
-const start = () => document.getElementById('start');
+const start = () => document.getElementById('screens');
 // The box for one's own words, under the flows.
-const parts = () => ({ box: start().querySelector('textarea[id="start-words"]'), where: start().querySelector('select[id="start-where"]'), form: start().querySelector('form.box') });
+const parts = () => ({ box: start().querySelector('form.composer textarea'), where: start().querySelector('select[id="start-where"]'), form: start().querySelector('form.composer') });
 const write = (words) => { const { box } = parts(); box.value = words; box.oninput(); };
+const send_to = (project) => { const { where } = parts(); where.value = project; where.onchange(); };
 const submit = async () => { parts().form.onsubmit({ preventDefault() {} }); await settle(); };
 const tries = (of = 'start_chat') => posted.filter(([name]) => name === of).map(([, body]) => body);
 // A flow: the choice that opens it, and what's asked under it.
-const picks = () => start().querySelectorAll('button.pick');
+const picks = () => start().querySelectorAll('button.choice');
 const open = () => picks().find((one) => one.textContent.startsWith('Quick bug fix')).onclick();
 const setup = () => start().querySelectorAll('form.setup').find((one) => one.querySelector('textarea[id="new-what-bug"]'));
 const choose = (project) => { const where = setup().querySelector('select'); where.value = project; where.onchange(); };
 const describe = (words) => { const box = setup().querySelector('textarea'); box.value = words; box.oninput(); };
-const way = (value) => setup().querySelectorAll('input').find((one) => one.getAttribute('value') === value).onchange();
+const way = (value) => { const one = setup().querySelectorAll('input').find((each) => each.value === value || each.getAttribute('value') === value); one.checked = true; one.onchange(); };
 const go = async () => { setup().onsubmit({ preventDefault() {} }); await settle(); };
-const missing = () => setup().querySelector('p.missing').textContent;
+const missing = () => setup().querySelector('p.trouble')?.textContent ?? '';
 """
 
 
@@ -75,8 +76,8 @@ def test_an_edited_try_gets_a_chat_of_its_own_and_going_back_gets_the_first_one(
         lost = 3;
         write('Fix the till'); await submit();
         write('Fix the till today'); await submit();
-        parts().where.value = 'q'; await submit();
-        parts().where.value = 'p'; write('Fix the till'); await submit();
+        send_to('q'); await submit();
+        send_to('p'); write('Fix the till'); await submit();
         out.push(tries());
     """)
     assert [(one["project"], one["words"]) for one in sent] == [
@@ -99,18 +100,18 @@ def test_new_offers_the_drawings_flows_and_those_that_can_be_started_open():
     kinds, offered, steer, shut, opened, shut_again = page("""
         out.push(start().querySelectorAll('h2').map((one) => one.textContent));
         out.push(picks().map((one) => [one.querySelector('b').textContent, one.querySelector('span').textContent, one.getAttribute('disabled') === null]));
-        out.push(start().querySelector('p.nothing').textContent);
-        out.push(setup().hidden);
-        open(); out.push(setup().hidden);
-        open(); out.push(setup().hidden);
+        out.push(start().querySelectorAll('p.muted').at(-1).textContent);
+        out.push(!setup());
+        open(); await settle(); out.push(!setup());
+        open(); await settle(); out.push(!setup());
     """)
-    assert kinds == ["Shape", "Improve", "Fix", "Steer"]
+    assert kinds == ["Flows", "Shape", "Improve", "Fix", "Steer"]
     assert offered == [
         ["New feature", "Talk it through, approve a design, then it's built.", True],
         ["App walkthrough", "Point at what's wrong with your app, and pick what to change.", True],
-        ["Repo reviewLater", "Find old history the repo doesn't need, and pick what goes.", False],
+        ["Repo review Later", "Find old history the repo doesn't need, and pick what goes.", False],
         ["Quick bug fix", "Find why, fix it, try it.", True]]
-    assert steer == "No flow here yet. Say it in your own words below."
+    assert steer == "No flow here yet. Say it in your own words."
     assert (shut, opened, shut_again) == (True, False, True)
 
 
@@ -163,7 +164,7 @@ def test_a_fix_that_wasnt_answered_is_still_the_same_one_after_another_chat_is_s
 def test_the_next_fix_has_its_project_picked_anew():
     before, after = page("""
         open(); choose('q'); describe('Fix the till'); out.push(setup().querySelector('select').value);
-        await go(); out.push(setup().querySelector('select').value);
+        await go(); location.hash = '#new'; heard.hashchange[0]({ oldURL: 'http://ae/new/index.html#chat/made' }); await settle(); open(); await settle(); out.push(setup().querySelector('select').value);
     """)
     assert (before, after) == ("q", "")
 
@@ -171,11 +172,11 @@ def test_the_next_fix_has_its_project_picked_anew():
 def test_a_new_feature_is_started_from_shape_with_its_project_and_words():
     steps, missing, sent, at = page("""
         picks().find((one) => one.textContent.startsWith('New feature')).onclick();
-        const form = start().querySelectorAll('form.setup').find((one) => !one.hidden);
-        out.push(form.querySelector('p.stepnames').textContent);
+        await settle(); const form = start().querySelector('form.setup');
+        out.push(form.querySelector('p.muted').textContent);
         const send = async () => { form.onsubmit({ preventDefault() {} }); await settle(); };
         const on = form.querySelector('select');
-        on.value = 'q'; on.onchange(); await send(); out.push(form.querySelector('p.missing').textContent);
+        on.value = 'q'; on.onchange(); await send(); out.push(form.querySelector('p.trouble').textContent);
         const what = form.querySelector('textarea'); what.value = 'Gift cards'; what.oninput(); await send();
         out.push(tries('start_flow'), location.hash);
     """)

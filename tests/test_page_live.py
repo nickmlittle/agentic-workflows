@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
 SETUP = r"""
 location.hash = at;
-const heard = {};
+const heard = globalThis.heard = {};
 globalThis.addEventListener = (name, run) => { (heard[name] ||= []).push(run); };
 globalThis.matchMedia = (what) => ({ matches: phone && what.includes('899'), addEventListener() {} });
 globalThis.scrollTo = () => {};
@@ -31,7 +31,7 @@ globalThis.fetch = async (path, given = {}) => {
   const said = given.body ? { ...(after || view), said: 'Done that.', undo: { press: 'u1', words: 'Done that.' } } : await (answers[name] || (() => ({})))(path);
   return { ok: true, status: 200, json: async () => said };
 };
-const main = () => document.getElementById('main');
+const main = () => document.getElementById('screens'); // where React's screens are
 const byF = (f) => main().querySelector(`[data-f="${f}"]`);
 const tap = async (f) => { byF(f).onclick({ preventDefault() {} }); await settle(); };
 const type = (f, words) => { const box = byF(f); box.value = words; box.oninput?.(); };
@@ -83,9 +83,9 @@ def test_you_split_your_ui_first_example_into_two_builds_on_the_page(phone):
                                 {**BUILD, "id": "b2", "name": "New look: follow-up", "outcome": "", "tickets": rest}]}
     posts, said, heads, builds = page("""
         await tap('select');
-        const pick = async (id) => { const box = byF(`sel:${id}`); box.checked = true; box.onchange(); await settle(); };
+        const pick = async (id) => { const box = main().querySelector(`[data-row="${id}"] input`); box.checked = true; box.onchange(); await settle(); };
         await pick('2'); await tap('selallnew'); await tap('selnew');
-        out.push(posted, main().textContent, heads(), main().querySelectorAll('section').map((one) => one.querySelectorAll('li').map((li) => li.dataset.ticket)));
+        out.push(posted, main().textContent, heads(), main().querySelectorAll('section.group').map((one) => one.querySelectorAll('li').map((li) => li.dataset.row).filter(Boolean)));
     """, phone=phone, after=split)
     assert heads == ["New look", "New look: follow-up", "Backlog"] and builds[:2] == [["1"], ["2", "3"]]
     assert posts == [["live_move", {"project": "p", "tickets": ["2", "3"], "to": "new", "after": "b1"}]]
@@ -256,7 +256,7 @@ def test_a_merged_ticket_is_tried_and_a_finished_build_is_listed():
     assert posts == [["live_tried", {"project": "p", "ticket": "1", "right": False}]]
     done = {**VIEW, "finished": [{"id": "b1", "name": "Old", "outcome": "", "note": "All 1 merged.",
                                   "tickets": [{"id": "7", "title": "Header", "tried": ""}]}]}
-    text = page("""await tap('done:b1'); out.push(main().textContent);""", view=done)[0]
+    text = page("""await tap('done:b1'); await tap('t:7'); out.push(main().textContent);""", view=done)[0]
     assert "Old, finished. All 1 merged." in text and "Looks right" in text
 
 

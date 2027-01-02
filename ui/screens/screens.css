@@ -1,0 +1,35 @@
+/* What's ae's own on the screens that are on the design system's layouts. The design system's files aren't changed.
+   ae's sidebar, and on a phone its bar, lie over these screens until they are on the shared parts too. */
+.ds { color: var(--ink); font-family: var(--sans); font-size: var(--fs); font-weight: var(--fw-read); line-height: var(--lh); }
+.ds[hidden] { display: none; }
+.ds > .app { position: fixed; z-index: 1; inset: 0; height: auto; }
+#side { z-index: 2; }
+
+.ds .trouble { padding: var(--space-sm) 0; color: var(--bad); }
+.ds .head h1 > .lp-pick { display: inline-flex; align-items: center; min-height: var(--h-control); font: inherit; color: inherit; }
+.ds .lp-count { flex: 1; color: var(--quiet); font-size: var(--fs-small); }
+.ds .lp-hint, .ds .lp-outcome { padding-inline: var(--space-sm); color: var(--quiet); font-size: var(--fs-small); }
+.ds .lp-outcome { color: var(--ink); max-width: 70ch; }
+.ds .lp-labels { display: flex; flex-wrap: wrap; gap: var(--space-xs); padding-bottom: var(--space-sm); }
+.ds .lp-labels[hidden] { display: none; }
+.ds .lp-rows { min-height: var(--space-sm); }
+.ds .lp-rows > li.muted, .ds .lp-dropped, .ds .lp-addmore { padding: var(--space-xs) var(--space-sm); }
+.ds .line-item.drop-here { box-shadow: 0 -2px 0 var(--ink-strong); }
+.ds .lp-dropped { display: flex; flex-wrap: wrap; gap: var(--space-md); }
+.ds .confirm { margin: var(--space-sm) 0; max-width: var(--w-card); }
+.ds .lp-jot { display: flex; gap: var(--space-sm); padding: var(--space-sm); }
+.ds .lp-jot > .field { flex: 1; min-width: 0; }
+.ds .lp-more { display: grid; gap: var(--space-md); }
+.ds .lp-more label { display: grid; gap: var(--space-xs); }
+.ds .lp-says { display: grid; gap: var(--space-sm); justify-items: start; }
+.ds .lp-under { display: flex; flex-wrap: wrap; gap: var(--space-lg); padding: var(--space-sm); }
+.ds .read .lp-what { margin: 0; color: var(--ink-strong); font-size: var(--fs-large); font-weight: var(--fw-find); }
+.ds .read > p, .ds .read > div > p { overflow-wrap: anywhere; }
+.ds fieldset { display: grid; gap: var(--space-xs); margin: 0; padding: 0; border: 0; }
+.ds .setup > label { color: var(--quiet); font-size: var(--fs-small); }
+.ds .kind-row p.muted { padding-top: var(--space-sm); }
+
+@media (max-width: 899px) {
+  /* ae's bar and + lie over the foot of the screen. What a row opens covers them, as does a menu's panel. */
+  .ds > .app:has(.frame.opened), .ds > .app:has(> .pop) { z-index: 6; }
+}

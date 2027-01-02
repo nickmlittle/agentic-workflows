@@ -1,0 +1,57 @@
+// The screens that are on the shared layouts, as the page calls them: Decided, Health, New, and Plan and backlog. The
+// page around them isn't React, so they have an element of their own that the page hands over.
+
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import * as decided from './decided.jsx';
+import { Health } from './health.jsx';
+import * as starter from './new.jsx';
+import { Screen as Plan } from './plan/screen.jsx';
+import * as plan from './plan/store.js';
+
+export const VIEWS = ['decided', 'health', 'new', 'plan'];
+export const focusNew = starter.focus;
+export const stale = plan.stale;
+
+let el = null, root = null, last = '';
+
+/** Draws the screen the address names, or takes away the one that was there. `extra` is what only the page knows. */
+export function draw(context, at, extra) {
+  const view = VIEWS.includes(at.view) ? at.view : '';
+  if (!el) el = document.getElementById('screens');
+  if (view !== last) {
+    // Leaving a screen closes what was open on it.
+    if (last === 'plan') { plan.forget(); document.body.classList.remove('selecting'); }
+    if (last === 'decided') decided.leave();
+    if (last === 'new') starter.leave();
+    last = view;
+  }
+  el.hidden = !view;
+  if (!view && !root) return;
+  if (!root) root = createRoot(el);
+  if (view === 'plan') plan.show(context, at.project, at.open);
+  const screen = view && (
+    <div className="app">
+      {view === 'plan' ? <Plan project={at.project} needs={extra.needs} />
+        : view === 'health' ? <Health context={context} at={at} back={extra.back} />
+          : view === 'decided' ? <decided.Decided context={context} at={at} />
+            : <starter.New context={context} back={extra.newBack} />}
+    </div>
+  );
+  // React changes the screen itself, so `redraw.js` is told when, to keep the reader's place as it does elsewhere.
+  globalThis.redraw.around(el, () => flushSync(() => root.render(screen || null)));
+}
+
+/** Esc shuts what's open on Plan and backlog, the last first. Elsewhere it shuts what's opened beside the list. */
+export function escape(context, at) {
+  const { ui } = plan;
+  if (at.view === 'plan') {
+    if (ui.edit || ui.panel || ui.picking || ui.answering) ui.edit = ui.panel = ui.picking = ui.answering = null;
+    else if (ui.open) { plan.shut(); return; }
+    else if (ui.picked.size) ui.picked.clear();
+    else return;
+    context.draw();
+    return;
+  }
+  el?.querySelector('.pane .head .back')?.click?.();
+}

@@ -8,19 +8,17 @@ import * as asking from './ask.js';
 import * as chat from './chat.js';
 import { loose, namesApart, newAddress, route } from './chat-rules.js';
 import { alreadyThere } from './covered.js';
-import * as decided from './decided.js';
 import * as designs from './design.js';
 import { waitsToSign } from './flow-rules.js';
 import * as health from './health.js';
-import * as live from './live.js';
 import { arrivals, chevron, moving, working } from './moves.js';
 import * as oneline from './oneline.js';
 import * as says from './now-rules.js';
 import * as settings from './settings.js';
 import { hasDraft } from './sheet.js';
-import * as starter from './starter.js';
 import * as stopping from './stop.js';
 import * as piecework from './work.js';
+import * as screens from './built/screens.js';
 import { arrived, never } from './standing.js';
 
 const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts', 'design_sets', 'decisions', 'held_starts'].map((name) => [name, new Map()]));
@@ -37,6 +35,8 @@ let goingBack = false; // an arrow of a screen was pressed
 let settling = null; // the timer of the newest opened line's half second
 let now = null, rev = 0, round = 0, loaded = false;
 let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
+
+const planAt = (project) => `#plan/${encodeURIComponent(project)}`;
 
 /* ---- asking ae ---- */
 
@@ -231,7 +231,7 @@ function projectItems(p, sheet = false) {
   return [
     link(says.settingsOf(p.id), `settings:${p.id}`, 'row', words('Settings', 'gear')),
     link(health.address(p.id), `health:${p.id}`, 'row', words('Health', 'pulse', health.slow(p.id) && 'slow tests')),
-    link(live.address(p.id), `plan:${p.id}`, 'row', words('Plan and backlog', 'backlog')),
+    link(planAt(p.id), `plan:${p.id}`, 'row', words('Plan and backlog', 'backlog')),
   ];
 }
 
@@ -402,9 +402,9 @@ function side() {
       ];
       const onHealth = view === 'health' && at.project === p.id;
       if (onHealth || health.slow(p.id)) inside.push(h('li', {}, h('a', { class: `row${onHealth ? ' on' : ''}`, href: health.address(p.id), 'data-f': `sidehealth:${p.id}`, 'aria-current': onHealth ? 'page' : null }, h('span', { class: 'name' }, 'Health'), !onHealth && h('span', { class: 'tail' }, 'slow tests'))));
-      if (view === 'plan' && at.project === p.id) inside.unshift(h('li', {}, h('a', { class: 'row on', href: live.address(p.id), 'data-f': 'sideplan', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Plan and backlog'))));
+      if (view === 'plan' && at.project === p.id) inside.unshift(h('li', {}, h('a', { class: 'row on', href: planAt(p.id), 'data-f': 'sideplan', 'aria-current': 'page' }, h('span', { class: 'name' }, 'Plan and backlog'))));
       // Listed also with nothing in it, as its name and menu are the way to it.
-      return h('section', {}, headed(p.id, h('h3', {}, link(live.address(p.id), `name:${p.id}`, 'pname', p.name, !quiet && needsDot(p.id))), `${p.name} menu`, projectItems(p)), inside.length > 0 && h('ul', {}, inside));
+      return h('section', {}, headed(p.id, h('h3', {}, link(planAt(p.id), `name:${p.id}`, 'pname', p.name, !quiet && needsDot(p.id))), `${p.name} menu`, projectItems(p)), inside.length > 0 && h('ul', {}, inside));
     }),
     h('div', { class: 'foot' },
       ui.adding && addForm(),
@@ -556,7 +556,7 @@ function count(key, label, done, total) {
 /** A name, which opens the stream's chat. */
 function named(project, row, cls, ...inside) {
   const id = row.stream.id, { chat, plan } = now.opens[id] || {};
-  if (isBuild(id)) return h('a', { class: cls, href: live.address(project), 'data-f': `open:${id}` }, ...inside);
+  if (isBuild(id)) return h('a', { class: cls, href: planAt(project), 'data-f': `open:${id}` }, ...inside);
   if (chat) return h('a', { class: cls, href: says.talk(chat, plan), 'data-f': `open:${id}` }, ...inside);
   return press(`open:${id}`, () => firstChat(project, id), cls, ...inside);
 }
@@ -666,7 +666,7 @@ function drawPanel() {
   const open = Boolean(ui.shown);
   document.body.classList.toggle('opened', open);
   // A phone's panel is the whole screen, so the keyboard mustn't get to what's under it.
-  const covered = (open && matchMedia('(max-width: 899px)').matches) || (live.picking() && at.view === 'plan');
+  const covered = open && matchMedia('(max-width: 899px)').matches;
   for (const id of ['main', 'side']) $(id).inert = covered;
   redraw(box, ui.shown ? panel() : []);
   const now_ = box.querySelector('.read');
@@ -690,13 +690,7 @@ function focusPanel(had) {
 function main() {
   if (ui.down === 'locked') return h('p', { class: 'trouble' }, 'This page has no key. Open ae again with `ae`, or from a page of it that works.');
   if (!now) return h('p', { class: 'trouble' }, ui.refused || (ui.down ? 'ae isn\'t running.' : ''));
-  if (route(location.hash).view === 'new') return []; // `starter.js` has its own part of the page
-  if (route(location.hash).view === 'plan') return live.screen(context, route(location.hash).project);
-  if (route(location.hash).view === 'health') return health.screen(route(location.hash).project, () => { wentBack(); location.hash = backFrom('health', '#chats'); });
-  if (route(location.hash).view === 'decided') {
-    return [ui.down && h('p', { class: 'trouble' }, 'ae isn\'t running. This is how it was.'), ui.hint && h('p', { class: 'trouble' }, ui.hint),
-      decided.screen({ now, kept, tell, down: Boolean(ui.down), start })];
-  }
+  if (screens.VIEWS.includes(route(location.hash).view)) return []; // those are drawn by `screens`, in an element of their own
   return [
     ui.down && h('p', { class: 'trouble' }, ui.refused || 'ae isn\'t running. This is how it was.'),
     header(),
@@ -723,7 +717,7 @@ function tabs() {
       tab('now', 'Now', view === 'now' && !ui.more, () => go('now')),
       tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
       // With no project there's no backlog, and New says that one comes first.
-      link(its ? live.address(its) : '#new', 'tab:backlog', view === 'plan' && !ui.more ? 'on' : '', icon('backlog'), h('span', {}, 'Backlog')),
+      link(its ? planAt(its) : '#new', 'tab:backlog', view === 'plan' && !ui.more ? 'on' : '', icon('backlog'), h('span', {}, 'Backlog')),
       tab('more', 'More', ui.more, () => { ui.more = !ui.more; ui.menu = ''; asking.stir(); draw(); }, settings.unsaved())),
     press('fab', () => go('new'), 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
   ];
@@ -741,7 +735,11 @@ const sheet = () => ui.more && [
     link('#settings', 'moresettings', '', 'Settings', settings.unsaved() && notSaved())),
 ];
 
-const more = () => { const at = route(location.hash); return live.picking() && at.view === 'plan' ? live.projects(context, at.project, needsDot) : projectSheet() || sheet(); };
+const more = () => projectSheet() || sheet();
+
+/** What the screens need that only the page knows. */
+const arrow = (view, usual) => () => { wentBack(); location.hash = backFrom(view, usual); };
+const forScreens = { needs: (project) => Boolean(needsDot(project)), back: arrow('health', '#chats'), newBack: arrow('new', '#now') };
 
 function draw() {
   asking.fresh();
@@ -755,7 +753,7 @@ function draw() {
   focusPanel(had);
   chat.draw();
   piecework.draw();
-  starter.draw(context);
+  screens.draw(context, now ? at : { view: '' }, forScreens);
   settings.draw(context);
   redraw($('tabs'), tabs());
   alerts.saw();
@@ -768,8 +766,7 @@ function draw() {
 
 // The backlog is read again now and then while it's looked at.
 setInterval(() => { if (route(location.hash).view === 'plan' && !document.hidden && !ui.down) draw(); }, 30000);
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && route(location.hash).view === 'plan' && !ui.menu && !ui.more) live.escape(); });
-addEventListener('click', (e) => { if (route(location.hash).view === 'plan') live.pressed(e); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && screens.VIEWS.includes(route(location.hash).view) && !ui.menu && !ui.more) screens.escape(context, route(location.hash)); });
 
 const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
 
@@ -790,13 +787,10 @@ addEventListener('hashchange', async (e) => {
   designs.close();
   asking.stir();
   if (from === 'now' && to === 'now') { draw(); return; } // a line was opened or shut: the list stays where it is
-  if (from === 'decided' && to !== 'decided') decided.leave();
-  if (from === 'new' && to !== 'new') starter.leave();
-  if (from !== 'plan' && to === 'plan') live.stale(route(location.hash).project);
-  if (to !== 'plan') { live.leave(); document.body.classList.remove('selecting'); }
+  if (from !== 'plan' && to === 'plan') screens.stale(route(location.hash).project);
   // New is written in at once, so it's drawn before anything is waited for. With a keyboard the box has it straight
   // away. Not on a phone, where that would bring a keyboard up over the screen.
-  if (to === 'new') { draw(); if (!matchMedia('(max-width: 899px)').matches) starter.focus(); }
+  if (to === 'new') { draw(); if (!matchMedia('(max-width: 899px)').matches) screens.focusNew(); }
   if (from === 'now' && to !== 'now' && now && !ui.down) {
     const told = api.post('here', { at: now.at }).catch(() => {});
     if (to !== 'new') await told;

@@ -184,8 +184,19 @@ out.drawn = await run(`(async () => {
   pre.scrollTop = 50
   redraw(box, h('div', {}, h('p', {}, 'New above it.'), code()))
   const code_kept = pre.isConnected && pre.scrollTop === 50
+  // What something else draws inside a part, as React does, keeps your place the same way, with no help from the browser.
+  Object.assign(box.style, { height: '100px', overflow: 'auto', overflowAnchor: 'none' })
+  const tall = (words) => { const li = h('li', {}, words); li.style.height = '50px'; return li }
+  const rowsIn = h('ul', {}, ['a', 'b', 'c', 'd', 'e'].map(tall))
+  box.replaceChildren(rowsIn)
+  box.scrollTop = 100
+  redraw.around(box, () => rowsIn.prepend(tall('New')))
+  const above = box.scrollTop === 150
+  // The row at the top is moved to the end: it isn't followed, and the one below it stays where it was on screen.
+  redraw.around(box, () => rowsIn.append(rowsIn.children[3]))
+  const moved = box.scrollTop === 100
   box.remove()
-  return { row: kept, code: code_kept }
+  return { row: kept, code: code_kept, above, moved }
 })()`)
 
 // The phone's page draws with the same script. With a phone that ae doesn't know, it asks for the code, and what's typed
