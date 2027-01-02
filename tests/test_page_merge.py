@@ -95,3 +95,13 @@ def test_a_merge_that_waits_on_now_has_a_way_to_its_steps():
         out.push(document.getElementById('screens').querySelector('.pane').querySelectorAll('a').map((one) => one.getAttribute('href')));
     """, merging(), at="#now/d1", waits=[wait])
     assert "#work/t/merge" in found
+
+
+def test_a_piece_of_work_is_on_the_layout_of_a_talk_and_news_leaves_its_box_where_it_is():
+    layout, back, kept = page("""
+        const talk = screen().querySelectorAll('section').find((one) => one.className.split(' ').includes('chat'));
+        out.push(Boolean(talk?.querySelector('h1') && talk.querySelector('.talk') && talk.querySelector('.steps')));
+        screen().querySelectorAll('button').find((one) => one.getAttribute('aria-label') === 'Back').onclick({}); out.push(location.hash);
+        location.hash = at; const had = box(); hears.then({ ...none(), rev: ++rev }); await settle(); out.push(box() === had);
+    """, merging())
+    assert layout is True and back == "#now" and kept is True

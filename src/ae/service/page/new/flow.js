@@ -60,11 +60,8 @@ function pictured(flow, { task, screens, shoot }, ctx, part) {
     'data-f': `flow:screen:${i}`, 'aria-pressed': String(i === at), onclick: () => { look.screen = i; look.pin = ''; ctx.draw(); } },
     one.name, one.marked > 0 && h('small', {}, `${one.marked} marked`))));
   const mark = (pin) => {
-    const dot = h('button', { type: 'button', class: 'pin', 'data-f': `flow:pin:${pin.id}`, 'aria-label': `Spot ${pin.n}`,
+    return h('button', { type: 'button', class: 'pin', 'data-f': `flow:pin:${pin.id}`, 'aria-label': `Spot ${pin.n}`, style: { left: `${pin.x / 10}%`, top: `${pin.y / 10}%` },
       'aria-pressed': String(look.pin === pin.id), onclick: () => { look.pin = look.pin === pin.id ? '' : pin.id; ctx.draw(); } }, String(pin.n));
-    dot.style.left = `${pin.x / 10}%`; // set here, as the page's policy allows no style in the markup
-    dot.style.top = `${pin.y / 10}%`;
-    return dot;
   };
   const tapper = shoot && !ctx.down && h('button', { type: 'button', class: 'tapper', 'data-f': 'flow:tap',
     'aria-label': `Picture of ${shown.name}. Tap where something is wrong.`, onclick: (event) => tap(flow, ctx, shoot, at, event) });
@@ -188,9 +185,8 @@ export function writeup(flow, ctx) {
   };
   // Under Build: a ticket's line, with how far it is. Its title opens the builder's chat.
   const ticket = (one) => {
-    const along = one.along != null && h('span', { class: 'along', 'aria-hidden': 'true' }, h('i', {}));
-    if (along) along.firstChild.style.width = `${one.along}%`; // set here, as the page's policy allows no style in the markup
-    return h('li', { class: `tk${one.stuck ? ' stuck' : ''}` },
+    const along = one.along != null && h('span', { class: 'along', 'aria-hidden': 'true' }, h('i', { style: { width: `${one.along}%` } }));
+    return h('li', { class: `tk${one.stuck ? ' stuck' : ''}`, 'data-row': String(one.number) },
       h('b', {}, one.chat ? h('a', { href: talk(one.chat), 'data-f': `tk:${one.number}` }, one.title) : one.title), h('p', {}, one.status), along);
   };
   const column = (one) => h('section', { class: 'col', 'aria-label': one.name },

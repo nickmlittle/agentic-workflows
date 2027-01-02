@@ -61,6 +61,9 @@ class El {
   get onchange() { return this.pressed(['checkbox', 'radio'].includes(this.type) ? 'click' : 'change', 'onchange'); } set onchange(run) { this.set_onchange = run; }
   get onsubmit() { return this.pressed('submit', 'onsubmit'); } set onsubmit(run) { this.set_onsubmit = run; }
   get type() { return this.attrs.type; } set type(value) { this.attrs.type = value; }
+  // As a browser has them, also where React sets the attribute.
+  get placeholder() { return this.attrs.placeholder; } set placeholder(value) { this.attrs.placeholder = value; }
+  get disabled() { return 'disabled' in this.attrs; } set disabled(value) { if (value) this.attrs.disabled = ''; else delete this.attrs.disabled; }
   pressed(type, own) {
     const reacts = Object.keys(this).some((key) => key.startsWith('__reactFiber'));
     return reacts ? (given = {}) => this.happen(type, given) : this[`set_${own}`];
@@ -80,7 +83,7 @@ class El {
   like() { return JSON.stringify([this.tagName, this.attrs, this.childNodes.map((one) => (one instanceof El ? one.like() : one.textContent))]); }
   isEqualNode(el) { return this.like() === el.like(); }
   all() { return this.children.flatMap((one) => [one, ...one.all()]); }
-  is(one) { const [, tag, id, cls, name, value] = one.match(/^(\w+)?(?:#(\w+))?(?:\.(\w+))?(?:\[([\w-]+)(?:="(.*)")?\])?$/); return (!tag || this.tagName === tag.toUpperCase()) && (!id || this.id === id) && (!cls || this.className.split(' ').includes(cls)) && (!name || (value === undefined ? name in this.attrs : this.attrs[name] === value)); }
+  is(one) { const [, tag, id, cls, name, value] = one.match(/^(\w+)?(?:#(\w+))?(?:\.([\w-]+))?(?:\[([\w-]+)(?:="(.*)")?\])?$/); return (!tag || this.tagName === tag.toUpperCase()) && (!id || this.id === id) && (!cls || this.className.split(' ').includes(cls)) && (!name || (value === undefined ? name in this.attrs : this.attrs[name] === value)); }
   matches(what) { const words = what.split(' '); if (!this.is(words.pop())) return false; let up = this.parent; for (const word of words.reverse()) { while (up && !up.is(word)) up = up.parent; if (!up) return false; up = up.parent; } return true; }
   closest(what) { for (let el = this; el; el = el.parent) if (el.matches(what)) return el; return null; }
   querySelectorAll(what) { return this.all().filter((el) => what.split(', ').some((one) => { try { return el.matches(one); } catch { return false; } })); }

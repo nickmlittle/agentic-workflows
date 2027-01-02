@@ -21,14 +21,28 @@ export const stale = plan.stale;
 
 let talk = null; // the open chat's root, and the element it's in
 
-/** A chat, drawn into `host`, which is new for each chat. `build` gives what to draw and is run so that what it builds
- *  with `h` is React's. Nothing given takes it away. */
+/** A chat or a piece of work, drawn into `host`, which is new for each. `build` gives what to draw and is run so that
+ *  what it builds with `h` is React's. Nothing given takes it away. */
 export function chat(host, build) {
   if (talk && talk.host !== host) { talk.root.unmount(); talk = null; }
   if (!host) return;
   talk ||= { host, root: createRoot(host) };
   const view = asReact(() => build(pinned));
   globalThis.redraw.around(host, () => flushSync(() => talk.root.render(<div className="app"><Chat view={view} /></div>)));
+  // The keyboard is put on the title once something was done with the work.
+  host.querySelector('header h1')?.setAttribute('tabindex', '-1');
+  moved(host);
+}
+
+/** What `redraw.js` says once it has drawn, for the movements that go on from where they are (`moves.js`). */
+const moved = (host) => host.dispatchEvent?.(new CustomEvent('redraw:done', { bubbles: true }));
+
+/** Draws one part of the open chat again, by itself: false where it isn't on the screen. */
+export function again(bind, name) {
+  if (!bind[name]) return false;
+  globalThis.redraw.around(talk.host, () => flushSync(bind[name]));
+  moved(talk.host);
+  return true;
 }
 
 let el = null, root = null, last = '';

@@ -204,6 +204,19 @@ def test_opening_the_changed_files_again_asks_for_them_again():
     assert first == "No file changed" and "new.py" in again
 
 
+def test_a_file_the_developer_adds_leaves_the_rows_already_read_as_they_were():
+    """The list is looked at while it grows: a row keeps its element, and so its selection and its place."""
+    same, names = chat(
+        "await hit(count('files')); const row = () => panel().querySelectorAll('ul.filelist li').find((li) => li.textContent.includes('shop/orders.py'));"
+        "const before = row();"
+        "answers.files = () => ({ files: [{ path: 'shop/gift.py', added: 1, removed: 0, text: '' },"
+        " { path: 'shop/orders.py', added: 31, removed: 6, text: '' }], more: 0 });"
+        f"(await import({(NEW / 'built.js').as_uri()!r})).stale('t1');"
+        "await hit(row().querySelector('div.fold button'));"
+        "out.push(row() === before); out.push(panel().textContent);")
+    assert "shop/gift.py" in names and same is True
+
+
 @pytest.mark.parametrize("phone", [False, True])
 def test_the_line_under_the_steps_leaves_the_tests_to_their_count(phone):
     """One place says how the tests are."""

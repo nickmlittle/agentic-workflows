@@ -1,10 +1,11 @@
-// A chat: its header with tabs, the talk, what's asked under it and the box. The parts are made once and filled again,
-// so that what's being typed stays. Whatever an agent wrote goes in as text, never as HTML.
+// A chat: its header with tabs, the talk, what's asked under it and the box. All of it is described with `h` and drawn
+// with React (`ui/screens/chat.jsx`), which keeps what stays, so that what's being typed does. Whatever an agent wrote
+// goes in as text, never as HTML.
 
 import * as api from '../api.js';
 import { about } from './lead-chat.js';
 import * as built from './built.js';
-import { clock, draft, drafts, h, homeless, prose, redraw, when } from '../kit.js';
+import { chevron, clock, draft, drafts, h, homeless, prose, when, working } from '../kit.js';
 import * as rules from '../rules.js';
 import * as screens from './built/screens.js';
 import { many } from '../rules.js';
@@ -15,7 +16,7 @@ import * as flows from './flow.js';
 import * as oneline from './oneline.js';
 import * as flowSays from './flow-rules.js';
 import * as setup from './setup.js';
-import { bring, chevron, working } from './moves.js';
+import { bring } from './moves.js';
 import { need, waiting as waitingNow } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
@@ -45,13 +46,13 @@ const list = { slash: false, shut: false, mark: 0 };
 /** The newest picture ae took of the page that a builder is making, if there's one. */
 const shotOf = (it) => (it?.task && works.get(it.task.id)?.pictures?.at(-1)) || null;
 
-/** What the page draws itself inside what React draws: `build` runs once that's on the screen. */
-const host = (name, build, cls = 'ae-look hosted') => h('ae-host', { name, class: cls, build });
+/** Held in an element of its own, which `look.css` draws as it always has. */
+const wrap = (inside, cls = 'ae-look hosted') => h('div', { class: cls }, inside);
 /** A turning mark, and an arrow that opens. */
-const turning = () => host('turning', working, 'ae-look inline');
-const arrow = (shown) => host('arrow', () => chevron(shown), 'ae-look inline');
+const turning = () => wrap(working(), 'ae-look inline');
+const arrow = (shown) => wrap(chevron(shown), 'ae-look inline');
 /** An agent's words, which may still be arriving. */
-const reply = (text, options, who) => h('ae-reply', { who }, host('words', () => [...prose(text, options).childNodes], 'prose'));
+const reply = (text, options, who) => h('ae-reply', { who }, h('ae-words', { name: 'words', class: 'prose', build: () => [...prose(text, options).childNodes] }));
 
 const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
 
@@ -159,11 +160,14 @@ export function looking(task) {
   const step = one && says.steps(one, { down: ctx.down })?.list.find((each) => each.stage === ahead);
   return step ? { stage: ahead, words: says.noAgent(step, one.last_times?.[step.key]) } : null;
 }
-const drawSteps = (it) => {
-  const task = it?.task?.id;
+/** The steps over a chat, with what's under them. */
+function stepsHere() {
+  const it = look();
+  if (!it) return null;
+  const task = it.task?.id;
   const pick = task && { viewed: looking(task)?.stage || it.attempt?.stage, press: (step) => toStep(task, step, it.conv.id) };
-  redraw(parts.steps, stepsOf(task, it?.trouble, it?.attempt?.role === 'builder', pick || null)); // a builder's counts say how the tests are
-};
+  return stepsOf(task, it.trouble, it.attempt?.role === 'builder', pick || null); // a builder's counts say how the tests are
+}
 
 /* ---- a review that isn't simply the first one's ---- */
 
@@ -198,7 +202,7 @@ setInterval(() => {
   const it = id && ctx && !ctx.down && !document.hidden && look(), task = watched || it?.task?.id, one = task && ctx && !ctx.down && !document.hidden && works.get(task);
   if (!one) return;
   if (landingNow(one) || (!over(one) && (!['owner', 'running'].includes(one.next.do) || testsBeside(one)))) fetchWork(task);
-  else if (!over(one) && it) drawSteps(it); // how long it has taken
+  else if (!over(one) && it && parts) screens.again(parts.bind, 'steps'); // how long it has taken
 }, 2000);
 
 /* ---- opening and leaving ---- */
@@ -229,8 +233,6 @@ export async function show(conversation, context, plan = '', at = '') {
   if (changed) {
     build();
     oldDraft(id);
-    parts.box.value = drafts[keyOf(id)] || '';
-    grow();
   }
   draw();
   if (!talks.get(id)?.there) {
@@ -246,6 +248,7 @@ export async function show(conversation, context, plan = '', at = '') {
 }
 
 export function leave() {
+  if (!id) return;
   id = wanted = '';
   parts = null;
   screens.chat(null);
@@ -259,10 +262,10 @@ let narrow = null;
  *  pressed. */
 const paned = (it) => says.hasPane(it) && (!narrow.matches || sheet);
 
-function build() {
-  const box = h('textarea', { rows: '1', 'data-f': 'box', 'aria-label': 'Message' });
-  box.addEventListener('input', () => { Object.assign(list, { slash: false, shut: false, mark: 0 }); draft(keyOf(id), box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
-  box.addEventListener('keydown', (e) => {
+/** What the box does with what's typed and pressed in it. */
+const boxHears = {
+  input: () => { Object.assign(list, { slash: false, shut: false, mark: 0 }); draft(keyOf(id), parts.box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); },
+  keydown: (e) => {
     if (e.isComposing) return;
     const some = offered().length, move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (some && move) { e.preventDefault(); list.mark = (marked(some) + move + some) % some; return foot(); }
@@ -270,11 +273,23 @@ function build() {
     if (e.key !== 'Enter' || e.shiftKey || (!some && matchMedia('(max-width: 899px)').matches)) return;
     e.preventDefault();
     if (!e.repeat) send();
-  });
-  box.addEventListener('blur', () => { if (document.activeElement !== box && offered().length) { Object.assign(list, { slash: false, shut: true }); foot(); } });
-  parts = { host: h('div', { class: 'ds' }), steps: h('div', { class: 'steps' }), counts: h('div', { class: 'countsrow' }), banner: h('div', { class: 'banners' }), flow: h('div', { class: 'flowtop' }), writeup: h('section', { class: 'writeup' }), pictured: h('div', {}), about: h('div', {}), kept: h('div', {}), commands: h('div', {}), box, foot: h('div', { class: 'to' }) };
-  // The box is made once and kept, so that nothing typed in it is lost.
-  parts.composer = h('div', { class: 'composer box' }, parts.about, box, parts.foot);
+  },
+  // It's also told as the chat is taken off the screen.
+  blur: () => { if (parts && document.activeElement !== parts.box && offered().length) { Object.assign(list, { slash: false, shut: true }); foot(); } },
+};
+/** Has the box as it's put on the screen, with what was kept for this chat in it. */
+function holdBox(box) {
+  if (!box || !parts || parts.box === box) return;
+  parts.box = box;
+  for (const [name, run] of Object.entries(boxHears)) box.addEventListener(name, run);
+  box.value = drafts[keyOf(id)] || '';
+  grow();
+}
+/** What's in the box, also before it's on the screen. */
+const typed = () => (parts.box ? parts.box.value : drafts[keyOf(id)] || '');
+
+function build() {
+  parts = { host: h('div', { class: 'ds' }), box: null, bind: {} };
   // A phone's plan takes the talk's place, so what's asked goes elsewhere there.
   if (!narrow) {
     narrow = matchMedia('(max-width: 899px)');
@@ -289,6 +304,7 @@ function build() {
 const talkBox = () => parts?.host.querySelector('.talk');
 const toFoot = () => { const talk = talkBox(); if (talk) talk.scrollTop = talk.scrollHeight; };
 function grow() {
+  if (!parts?.box) return;
   parts.box.style.height = 'auto';
   parts.box.style.height = `${Math.min(parts.box.scrollHeight, 160)}px`;
 }
@@ -380,7 +396,6 @@ function header(it) {
   // The open chat says it in its talk.
   const label = (one, n) => [one.id !== id && atWork(one.id) && [turning(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'];
   const links = tabs.length > 1 && tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, label(one, n)));
-  const nav = (inside) => h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, inside);
   // On a phone the one "+" says nothing more, as the tabs stand beside it.
   // A feature's chat keeps to its steps, as drawn, so no side chat is started from it.
   const plus = it.stream && !it.task && !ctx.down && it.flow?.kind !== 'feature' && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
@@ -467,7 +482,7 @@ function question(it, one, ask) {
   if (refused) return h('div', { class: 'trouble' }, h('p', {}, `You don't trust ${d.about.folders.map(homeless).join(', ')}, so there's no lead here. What you write is kept.`), again('Ask me again'));
   const answered = h('p', { class: 'quiet-line said' }, says.answeredLine(d, one.also), on && [' · ', on]);
   if (d.kind !== 'switch' || !d.about.page_command || !rules.switched(it.decisions.values(), d.project).some((yes) => yes.id === d.id)) return answered;
-  return [answered, host(`setup:${d.id}`, () => setup.card(d, { down: ctx.down, tell: ctx.tell, draw }))];
+  return [answered, wrap(setup.card(d, { down: ctx.down, tell: ctx.tell, draw }))];
 }
 
 /** What came of a step. Where ae kept a file shut, that's said in ae's words, whatever was printed. */
@@ -489,7 +504,7 @@ function item(it, one, ask) {
       shown && h('ol', {}, one.steps.map((step) => h('li', {}, h('b', {}, rules.DID[step.what] || 'Used'), ' ', step.about, cameOf(step)))));
   }
   if (['ask', 'set', 'kept', 'work'].includes(one.k)) return question(it, one, ask);
-  if (one.k === 'held') return [reply(one.text, {}), host(`held:${one.held.id}`, () => oneline.card(one.held, ctx))];
+  if (one.k === 'held') return [reply(one.text, {}), wrap(oneline.card(one.held, ctx))];
   if (['designs', 'shown', 'dropped', 'picked'].includes(one.k)) {
     const set = ctx.kept.design_sets.get(one.set);
     return h('p', { class: 'quiet-line' }, one.k === 'designs' ? 'There are designs to try.' : `Designs ${one.k === 'picked' ? 'picked up' : one.k}.`, ' ',
@@ -513,9 +528,9 @@ function item(it, one, ask) {
 function lookedAt(it) {
   const yeses = rules.switched(ctx.kept.decisions.values(), it.conv.project);
   const found = yeses.filter((yes) => yes.about.page_command && yes.outcome.see?.planning === id)
-    .map((yes) => ({ at: Date.parse(yes.outcome.see.since), block: host(`planning:${yes.id}`, () => setup.planning(yes, { down: ctx.down, tell: ctx.tell, draw })) }));
+    .map((yes) => ({ at: Date.parse(yes.outcome.see.since), block: wrap(setup.planning(yes, { down: ctx.down, tell: ctx.tell, draw })) }));
   if (it.plan && ctx.now?.noscreen?.includes(it.conv.project)) {
-    found.push({ at: Date.parse(it.plan.made), block: host('noscreen', () => setup.noScreen()) });
+    found.push({ at: Date.parse(it.plan.made), block: wrap(setup.noScreen()) });
   }
   return found;
 }
@@ -543,7 +558,7 @@ function talkOf(it, ask) {
     inTalk(it, ask),
     reviewOf(it) && h('p', { class: 'quiet-line' }, h('b', {}, reviewOf(it).line)),
     it.task && stands.takenOver(works.get(it.task.id), it.attempt) && h('p', { class: 'quiet-line' }, stands.takenOver(works.get(it.task.id), it.attempt)),
-    it.attempt?.role === 'builder' && host('after', () => built.after(works.get(it.task?.id), ctx, draw)),
+    it.attempt?.role === 'builder' && wrap(built.after(works.get(it.task?.id), ctx, draw)),
     it.trouble && h('div', { class: 'trouble' }, h('p', {}, it.trouble.text), !it.task && again({ limit: 'Try now', "can't start": 'Try again' }[it.trouble.how] || 'Check again')),
     it.list.length > 0 && rules.canCarryOn(it.list, it.list.at(-1)) && !it.working && !waiting.length && canSend(it)
       && h('p', {}, press('goon', () => ctx.tell(() => api.post('say', { conversation: id, text: 'Carry on where you stopped.', once: crypto.randomUUID() })), 'btn', 'Carry on')),
@@ -561,7 +576,7 @@ async function takeBack(entry) {
   talks.get(at)?.entries.delete(entry.id);
   const words = [entry.text, drafts[keyOf(at)]].filter(Boolean).join('\n');
   draft(keyOf(at), words);
-  if (at === id) { parts.box.value = words; grow(); }
+  if (at === id && parts.box) { parts.box.value = words; grow(); }
   draw();
 }
 
@@ -573,7 +588,7 @@ const commanded = (it) => Boolean(it) && !it.task && !flowSays.box(it.flow)?.to;
 function offered() {
   if (!commanded(look())) return [];
   if (list.slash) return says.COMMANDS;
-  const names = !list.shut && rules.commandsFor(parts.box.value, says.COMMANDS.map(([name]) => name));
+  const names = !list.shut && rules.commandsFor(typed(), says.COMMANDS.map(([name]) => name));
   return names ? says.COMMANDS.filter(([name]) => names.includes(name)) : [];
 }
 const marked = (some) => Math.min(list.mark, some - 1);
@@ -581,11 +596,11 @@ const marked = (some) => Math.min(list.mark, some - 1);
 /** Asks the lead what one of them stands for. What was typed to get it goes, and a half-typed message stays. */
 async function run([name, , words]) {
   // Only what was typed to get it: a path, or another message that begins with "/", is the owner's.
-  const it = look(), at = id, typed = rules.commandsFor(parts.box.value, says.COMMANDS.map(([one]) => one))?.length ? parts.box.value : '';
+  const it = look(), at = id, said = rules.commandsFor(typed(), says.COMMANDS.map(([one]) => one))?.length ? typed() : '';
   const used = () => {
     Object.assign(list, { slash: false, shut: false, mark: 0 });
-    if (typed && drafts[keyOf(at)] === typed) draft(keyOf(at), '');
-    if (typed && at === id && parts.box.value === typed) { parts.box.value = ''; grow(); }
+    if (said && drafts[keyOf(at)] === said) draft(keyOf(at), '');
+    if (said && at === id && parts.box.value === said) { parts.box.value = ''; grow(); }
   };
   if (!it || sending) return;
   if (name === '/fresh' ? ctx.down : !canSend(it)) {
@@ -609,62 +624,63 @@ function openList() {
   draw();
 }
 
-function drawCommands(some) {
-  const at = marked(some.length);
-  redraw(parts.commands, some.length > 0 && h('ul', { class: 'commands', id: 'commandlist', role: 'listbox', 'aria-label': 'Commands', onmousedown: (e) => e.preventDefault() }, some.map((one, i) => h('li', { id: `command${i}`, role: 'option', 'aria-selected': String(i === at), onclick: () => run(one) }, h('b', {}, one[0]), h('span', {}, one[1])))));
-  parts.box.setAttribute('aria-expanded', String(some.length > 0));
-  parts.box.setAttribute('aria-autocomplete', 'list');
-  if (some.length) { parts.box.setAttribute('aria-controls', 'commandlist'); parts.box.setAttribute('aria-activedescendant', `command${at}`); } else { parts.box.removeAttribute('aria-controls'); parts.box.removeAttribute('aria-activedescendant'); }
-}
-
 let sending = false;
 async function send() {
-  const it = look(), typed = parts.box.value.trim(), at = id, some = offered();
-  if (commanded(it) && (list.slash || typed.startsWith('/'))) {
-    const one = some.length ? some[marked(some.length)] : says.COMMANDS.find(([name]) => name === typed.toLowerCase());
+  const it = look(), words = typed().trim(), at = id, some = offered();
+  if (commanded(it) && (list.slash || words.startsWith('/'))) {
+    const one = some.length ? some[marked(some.length)] : says.COMMANDS.find(([name]) => name === words.toLowerCase());
     if (one) return run(one);
-    ctx.hint(says.noCommand(typed));
+    ctx.hint(says.noCommand(words));
     return draw();
   }
-  if (!it || !typed || sending || !canSend(it)) return;
-  if (says.refusesYes(typed, [...it.waits, ...it.planAsks, ...it.pinned])) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
+  if (!it || !words || sending || !canSend(it)) return;
+  if (says.refusesYes(words, [...it.waits, ...it.planAsks, ...it.pinned])) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
   const ref = about(at);
-  const text = ref ? `About ticket ${ref.ticket}, “${ref.title}”: ${typed}` : typed;
+  const text = ref ? `About ticket ${ref.ticket}, “${ref.title}”: ${words}` : words;
   // The same key for the same words, so that a second try isn't a second message.
   if (once.get(at)?.[0] !== text) once.set(at, [text, crypto.randomUUID()]);
   sending = true;
   const pin = flows.openPin(it.flow); // then it's about that spot of a walkthrough, and not to the lead
-  const sent = await ctx.tell(() => (pin ? api.post('flow_pin_say', { flow: it.flow.flow, pin, text: typed, once: once.get(at)[1] })
+  const sent = await ctx.tell(() => (pin ? api.post('flow_pin_say', { flow: it.flow.flow, pin, text: words, once: once.get(at)[1] })
     : api.post('say', { conversation: at, text, once: once.get(at)[1] })));
   sending = false;
   if (!sent) return;
   once.delete(at);
   if (ref && about(at)?.ticket === ref.ticket) draft(`about:${at}`, '');
-  if (drafts[keyOf(at)]?.trim() === typed) draft(keyOf(at), '');
-  if (at === id && parts.box.value.trim() === typed) { parts.box.value = ''; grow(); toFoot(); }
+  if (drafts[keyOf(at)]?.trim() === words) draft(keyOf(at), '');
+  if (at === id && parts.box.value.trim() === words) { parts.box.value = ''; grow(); toFoot(); }
   draw();
 }
 
-function foot() {
+const foot = () => { if (parts) screens.again(parts.bind, 'box'); };
+
+/** The box, with what it's about over it and what can be pressed under it, and over it what's kept and listed. */
+function boxOf() {
   const it = look();
-  if (!it) return;
-  parts.composer.hidden = closed(it) || Boolean(it.task && looking(it.task.id));
+  if (!it) return null;
   const reader = flowSays.box(it.flow, flows.openPin(it.flow));
   const role = it.task && it.attempt && says.roleOf(it.attempt.role);
   const to = role ? `To the ${role}` : reader?.to || 'Lead';
   const hint = reader?.hint || (role ? `Say something to the ${role}` : 'Say something');
-  parts.box.placeholder = canSend(it) ? hint : ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
-  const ref = about(id);
-  redraw(parts.about, ref && h('p', { class: 'about-line' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
-    h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×')));
-  const kept = ctx.down ? 'What you type is kept. It can be sent once ae is back.' : idle(it) && parts.box.value.trim() && !says.finished(it.attempt) ? `Kept here. It can be sent once the ${role || 'builder'} is at work.` : '';
-  redraw(parts.kept, kept && h('p', { class: 'quiet-line', role: 'status' }, kept));
-  const some = offered();
-  drawCommands(some);
+  const ref = about(id), words = typed();
+  const kept = ctx.down ? 'What you type is kept. It can be sent once ae is back.' : idle(it) && words.trim() && !says.finished(it.attempt) ? `Kept here. It can be sent once the ${role || 'builder'} is at work.` : '';
+  const some = offered(), at = some.length && marked(some.length);
   const slash = commanded(it) && h('button', { type: 'button', class: 'square-btn slash', 'data-f': 'slash', 'aria-label': 'Commands', 'aria-expanded': String(some.length > 0), onmousedown: (e) => e.preventDefault(), onclick: openList }, '/');
-  redraw(parts.foot, h('div', { class: 'who' }, slash, h('span', {}, to)), press('send', send, 'send', h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')));
   // A command that's typed out can be pressed also while nothing else can be sent: it says why.
-  parts.foot.querySelector('button.send').disabled = !parts.box.value.trim() || !(canSend(it) || (commanded(it) && parts.box.value.startsWith('/') && !ctx.down));
+  const sends = words.trim() && (canSend(it) || (commanded(it) && words.startsWith('/') && !ctx.down));
+  return [
+    h('div', {}, kept && h('p', { class: 'quiet-line', role: 'status' }, kept)),
+    h('div', {}, some.length > 0 && h('ul', { class: 'commands', id: 'commandlist', role: 'listbox', 'aria-label': 'Commands', onmousedown: (e) => e.preventDefault() },
+      some.map((one, i) => h('li', { id: `command${i}`, role: 'option', 'aria-selected': String(i === at), onclick: () => run(one) }, h('b', {}, one[0]), h('span', {}, one[1]))))),
+    h('div', { class: 'composer box', hidden: closed(it) || Boolean(it.task && looking(it.task.id)) },
+      h('div', {}, ref && h('p', { class: 'about-line' }, h('span', {}, `About ${ref.ticket}, “${ref.title}”`),
+        h('button', { type: 'button', 'data-f': 'noabout', 'aria-label': 'Don\'t write about this ticket', onclick: () => { draft(`about:${id}`, ''); foot(); parts.box.focus(); } }, '×'))),
+      h('textarea', { rows: '1', 'data-f': 'box', 'aria-label': 'Message', ref: holdBox,
+        placeholder: canSend(it) ? hint : ctx.down || idle(it) ? reader?.hint || 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet',
+        'aria-expanded': String(some.length > 0), 'aria-autocomplete': 'list', 'aria-controls': some.length ? 'commandlist' : null, 'aria-activedescendant': some.length ? `command${at}` : null }),
+      h('div', { class: 'to' }, h('div', { class: 'who' }, slash, h('span', {}, to)),
+        h('button', { type: 'button', 'data-f': 'send', class: 'send', disabled: !sends, onclick: send }, h('span', { 'aria-hidden': 'true' }, '↑'), h('span', { class: 'unseen' }, 'Send')))),
+  ];
 }
 
 /* ---- the plan, and how the building goes ---- */
@@ -675,32 +691,31 @@ function planPane(it, long) {
   const other = it.asked && it.plan && it.asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
   // A line about an answer stands in the talk, if it was asked there. A phone's pane takes the talk's place, so it has its own.
   const talked = narrow.matches ? new Set() : talkedIn(it);
-  redraw(parts.plan ||= h('div', { id: 'plan', class: 'plan open' }), pane({
+  const build = (pinned) => h('div', { id: 'plan', class: 'plan open' }, pane({
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: it.asked, here: id,
     mine: (w) => it.isPlans(w) && !talked.has(w.decision),
     streams: paned(it) ? { waits: it.pinned, said: (w) => it.pinnedSaid.includes(w) && !it.isPlans(w) && !talked.has(w.decision) } : null,
-  }, ctx.forCards('', { phone: narrow.matches, shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })));
-  return { key: 'plan', className: 'plan-host', nodes: parts.plan, size: 'narrow' };
+  }, ctx.forCards('', { phone: narrow.matches, pinned, shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })));
+  return { key: 'plan', className: 'plan-host', build, size: 'narrow' };
 }
 
 const talkedIn = (it) => new Set(it.list.map((one) => one.decision?.id));
 
 /* ---- a builder's page, on a phone ---- */
 
-/** The picture that takes the talk's place while "Page" is the tab. Says whether it does. */
-function drawPicture(it) {
+/** The picture that takes the talk's place while "Page" is the tab: null while it doesn't. */
+function pictureOf(it) {
   const shot = shotOf(it), shown = Boolean(narrow.matches && onPage && shot);
-  if (!shown) { redraw(parts.pictured); return false; }
+  if (!shown) return null;
   const task = it.task.id, key = `${task} ${shot.picture}`;
   if (!shots.has(key)) {
     shots.set(key, null); // asked once
     api.get('picture', { task, name: shot.picture }).then(({ url }) => { shots.set(key, url); draw(); }, () => shots.delete(key));
   }
   const url = shots.get(key), size = `${shot.width}×${shot.height} of ${shot.path}`;
-  redraw(parts.pictured,
+  return () => h('div', {},
     url ? h('img', { src: url, alt: `The page, ${size}` }) : h('p', { class: 'quiet-line' }, url === '' ? 'ae doesn\'t have this picture any more.' : 'Getting the picture.'),
     h('p', { class: 'quiet-line' }, `ae's newest picture of it: ${size}.`));
-  return true;
 }
 
 /* ---- what's long, beside the talk ---- */
@@ -745,10 +760,10 @@ function shutCounts() {
   document.querySelector(`[data-f="count:${was}"]`)?.focus({ preventScroll: true });
 }
 
-/** Draws the row of counts, and says what's open of it: what's to be shown beside the talk, or null. */
-function drawCounts(it) {
+/** The row of counts, and what's open of it beside the talk: each is null where there's none. */
+function countsOf(it) {
   const one = it.attempt?.role === 'builder' && it.task && works.get(it.task.id);
-  if (!one) { counted = ''; redraw(parts.counts); return null; }
+  if (!one) { counted = ''; return { row: null, panel: null }; }
   const files = built.filesOf(one, it.entries, ctx.down, draw);
   const pick = (name) => {
     counted = name;
@@ -757,10 +772,12 @@ function drawCounts(it) {
     asking.stir();
     draw();
   };
-  const row = built.row(one, files, { narrow: narrow.matches, down: ctx.down, shown: counted, pick });
-  redraw(parts.counts, row);
-  if (counted && !parts.counts.querySelector(`[data-f="count:${counted}"]`)) counted = '';
-  return counted ? built.panel(counted, one, { files, down: ctx.down, entries: it.entries, draw, shut: shutCounts }) : null;
+  if (counted && !built.counted(one, files, { narrow: narrow.matches, down: ctx.down }).some((each) => each.id === counted)) counted = '';
+  const name = counted;
+  return {
+    row: () => built.row(one, files, { narrow: narrow.matches, down: ctx.down, shown: name, pick }),
+    panel: name ? () => built.panel(name, one, { files, down: ctx.down, entries: it.entries, draw, shut: shutCounts }) : null,
+  };
 }
 
 /* ---- a flow ---- */
@@ -769,18 +786,12 @@ function drawCounts(it) {
  *  that's open, then a flow's write-up. With a plan to show, that keeps its own pane. */
 function besideOf(it, long, panel) {
   const flow = it.flow, steps = Boolean(flow) && !says.hasPane(it);
-  redraw(parts.flow, flow ? flows.top(flow, ctx, draw, narrow.matches && steps) : []);
   // A builder's count scrolls as one, and a flow's write-up has its header and foot stand.
-  parts.writeup.className = panel ? 'writeup counting' : 'writeup';
-  if (panel) {
-    redraw(parts.writeup, panel);
-    return [{ key: 'count', className: 'writeup-host', nodes: parts.writeup, size: 'half' }, narrow.matches];
-  }
+  if (panel) return [{ key: 'count', className: 'writeup-host', build: () => h('section', { class: 'writeup counting' }, panel()), size: 'half' }, narrow.matches];
   if (long) return [{ key: 'answering', size: 'half', long }, narrow.matches];
   if (steps) {
-    redraw(parts.writeup, flows.writeup(flow, ctx));
     const on = narrow.matches && flows.onPane(flow);
-    return [(!narrow.matches || on) && { key: 'writeup', className: 'writeup-host', nodes: parts.writeup, size: flows.wide(flow) ? 'wide' : flows.soFar(flow) ? 'narrow' : 'half' }, on];
+    return [(!narrow.matches || on) && { key: 'writeup', className: 'writeup-host', build: () => h('section', { class: 'writeup' }, flows.writeup(flow, ctx)), size: flows.wide(flow) ? 'wide' : flows.soFar(flow) ? 'narrow' : 'half' }, on];
   }
   const plan = planPane(it, long);
   return [plan, narrow.matches && Boolean(plan)];
@@ -795,7 +806,7 @@ export function draw() {
     // A finished worker's chat is only known once it has been fetched.
     screens.chat(parts.host, () => ({
       name: id, title: ctx.now && (gone === id || talks.get(id)?.there) ? 'This chat isn\'t here' : '',
-      onBack: () => { location.hash = '#chats'; }, banner: [], top: [], talk: [], asks: null, box: [], beside: null,
+      onBack: () => { location.hash = '#chats'; }, banner: null, top: null, talk: [], asks: null, box: null, beside: null,
     }));
     return;
   }
@@ -809,41 +820,45 @@ export function draw() {
   }
   const talk = talkBox(), stuck = talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight < 40;
   if (onPage === null && shotOf(it)) onPage = true; // fetched before, so it opens on it at once
-  drawSteps(it);
-  redraw(parts.banner, it.task && works.get(it.task.id) ? stands.banners(works.get(it.task.id), context()) : stands.banners(null, context()));
-  const pictured = drawPicture(it);
-  const panel = drawCounts(it);
-  const long = panel ? null : opened(it);
-  foot();
-  // The page's own parts are built first, as inside the chat's React build everything is React's.
-  const [beside, on] = besideOf(it, long, panel);
-  const covering = on && !pictured, onPlan = beside?.key === 'plan';
+  const picture = pictureOf(it);
+  const counts = countsOf(it);
+  const long = counts.panel ? null : opened(it);
+  const [beside, on] = besideOf(it, long, counts.panel);
+  const covering = on && !picture, onPlan = beside?.key === 'plan';
   screens.chat(parts.host, (pinned) => {
     const ask = (more) => ctx.forCards(id, { phone: narrow.matches, pinned, ...more });
     // Over the box are only those without a place in a pane. What was just answered stands in the talk, if it was asked there.
     const talked = talkedIn(it), atSide = !long && paned(it);
     const linked = new Set(it.list.filter((one) => one.decision?.state === 'open').map((one) => one.decision.id));
     const head = header(it);
+    const one = it.task && works.get(it.task.id);
     return {
-      ...head, name: id, banner: parts.banner, top: [parts.steps, parts.counts, parts.flow], pictured: pictured && parts.pictured,
+      ...head, name: id,
+      banner: h('div', { class: 'banners' }, stands.banners(one || null, context())),
+      top: [
+        h('div', { class: 'steps' }, h('ae-live', { name: 'steps', bind: parts.bind, build: stepsHere })),
+        h('div', { class: 'countsrow' }, counts.row?.()),
+        h('div', { class: 'flowtop' }, it.flow && flows.top(it.flow, ctx, draw, narrow.matches && !says.hasPane(it))),
+      ],
+      pictured: picture?.(),
       talk: talkOf(it, ask),
-      asks: h('div', { class: 'over-box' }, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it), it.task && works.get(it.task.id) && host('line', () => stands.line(works.get(it.task.id), context())),
+      asks: h('div', { class: 'over-box' }, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), waitingFor(it), one && wrap(stands.line(one, context())),
         // On a laptop, one that the talk already has a way to needs no second one.
         it.long.filter((w) => narrow.matches || !linked.has(w.decision)).map(brief), asking.cards(
           it.waits.filter((w) => !isLong(w) && !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
           (w) => it.answeredHere.includes(w) && !talked.has(w.decision) && !(atSide && (it.isPlans(w) || it.pinnedSaid.includes(w))),
           ask())),
-      box: [parts.kept, parts.commands, parts.composer], onPane: on || pictured,
-      beside: beside && (beside.long ? { ...beside, answering: answering(it, beside.long, ask) } : beside),
+      box: h('ae-live', { name: 'box', bind: parts.bind, build: boxOf }), onPane: on || Boolean(picture),
+      beside: beside && (beside.long ? { ...beside, answering: answering(it, beside.long, ask) } : { ...beside, nodes: beside.build(pinned) }),
     };
   });
-  const plan = onPlan && parts.plan.querySelector(':scope > .planned');
+  const plan = onPlan && parts.host.querySelector('#plan > .planned');
   if (plan) bring(plan, matchMedia('(prefers-reduced-motion: reduce)').matches);
   asking.drawn();
   if (stuck || (!talk && talks.get(id)?.there)) toFoot();
   const last = it.entries.at(-1)?.place || 0;
   // Not read while the plan or the page is in the talk's place, or while it isn't known yet whether the page will be.
-  const covered = pictured || covering || (narrow.matches && onPlan) || (narrow.matches && it.task && onPage === null);
+  const covered = Boolean(picture) || covering || (narrow.matches && onPlan) || (narrow.matches && it.task && onPage === null);
   if (last > (seenAt.get(id) ?? it.conv.seen) && !covered && !document.hidden && !ctx.down) {
     seenAt.set(id, last);
     api.post('seen', { conversation: id, place: last }).catch(() => {});

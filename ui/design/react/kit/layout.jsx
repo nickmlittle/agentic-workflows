@@ -91,11 +91,13 @@ const SIZES = { narrow: 'narrow-pane', wide: 'wide' };
  * On a phone one of talk and pane shows: `onPane` says which, and `onTurn(onPane)` with `paneNames` draws the two
  * tabs that pick. `answering` is a long question in the pane. `cover` is a Cover or nothing.
  *
+ * A talk starts at its end, or with `start` 'top' at its top; a place that was scrolled to is kept either way.
+ *
  * With `kind` the sizes are the layout's, and `size` isn't used: 'plan' or 'writeup' for a pane beside the talk, and
  * 'build' for a BuildPane over it. `pane` and `below` may then be functions of the size, and `usual` is as on a ListLayout.
  */
-export function TalkLayout({ name, side, title, from, tabs, actions, onBack, banner, top, children, below, pane, size = 'narrow', onPane, onTurn, paneNames, answering, cover, kind, usual }) {
-  const kept = useKept(`talk:${name}`, true), own = useRef(null);
+export function TalkLayout({ name, side, title, from, tabs, actions, onBack, banner, top, children, below, pane, size = 'narrow', onPane, onTurn, paneNames, answering, cover, kind, usual, start = 'end' }) {
+  const kept = useKept(`talk:${name}`, start !== 'top'), own = useRef(null);
   const sizes = useSizes(kind, own, usual);
   const view = viewOf(sizes), beside = drawn(pane, view);
   const sized = Boolean(beside) && sizes.active, over = sized && sizes.build;

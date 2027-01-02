@@ -2,13 +2,12 @@
 // ae's tests and the builder's report. What it says comes from `built-rules.js`. Whatever an agent wrote goes in as text.
 
 import * as api from '../api.js';
-import { h, homeless, prose } from '../kit.js';
+import { chevron, h, homeless, prose, working } from '../kit.js';
 import { drawLooks } from '../looked.js';
 import { which } from '../rules.js';
 import * as work from '../work-rules.js';
 import * as says from './built-rules.js';
 import { tryIt } from './design.js';
-import { chevron, working } from './moves.js';
 
 const NAMES = { found: 'Findings', files: 'Changed files', tests: 'Tests', report: 'The builder\'s report' };
 const MARKS = { done: 'M2 6.5l2.6 2.6L10 3.5', kept: 'M2.5 6h7', todo: 'M6 2.2a3.8 3.8 0 1 0 .01 0z', bad: 'M6 2v5M6 9.6v.01', none: 'M6 6h.01' };
@@ -40,21 +39,16 @@ export const stale = (task) => { const its = had.get(task); if (its) its.sig = '
 /** Folds everything again, as what's shown is of other work. */
 export const shut = () => open.clear();
 
-function mark(kind) {
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
-  svg.setAttribute('viewBox', '0 0 12 12');
-  svg.setAttribute('class', `tickmark ${kind}`);
-  svg.setAttribute('aria-hidden', 'true');
-  path.setAttribute('d', MARKS[kind]);
-  svg.append(path);
-  return svg;
-}
+const mark = (kind) => h('svg', { viewBox: '0 0 12 12', class: `tickmark ${kind}`, 'aria-hidden': 'true' }, h('path', { d: MARKS[kind] }));
 const unseen = (words) => words && h('span', { class: 'unseen' }, words);
-const bar = (part) => Object.assign(h('i'), { style: `width:${Math.round(part * 100)}%` });
+const bar = (part) => h('i', { style: { width: `${Math.round(part * 100)}%` } });
+
+/** What the row has, by the names that open each. */
+export const counted = (one, files, { narrow, down }) => says.counts(one, files, { narrow, down, now: Date.now() });
 
 /** The row. `shown` is which of them is open, and `pick` opens or shuts one. */
 export function row(one, files, { narrow, down, shown, pick }) {
-  const list = says.counts(one, files, { narrow, down, now: Date.now() });
+  const list = counted(one, files, { narrow, down });
   return list.length > 0 && h('div', { class: 'counts', role: 'group', 'aria-label': 'This work so far' }, list.map((each) => h('button', {
     type: 'button', class: 'count', 'data-f': `count:${each.id}`, 'aria-expanded': String(shown === each.id), onclick: () => pick(shown === each.id ? '' : each.id),
   },
@@ -77,7 +71,7 @@ export function fileList(key, told, draw) {
   if (told?.problem) return h('p', { class: 'muted' }, told.problem);
   if (!told?.files) return h('p', { class: 'muted' }, working(), ' Looking at what changed.');
   if (!told.files.length) return h('p', { class: 'muted' }, 'No file is different.');
-  return h('ul', { class: 'filelist' }, told.files.map((f) => h('li', {}, fold(`${key}${f.path}`,
+  return h('ul', { class: 'filelist' }, told.files.map((f) => h('li', { 'data-row': f.path }, fold(`${key}${f.path}`,
     [h('code', {}, f.path), ' ', h('span', { class: 'muted' }, f.how === 'deleted' ? `deleted, −${f.removed}` : f.binary ? '' : `+${f.added} −${f.removed}`)], 'Changes', draw,
     f.binary ? h('p', { class: 'muted' }, 'This isn\'t text, so its changes can\'t be shown.')
       : [h('pre', { class: 'diff' }, work.diffOf(f.text || '').map((each) => h('span', { class: each.k }, `${SIGNS[each.k] ?? ''}${each.text}\n`))), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')]))),
@@ -90,7 +84,7 @@ function findings(one, down, draw) {
     h('h2', {}, its.todo ? `What it has to fix: the builder says that ${its.done} of ${its.own.length} ${its.done === 1 ? 'is' : 'are'} done` : 'What came of each finding'),
     h('ul', { class: 'found2' }, list.map((f) => {
       const [head, rest] = work.halves(f.text), came = says.came(one, f, its.todo), [word, weight] = work.weightOf(f.weight);
-      return h('li', {}, h('span', { class: `weight ${weight}` }, word), mark(came.how), unseen(SAID[came.how]), h('div', {}, h('b', {}, head),
+      return h('li', { 'data-row': f.id }, h('span', { class: `weight ${weight}` }, word), mark(came.how), unseen(SAID[came.how]), h('div', {}, h('b', {}, head),
         came.words && h('p', { class: 'came2' }, came.words),
         rest || f.fix ? fold(`why:${f.id}`, h('code', {}, f.place), 'Why it matters', draw, rest && h('p', {}, rest), f.fix && h('p', {}, `What the reviewer would do: ${f.fix}`))
           : h('p', {}, h('code', {}, f.place))));

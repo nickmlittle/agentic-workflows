@@ -3,7 +3,7 @@
 
 import { Group, ListLayout, NeedsDot } from '../design/react/index.js';
 import { Line } from './now.jsx';
-import { Old } from './old.jsx';
+import { asReact } from './card.jsx';
 import { BAR, down, SIDE } from './shell.jsx';
 
 const row = ({ f, name, tail, needs, href, make }) => (
@@ -12,7 +12,7 @@ const row = ({ f, name, tail, needs, href, make }) => (
 );
 
 export function Chats({ context, view }) {
-  const { projects, finished } = view.list(), form = view.form();
+  const { projects, finished } = view.list(), form = asReact(() => view.form());
   const open = view.isOpen();
   return (
     <ListLayout name="chats" side={SIDE} bar={BAR} head={<h1>Chats</h1>} banner={down(context)}>
@@ -23,7 +23,7 @@ export function Chats({ context, view }) {
           {view.healthAt(p.id) && <Line f={`sidehealth:${p.id}`} href={view.healthAt(p.id)} name="Health" why="" num="slow tests" />}
         </Group>
       ))}
-      <div className="ae-look">{form && <Old build={() => form} />}</div>
+      <div className="ae-look">{form && <div>{form}</div>}</div>
       {finished.length > 0 && <>
         <button type="button" className="link muted" data-f="finished" aria-expanded={open} onClick={view.toggle}>{`Finished, ${finished.length}`}</button>
         {open && <Group>{finished.map(row)}</Group>}

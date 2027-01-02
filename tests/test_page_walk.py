@@ -39,8 +39,8 @@ PICTURED = "answers.picture = () => ({ url: 'data:image/png;base64,AA==' });\n" 
 OPEN = """await settle();
 const tapper = () => chat().querySelectorAll('button').find((one) => one.className === 'tapper');
 const marks = () => chat().querySelectorAll('button').filter((one) => one.className === 'pin');
-const tap = async (width, height) => { tapper().onclick({ detail: 1, clientX: 20 + width * 0.7, clientY: 10 + height * 0.66,
-  currentTarget: { getBoundingClientRect: () => ({ left: 20, top: 10, width, height }) } }); await settle(); };
+const tap = async (width, height) => { const at = tapper(); at.getBoundingClientRect = () => ({ left: 20, top: 10, width, height });
+  at.onclick({ detail: 1, clientX: 20 + width * 0.7, clientY: 10 + height * 0.66 }); await settle(); };
 """
 
 
