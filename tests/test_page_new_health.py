@@ -199,7 +199,7 @@ def test_health_links_back_to_chats_when_it_was_opened_by_its_address():
 
 def test_health_opens_from_settings_and_back_again():
     got = shows("""
-        const link = named(el('setscroll'), 'Health: tests, time and old folders'); link.onclick({}); out.push(location.hash);
+        const link = named(el('screens'), 'Health: tests, time and old folders'); link.onclick({}); out.push(location.hash);
     """, at="#settings/projects/p")
     assert got == ["#health/p"]
 
@@ -233,6 +233,6 @@ def test_the_arrow_does_not_bounce_between_two_screens():
         const was = () => `http://ae/new/index.html${location.hash}`;
         let from = was(); main().querySelector('.back').onclick({}); out.push(location.hash);
         for (const run of heard.hashchange) run({ oldURL: from }); await settle();
-        from = was(); el('sethead').querySelector('.back').onclick({}); out.push(location.hash);
+        from = was(); el('screens').querySelector('[data-f="setback"]').onclick({}); out.push(location.hash);
     """, at="#now", phone=True)
     assert got == ["#settings/projects/p", "#now"]

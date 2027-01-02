@@ -5,7 +5,7 @@ import * as api from 'ae:api';
 import { draft, drafts } from 'ae:kit';
 import * as says from 'ae:now';
 import { Button, Group, Link, ListLayout, Pane, Row } from '../design/react/index.js';
-import { BAR, down, openRow, ownSize, phone, SIDE, shutRow } from './shell.jsx';
+import { BAR, down, openRow, phone, SIDE, shutRow } from './shell.jsx';
 
 // Of this visit, for the words at the end and the way back. ae holds what was kept and undone.
 const looked = { kept: 0, undone: 0 };
@@ -97,7 +97,7 @@ export function Decided({ context, at }) {
     );
   }
   return (
-    <ListLayout name="decided" side={SIDE} bar={BAR} kind={ownSize('decided')} banner={down(context)} opened={beside}
+    <ListLayout name="decided" side={SIDE} bar={BAR} kind="decided" usual="half" banner={down(context)} opened={beside}
       head={<><a className="back narrow-only" href="#now" data-f="back" aria-label="Back to Now">‹</a><h1>Decided without you</h1></>}>
       {context.hinted && !(phone() && one) && <p className="trouble" role="alert">{context.hinted}</p>}
       {left.length > 0

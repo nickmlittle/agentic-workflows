@@ -19,6 +19,8 @@ const AE = {
   'ae:api': '../../api.js', 'ae:kit': '../../kit.js', 'ae:plain': '../../rules.js', 'ae:design': '../design.js',
   'ae:rules': '../live-rules.js', 'ae:lead': '../lead-chat.js', 'ae:now': '../now-rules.js', 'ae:chat-rules': '../chat-rules.js',
   'ae:health': '../health.js', 'ae:health-rules': '../../health-rules.js',
+  'ae:settings': '../settings.js', 'ae:work-settings': '../work-settings.js', 'ae:phone-settings': '../phone-settings.js',
+  'ae:alerts': '../alerts.js', 'ae:setup': '../setup.js',
 };
 const ae = { name: 'ae', setup: (b) => b.onResolve({ filter: /^ae:/ }, ({ path }) => ({ path: AE[path], external: true })) };
 

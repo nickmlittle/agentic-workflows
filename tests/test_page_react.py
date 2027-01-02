@@ -1,4 +1,4 @@
-"""The screens on the design system's layouts (ticket 416): what's opened beside a list and the way back from it, and
+"""The screens on the design system's layouts (tickets 416 and 419): what's opened beside a list and the way back from it, and
 that their styles and the other screens' don't reach each other. What each screen does is asked in its own tests."""
 
 import json
@@ -10,6 +10,7 @@ import pytest
 from test_page_live import page as planned
 from test_page_new import page
 from test_page_new_health import shows as health
+from test_page_new_settings import shows as settings
 from test_page_rules import NODE, NODE_MAY_TAKE
 
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -200,7 +201,7 @@ SIZE = "document.getElementById('screens').querySelector('[data-f=\"size-name\"]
 
 
 @needs_node
-@pytest.mark.parametrize("kept_for", ["ticket", "decided", "health", "writeup"])
+@pytest.mark.parametrize("kept_for", ["ticket", "decided", "health", "writeup", "settings"])
 def test_each_screen_remembers_its_own_panel_width(kept_for):
     """A width kept for one screen is that screen's alone, and the others open at Half."""
     set_ = f"{WIDE}kept['design-size:{kept_for}'] = 'full';\n"
@@ -208,8 +209,26 @@ def test_each_screen_remembers_its_own_panel_width(kept_for):
     (listed,) = shows(f"{set_}await hit('decided:d1'); out.push({SIZE});", at="#decided")
     (well,) = health(f"{set_}await goes('#health/p'); await goes('#health/p/tests'); out.push({SIZE});")
     (new,) = page(f"{set_}location.hash = '#chats'; location.hash = '#new'; heard.hashchange[0]({{ oldURL: 'http://ae/new/index.html#chats' }}); await settle(); out.push({SIZE});")
-    full = {"ticket": 0, "decided": 1, "health": 2, "writeup": 3}[kept_for]
-    assert [plan, listed, well, new] == ["Full" if one == full else "Half" for one in range(4)]
+    (its,) = settings(f"{set_}await hit('sec:general'); out.push({SIZE});", at="#settings")
+    full = {"ticket": 0, "decided": 1, "health": 2, "writeup": 3, "settings": 4}[kept_for]
+    assert [plan, listed, well, new, its] == ["Full" if one == full else "Half" for one in range(5)]
+
+
+@needs_node
+@pytest.mark.parametrize("opened", ["decided", "health", "settings"])
+def test_a_double_press_on_the_panels_edge_gives_half(opened):
+    # A change of size tells the window that its parts moved, and glides there unless less motion is asked for. The
+    # stand-ins can do neither, so the first is heard by nobody and less motion is what's asked.
+    set_ = (f"{WIDE}globalThis.dispatchEvent = () => true;\nkept['design-size:{opened}'] = 'full';\n"
+            "globalThis.matchMedia = (asked) => ({ matches: asked.includes('reduced-motion'), addEventListener() {} });\n")
+    twice = f"document.getElementById('screens').querySelector('[data-f=\"grab\"]').happen('dblclick'); await settle(); out.push({SIZE});"
+    if opened == "decided":
+        got = shows(f"{set_}await hit('decided:d1'); {twice}", at="#decided")
+    elif opened == "health":
+        got = health(f"{set_}await goes('#health/p'); await goes('#health/p/tests'); {twice}")
+    else:
+        got = settings(f"{set_}await hit('sec:general'); {twice}", at="#settings")
+    assert got == ["Half"]
 
 
 @needs_node

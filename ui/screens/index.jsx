@@ -1,5 +1,5 @@
-// The screens that are on the shared layouts, as the page calls them: Decided, Health, New, and Plan and backlog. The
-// page around them isn't React, so they have an element of their own that the page hands over.
+// The screens that are on the shared layouts, as the page calls them: Decided, Health, New, Plan and backlog, and
+// Settings. The page around them isn't React, so they have an element of their own that the page hands over.
 
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -8,8 +8,10 @@ import { Health } from './health.jsx';
 import * as starter from './new.jsx';
 import { Screen as Plan } from './plan/screen.jsx';
 import * as plan from './plan/store.js';
+import { Settings } from './settings/screen.jsx';
+import * as settings from 'ae:settings';
 
-export const VIEWS = ['decided', 'health', 'new', 'plan'];
+export const VIEWS = ['decided', 'health', 'new', 'plan', 'settings'];
 export const focusNew = starter.focus;
 export const stale = plan.stale;
 
@@ -35,6 +37,7 @@ export function draw(context, at, extra) {
       {view === 'plan' ? <Plan project={at.project} needs={extra.needs} />
         : view === 'health' ? <Health context={context} at={at} back={extra.back} />
           : view === 'decided' ? <decided.Decided context={context} at={at} />
+            : view === 'settings' ? <Settings context={context} at={at} back={extra.settingsBack} />
             : <starter.New context={context} back={extra.newBack} />}
     </div>
   );
@@ -52,6 +55,12 @@ export function escape(context, at) {
     else return;
     context.draw();
     return;
+  }
+  // Settings takes back a question, or a line that's being changed, before it shuts anything, and with nothing open Esc
+  // leaves it for Now.
+  if (at.view === 'settings') {
+    if (settings.shutAsk()) return;
+    if (!at.id) { location.hash = '#now'; return; }
   }
   el?.querySelector('.pane .head .back')?.click?.();
 }

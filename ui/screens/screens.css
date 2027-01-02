@@ -29,6 +29,27 @@
 .ds .setup > label { color: var(--quiet); font-size: var(--fs-small); }
 .ds .kind-row p.muted { padding-top: var(--space-sm); }
 
+/* Settings' forms, in what's opened beside its list. */
+.ds .lp-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); overflow-wrap: anywhere; }
+.ds .lp-part, .ds .lp-phone { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--space-md); padding: var(--space-md) 0; }
+.ds .lp-part { border-top: var(--stroke) solid var(--line); }
+.ds .lp-part:first-child { border-top: 0; padding-top: 0; }
+.ds .lp-part > h3 { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); }
+.ds .lp-part > h4 { margin-top: var(--space-sm); color: var(--ink-strong); font-weight: var(--fw-find); }
+.ds .lp-part > .set, .ds .lp-part > .pairs, .ds .lp-part > .holdings, .ds .lp-part > .note-box, .ds .lp-phone > .holdings { justify-self: stretch; }
+.ds .lp-phone pre { max-width: 100%; padding: var(--space-sm) var(--space-md); border-radius: var(--r); background: var(--mine); font-family: var(--mono); white-space: pre-wrap; }
+.ds .qr { width: 196px; max-width: 100%; height: auto; aspect-ratio: 1; border-radius: var(--r); }
+.ds .codebig { color: var(--ink-strong); font-family: var(--mono); font-size: var(--fs-headline); letter-spacing: .08em; }
+.ds .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-md); color: var(--quiet); font-size: var(--fs-small); }
+.ds .edit { display: grid; gap: var(--space-xs); justify-items: start; }
+.ds .edit > input { justify-self: stretch; }
+.ds .pairs small.next { color: var(--ink); }
+.ds .matrix select { width: 100%; }
+.ds .foot > .savebar { max-height: 40vh; margin: 0; padding: 0; border: 0; background: none; }
+/* The buttons stay side by side, under the words where there's no room beside them. */
+.ds .savebar .in { flex-wrap: wrap; }
+.ds .savebar .in > .acts { flex: none; margin-inline-start: auto; }
+
 @media (max-width: 899px) {
   /* ae's bar and + lie over the foot of the screen. What a row opens covers them, as does a menu's panel. */
   .ds > .app:has(.frame.opened), .ds > .app:has(> .pop) { z-index: 6; }

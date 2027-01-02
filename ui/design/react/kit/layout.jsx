@@ -53,11 +53,12 @@ const dragged = (drag) => (drag ? { '--drag': `${drag.px}px` } : undefined);
  * A list, with what you open beside it. `name` tells this screen from the app's others. `head` goes in the line across
  * the top, `banner` under it, `children` scroll, `foot` stands at the foot (a SelectionBar or a save bar), `opened` is
  * a Pane or nothing. `side` is a Sidebar, which a phone leaves out: its `bar` and a talk's `onBack` get it about. `bar` is a TabBar and its Fab. `cover` is
- * a Cover or nothing. With `kind` ("ticket") what is opened has sizes, and `opened` may be a function of them.
+ * a Cover or nothing. With `kind` ("ticket") what is opened has sizes, and `opened` may be a function of them; `usual`
+ * ("half") is the size a kind of your own starts at.
  */
-export function ListLayout({ name, side, head, banner, children, foot, opened, bar, cover, scrollClass, kind }) {
+export function ListLayout({ name, side, head, banner, children, foot, opened, bar, cover, scrollClass, kind, usual }) {
   const kept = useKept(name), own = useRef(null);
-  const sizes = useSizes(kind, own);
+  const sizes = useSizes(kind, own, usual);
   const beside = drawn(opened, viewOf(sizes));
   const sized = Boolean(beside) && sizes.active;
   return (
@@ -91,11 +92,11 @@ const SIZES = { narrow: 'narrow-pane', wide: 'wide' };
  * tabs that pick. `answering` is a long question in the pane. `cover` is a Cover or nothing.
  *
  * With `kind` the sizes are the layout's, and `size` isn't used: 'plan' or 'writeup' for a pane beside the talk, and
- * 'build' for a BuildPane over it. `pane` and `below` may then be functions of the size.
+ * 'build' for a BuildPane over it. `pane` and `below` may then be functions of the size, and `usual` is as on a ListLayout.
  */
-export function TalkLayout({ name, side, title, from, tabs, actions, onBack, banner, top, children, below, pane, size = 'narrow', onPane, onTurn, paneNames, answering, cover, kind }) {
+export function TalkLayout({ name, side, title, from, tabs, actions, onBack, banner, top, children, below, pane, size = 'narrow', onPane, onTurn, paneNames, answering, cover, kind, usual }) {
   const kept = useKept(`talk:${name}`, true), own = useRef(null);
-  const sizes = useSizes(kind, own);
+  const sizes = useSizes(kind, own, usual);
   const view = viewOf(sizes), beside = drawn(pane, view);
   const sized = Boolean(beside) && sizes.active, over = sized && sizes.build;
   const talk = <div key={name} ref={kept} className="talk"><div className="column">{children}</div></div>;
